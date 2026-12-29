@@ -1,6 +1,6 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import type { About, NoteChange, PageType, propertyModule, PropertyHost, PropertyReads, reasons } from "../../contracts/property.ts";
-import type { Context, Day, Implementation } from "../../kernel/index.ts";
+import type { Context, Day, Implementation, Words } from "../../kernel/index.ts";
 
 /** Which properties a note is meant to have: by the setting of the workspace and by where the note is. */
 export type Scheme = "none" | "dates" | "four" | "seven";
@@ -15,6 +15,8 @@ export interface Choice { readonly tags: ReadonlySet<string>; readonly propertie
 /** What tidying makes of the head of one note. `before` and `after` are the whole head with its fences; the text below is never part of it. */
 export interface Plan {
   readonly refused: keyof typeof reasons | "drawing" | null;
+  /** What exactly is in the way, in a sentence, and in which line of the note. */
+  readonly stands?: { readonly says: Words; readonly line: number | null };
   readonly before: string;
   readonly after: string;
   readonly changes: readonly NoteChange[];

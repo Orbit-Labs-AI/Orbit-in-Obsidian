@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Refusal } from "../../../src/kernel/index.ts";
 import { continueTidy, getRun, listChanges, listRuns, tidyAll, tidyNote, undoTidy } from "../../../src/contracts/property.ts";
 import { World } from "../../kit/world/world.ts";
 import { codeOf, settings, TidyDesk } from "./tidying.ts";
@@ -186,7 +187,9 @@ test("one note is tidied as it reads now, with what is being typed; a dry run wr
   const tidyOne = (path: string, more: object = {}) => desk.orbit.me.call(tidyNote, { path, ...more });
   const dry = await desk.done(tidyOne(DELTA, { dryRun: true }));
   assert.deepEqual([dry.run, dry.changes.map(({ what, name, to }) => [what, name, to])], [undefined, [["renamed", "created", "added"], ["filled", "updated", undefined]]]);
-  assert.deepEqual([(await desk.done(tidyOne(ODD))).refused, await codeOf(desk, tidyOne("Templates/Meeting.md")), await codeOf(desk, tidyOne("Notes/None.md"))], ["duplicate", "left", "no-note"]);
+  assert.deepEqual([(await desk.done(tidyOne(ODD, { dryRun: true }))).refused, await codeOf(desk, tidyOne(ODD)), await codeOf(desk, tidyOne("Templates/Meeting.md")), await codeOf(desk, tidyOne("Notes/None.md"))], ["duplicate", "unclear", "left", "no-note"]);
+  const why = await desk.world.finish(tidyOne(ODD).then(() => null, (error: unknown) => error)) as Refusal;
+  assert.deepEqual([(why.detail as { stands: object }).stands, why.says.en, why.says.zh], [{ path: ODD, line: 3 }, `"${ODD}" stays as it is: Line 3 repeats the property "created"; each property name can appear only once.`, `“${ODD}”保持原样：第 3 行的属性“created”重复出现，每个属性名只能出现一次。`]);
   assert.deepEqual([textsOf(desk), desk.all().length], [texts, 0]);
   const pane = desk.pages.open(DELTA);
   pane.type({ from: pane.text.length, to: pane.text.length, insert: "Typed.\n" });

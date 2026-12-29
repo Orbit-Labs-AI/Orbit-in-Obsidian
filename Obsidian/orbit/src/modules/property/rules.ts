@@ -1,7 +1,7 @@
 import { agentAuthor, type About, type NoteChange, type PageType, type reasons } from "../../contracts/property.ts";
 import type { Day } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { editYaml, readYaml, type YamlErrorCode, type YamlMap, type YamlOperation, type YamlValue } from "../../shared/markdown/yaml.ts";
+import { editYaml, readYaml, type YamlError, type YamlErrorCode, type YamlMap, type YamlOperation, type YamlValue } from "../../shared/markdown/yaml.ts";
 import {
   AGENT_FILE_DROPS, agentLabel, boardKindOf, BOOLEAN_KEYS, DATE_KEYS, dateOf, hasTemplate, isDrawing, isInUse, isKnown,
   KIND_TAGS, LEGACY_REVIEW_DROPS, LIST_KEYS, login, LOGIN_LIST_KEYS, LOGIN_VALUE_KEYS, NUMBER_KEYS, OTHER_NAMES,
@@ -234,6 +234,12 @@ function unchangedPlan(before: string, refused: Plan["refused"], missing: readon
   return { refused, before, after: before, changes: [], kept, missing, tags, own };
 }
 
+/** A line of the properties is one further down in the note, where the dashes stand above them. */
+const inNote = (says: string) => says.replace(/(\b[Ll]ine |第 )(\d+)/g, (_, word: string, line: string) => word + (Number(line) + 1));
+/** The note stays as it is, and the person hears what is in the way and where. */
+const stuck = (before: string, { code, message, line }: YamlError, ...rest: Parameters<typeof unchangedPlan> extends [unknown, unknown, ...infer More] ? More : never): Plan =>
+  ({ ...unchangedPlan(before, mapYamlError(code), ...rest), stands: { says: { zh: inNote(message.zh), en: inNote(message.en) }, line: line === null ? null : line + 1 } });
+
 function aliasMapFor(scheme: Scheme): Map<string, { readonly target: string; readonly rank: number }> {
   const targets = ["added", "updated", "aliases", "tags", "cssclasses"];
   if (scheme === "four" || scheme === "seven") targets.push("Agent", "Types");
@@ -314,7 +320,7 @@ export function set(note: NoteAt, values: SetValues): Plan {
   if (isDrawing(note.path)) return unchangedPlan(head.before, "drawing");
 
   const readRes = editYaml(note.text, []);
-  if (!readRes.ok) return unchangedPlan(head.before, mapYamlError(readRes.error.code));
+  if (!readRes.ok) return stuck(head.before, readRes.error);
   if (isDrawing(note.path, readRes.keys)) return unchangedPlan(head.before, "drawing");
 
   const allowed = new Set(SCHEME_FIELDS[note.scheme]);
@@ -359,7 +365,7 @@ export function set(note: NoteAt, values: SetValues): Plan {
 
   const res = editYaml(note.text, ops);
   if (!res.ok) {
-    return unchangedPlan(head.before, mapYamlError(res.error.code), missingFields(note.scheme, readRes.values), [], currentTags(readRes.values), ownEntries(readRes.keys, readRes.values));
+    return stuck(head.before, res.error, missingFields(note.scheme, readRes.values), [], currentTags(readRes.values), ownEntries(readRes.keys, readRes.values));
   }
   const after = res.text.slice(0, res.text.length - head.body.length);
   const changed = after !== head.before;
@@ -381,7 +387,7 @@ export function tidy(note: NoteAt, choice: Choice): Plan {
   if (isDrawing(note.path)) return unchangedPlan(head.before, "drawing");
 
   const readRes = editYaml(note.text, []);
-  if (!readRes.ok) return unchangedPlan(head.before, mapYamlError(readRes.error.code));
+  if (!readRes.ok) return stuck(head.before, readRes.error);
   if (isDrawing(note.path, readRes.keys)) return unchangedPlan(head.before, "drawing");
   if (!head.hasHead) return unchangedPlan(head.before, null, [...SCHEME_FIELDS[note.scheme]]);
 
@@ -705,7 +711,7 @@ export function tidy(note: NoteAt, choice: Choice): Plan {
 
   const res = editYaml(working, ops);
   if (!res.ok) {
-    return unchangedPlan(head.before, mapYamlError(res.error.code), missingFields(note.scheme, readRes.values), kept, listedTags, own);
+    return stuck(head.before, res.error, missingFields(note.scheme, readRes.values), kept, listedTags, own);
   }
 
   const after = res.text.slice(0, res.text.length - head.body.length);

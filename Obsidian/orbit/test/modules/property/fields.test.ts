@@ -189,6 +189,15 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     }, DELTA), [[], [], ["author"], ["added date", "updated date", "Agent multitext", "Types multitext", "Author multitext", "Owner text", "Reviewer multitext"], [], ["orbit_author", "reviewer"], ["author"], []]);
   }));
 
+  test("a note whose scheme has only dates keeps Obsidian's own field for its agents, so nothing that stands there is covered", { tags: ["property.people-fields"] }, t => on(t, "lang=en", async ({ screen }) => {
+    strictEqual(await screen.run(path => {
+      property.settings.scheme = "dates";
+      property.fields();
+      property.open(path, { Agent: ["Claude Code · Opus 5.6"] });
+      return document.querySelectorAll(".metadata-container .orbit-property-place").length;
+    }, DELTA), 0);
+  }));
+
   test("the title bar names the authors by their seals while the properties are folded, three at most and a count, and a press there opens the same list", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
     const { screen, until, press } = page;
     await open(page, DELTA, { Author: ["ada", "ben", "marta", "gus", "agent"] });

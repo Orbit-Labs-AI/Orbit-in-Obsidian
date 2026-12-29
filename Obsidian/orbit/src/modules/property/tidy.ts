@@ -1,4 +1,4 @@
-import { continueTidy, MOST, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
+import { continueTidy, MOST, reasons, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
 import type { RunKey, Step, Tidied } from "../../contracts/property.ts";
 import { startsWithOrbit } from "../../contracts/config.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
@@ -144,7 +144,11 @@ export const tidy: TidyPart = desk => {
       const plan = rules.tidy({ path, text, scheme }, { tags: new Set(removeTags), properties: new Set(removeProperties) }), why = plan.refused === "drawing" ? null : refusedIn(plan, !text.slice(plan.before.length).trim());
       if (plan.refused === "drawing") throw refused("left");
       const row = rowOf(path, plan, why);
-      if (dryRun || why !== null || plan.before === plan.after) return row;
+      if (why !== null && !dryRun) {
+        const { says, line } = plan.stands ?? { says: { zh: reasons[why].zh + "。", en: reasons[why].en + "." }, line: null };
+        throw new Refusal("unclear", { zh: `“${path}”保持原样：${says.zh}`, en: `"${path}" stays as it is: ${says.en}` }, { path, why, ...line !== null && { stands: { path, line } } });
+      }
+      if (dryRun || plan.before === plan.after) return row;
       const step = stepOf(path, text, plan), run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
       await begin(run, name, [step]);
       const end = (left?: Step["left"]) => keep(run, { name, state: "done", steps: [left ? { ...step, left } : step], stopped: false });

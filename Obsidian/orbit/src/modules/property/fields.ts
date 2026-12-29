@@ -5,7 +5,7 @@ import {
 } from "../../contracts/property.ts";
 import type { Name, Stay } from "../../kernel/index.ts";
 import { asWritten, component, confirm, fill, h, mount, Picker, s, screens, state, together, type PickerOption, type State, type Words } from "../../ui/index.ts";
-import type { Desk, FieldsPart, Member } from "./parts.ts";
+import type { Desk, FieldsPart, Member, Scheme } from "./parts.ts";
 
 type Which = "authors" | "owner" | "reviewers" | "agents";
 interface Field {
@@ -31,6 +31,8 @@ const fieldsOf: Readonly<Record<Which, Field>> = {
   reviewers: { names: ["Reviewer", "orbit_reviewers"], label: pair(reviewers.name), choose: ["添加审阅人", "Add a reviewer"], of: ({ people }) => people?.reviewers ?? [] },
   agents: { names: ["Agent"], label: pair(agents.name), choose: ["添加 Agent", "Add an agent"], of: about => about.agents ?? [] },
 };
+/** What a scheme lacks isn't read either, so there Obsidian's own field shows what stands in the note. */
+const inScheme: Readonly<Record<Scheme, readonly Which[]>> = { none: [], dates: [], four: ["agents"], seven: ["authors", "owner", "reviewers", "agents"] };
 const dates: Readonly<Record<string, PropertyKind>> = { added: "date", updated: "date", Agent: "multitext", Types: "multitext" };
 const people: Readonly<Record<string, PropertyKind>> = { Author: "multitext", Owner: "text", Reviewer: "multitext" };
 
@@ -133,9 +135,9 @@ export const fields: FieldsPart = desk => {
 
   const about = (path: string, values: PropertyValues) => rules.read({ path, scheme: desk.schemeOf(path) }, values);
   const takes: PropertyTakes = (path, values, name) => {
-    if (desk.isLeftAlone(path) || desk.schemeOf(path) === "none") return false;
-    const { people, unclear } = about(path, values), which = whichOf.get(name)!, [proper] = fieldsOf[which].names;
-    return (which === "agents" || people !== null) && !isNamed(unclear, name) && (name === proper || !isNamed(Object.keys(values), proper));
+    const which = whichOf.get(name)!, [proper] = fieldsOf[which].names;
+    if (desk.isLeftAlone(path) || !inScheme[desk.schemeOf(path)].includes(which)) return false;
+    return !isNamed(about(path, values).unclear, name) && (name === proper || !isNamed(Object.keys(values), proper));
   };
   const show = (place: PropertyPlace, which: Which, bar: boolean) => {
     const mounted = mount(ui.host, place.el, () => h(People, { which, place, bar, around }));

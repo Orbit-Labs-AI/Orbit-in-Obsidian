@@ -13,7 +13,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
   ["vault", "Collaboration/state/accounts/bob/identity--x.json"], ["vault", "Collaboration/state/accounts/bob/workspace--x.json"], ["vault", ".orbit-collab/events/x.json"],
   ["vault", "Tools/obsidian/plugins/orbit-board.json"], ["vault", "Tools/obsidian/collaboration-plugins.json"], ["vault", "Tools/obsidian/team-plugins.json"], ["vault", "Tools/obsidian/allowed_signers"],
   ["plugins", "orbit-notify/delivery/x/cursors.json"], ["plugins", "orbit-notify/stats-cache/days-v1.json"], ["plugins", "orbit-notify/activity/x/log.jsonl"], ["plugins", "orbit-notify/activity/x/snapshot.json"],
-  ["plugins", "orbit-notify/activity/x/stats/days.json"], ["plugins", "orbit-comments/snapshots/comment-locations.x.json"], ["plugins", "orbit-tweet-card/cache.json"], ["plugins", "orbit-split-explorer/pending-drop-x.jsonl"],
+  ["plugins", "orbit-notify/activity/x/stats/days.json"], ["plugins", "orbit-comments/snapshots/comment-locations.x.json"], ["plugins", "orbit-tweet-card/cache.json"], ["plugins", "orbit-personal/properties/last-run.json"], ["plugins", "orbit-split-explorer/pending-drop-x.jsonl"],
   ["plugins", "orbit-board/data.unreadable-1a2b.json"], ["plugins", "orbit-board/main.js"], ["plugins", "obsidian-git/data.json"],
   ["git", "kept/2026-09-15T10-00-00Z/Docs/a.md"], ["git", "held-aside/x"], ["git", "held-conflicts/x.json"], ["git", "pull.json"], ["git", "emptied.json"], ["git", "commit-token"], ["git", "index-lock"], ["git", "remote-tip"],
   ["git", "protection-last.json"], ["git", "access-last.json"], ["git", "diagnostics/2026-09-15.jsonl"],
@@ -28,7 +28,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
 /** Readers that are still to be built, each in its piece of library/core/design/transfer.md. Whoever declares one takes it off this list. */
 const toBuild = new Set([
   "comment.old-comments", "anchor.old-passages", "decision.old", "review.old", "board.old-views", "graph.old", "identity.old", "access.old", "guard.old", "message.old", "inbox.take-over",
-  "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "forge.old", "sync.old-conflicts", "split.take-over", "card.take-over", "forge", "split",
+  "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "forge.old", "sync.old-conflicts", "split.take-over", "card.take-over", "property.take-over", "forge", "split",
   "transfer.start", "transfer.retry", "transfer.list-devices", "transfer.set-device",
 ]);
 

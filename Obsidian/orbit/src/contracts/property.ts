@@ -184,6 +184,7 @@ const rowFields = {
   kept: list(propertyName, MOST, { zh: "值不明确而保留的属性", en: "Properties that stay because their value is not clear" }),
   missing: list(propertyName, MOST, { zh: "方案里有而笔记里没有的属性；只说明，不猜测", en: "Properties that the note lacks; they are told, never guessed" }),
   refused: orNull(reason),
+  stands: maybe(shape({ says: shape({ zh: text(500), en: text(500) }), line: orNull(whole(1, NOTES)) }, { zh: "具体是什么写法、在笔记的第几行", en: "What exactly is in the way, and in which line of the note" })),
 };
 const noteRow = shape(rowFields);
 export type NoteRow = Of<typeof noteRow>;

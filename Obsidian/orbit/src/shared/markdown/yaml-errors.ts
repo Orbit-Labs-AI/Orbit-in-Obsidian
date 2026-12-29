@@ -372,8 +372,8 @@ export function aliasConflictError(detail?: string): YamlError {
 
 export function commentUnsafeError(): YamlError {
   return makeError("comment-unsafe", null, null,
-    "This change would remove a comment or move it to another item. Edit the comment in the note first.",
-    "此更改会删除注释或把它移到其他项目旁边。请先在笔记中手动处理该注释。");
+    "A comment stands inside this property and would be lost or end up beside another item, so the property stays as it is.",
+    "这条属性中间有注释，修改会丢失注释或让它对错项目，因此保持原样。");
 }
 
 export function verificationFailedError(): YamlError {

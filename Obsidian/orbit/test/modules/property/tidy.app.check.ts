@@ -1,0 +1,66 @@
+// Tidying and taking back in the real Obsidian with an isolated profile and vault: node test/modules/property/tidy.app.check.ts [folder for pictures]
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
+
+const [shots] = process.argv.slice(2), DELTA = "Projects/Delta.md", ODD = "Projects/Odd.md", MOD = process.platform === "darwin" ? 4 : 2;
+const old = (name: string) => `---\ncreated: 2026-12-28\ntype: plan\nproject: Estuary # where\n---\n# ${name}\n\nThe coast retreats two metres a year.\n`;
+const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`Notes/${String(i).padStart(3, "0")}.md`, i % 7 ? old(`Note ${i}`) : "\uFEFF" + old(`Note ${i}`).replaceAll("\n", "\r\n")]));
+const session = await openOrbitApp({ name: "property-tidy", deadlineMs: 110_000, seedFiles: { [DELTA]: old("Delta"), [ODD]: "---\ncreated: 2026-12-28\ncreated: 2026-12-27\n---\n# Odd\n", ...many } });
+await installWith(session.pluginDir, "../../test/modules/property/page/tidying.ts", "modules", true);
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "tidy-"));
+const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+
+const onDisk = (path: string) => readFile(join(session.vault, path), "utf8");
+const isTidied = (text: string) => /^\uFEFF?---\r?\nadded: 2026-12-28\r?\nupdated: 2026-12-28\r?\nTypes:\r?\n  - Plan\r?\nproject: Estuary # where\r?\n---/.test(text);
+const until = async (what: string, holds: () => Promise<boolean>) => { for (const end = Date.now() + 40_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await holds()) return; throw new Error("never: " + what); };
+const ready = () => hand.until("the kernel runs", () => (window as any).app?.plugins?.plugins?.orbit?.running);
+const open = async (path: string) => { await hand.run(async path => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getFileByPath(path)); }, path); await hand.until(path, path => (window as any).app.workspace.activeLeaf.view.file?.path === path, path); };
+const command = async (words: string) => { await hand.run(() => { (window as any).app.workspace.activeLeaf.view.editor.focus(); }); await hand.key("p", "KeyP", 80, MOD); await hand.type(words); await hand.until("the command", words => document.querySelector(".prompt .suggestion-item")?.textContent?.includes(words), words); await hand.key("Enter", "Enter", 13); };
+const call = <T>(id: string, input: object) => hand.run(async (id, input) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(id), input)).out; }, id, input) as Promise<T>;
+
+step("the command tidies the open note at once: other names, order and form, and nothing else", async () => {
+  await open(DELTA);
+  await command("Tidy the properties of this note");
+  await until("Delta is tidied", async () => isTidied(await onDisk(DELTA)));
+  assert.ok((await onDisk(DELTA)).endsWith("# Delta\n\nThe coast retreats two metres a year.\n"));
+  await hand.picture("one");
+});
+step("a note that can't be tidied says what is in the way, and one press opens it at that line", async () => {
+  await open(ODD);
+  await command("Tidy the properties of this note");
+  await hand.until("the reason", () => /Projects\/Odd\.md.*stays as it is/.test(document.body.innerText));
+  await hand.picture("reason");
+  await open(DELTA);
+  await hand.press("the press", "Open the note there");
+  await hand.until("the line", path => { const { view } = (window as any).app.workspace.activeLeaf; return view.file?.path === path && view.editor.getCursor("from").line === 2 && view.editor.getSelection() === "created: 2026-12-27"; }, ODD);
+  await hand.picture("line");
+});
+step("Obsidian is killed in the middle of 300 notes: each is on one of its two sides, and the next start finishes the run", async () => {
+  const { choice } = await call<{ choice: { notes: number } }>("property.list-changes", { folder: "Notes" });
+  assert.equal(choice.notes, 300);
+  await hand.run(choice => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; void orbit.me.call(orbit.named("property.tidy-all"), choice).then(() => {}, () => {}); }, choice);
+  const count = async () => (await Promise.all(Object.keys(many).map(onDisk))).filter(isTidied).length;
+  await until("the first notes are tidied", async () => await count() > 20);
+  await session.crash();
+  const half = await count();
+  for (const [path, text] of Object.entries(many)) { const now = await onDisk(path); assert.ok(now === text || isTidied(now), path); }
+  assert.ok(half > 20 && half < 300, `${half} of 300 at the end of the app`);
+  await session.launch();
+  await ready();
+  await pastFirstPage(hand);
+  await until("the rest is tidied", async () => await count() === 300);
+  console.log(`    ${half} of 300 when the app ended`);
+});
+step("the run is taken back, and every byte is as it was, with byte order marks, CRLF and comments", async () => {
+  let runs: readonly { run: string; state: string; notes: number; left: number }[] = [];
+  await until("the run is done", async () => (runs = (await call<{ runs: typeof runs }>("property.list-runs", {})).runs)[0]?.state === "done");
+  assert.deepEqual(runs.map(({ notes, left }) => [notes, left]), [[300, 0], [1, 0]]);
+  await call("property.undo-tidy", { run: runs[0]!.run });
+  for (const [path, text] of Object.entries(many)) assert.equal(await onDisk(path), text);
+  await call("property.undo-tidy", { run: runs[1]!.run });
+  assert.equal(await onDisk(DELTA), old("Delta"));
+});
+await walk(session, hand, "property tidying", ready, steps);

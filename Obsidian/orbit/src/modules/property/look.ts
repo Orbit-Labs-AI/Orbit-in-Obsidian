@@ -139,7 +139,8 @@ export function refusedIn({ refused, before, after }: Plan, isBare: boolean): No
   if (before === after) return null;
   return isBare && !after.trim() ? "empty" : Math.max(before.length, after.length) > HEAD ? "unclear" : null;
 }
-export function rowOf(path: string, { changes, kept, missing }: Plan, refused: NoteRow["refused"]): NoteRow {
+export function rowOf(path: string, { changes, kept, missing, stands }: Plan, refused: NoteRow["refused"]): NoteRow {
   const short = (names: readonly string[]) => names.slice(0, MOST).map(name => name.slice(0, NAME));
-  return { path, refused, kept: short(kept), missing: short(missing), changes: refused === null ? changes.slice(0, MOST).map(({ what, name, to }) => ({ what, name: name.slice(0, NAME), ...to !== undefined && { to: to.slice(0, NAME) } })) : [] };
+  const { says: { zh, en }, line } = stands ?? { says: { zh: "", en: "" }, line: null };
+  return { path, refused, kept: short(kept), missing: short(missing), ...stands && { stands: { says: { zh: zh.slice(0, 500), en: en.slice(0, 500) }, line } }, changes: refused === null ? changes.slice(0, MOST).map(({ what, name, to }) => ({ what, name: name.slice(0, NAME), ...to !== undefined && { to: to.slice(0, NAME) } })) : [] };
 }
