@@ -1,3 +1,4 @@
+import { pagePrivacy } from "../../contracts/document.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -47,6 +48,12 @@ export class Work {
     return undefined;
   }
 
+  requireShared(file: FileKey) {
+    const found = this.register?.about(file);
+    if (found?.is !== "here" || found.private || pagePrivacy(this.context.workspace, found.path) !== "shared")
+      throw new Refusal("private", { en: "The note is private or its sharing is unknown. Nothing was written.", zh: "笔记为私密或共享范围不明，未写入任何内容。" });
+  }
+
   fileName(look: Look, file: FileKey) {
     const name = look.nameOf(file);
     if (name === file) return null;
@@ -59,7 +66,11 @@ export class Work {
   }
 
   *rows(look: Look, scope?: "shared") {
-    for (const row of look.all(tasks, scope)) if (this.here(row)) yield row;
+    for (const row of look.all(tasks, scope)) {
+      if (!this.here(row)) continue;
+      if (scope === "shared" && row.home) this.requireShared(row.home.file);
+      yield row;
+    }
   }
 
   index(look: Look, restoring: readonly Task[] = []) {

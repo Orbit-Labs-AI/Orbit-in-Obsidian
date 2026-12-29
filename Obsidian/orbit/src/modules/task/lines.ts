@@ -87,6 +87,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     await (await open()).write({
       file: home.file, key: turn.key, undo: "own step",
       make({ text }) {
+        work.requireShared(home.file);
         if (text.includes(idOf(row.key))) throw different();
         const box = plain(text, home.at);
         if (part(box) !== home.words || need(turn, row.key).$.revision !== row.$.revision) throw different();
@@ -100,6 +101,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     promoteCheckbox: { async run(input, turn) {
       const { file, at, due, priority, assignees, subtasks } = input;
       const source = await (await open()).read({ file }, turn), box = plain(source.text, at);
+      work.requireShared(file);
       if (box.id || box.unclear.length || box.ticked || !box.title || part(box).length > 2_000) throw different();
       const parent = box.parent ?? work.noteTask(turn, file)?.key;
       const people = assignees ?? (solo ? [] : box.names.map(login => ({ to: "person" as const, person: "gh-" + login })));
@@ -129,6 +131,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         await (await open()).write({
           file: row.home.file, key: turn.key, undo: "none",
           make({ text }) {
+            work.requireShared(row.home!.file);
             const box = find(text, task);
             if (typeof box === "string") throw new Refusal(box, { en: "The task ID is missing or repeated.", zh: "任务编号缺失或重复。" });
             if (box.repeats || !expected || need(turn, task).$.revision !== row.$.revision) throw different();
@@ -148,6 +151,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     } },
     reconcileNote: { async run({ file }, turn) {
       const { text } = await (await open()).read({ file }, turn);
+      work.requireShared(file);
       const ids = new Map<string, number>();
       for (const [id] of text.matchAll(/\^orbit-[A-Za-z0-9-]+/g)) ids.set(id, (ids.get(id) ?? 0) + 1);
       for (const box of boxes(text)) {
@@ -161,6 +165,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       const row = need(turn, task);
       if (!row.home || !lineHome(row) || row.$.revision !== revision) throw different();
       const { text } = await (await open()).read({ file: row.home.file }, turn);
+      work.requireShared(row.home.file);
       const box = find(text, task);
       if (typeof box === "string" || box.at !== at || box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
       if (!box.ticked && row.status === "done") {

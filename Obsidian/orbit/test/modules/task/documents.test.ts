@@ -6,6 +6,7 @@ import { checkboxes, makeNoteTask, readSource } from "../../../src/contracts/tas
 import { filesChanged } from "../../../src/kernel/index.ts";
 import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
+import { peopleOfNote } from "../../../src/modules/task/notebook.ts";
 import { Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -17,7 +18,7 @@ class Team extends Desk {
 
 const path = "Team/Guide.md", other = "New/Manual.md";
 async function setup(body: string) {
-  const bridge = createSignalBridge(), world = new World(), one = new Team(world, undefined, true, [...taskParts, bridge.module]);
+  const bridge = createSignalBridge(), world = new World(), one = new Desk(world, undefined, true, [...taskParts, bridge.module]);
   one.pages.files.set(path, body);
   await one.open();
   await world.finish(one.orbit.part("host").start());
@@ -29,6 +30,26 @@ async function setup(body: string) {
   return { one, bridge, world, me, file, ensure, taskOf, all };
 }
 
+test("a private note is never marked or copied into a common task, and an unknown team scope is refused", { tags: ["task.document-task", "task.checkbox"] }, async () => {
+  const world = new World(), team = new Team(world, undefined, true, taskParts);
+  team.pages.files.set(path, "No scope");
+  await team.open();
+  await assert.rejects(team.finish(team.orbit.me.call(ensureFile, { path })), { code: "private" });
+  await team.close();
+  const one = new Desk(world, undefined, true, taskParts);
+  const privatePath = "Private/Proof.md", text = "- [ ] Secret";
+  one.pages.files.set(privatePath, text);
+  await one.open();
+  const me = one.orbit.me;
+  const { file } = await one.finish(me.call(ensureFile, { path: privatePath }));
+  const { rows } = await one.finish(me.call(checkboxes, { file }));
+  await assert.rejects(one.finish(me.call(makeNoteTask, { file })), { code: "private" });
+  await assert.rejects(one.finish(me.call(promoteCheckbox, { file, at: rows[0]!.at, priority: "high" })), { code: "private" });
+  assert.equal(one.pages.files.get(privatePath), text);
+  assert.equal([...me.all(tasks, "shared")].length, 0);
+  await one.close();
+});
+
 test("a whole note keeps its properties and body, assigns only a line of names and owns its checklist", { tags: ["task.document-task", "task.note-assignment"] }, async () => {
   for (const [names, expects] of [["@kai, @sam", ["gh-kai", "gh-sam"]], ["Ask @kai tomorrow", []]] as const) {
     const body = "\ufeff---\r\nplace: Spain\r\n---\r\n\r\n" + names + "\r\n\r\n- [ ] Read\r\n";
@@ -36,7 +57,8 @@ test("a whole note keeps its properties and body, assigns only a line of names a
     const key = await taskOf();
     assert.equal(await taskOf(), key);
     assert.equal(one.pages.files.get(path), body.replace("place: Spain", "orbit_kind: document-task\r\nplace: Spain"));
-    assert.deepEqual(me.get(tasks, key)?.assignees.map(one => one.person).sort(), expects);
+    assert.deepEqual(peopleOfNote(path, one.pages.files.get(path)!.slice(1)).assignees.map(one => one.person).sort(), expects);
+    assert.equal(me.get(tasks, key)?.assignees.length, 0);
     const [box] = (await one.finish(me.call(checkboxes, { file }))).rows;
     assert.equal(box?.parent, key);
     const { task } = await one.finish(me.call(promoteCheckbox, { file, at: box!.at, priority: "high" }));
@@ -48,7 +70,7 @@ test("a whole note keeps its properties and body, assigns only a line of names a
 test("a second device gets the same whole-note task and key, including after a restart", { tags: ["task.document-task", "task.documents-follow"] }, async () => {
   const { one, world, file, taskOf } = await setup("Instructions.\n");
   const task = await taskOf(), hub = new Hub(world);
-  const other = new Team(world, undefined, true, taskParts);
+  const other = new Desk(world, undefined, true, taskParts);
   other.pages.files.set(path, one.pages.files.get(path)!);
   await other.open();
   for (const device of [one, other]) await world.finish(hub.meet(device, "sync"));
@@ -67,7 +89,7 @@ test("ordered files and a note task follow a rename, never the new occupant; del
   const { one, bridge, world, me, file, ensure, taskOf, all } = await setup("Words\n");
   const key = await taskOf();
   const ties = new TieSources(me);
-  const board = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: "here", workspace: "team", today: "2026-12-29", ties });
+  const board = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: "here", workspace: "solo", today: "2026-12-29", ties });
   const pages = one.pages.files;
   pages.set("cover.png", "image");
   const cover = await ensure("cover.png");

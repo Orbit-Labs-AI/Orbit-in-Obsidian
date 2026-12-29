@@ -14,6 +14,12 @@ type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTa
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
 type Turn = Speaker & Eye;
 
+export function peopleOfNote(path: string, text: string) {
+  const read = readNote(path, text, "team"), first = read.tasks[0];
+  if (first?.kind !== "document" || read.tasks.length !== 1 || read.remarks.some(one => one.is === "damaged" || one.field === "permission" || one.field === "assignees")) throw different();
+  return { title: first.title, assignees: first.assignees.map(login => ({ to: "person" as const, person: "gh-" + login })) };
+}
+
 export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions & { forget(file: FileKey): void } {
   const { context } = work;
   let registered: readonly Rec<typeof registeredFiles>[] = [], ready: Promise<void> | undefined;
@@ -60,6 +66,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     forget,
     makeNoteTask: { async run({ file }, turn) {
       const notes = await open(), page = await notes.read({ file }, turn);
+      work.requireShared(file);
       const existing = work.noteTask(turn, file);
       if (existing) return { task: existing.key };
       const { properties } = parse(page.text), start = properties?.body.from ?? 0;
@@ -67,20 +74,21 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const given = properties?.keys.some(one => one.key.toLowerCase() === "orbit_kind");
       const insert = given ? "" : properties ? "orbit_kind: document-task\n" : "---\norbit_kind: document-task\n---\n";
       const next = page.text.slice(0, start) + insert + page.text.slice(start);
-      const read = readNote(page.path, next, "team"), first = read.tasks[0];
-      if (first?.kind !== "document" || read.tasks.length !== 1 || read.remarks.some(one => one.is === "damaged" || one.field === "permission" || one.field === "assignees")) throw different();
+      const first = peopleOfNote(page.path, next);
       const input = {
         title: first.title, home: { file, as: "note" as const, at: "", words: first.title },
-        ...(context.workspace.kind === "team" && { assignees: first.assignees.map(login => ({ to: "person" as const, person: "gh-" + login })) }),
+        ...(context.workspace.kind === "team" && { assignees: first.assignees }),
       };
       await turn.call(createTask, input, { dry: true });
       if (insert) await notes.write({
         file, key: turn.key, undo: "own step",
         make({ text }) {
+          work.requireShared(file);
           if (text !== page.text) throw different();
           return [{ from: start, to: start, insert }];
         },
       }, { operation: makeNoteTask, input: { file }, turn });
+      work.requireShared(file);
       const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file) ?? file) });
       return { task: out.tasks[0]! };
     } },
