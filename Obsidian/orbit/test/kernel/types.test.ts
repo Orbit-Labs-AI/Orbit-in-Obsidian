@@ -16,7 +16,7 @@ export async function calls(me: Speaker): Promise<void> {
 }
 export function reads(context: Context, task: Rec<typeof tasks>): void {
   context.live(tasks, { where: one => one.status === "open", order: (a, b) => a.title.localeCompare(b.title) }, rows => rows[0]?.people.join());
-  const text: string = posted.of.id + task.title + task.$.made.by.person;
+  const text: string = posted.of.id + task.title + task.$.made.by?.person;
   void text;
   // @ts-expect-error a field that the records do not have
   void task.owner;

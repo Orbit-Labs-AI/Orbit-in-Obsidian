@@ -8,7 +8,7 @@ import { commandOf } from "./rules.ts";
 import { BlankView, hasBeside, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
-const words = { said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
+const words = { created: ["已新建“{title}”", "Created “{title}”"], said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
   full: ["这台设备存不下刚写的内容", "This device has no room for what you just wrote"], fullSays: ["关闭后，它只保留到 Obsidian 退出为止。可以先不关闭，把它复制到别处。", "If you close this, it is kept only until Obsidian quits. You can stay and copy it to another place first."], leave: ["仍然关闭", "Close anyway"] } satisfies Record<string, Words>;
 const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
@@ -55,9 +55,10 @@ export class Screen implements Stage {
   back(): void { if (this.#form?.layer.open) this.#form.back(); }
   close(): void { this.#form?.layer.close("done"); }
 
-  tell({ key, title, says, tone, lasting, item, undo, blank }: Told): void {
+  tell({ key, title, says, tone, lasting, item, undo, blank, created }: Told): void {
     const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
-    toast(this.ui.here, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
+    const name = title ? asWritten(title) : words.untitled;
+    toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {

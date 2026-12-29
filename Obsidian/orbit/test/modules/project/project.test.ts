@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject } from "../../../src/contracts/project.ts";
+import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import { Device as Team } from "../task/fixture.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -128,4 +128,42 @@ test("a team device cannot claim an identically named local lead on another devi
   await assert.rejects(world.finish(reader.call(updateProject, { project, set: { name: "Claimed" } })), { code: "not-allowed" });
   await a.close();
   await b.close();
+});
+
+test("padded names are refused and re-adding a team member replaces legacy raw me", async () => {
+  const world = new World(), hub = new Hub(world);
+  const a = new Team(world, [module], "gh-ada"), phone = new Team(world, [module], "gh-ada");
+  await a.open();
+  await phone.open();
+  await world.finish(phone.orbit.part("project").start());
+  const { out: { project } } = await world.finish(a.orbit.me.call(createProject, { name: "Legacy" }));
+  await assert.rejects(world.finish(a.orbit.me.call(setPeople, { project, set: { lead: " gh-bob " } })), { code: "unknown-person" });
+  await assert.rejects(world.finish(a.orbit.me.call(setPeople, { project, set: { members: { add: [" me "] } } })), { code: "unknown-person" });
+  const table = a.orbit.store.table(projects);
+  await world.finish(a.orbit.store.commit({
+    by: { person: "gh-ada" }, via: "window", op: "project.people",
+    do: [table.change(project, { "members/me": true })],
+  }));
+  for (const d of [a, phone]) await world.finish(hub.meet(d, "sync"));
+  assert.deepEqual((await world.finish(phone.orbit.me.call(getProject, { project }))).out.members, []);
+  await world.finish(a.orbit.me.call(setPeople, { project, set: { members: { add: ["gh-ada"] } } }));
+  for (const d of [a, phone]) await world.finish(hub.meet(d, "sync"));
+  assert.deepEqual((await world.finish(phone.orbit.me.call(getProject, { project }))).out.members, ["gh-ada"]);
+  await a.close();
+  await phone.close();
+});
+
+test("an imported project without a known author never grants maker rights to its importer", async () => {
+  const world = new World(), team = new Team(world, [module], "gh-bob");
+  const orbit = await team.open();
+  await world.finish(orbit.part("project").start());
+  const project = "project:old-unknown" as ProjectKey;
+  const set = { name: "Imported", archived: false, lead: "gh-alice" };
+  const sum = await orbit.store.hash(["p.md", null, null, null, set]);
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-bob" }, via: "window", op: "project.import",
+    do: [{ in: projects.id, id: project, made: true, seen: [], set, old: { from: "dev23", place: "p.md", sum } }],
+  }));
+  await assert.rejects(world.finish(orbit.me.call(updateProject, { project, set: { name: "Stolen" } })), { code: "not-allowed" });
+  await team.close();
 });

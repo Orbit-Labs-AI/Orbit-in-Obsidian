@@ -1,5 +1,5 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
-import type { Key, Name, Stay } from "../../kernel/index.ts";
+import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
@@ -15,6 +15,7 @@ const written = (values: Values): string => JSON.stringify(Object.entries(given(
 
 export class Blank {
   readonly key: BlankKey;
+  madeBy: ActId | undefined;
   readonly data: ItemData;
   readonly code: ItemCode;
   readonly stay: Stay;
@@ -97,8 +98,9 @@ export class Blank {
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
       const values = given(this.values.peek());
-      const { out } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
+      const { out, act: id } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
+      this.madeBy = id;
       return (made as (out: unknown) => Key)(out);
     } catch (error) {
       this.trouble.value = reasonOf(error);

@@ -1,5 +1,6 @@
 import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { newsOf, questionWords } from "../../shared/question.ts";
 import {
@@ -30,8 +31,9 @@ const words = {
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
+  unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
-  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
+  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null }
@@ -126,12 +128,12 @@ abstract class View {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
       return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? words.nothing };
+        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child): Child {
-    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
+    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
       const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
       return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
     })) });
@@ -220,22 +222,40 @@ export class PageView extends View {
 
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
-    const { by, at } = stamp, time = new Date(at), when = both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
+    const by = authorOf(stamp), at = writtenAt(stamp);
+    const when = at ? (() => {
+      const time = new Date(at);
+      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+    })() : null;
+    if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
+    const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
+    return when ? fill(words.wroteBy, { who, when }) : who;
   }
   version({ path, field }: Rival, { value }: Version): Words {
+    const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
+    if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
-    if (known) return this.said(field, value) ?? words.nothing;
+    if (!type) return words.unreadable;
     if (!hasValue(value)) return words.nothing;
-    return value === true ? words.yes : typeof value === "string" ? pair(type && this.options(type)[value] || { zh: value, en: value }) : asWritten(text(value));
+    if (known) return this.said(field, value) ?? words.nothing;
+    if (typeof value === "object") return words.unreadable;
+    if (typeof value === "string") {
+      if (type.keys || type.of?.keys) {
+        const name = this.page.stay.nameOf(value);
+        return name === value ? words.unreadable : asWritten(name);
+      }
+      return pair(this.options(type)[value] ?? { zh: value, en: value });
+    }
+    return value === true ? words.yes : asWritten(text(value));
   }
   rivals(): Child {
     const { page, screen } = this;
     return page.rivals.value.map(rival => {
       const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
-      const free = ready && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
+      const first = this.version(rival, here), second = this.version(rival, other);
+      const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
       return [
-        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: this.version(rival, here), other: this.version(rival, other) }),
+        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: first, other: second }),
           ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
         long && ready && h(Disclosure, { key: `${key}:text`, title: fill(words.otherVersion, { name }), open: this.#other }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: other.text!, shape: "long" }); } })),
       ];
@@ -363,7 +383,10 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part, title = pair(data.name);
-    if (data.as === "text") return this.written(name, "long");
+    if (data.as === "text") {
+      if (page.data.fields[name]?.shown !== "set") return this.written(name, "long");
+      return page.text(name)?.text ? [sentence(title, {}, "side"), this.written(name, "long")] : undefined;
+    }
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
@@ -396,7 +419,7 @@ export class PageView extends View {
     ];
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
-    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
+    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && !this.page.question.value && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
   }
   aside(): Child {
     const { beside } = this.arranged.value;
@@ -448,7 +471,7 @@ export class BlankView extends View {
       waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
       this.sentence(said.words, stateWord),
       this.facts([...path.filter(name => hasValue(values[name])), ...facts]),
-      ...Object.entries(parts).filter(([, part]) => part.as === "text").map(([name, part]) => this.typing(name, "long", part.empty)),
+      ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),

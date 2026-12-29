@@ -57,10 +57,12 @@ export interface ItemData {
   readonly fields: Readonly<Record<string, FieldData>>;
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
+  readonly addLabel?: Name;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;
     readonly needs: readonly string[];
+    readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
     readonly act: (values: never) => Act;
@@ -148,7 +150,9 @@ export interface PartCode {
 }
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark }
 export interface ItemCode {
+  readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
+  readonly now?: (item: Key, stay: Stay) => ItemNow;
   readonly parts: Readonly<Record<string, PartCode>>;
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
