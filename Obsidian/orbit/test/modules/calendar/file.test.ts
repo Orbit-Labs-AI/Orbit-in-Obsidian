@@ -144,7 +144,6 @@ async function openDesk(options: HarnessOptions = {}) {
         workspace: { kind: options.workspace ?? "team", name: "Harbour" },
         environment: {
           device: (options.form ?? "computer") === "computer" ? "computer" : "phone",
-          workspace: options.workspace ?? "team",
         },
         services: [...(base.services ?? []), [screens, uiService] as const],
       });
@@ -348,7 +347,7 @@ test("desktop Save as uses saveAs with a genuine gesture, handles cancel, and ag
           ...super.setup(),
           person: "alice",
           workspace: { kind: "solo", name: "Studio" },
-          environment: { device: "computer", workspace: "solo" },
+          environment: { device: "computer" },
         });
       }
     }

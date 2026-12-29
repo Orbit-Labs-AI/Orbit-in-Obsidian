@@ -186,7 +186,7 @@ export function calendarExporter(context: Context, dates: Dates) {
     }
   }
 
-  const withGesture = async <T>(gesture: Gesture | undefined, run: () => Promise<T>): Promise<T> => {
+  const withGesture = async <T>(gesture: Gesture | undefined, run: () => PromiseLike<T>): Promise<T> => {
     if (!gesture) return await run();
     pendingGestures.push(gesture);
     try {
@@ -354,10 +354,10 @@ export function calendarExporter(context: Context, dates: Dates) {
           h(Segmented, { label: words.scope, options: scopeOptions, value: scope }),
           currentScope === "project" && (projects.length
             ? h(Picker, { label: words.project, options: projects, value: project, searchable: true, placeholder: words.chooseProject })
-            : h(AlertBar, { tone: "info", text: words.noProjects })),
-          ready && sentence(visibleCount === 1 ? words.summaryOne : words.summary, { n: visibleCount }, "side"),
+            : h(AlertBar, { tone: "ink", text: words.noProjects })),
+          ready && sentence(visibleCount === 1 ? words.summaryOne : words.summary, { n: asWritten(String(visibleCount)) }, "side"),
           ready && privateCount > 0 && h(AlertBar, {
-            tone: "info",
+            tone: "ink",
             text: privateCount === 1 ? words.privateNoteOne : fill(words.privateNoteMany, { n: privateCount }),
           }),
           !disk && canVault() && sentence(words.vaultNote, {}, "side"),
