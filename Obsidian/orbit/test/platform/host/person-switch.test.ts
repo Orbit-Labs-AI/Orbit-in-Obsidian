@@ -4,7 +4,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { getIdentity, identityModule, identityReads, listDevices, renewDevice, update, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { collection, contract, flag, implement, key, leaving, operation, shape, text, writes, type Module, type Orbit } from "../../../src/kernel/index.ts";
 import { pageSays } from "../../../src/modules/identity/page.ts";
-import { changePerson, discoverVaultPersons, type PersonChange } from "../../../src/platform/host/people.ts";
+import { changePerson, currentOf, discoverVaultPersons, type PersonChange, type Roster } from "../../../src/platform/host/people.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { createFakeClock } from "../obsidian-sync/fake-app.ts";
 import type { PendingIdentity, Running } from "../../../src/platform/host/start.ts";
@@ -159,6 +159,12 @@ function memoryVault(seedFiles = new Map<string, string>(), seedDirs = new Set<s
       ensureParents(p);
       files.set(p, data);
       times.set(p, ++now);
+    },
+    async readBinary(path: string) {
+      return Uint8Array.from(Buffer.from(await this.read(path), "latin1")).buffer;
+    },
+    async writeBinary(path: string, data: ArrayBuffer) {
+      await this.write(path, Buffer.from(data).toString("latin1"));
     },
     async mkdir(path: string) {
       const p = clean(path);
@@ -652,6 +658,132 @@ test("rule 6 (C5 + C6 + R): leaving writes with old key, team arrival during lea
     assert.ok(r2 === "over" || r2 === "off", "R: the second press must find a retired identity or a closed session");
     assert.equal(seatR.orbit.person === startPerson, first === "me");
     await seatR.close();
+  }
+});
+
+for (const choice of ["ada", "new"]) {
+  test(`team key loss: choosing ${choice} never leaves a switch back to the damaged profile`, { tags: ["identity.devices", "identity.trust"] }, async t => {
+    const vault = memoryVault(), profile = memoryProfile(t);
+    await makeTeamed(vault);
+    const first = await openSeat(t, vault);
+    await first.change({ kind: "signIn", name: "ada" });
+    await first.writeNote("Shared", false);
+    await first.writeNote("Hidden", true);
+    await first.setDraft("note", "still local");
+    const { id, key } = first.running.host.device;
+    await first.close();
+    const row = [...profile.rows.keys()].find(k => k.endsWith("/device"))!;
+    profile.rows.set(row, { id, key });
+    const recovered = await openSeat(t, vault);
+    await recovered.pending!.choose(choice);
+    await recovered.restartDone;
+    const replacement = recovered.orbit.person;
+    assert.notEqual(replacement, "ada");
+    assert.equal(recovered.identity.vouches(key!, id, "ada"), false);
+    assert.equal(recovered.identity.byline({ by: { person: "ada" }, device: id }).you, choice === "ada");
+    assert.equal(recovered.identity.here().others.some(other => other.id === "ada"), false);
+    await assert.rejects(recovered.renew({ before: "other", person: "ada" }), { code: "unknown" });
+    assert.equal(recovered.orbit.person, replacement);
+    assert.equal(await recovered.getDraft("note"), undefined);
+    assert.equal(await recovered.listNotes(), "Shared");
+    const roster = profile.rows.get(row.slice(0, -"device".length) + "persons") as Roster;
+    assert.equal(currentOf(roster).former?.some(d => d.key === key) ?? false, choice === "ada");
+    await recovered.close();
+  });
+}
+
+test("solo key loss: a synced author stays private before choosing and after somebody new starts", { tags: ["identity.devices"] }, async t => {
+  const vault = memoryVault(), profile = memoryProfile(t);
+  const first = await openSeat(t, vault);
+  await first.writeNote("Shared", false);
+  await first.writeNote("First private", true);
+  await first.close();
+  memoryProfile(t);
+  const second = await openSeat(t, vault, { appId: "other" });
+  await second.pending!.choose("new");
+  await second.restartDone;
+  await second.writeNote("Second private", true);
+  const other = second.orbit.person;
+  await second.close();
+  const device = [...profile.rows.keys()].find(k => k.endsWith("/device"))!;
+  profile.rows.delete(device);
+  memoryProfile(t, profile.rows);
+  const pending = await openSeat(t, vault);
+  assert.equal(await pending.listNotes(), "Shared");
+  assert.ok(pending.pending?.candidates.some(p => p.id === other));
+  await pending.pending!.choose("new");
+  await pending.restartDone;
+  assert.equal(await pending.listNotes(), "Shared");
+  assert.ok(pending.running.host.profile?.others?.persons.includes(other));
+});
+
+test("solo key loss: the first sign-in's original author and groups stay with that person", { tags: ["identity.devices"] }, async t => {
+  const vault = memoryVault(), profile = memoryProfile(t);
+  const first = await openSeat(t, vault);
+  const original = first.orbit.person;
+  await first.writeNote("Before sign-in", true);
+  await first.change({ kind: "signIn", name: "ada" });
+  await first.writeNote("Shared", false);
+  await first.close();
+  const ownerKey = [...profile.rows.keys()].find(k => k.endsWith("/owner.json"))!;
+  const prefix = ownerKey.slice(0, -"owner.json".length);
+  const group = "a".repeat(24);
+  for (const head of [false, true]) {
+    const legacy = new Map<string, unknown>([
+      ["folders/locations", profile.rows.get("folders/locations")], [prefix + "person", "ada"],
+      [ownerKey, JSON.stringify({ person: "ada", author: original })],
+    ]);
+    if (head) legacy.set(prefix + "kernel/head.json", JSON.stringify({ personal: { groups: [group] } }));
+    memoryProfile(t, legacy);
+    const pending = await openSeat(t, memoryVault(...vault.snapshot()));
+    assert.equal(await pending.listNotes(), "Shared");
+    assert.deepEqual(pending.pending?.candidates.map(p => p.id), ["ada"]);
+    if (head) assert.ok(pending.pending!.candidates[0]!.groups.includes(group));
+    await pending.pending!.choose("new");
+    await pending.restartDone;
+    assert.equal(await pending.listNotes(), "Shared");
+    assert.ok(pending.running.host.profile?.others?.persons.includes(original));
+    if (head) assert.ok(pending.running.host.profile?.others?.groups.includes(group));
+    await pending.close();
+  }
+});
+
+test("unclaimed storage blocks binary writes and hides private text, bytes, metadata and listings", { tags: ["identity.devices"] }, async t => {
+  const vault = memoryVault(), profile = memoryProfile(t);
+  const first = await openSeat(t, vault);
+  await first.writeNote("Shared", false);
+  await first.writeNote("Secret", true);
+  const path = "private/files/" + await first.orbit.store.putPrivateFile(new Uint8Array([1, 2, 3])) + ".bin";
+  await first.close();
+  profile.rows.clear();
+  const before = [...vault.snapshot()[0].keys()];
+  const pending = await openSeat(t, vault);
+  assert.ok(pending.pending);
+  const disk = pending.running.host.disk;
+  await assert.rejects(pending.orbit.store.putPrivateFile(new Uint8Array([4, 5, 6])), { code: "read-only" });
+  assert.deepEqual([...vault.snapshot()[0].keys()], before);
+  assert.equal(await disk.read(path), undefined);
+  assert.equal(await disk.readBytes!(path), undefined);
+  assert.equal(await disk.stat!(path), undefined);
+  assert.equal((await disk.list("private")).length, 0);
+  assert.equal((await disk.list("log", undefined, "private/log")).some(f => f.path.startsWith("private/")), false);
+  assert.equal((await disk.list("")).some(f => f.path.startsWith("private/")), false);
+});
+
+test("author discovery refuses every listed log without a valid act, even beside a healthy log", { tags: ["identity.devices"] }, async t => {
+  const vault = memoryVault();
+  memoryProfile(t);
+  const first = await openSeat(t, vault);
+  await first.writeNote("Shared", false);
+  await first.close();
+  const valid = [...vault.snapshot()[0]].find(([path]) => path.endsWith(".jsonl"))![1];
+  for (const bad of ["", "{truncated\n", "null\n", '{"act":"fake","by":{"person":"ada"}}\n']) {
+    for (const files of [[bad], [valid, bad]]) {
+      await assert.rejects(discoverVaultPersons({
+        list: async () => files.map((text, i) => ({ path: "log/dev/" + i + ".jsonl", bytes: text.length, changed: 1 })),
+        read: async path => files[Number(path.split("/")[2]!.split(".")[0])],
+      }, true), { code: "incomplete" });
+    }
   }
 });
 

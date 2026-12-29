@@ -7,7 +7,7 @@ import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/s
 import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { transport } from "../../contracts/sync.ts";
-import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
@@ -26,6 +26,7 @@ import {
   loadRoster,
   othersOf,
   profileFor,
+  recoveryCandidates,
   touchPresent,
   type PersonChange,
   type Roster,
@@ -189,10 +190,17 @@ async function chooseFirst(): Promise<never> {
 
 function unclaimedStorage(files: Storage): Storage {
   return {
-    ...files,
     get keeps() { return files.keeps; },
-    list: (folder, _, also) => files.list(folder, undefined, also),
+    async list(folder, _, also, scan) {
+      if (privatePath(folder)) return [];
+      const seen = await files.list(folder, undefined, also && !privatePath(also) ? also : undefined, scan);
+      return seen.filter(file => !privatePath(file.path));
+    },
+    read: async path => privatePath(path) ? undefined : files.read(path),
+    ...(files.readBytes && { readBytes: async path => privatePath(path) ? undefined : files.readBytes!(path) }),
+    ...(files.stat && { stat: async path => privatePath(path) ? undefined : files.stat!(path) }),
     write: chooseFirst,
+    ...(files.writeBytes && { writeBytes: chooseFirst }),
     remove: chooseFirst,
   };
 }
@@ -321,10 +329,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       const { prefix, device } = currentOf(roster);
       const record = prefix ? (await memory.local.read([prefix + "device"])).get(prefix + "device") : saved.get("device");
       if (!canResumeDevice(record, !!device)) {
-        pendingCandidates = roster.list.map(person => ({
-          id: person.id, name: person.name ?? null, lastDay: person.lastDay, groups: person.groups,
-          devices: person.device ? [person.device] : [],
-        }));
+        const discovered = space.kind === "solo" ? await abortable(discoverVaultPersons(place.files, true), signal) : [];
+        pendingCandidates = await recoveryCandidates(memory.local, roster, discovered);
       }
     } else if (memory.writable()) {
       const discovered = await abortable(discoverVaultPersons(place.files, space.kind === "solo"), signal);
@@ -370,7 +376,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       const disk: Disk = {
         ...storage, watch: observe,
         get keeps() { return storage.keeps; },
-        list: (folder, _, also) => storage.list(folder, undefined, also),
       };
       const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
       const unclaimedProfile = {
@@ -400,7 +405,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         choose(choice) {
           if (closed || signal.aborted || lifetime.signal.aborted) return chooseFirst();
           const target: PersonChange = choice === "new"
-            ? { kind: "fresh", ...(space.kind === "solo" ? { peers: pendingCandidates } : {}) }
+            ? { kind: "fresh", mode: space.kind, peers: pendingCandidates }
             : {
                 kind: "adopt",
                 person: pendingCandidates!.find(c => c.id === choice) ?? (() => { throw new Error("Unknown person choice"); })(),

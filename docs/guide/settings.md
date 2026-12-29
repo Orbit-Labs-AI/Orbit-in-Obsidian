@@ -28,7 +28,7 @@ Use **Open identity and devices** to see **My devices** and **Agents here**, and
 
 When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: it is out for good, and what it wrote stays. Press it on your other devices too if they haven't synced since. **Start this device anew** under **Advanced** gives this device a new code.
 
-If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. In a team, choosing a name only links earlier bylines. Compare the new code before trusting the device again.
+If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. Compare the new code before trusting the device again.
 
 ## What opens at the start, and what stands around
 
