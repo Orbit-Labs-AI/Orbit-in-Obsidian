@@ -27,7 +27,7 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 - A question about a passage, a note or a task that can't be found, or whose passage has changed, is refused already with the terms.
 - `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
 - A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
-- `alphaino.answer-length` and `alphaino.instructions` belong to the person and stand before the material, outside its marks. They are read right before each sending.
+- `alphaino.answer-length` and `alphaino.instructions` belong to the person and stand before the material, outside its marks. They are read right before each sending. Instructions are a private setting. Re-enter earlier instructions; Orbit ignores values from shared records or device-wide settings and never rewrites shared history.
 - What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: the model is offered no tool, and one that it asks for all the same isn't there.
 - An answer that reaches its longest length ends as `cut` and is never published as a finished one. Its words stay in `agent.answers`.
 - Stop, a refusal and the end of a run close the exchange at the door and the worker. A worker that doesn't end is ended after 5 seconds, and the next question waits for that.
