@@ -25,10 +25,10 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   const { context } = work;
   let registered: readonly Rec<typeof registeredFiles>[] = [], ready: Promise<void> | undefined;
   const list = () => ready ??= new Promise<void>(resolve => {
-    context.live(registeredFiles, {
+    context.defer(context.live(registeredFiles, {
       where: row => !row.gone && !row.sameAs && row.path !== readable && /\.md$/i.test(row.path),
       order: (a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0,
-    }, rows => { registered = rows; resolve(); });
+    }, rows => { registered = rows; resolve(); }));
   });
   const cache = new Map<FileKey, readonly Row[]>();
   let generation = 0, weight = 0;
@@ -41,7 +41,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   context.hear(filesChanged, ({ files }) => { for (const { path } of files) forget(work.register?.keyOf(path, context)); });
   context.hear(registerChanged, ({ keys }) => { for (const file of keys) forget(file); });
   const forgetAll = () => { generation++; cache.clear(); weight = 0; };
-  context.rights(forgetAll);
+  context.defer(context.rights(forgetAll));
   context.hear(rereading, forgetAll);
 
   async function rows(file: FileKey, turn: Turn, marked?: boolean, fresh = false) {

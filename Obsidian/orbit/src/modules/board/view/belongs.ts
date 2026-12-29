@@ -1,10 +1,10 @@
 import { taskKind } from "../../../contracts/board.ts"
 import { openItem } from "../../../contracts/detail.ts"
 import type { ProjectKey } from "../../../contracts/project.ts"
-import { asWritten, fill, menu, type Line, type Words } from "../../../ui/index.ts"
+import { asWritten, fill, menu, pair, type Line, type Words } from "../../../ui/index.ts"
 import { loadsOf, placeOf, pressed, type Load, type Place } from "../belongs.ts"
 import type { Item } from "../tasks.ts"
-import { pair, type Board } from "./board.ts"
+import type { Board } from "./board.ts"
 
 const words = {
   about: ["关于 {note}", "About {note}"], gone: ["关于 {note}（已删除）", "About {note} (deleted)"], within: ["{folder} 中的笔记", "Notes in {folder}"], both: ["{view} · {place}", "{view} · {place}"],

@@ -16,7 +16,7 @@ import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
 import { World } from "../../kit/world/world.ts"
 import { VaultDevice } from "../document/harness.ts"
-import { module, project } from "../task/fixture.ts"
+import { anchor, module, project } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 import { data, reading } from "./world.ts"
 
@@ -26,7 +26,7 @@ const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, w
 
 class Desk extends VaultDevice {
   readonly opened: { readonly view?: BoardView }[] = []
-  constructor(world: World) { super(world, [project, module, ...beside, board], "ada") }
+  constructor(world: World) { super(world, [project, anchor, module, ...beside, board], "ada") }
   override setup() {
     const base = super.setup(), here = { here: { host: { life: { ended: true } } }, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
     return { ...base, services: [...base.services ?? [], offer(screens, here as never)] }
