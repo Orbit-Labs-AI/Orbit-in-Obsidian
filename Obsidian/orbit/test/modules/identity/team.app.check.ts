@@ -42,7 +42,7 @@ await walk(session, hand, "identity-team", ready, [
       await says("Compare each code");
       const checkbox = ".orbit-page input[type=checkbox], .orbit-page [role=checkbox]";
       assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, checkbox), 1);
-      assert.equal(await hand.run(() => document.querySelectorAll(".orbit-page input:checked, .orbit-page [aria-checked=true]").length), 0);
+      assert.equal(await hand.run(() => document.querySelectorAll(".orbit-page input:checked, .orbit-page [role=checkbox][aria-checked=true]").length), 0);
       const actions = await hand.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
         .filter(button => button.innerText.startsWith("Confirm as"))
         .map(button => [button.innerText, button.getAttribute("aria-disabled")]));
@@ -61,7 +61,6 @@ await walk(session, hand, "identity-team", ready, [
   ["the list of members takes a name, and a group takes people, each in one slip", async () => {
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:identity.open-members"); });
     await hand.until("the list", () => document.querySelectorAll(".orbit-page [role=row]").length >= 2);
-    await hand.press("more", "More");
     await hand.press("add", "Add a name");
     await hand.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
     await hand.type("Cem");
@@ -69,9 +68,7 @@ await walk(session, hand, "identity-team", ready, [
     await says("Cem");
     await says("Hasn’t joined yet");
     await hand.picture("members");
-    await hand.reach("more of the page", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button")]
-      .filter(one => one.getClientRects().length > 0 && !one.closest("[role=row]") && (one.getAttribute("aria-label") === "More" || one.innerText.trim() === "More")).at(-1) ?? null);
-    await hand.reach("groups", () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(one => one.innerText.startsWith("Groups")) ?? null);
+    await hand.reach("groups", () => [...document.querySelectorAll<HTMLElement>(".orbit-page-views [role=radio]")].find(one => one.getClientRects().length > 0 && one.innerText.startsWith("Groups")) ?? null);
     await says("No groups yet");
     await hand.press("new group", "New group");
     await hand.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
