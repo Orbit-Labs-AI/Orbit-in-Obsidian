@@ -2,12 +2,17 @@ import {
   checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
+import type { Guard } from "./guard.ts";
 import { managedNotes } from "./docmodel.ts";
 import { fileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import type { CarrierPort, HeldWhy } from "./sync.ts";
 
+export async function checksum(bytes: Uint8Array) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+}
 export const conflictLimits = { page: 200, line: 400, passage: 20_480, perFile: 100 } as const;
 const path = text(4_000, { en: "Path in the vault", zh: "仓库内的路径" });
 const shared = key("conflict", { en: "Shared conflict", zh: "共享冲突编号" });
@@ -182,7 +187,8 @@ export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal) 
 export type JoiningPort = CarrierPort & { readonly join?: JoinConflicts };
 
 export interface ConflictFiles {
-  connect(join: JoinConflicts, changed: () => void): () => void;
+  connect(join: JoinConflicts, changed: () => void, guard?: () => Guard | undefined): () => void;
+  backed?(path: string, previous: Uint8Array): () => void;
   local(signal: AbortSignal): Promise<readonly string[]>;
   syncCopy?(path: string): boolean;
   inspect(path: string, by: By, signal: AbortSignal): Promise<ConflictVersion>;

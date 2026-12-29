@@ -1,5 +1,5 @@
 import {
-  conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
+  checksum, conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
   type JoinConflicts, type Landing,
 } from "../../../contracts/conflict.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
@@ -15,10 +15,6 @@ const store = /^(?:Orbit|Collaboration|Agent\/collaboration)\//i;
 const changed = () => new Refusal("changed", { en: "Both versions are kept. Check the file again.", zh: "两版内容均已保留，请重新核对文件。" });
 const fits = (s: string) => s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-export async function checksum(bytes: Uint8Array) {
-  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
-  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
-}
 function words(bytes: Uint8Array | null) {
   if (bytes === null || bytes.includes(0)) return null;
   try { return decoder.decode(bytes); } catch (error) {

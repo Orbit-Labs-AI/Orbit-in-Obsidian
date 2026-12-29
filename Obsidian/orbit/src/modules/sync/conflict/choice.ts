@@ -1,5 +1,5 @@
 import {
-  conflictHelp, conflictReceipts, conflicts, readConflict, resolveFileConflict,
+  checksum, conflictHelp, conflictReceipts, conflicts, readConflict, resolveFileConflict,
   type ConflictFiles, type ConflictKey, type ConflictLedger, type ConflictVersion,
 } from "../../../contracts/conflict.ts";
 import type { ManagedNotes } from "../../../contracts/docmodel.ts";
@@ -7,7 +7,6 @@ import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type Reach, type Values } from "../../../kernel/index.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { canonical, sha256 } from "../../../shared/old.ts";
-import { checksum } from "./join.ts";
 import { receiptKey } from "./records.ts";
 import { alternatives, decoded } from "./review.ts";
 
@@ -144,6 +143,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
           }
           kept = true;
           await verify(seen.sum);
+          const release = files.backed?.(path, seen.bytes);
           try {
             await notes.write({
               file: path, undo: "own step", make(now) {
@@ -156,7 +156,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
           } catch (error) {
             if (!(error instanceof Refusal) || !["broken", "spills"].includes(error.code)) throw error;
             await verify(seen.sum);
-          }
+          } finally { release?.(); }
         }
         if (!written && !await files.replace(path, seen, next, turn.by, turn.signal, { guardKept: kept, check })) throw stale();
       }

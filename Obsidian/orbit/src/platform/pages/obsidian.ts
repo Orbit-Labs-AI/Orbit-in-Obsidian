@@ -6,10 +6,12 @@ import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
 import { deviceClashes, pagesModule } from "./clash.ts";
+import { conflictAccess, noteBackups, type ConflictAccess } from "./conflict-files.ts";
 import { pages, type PageChange, type Pages, type pageChanged } from "./contract.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];
+  readonly conflicts: ConflictAccess;
   readonly module: Module;
 }
 
@@ -43,10 +45,13 @@ export function createObsidianPages(options: {
   const { storage, ...rest } = options;
   const lifetime = new AbortController();
   const clashes = deviceClashes(storage);
+  const backups = noteBackups(options.protection);
+  const time = clock(window, document, lifetime.signal, Platform.isMobile);
   const controller = createPagesAdapter({
     ...rest,
+    protection: backups.protection,
     mobile: Platform.isMobile,
-    clock: clock(window, document, lifetime.signal, Platform.isMobile),
+    clock: time,
     signal: lifetime.signal,
     clashes,
     keptAside: tellKept,
@@ -58,6 +63,10 @@ export function createObsidianPages(options: {
     ...controller,
     entry: offer<Pages>(pages, controller.service),
     module: pagesModule(clashes),
+    conflicts: conflictAccess({
+      app: options.app, pages: controller.service, clashes, signal: lifetime.signal, now: time.now,
+      check: options.protection.check, backed: backups.backed,
+    }),
     async close() {
       try { await controller.close(); }
       finally { lifetime.abort(); }
