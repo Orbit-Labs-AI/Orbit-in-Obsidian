@@ -145,7 +145,7 @@ export default implement(deliveryModule, context => {
           if (!busy()) schedule();
           return;
         }
-        const why = error.code === "over" ? "expired" : error.code === "rule" ? "rule" : error.code === "limit" ? "limit" : "unavailable";
+        const why = error.code === "over" ? "expired" : (["rule", "limit", "day-limit"] as const).find(code => code === error.code) ?? "unavailable";
         await rememberHere(turn, signAs(route, "refused", now(context), valid(route) ?? why));
       }
     });
