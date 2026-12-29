@@ -37,7 +37,7 @@ test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.
   assert.equal(nextOrbit.doc.toString(), "Remote 1 Remote 2");
 });
 
-test("oneLine rejects raw Enter newline insertions without an allowed userEvent or byOrbit annotation", () => {
+test("oneLine rejects raw Enter newline insertions without an allowed userEvent or byOrbit annotation", { tags: ["editor.line-field"] }, () => {
   const state = EditorState.create({ doc: "Title", extensions: [oneLine] });
   const next = state.update({ changes: { from: 5, insert: "\n" }, userEvent: "input" }).state;
   assert.equal(next.doc.toString(), "Title");
