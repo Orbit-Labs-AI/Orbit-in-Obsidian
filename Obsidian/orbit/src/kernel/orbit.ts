@@ -955,11 +955,11 @@ export class Orbit {
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };
     };
-    const privateFiles = this.store.privateFiles;
+    const privateFiles = this.store.privateFiles, host = this.host;
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
-      get privateCarried() { return privateFiles.carried; },
+      get privateCarried() { return privateFiles.carried && host.carrier !== undefined && host.carrier.kind !== "none"; },
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");

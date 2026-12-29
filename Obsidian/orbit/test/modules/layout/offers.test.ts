@@ -82,8 +82,9 @@ describe("what waits for a person", { tags: ["layout.account-tabs", "layout.team
     assert.deepEqual(deviceCalled({ device: "9f6bef61", deviceName: "Studio Mac", form: "computer" }), ["Studio Mac", "Studio Mac"]);
     const paths = ["A/Plan.md", "B/Plan.md", "Notes/Gone.md", ...Array.from({ length: 9 }, (_, index) => `Notes/${index}.md`)];
     const rows = notesOf(paths, new Set(["B/Plan.md"]), naming);
-    assert.deepEqual(drawn({ groups: [rows.slice(0, 3)] }), [["A/Plan:new", "B/Plan", "Gone:missing"]]);
-    assert.deepEqual([rows.length, rows.at(-1)!.name], [9, ["还有 4 篇", "and 4 more"]]);
+    assert.deepEqual(drawn({ groups: [rows.slice(0, 3)] }), [["A/Plan:new", "B/Plan", "0:new"]]);
+    assert.equal(rows.some(one => one.name[0].includes("Gone")), false);
+    assert.deepEqual([rows.length, rows.at(-1)!.name], [9, ["还有 3 篇", "and 3 more"]]);
     assert.deepEqual(anotherOfferLabel({ note: "Review setup" }), ["另一个布局：Review setup", "Another layout: Review setup"]);
   });
 });

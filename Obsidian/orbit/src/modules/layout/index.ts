@@ -5,7 +5,7 @@ import {
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TabHandoffRec, type TeamOffer,
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { guardModule, policyChanged, transferGuard } from "../../contracts/guard.ts";
+import { policyChanged, transferGuard } from "../../contracts/guard.ts";
 import { implement, leaving, Refusal, updateSettings, views, ways, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { fill, screens, state, type Words } from "../../ui/index.ts";
@@ -37,7 +37,8 @@ export default implement(layoutModule, (context, caller) => {
   const bumpGuard = () => { guardTick.value = guardTick.peek() + 1; };
   const guard = watchPoint(context, transferGuard, bumpGuard);
   context.hear(policyChanged, bumpGuard);
-  const isShared = (path: string) => (!context.isOn(guardModule) || Boolean(guard.now)) && pagePrivacy(context.workspace, path, guard.now) === "shared";
+  const isShared = (path: string) => Boolean(guard.now) && pagePrivacy(context.workspace, path, guard.now) === "shared";
+  const canOpenPath = (path: string) => isShared(path) && (host?.hasNote ? host.hasNote(path) : true);
   let activeNoteWidth: number | null = null;
   let allWays: readonly DeclaredWay[] = [];
   let ownTabs: readonly string[] = [], defaults: readonly (readonly string[])[] = [];
@@ -98,7 +99,10 @@ export default implement(layoutModule, (context, caller) => {
   const checkGuards = async () => {
     if (host?.isDragging?.()) throw new Refusal("drag-in-progress", applyTeamLayout.refuses!["drag-in-progress"]!);
     if (host?.hasUnsavedDraft?.()) throw new Refusal("unsaved-draft", applyTeamLayout.refuses!["unsaved-draft"]!);
-    await host?.saveEditors?.();
+    if (host?.saveEditors) {
+      try { await host.saveEditors(); }
+      catch { throw new Refusal("save-failed", applyTeamLayout.refuses!["save-failed"]!); }
+    }
   };
 
   const changed = layoutFeedback(context, ui, host, mine, checkGuards);
@@ -116,20 +120,20 @@ export default implement(layoutModule, (context, caller) => {
 
   const refused = state(false);
   const carriesTabs = () => !inTeam && context.privateCarried && !refused.value;
-  const cleanTabs = (paths: readonly string[], active: string | null | undefined) =>
-    sanitizeTabPaths(paths, active ?? null, path => !isShared(path), 40);
+  const cleanTabs = (paths: readonly string[], active: string | null | undefined, allow: (path: string) => boolean = isShared) =>
+    sanitizeTabPaths(paths, active ?? null, path => !allow(path), 40);
   const visibleHandoffs = (rows: Iterable<TabHandoffRec>): TabHandoffRec[] => {
     guardTick.value;
     if (!carriesTabs()) return [];
     const out: TabHandoffRec[] = [];
     for (const row of rows) {
-      const clean = cleanTabs(row.paths, row.active);
+      const clean = cleanTabs(row.paths, row.active, canOpenPath);
       if (clean.paths.length) out.push({ ...row, paths: clean.paths, active: clean.active });
     }
     return out;
   };
   const flushTabHandoff = async (actor: Speaker = mine()) => {
-    if (inTeam || !host?.getOpenMarkdownTabs) return;
+    if (inTeam || !host?.getOpenMarkdownTabs || !guard.now) return;
     if (!actor.may(saveTabHandoff).yes) { refused.value = true; return; }
     const raw = host.getOpenMarkdownTabs();
     const clean = cleanTabs(raw.paths, raw.active);
@@ -282,16 +286,26 @@ export default implement(layoutModule, (context, caller) => {
           const record = carriesTabs() && turn.get(tabHandoff, input.snapshotKey);
           if (!record || !record.$.private || record.device === context.device) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const mode = input.mode ?? "append";
+          const initial = cleanTabs(record.paths, record.active, canOpenPath);
+          if (!initial.paths.length) return { opened: 0, skippedMissing: record.paths.length };
           if (mode === "replace") await checkGuards();
+          if (!carriesTabs()) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const layout = host?.getWorkspaceLayout?.() ?? null, { lastAppliedTabsAt } = readDevice();
-          const clean = cleanTabs(record.paths, record.active);
+          const clean = cleanTabs(record.paths, record.active, canOpenPath);
           const skipped = record.paths.length - clean.paths.length;
-          const result = !clean.paths.length ? { opened: 0, skippedMissing: 0 }
-            : host?.openMarkdownTabs ? await host.openMarkdownTabs(clean.paths, clean.active, mode)
-            : { opened: clean.paths.length, skippedMissing: 0 };
+          if (!clean.paths.length) return { opened: 0, skippedMissing: record.paths.length };
+          let result: { readonly opened: number; readonly skippedMissing: number };
+          if (host?.openMarkdownTabs) {
+            try { result = await host.openMarkdownTabs(clean.paths, clean.active, mode, canOpenPath); }
+            catch { throw new Refusal("open-failed", openDeviceTabs.refuses!["open-failed"]!); }
+          } else {
+            result = { opened: clean.paths.length, skippedMissing: 0 };
+          }
           const out = { opened: result.opened, skippedMissing: result.skippedMissing + skipped };
-          await writeDevice({ lastAppliedTabsAt: record.savedAt ?? new Date(context.now()).toISOString() }, turn);
-          changed(openedNotice(out), layout, { lastAppliedTabsAt });
+          if (out.opened > 0) {
+            await writeDevice({ lastAppliedTabsAt: record.savedAt ?? new Date(context.now()).toISOString() }, turn);
+            changed(openedNotice(out), layout, { lastAppliedTabsAt });
+          }
           return out;
         },
       },
@@ -345,6 +359,7 @@ export default implement(layoutModule, (context, caller) => {
         return { saved: true };
       },
       saveTabHandoff: (tx, input) => {
+        if (!guard.now) return { saved: false };
         const key = handoffKey(context.me, context.device);
         const clean = cleanTabs(input.paths, input.active);
         const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...clean.paths], active: clean.active, savedAt: tx.now };
@@ -373,8 +388,7 @@ export default implement(layoutModule, (context, caller) => {
         }
         const { kept: entries, leftOut } = input.scope === "team" ? startupForTeam(input.entries, isShared) : { kept: input.entries, leftOut: [] };
         if (leftOut.length && !entries.length) {
-          const { zh, en } = setStartupViews.refuses!["not-shared"]!, names = input.entries.map(entry => entry.target);
-          throw new Refusal("not-shared", { zh: `${zh}（${names.join("、")}）`, en: `${en} (${names.join(", ")})` });
+          throw new Refusal("not-shared", setStartupViews.refuses!["not-shared"]!);
         }
         const owner = input.scope === "team" ? "team" : personStartupKey(context.me);
         if (tx.get(startupConfig, owner)) tx.change(startupConfig, owner, { entries });

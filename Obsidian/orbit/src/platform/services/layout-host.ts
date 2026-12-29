@@ -1,10 +1,11 @@
 import { normalizeVaultPath } from "../../shared/path.ts";
 import { MarkdownView, setIcon, TFile, type App, type EventRef, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
-  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth, ribbonRegistration, TEXT_WIDTH_MAX, TEXT_WIDTH_MIN,
+  applyTeamLayout, DEFAULT_STATUS_MAX_VISIBLE, openDeviceTabs, parseNoteWidth, ribbonRegistration, TEXT_WIDTH_MAX, TEXT_WIDTH_MIN,
   type LayoutHost, type RenderedStatusEntry,
   type StartupEntry, type StatusBarHandlers, type TextWidthSliderState,
 } from "../../contracts/layout.ts";
+import { Refusal } from "../../kernel/index.ts";
 
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
@@ -207,18 +208,60 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     return { paths, active: app.workspace.getActiveFile()?.path ?? null };
   };
 
-  const openMarkdownTabs = async (paths: readonly string[], active: string | null, mode: "append" | "replace") => {
-    if (mode === "replace") for (const leaf of app.workspace.getLeavesOfType("markdown")) leaf.detach();
-    let opened = 0, skippedMissing = 0, activeLeaf: WorkspaceLeaf | null = null;
-    for (const rawPath of paths) {
-      const path = normalizeVaultPath(rawPath), file = app.vault.getAbstractFileByPath(path);
-      if (!(file instanceof TFile)) { skippedMissing += 1; continue; }
-      const leaf = app.workspace.getLeaf("tab");
-      await leaf.openFile(file, { active: path === active });
-      if (path === active) activeLeaf = leaf;
-      opened += 1;
+  const openMarkdownTabs = async (
+    paths: readonly string[],
+    active: string | null,
+    mode: "append" | "replace",
+    allow?: (path: string) => boolean,
+  ) => {
+    const resolveTarget = (rawPath: string): { readonly path: string; readonly file: TFile } | null => {
+      const clean = normalizeVaultPath(rawPath);
+      if (!clean || (allow && !allow(clean))) return null;
+      const file = app.vault.getAbstractFileByPath(clean);
+      if (!(file instanceof TFile)) return null;
+      const resolved = normalizeVaultPath(file.path);
+      if (!resolved || (allow && !allow(resolved))) return null;
+      return { path: resolved, file };
+    };
+    const prior = mode === "replace" ? [...app.workspace.getLeavesOfType("markdown")] : [];
+    const targetActive = active ? normalizeVaultPath(active) : null;
+    let opened = 0, skippedMissing = 0, activeLeaf: WorkspaceLeaf | null = null, activePath: string | null = null;
+    const created: WorkspaceLeaf[] = [];
+    try {
+      for (const rawPath of paths) {
+        const target = resolveTarget(rawPath);
+        if (!target) { skippedMissing += 1; continue; }
+        const leaf = app.workspace.getLeaf("tab");
+        created.push(leaf);
+        const live = resolveTarget(target.path);
+        if (!live) {
+          created.pop();
+          try { leaf.detach(); } catch {}
+          skippedMissing += 1;
+          continue;
+        }
+        const wantActive = live.path === targetActive && (!allow || allow(live.path));
+        await leaf.openFile(live.file, { active: wantActive });
+        if (wantActive) { activeLeaf = leaf; activePath = live.path; }
+        opened += 1;
+      }
+      if (opened > 0) {
+        const createdSet = new Set(created);
+        for (const leaf of prior) if (!createdSet.has(leaf)) leaf.detach();
+        if (activeLeaf) {
+          const view = activeLeaf.view;
+          const viewPath = view && typeof view === "object" && "file" in view
+            && view.file && typeof view.file === "object" && "path" in view.file && typeof view.file.path === "string"
+            ? view.file.path
+            : undefined;
+          const checkPath = normalizeVaultPath(viewPath ?? activePath ?? "");
+          if (checkPath && resolveTarget(checkPath)) app.workspace.setActiveLeaf(activeLeaf, { focus: true });
+        }
+      }
+    } catch {
+      for (const leaf of created) { try { leaf.detach(); } catch {} }
+      throw new Refusal("open-failed", openDeviceTabs.refuses!["open-failed"]!);
     }
-    if (activeLeaf) app.workspace.setActiveLeaf(activeLeaf, { focus: true });
     return { opened, skippedMissing };
   };
 
@@ -314,7 +357,10 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     saveEditors: async () => {
       for (const leaf of app.workspace.getLeavesOfType("markdown")) {
         const view = leaf.view as MarkdownView & { save?(): Promise<void> };
-        if (typeof view.save === "function") await view.save().catch(() => {});
+        if (typeof view.save === "function") {
+          try { await view.save(); }
+          catch { throw new Refusal("save-failed", applyTeamLayout.refuses!["save-failed"]!); }
+        }
       }
     },
     getWorkspaceLayout: () => { try { return internal.workspace.getLayout?.() ?? null; } catch { return null; } },
