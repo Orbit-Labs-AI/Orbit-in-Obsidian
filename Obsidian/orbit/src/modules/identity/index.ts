@@ -39,6 +39,7 @@ import * as rules from "./rules.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
 import { drawStatus } from "./status.ts";
 import { drawIdentityPage } from "./view.ts";
+import { waitingForDevices, wakeInbox } from "./waiting.ts";
 
 export interface IdentityOptions {
   readonly first?: FirstCard;
@@ -83,8 +84,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
     const language: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
+    const suppliedName = options.first?.name || provided?.name || seed?.name || "";
+    const generatedName = !suppliedName;
     const first: FirstCard = {
-      name: options.first?.name ?? provided?.name ?? seed?.name ?? defaultDeviceName(form, language),
+      name: suppliedName || defaultDeviceName(form, language),
       form,
       called: options.first?.called ?? provided?.called ?? seed?.called ?? "",
     };
@@ -154,10 +157,18 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       let list = listOf(tx);
       const own = list.get(me.key);
       if (!own) {
-        list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous);
+        list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous, generatedName);
         if (list.get(me.key)!.conflict) tx.say(context.say(listLost));
-      } else if (!own.self && own.card?.key === me.key && own.card.device === me.device && own.card.person === me.person) {
-        list.set(me.key, { ...own, self: true });
+      } else {
+        let next = own;
+        if (!next.self && next.card?.key === me.key && next.card.device === me.device && next.card.person === me.person) {
+          next = { ...next, self: true };
+        }
+        if (next.autoName === true && next.card) {
+          const localized = defaultDeviceName(next.card.form, language);
+          if (next.card.name !== localized) next = { ...next, card: { ...next.card, name: localized } };
+        }
+        if (next !== own) list.set(me.key, next);
       }
       return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found);
     };
@@ -189,6 +200,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
         if (claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
+        wakeInbox(context);
         schedulePublish();
       }),
     );
@@ -203,13 +215,14 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         }
         return;
       }
+      wakeInbox(context);
       schedulePublish();
       context.emit(identityChanged, null, caller);
     });
 
     const reads: IdentityReads = {
       here() {
-        const list = now(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
+        const list = now(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, generatedName).get(me.key)!;
         const stoppedKeys = [...rules.stops(list, me, me.key)];
         return {
           device: me.device,
@@ -217,7 +230,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           code: host.key ? rules.codeOf(host.key) : null,
           person: me.person,
           called: own.card!.called,
-          name: own.card!.name,
+          name: own.autoName === true ? defaultDeviceName(own.card!.form, language) : own.card!.name,
           agents: rules.agentsOf(own),
           stoppedBy: stoppedKeys.map(one => {
             const name = (list.get(one) ?? claims.get(one))?.card?.name ?? "";
@@ -311,7 +324,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ),
         update: byHand<Of<typeof update.input>>((list, { called, device }) => {
           const own = list.get(me.key)!, card = own.card!;
-          return { ...own, card: { ...card, called: called ?? card.called, name: device ?? card.name } };
+          const explicit = device !== undefined && device !== null;
+          return {
+            ...own,
+            autoName: explicit ? false : (own.autoName ?? null),
+            card: { ...card, called: called ?? card.called, name: device ?? card.name },
+          };
         }),
         updateAgent: byHand<Of<typeof updateAgent.input>>((list, { agent, name, answers }) => {
           const own = list.get(me.key)!, agents = rules.agentsOf(own), was = agents.find(one => one.id === agent);
@@ -339,6 +357,11 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, language),
+        "identity.waiting": waitingForDevices(context, async eye => {
+          await read(undefined, eye);
+          const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
+          return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
+        }),
       },
     };
   });

@@ -49,11 +49,12 @@ import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
 const NAME_LENGTH = 40;
+const MY_NAME_LENGTH = 80;
 const OLD_ME = "old:personal:me";
 
-const nameProblem = (raw: string): Words | undefined => {
+const nameProblem = (raw: string, max = NAME_LENGTH): Words | undefined => {
   const now = raw.trim().length;
-  return now === 0 ? W.nameEmpty : now > NAME_LENGTH ? fill(W.nameLong, { length: NAME_LENGTH, now }) : undefined;
+  return now === 0 ? W.nameEmpty : now > max ? fill(W.nameLong, { length: max, now }) : undefined;
 };
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
@@ -146,14 +147,14 @@ const IdentityPage = component(
       }
     };
 
-    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>) =>
+    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>, options: { readonly label?: Words; readonly max?: number } = {}) =>
       h(UnfoldingAction, {
         icon: "pencil",
         label: W.rename,
         toward: "start",
         onPress: Object.assign(
           (from: From) => {
-            const label = fill(W.nameField, { name: current }), value = state(current);
+            const label = options.label ?? fill(W.nameField, { name: current }), max = options.max ?? NAME_LENGTH, value = state(current);
             return popover({
               title: label,
               head: "heard",
@@ -163,7 +164,7 @@ const IdentityPage = component(
                 kind: "words",
                 place: "slip",
                 first: true,
-                validate: nameProblem,
+                validate: raw => nameProblem(raw, max),
                 onCommit: (raw, event) => save(raw.trim(), pressed(event)),
                 onDone: () => close(),
               }),
@@ -278,6 +279,11 @@ const IdentityPage = component(
 
       return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
         ...page.bars.map(bar => barOf(bar, page, info, own)),
+        h(
+          SettingItemRow,
+          { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },
+          h(ActionRow, { label: W.myName }, renaming(info.called, (called, by) => stay.call(update, { called }, by), { label: W.myNameField, max: MY_NAME_LENGTH })),
+        ),
         fold(
           "agents",
           W.localAgentsHead,

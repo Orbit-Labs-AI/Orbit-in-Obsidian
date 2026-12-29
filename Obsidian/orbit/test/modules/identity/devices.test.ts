@@ -1032,3 +1032,30 @@ test("a returning owner recognises the retired Mac by name and links its writing
   assert.equal(mac.identity.author(wrote), null);
   assert.deepEqual(await mac.identity.verify("delivery", request), { ok: false, why: "waiting" });
 });
+
+test("automatic device name follows the window language until explicitly renamed, while supplied or legacy names stay fixed", { tags: ["identity.devices"] }, async t => {
+  const auto = await Seat.at("", { language: "en" });
+  const supplied = await Seat.at("This computer", { language: "en" });
+  t.after(async () => {
+    await auto.orbit.close();
+    await supplied.orbit.close();
+  });
+
+  assert.equal(auto.identity.here().name, "This computer");
+  await auto.orbit.close();
+  auto.language = "zh";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "generated default localizes after language change");
+
+  await auto.press(update, { device: "这台电脑" });
+  await auto.orbit.close();
+  auto.language = "en";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "explicit rename even matching a default stays fixed");
+
+  assert.equal(supplied.identity.here().name, "This computer");
+  await supplied.orbit.close();
+  supplied.language = "zh";
+  await supplied.open();
+  assert.equal(supplied.identity.here().name, "This computer", "supplied name stays fixed across language changes");
+});

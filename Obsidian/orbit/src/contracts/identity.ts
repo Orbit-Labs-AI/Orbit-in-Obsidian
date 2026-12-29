@@ -2,6 +2,7 @@ import {
   collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
+import { waiting } from "./inbox.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
@@ -77,6 +78,7 @@ export const known = collection({
   fields: {
     home: maybe(keyText),
     self: flag(),
+    autoName: maybe(flag()),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
@@ -157,7 +159,7 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const editList = writes(known, { create: true, fields: ["home", "self", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -481,6 +483,8 @@ export const overview = settingsPart({
   icon: "user-round",
 });
 
+export const waitingDevices = give(waiting, { id: "identity.waiting", feature: "identity.status", data: {} });
+
 export const statusItem = give(statusItems, {
   id: "identity.status",
   feature: "identity.status",
@@ -523,6 +527,7 @@ export const identityModule = contract({
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    waitingDevices,
   ],
 });
 
