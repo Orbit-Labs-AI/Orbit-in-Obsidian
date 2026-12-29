@@ -138,6 +138,16 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     }
   });
 
+  it("undo of a folder whose child got locked since stops before its first write", async t => {
+    const d = await desk(t, { ...pair, "Tree/Inner/locked.md": "locked" });
+    const moved = await d.move(["Tree"]);
+    assert.ok(moved.move);
+    assert.deepEqual(d.names(), [source, next, "Port/Tree/Inner/locked.md"]);
+    d.policy.deny = path => path === "Port/Tree/Inner/locked.md";
+    await assert.rejects(() => d.undo(moved.move), { reason: "not-allowed-here" });
+    assert.deepEqual(d.names(), [source, next, "Port/Tree/Inner/locked.md"]);
+  });
+
   it("a full device journal stops a move before even the first rename", async t => {
     const d = await desk(t, pair);
     d.device.local.fails = 1;
