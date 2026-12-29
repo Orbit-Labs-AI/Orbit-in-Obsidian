@@ -58,7 +58,13 @@ const failureFields = { refId: text(300), state: one(["error", "gone", "connect"
 const clampOld = (min: number, max: number) => (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.round(Math.min(max, Math.max(min, old))) : undefined;
 const asFlag = (old: Json) => typeof old === "boolean" ? old : undefined;
 const oneOf = <const T extends string>(...options: readonly T[]) => (old: Json) => options.find(option => option === old);
-const invertOffline = (old: Json) => typeof old === "boolean" ? !old : old === "true" || old === "1" ? false : old === "false" ? true : undefined;
+export const invertOffline = (old: Json): boolean | undefined => old === null || old === false || old === "false" ? true : old === true || old === "true" || old === "1" ? false : undefined;
+export const readShowIn = (livePreview?: Json, readingView?: Json): "both" | "reading" | "preview" | "off" | undefined => {
+  const hasLive = typeof livePreview === "boolean", hasRead = typeof readingView === "boolean";
+  if (!hasLive && !hasRead) return undefined;
+  const live = hasLive ? livePreview : true, reading = hasRead ? readingView : true;
+  return live && reading ? "both" : !live && reading ? "reading" : live ? "preview" : "off";
+};
 
 export const cardCache = collection({
   id: "card.cache", feature: "card.cache", name: { zh: "链接卡片缓存", en: "Link card cache" },
@@ -81,13 +87,13 @@ export const cacheLimit = setting({
   },
 });
 export const fetchOnline = setting({
-  id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: true, for: "device", level: "main", at: "writing/everyday", order: 30,
+  id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: false, for: "device", level: "main", at: "writing/everyday", order: 30,
   name: { zh: "联网加载链接卡片", en: "Fetch link cards online" }, what: { zh: "加载时，网站会看到这台设备的网络地址。", en: "While a card loads, the website sees the network address of this device." },
   words: [{ zh: "离线 联网 缓存 网络 网页卡片不出来", en: "offline online fetch network cache link cards not loading" }, { zh: "网页卡片一直加载不出来 离线模式", en: "link cards stuck offline mode" }],
   replaces: [{ key: "personal/orbit-tweet-card/setting/offline", read: invertOffline }, { key: "team/orbit-tweet-card/setting/offline", read: invertOffline }],
   says: {
     on: { zh: "这台设备{会联网加载}链接卡片。", en: "This device {goes online} to load link cards." },
-    off: { zh: "这台设备{只在你点按时}联网加载链接卡片，其余只显示已经保存的。", en: "This device loads link cards {only when you press them} and shows the ones it has kept." },
+    off: { zh: "这台设备{不自动联网}，只显示已经保存的链接卡片。你粘贴的网址和点按的卡片都会直接加载。", en: "This device {stays offline} and shows only the link cards it has kept. Links you paste and cards you press load in any case." },
   },
 });
 export const namedLinks = setting({

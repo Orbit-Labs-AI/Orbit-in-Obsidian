@@ -336,6 +336,16 @@ export const PAGES: readonly Page[] = [
         }
       },
       {
+        "id": "card-x",
+        "level": "advanced",
+        "as": "checks",
+        "module": "card",
+        "name": {
+          "zh": "X 帖子卡片显示的内容",
+          "en": "What cards of X posts show"
+        }
+      },
+      {
         "id": "card-load",
         "level": "advanced",
         "module": "card",
