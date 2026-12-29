@@ -476,7 +476,7 @@ export class Store {
   #attach(name: string, table: Table | undefined, act?: Act): void {
     for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
-  refresh(): void { for (const name of this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
+  refresh(only?: string): void { for (const name of only ? [only] : this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {
     for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
   }

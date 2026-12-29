@@ -180,7 +180,7 @@ export class Orbit {
       const turn = Object.freeze({ ...this.#speaker(caller), ...eye, key });
       this.#callers.set(turn, caller);
       return turn;
-    }, (owner, caller) => this.#enter(owner, caller));
+    }, (owner, caller, reach) => this.#enter(owner, caller, reach));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
@@ -331,13 +331,13 @@ export class Orbit {
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
 
   readonly #reading = new WeakSet<Caller>();
-  async #enter(owner: AbortSignal, caller: Caller): Promise<void> {
+  async #enter(owner: AbortSignal, caller: Caller, reach = false): Promise<void> {
     const turns = slot(this.#turns, owner, () => new Set<Caller>());
     while (!caller.signal.aborted) {
       const other = [...turns].find(one => this.#reading.has(one) &&
         (one.run !== caller.run || one.by.person !== caller.by.person || one.by.agent !== caller.by.agent));
       if (!other) {
-        this.#reading.add(caller);
+        if (!reach) this.#reading.add(caller);
         this.#bind(owner, caller);
         return;
       }
@@ -573,7 +573,7 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, part && this.#gate.moduleReads(() => this.#source(owner)), of => !!part && (part.owns(of) || !!part.of.guards)),
+      ...this.#gate.look(by, signal, part && this.#gate.moduleReads(() => this.#handling.has(signal) ? [this.#handling.get(signal)!] : this.#turns.get(signal) ?? []), of => !!part && (part.owns(of) || !!part.of.guards)),
       me: by.person, workspace: this.#workspace, signal,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {

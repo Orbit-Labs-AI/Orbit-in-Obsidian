@@ -235,7 +235,7 @@ test("a two-hour-old sealed preview cannot start the operation", { tags: ["ops.d
   assert.equal(calls, 0);
 });
 
-test("a second run cannot spend the first run’s approved plan", { tags: ["ops.dispatch"] }, async () => {
+test("ending a run invalidates its question before approval and prevents a second run from spending its plan", { tags: ["ops.dispatch"] }, async () => {
   const world = new World();
   const host = agentHost();
   let calls = 0;
@@ -254,7 +254,7 @@ test("a second run cannot spend the first run’s approved plan", { tags: ["ops.
   await assert.rejects(world.finish(run1.call(paidOp, { to: "alice" }, { key: "k1", plan: seal })), { code: "ask-first" });
   const q = [...orbit.me.all(questions)][0]!;
   stop1.abort();
-  await world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() }));
+  await assert.rejects(world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() })), { code: "plan-changed" });
   const run2 = entry.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
   await assert.rejects(world.finish(run2.call(paidOp, { to: "alice" }, { key: "k1", plan: seal })), { code: "plan-changed" });
   assert.equal(calls, 0);
