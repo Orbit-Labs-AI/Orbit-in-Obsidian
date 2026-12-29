@@ -278,6 +278,20 @@ test("a task beside the question that is renamed while a note is still being rea
   doesNotMatch(out, /Paint the quay/);
 });
 
+test("a question that is deleted while a note is still being read for the last time isn't sent", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), { thread } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle), asks = Promise.withResolvers<number>();
+  lab.door.before = () => { asks.resolve(lab.notes.origins.length); pane.composing = true; };
+  try {
+    await lab.send(request);
+    const turns = await lab.soon(asks.promise, 200);
+    await lab.until("the note is read once more", () => lab.notes.origins.length > turns);
+    await remove(lab, asking, 50);
+  } finally { pane.composing = false; }
+  await endsAs(lab, request, "changed");
+});
+
 const instants: Record<string, (lab: Harbour, rules: Rules, at: { readonly task: Key; readonly first: CommentKey; type(was: string, now: string): void }) => unknown> = {
   "a line is deleted": (lab, _, { first }) => remove(lab, first, 50),
   "somebody types in the note": (_lab, _rules, { type }) => type(REST, "Now it is typed."),

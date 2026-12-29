@@ -5,7 +5,7 @@ import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } fro
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
 import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listModels, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
-import { offer, Orbit, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
+import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { formats } from "../../../src/modules/model/transport.ts";
 import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/shared/model/exchange.ts";

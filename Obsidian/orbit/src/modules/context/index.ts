@@ -4,13 +4,15 @@ import { implement, Refusal, type Item, type Key } from "../../kernel/index.ts";
 import { discussions, recordOf } from "./format.ts";
 import { isCurrent, pack, type Moments, type Sights } from "./pack.ts";
 
-export default implement(contextModule, context => {
+export default implement(contextModule, async context => {
   let classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
-  context.items(privacy, items => { classifiers = items; });
-
   let rights = 0, moments: readonly Item<Record<never, never>, Moments>[] = [];
   context.rights(() => { rights++; });
-  context.items(noteMoments, items => { moments = items; });
+  /** Nothing is read before it is known who judges what is private and who knows the notes. */
+  await Promise.all([
+    new Promise<void>(ready => { context.items(privacy, items => { classifiers = items; ready(); }); }),
+    new Promise<void>(ready => { context.items(noteMoments, items => { moments = items; ready(); }); }),
+  ]);
   const sights: Sights = {
     rights: () => rights,
     async notes() {

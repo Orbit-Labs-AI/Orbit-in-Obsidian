@@ -23,6 +23,8 @@ export class StandInDoor implements ModelDoor {
   refuses: { terms?: Error; open?: Error } = {};
   /** Happens between the last reading and the moment at which the request leaves. */
   between: (() => unknown) | undefined;
+  /** Happens before the door asks for the body, as the key and the writes do. */
+  before: (() => unknown) | undefined;
   asked = 0;
   terms: ModelDoor["terms"] = async () => {
     if (this.refuses.terms) throw this.refuses.terms;
@@ -51,6 +53,7 @@ export class StandInDoor implements ModelDoor {
         };
         void (async () => {
           let body: string | null = null;
+          await this.before?.();
           while (body === null) {
             const leaves = await last!(), { between } = this;
             this.asked++;
