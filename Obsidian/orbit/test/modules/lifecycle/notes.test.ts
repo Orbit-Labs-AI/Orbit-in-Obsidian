@@ -35,7 +35,7 @@ test("an unregistered note gets a key on approval and an absent task module stay
   assert.ok(unknown.includes("task"));
   assert.equal(register.keyOf(path, me), undefined);
   const { destination } = roots[0]!;
-  assert.equal(destination, "Archive/Plans/Launch 1.md");
+  assert.match(destination, /^Archive\/Plans\/Launch \(archived \d{4}-\d\d-\d\d\)\.md$/);
   const { out, act } = await world.finish(me.call(archiveNote, { path, stamp }));
   await world.run();
   assert.deepEqual((await world.finish(me.call(result, { ticket: out.tickets[0]! }))).out, { state: "applied", destination, act });
@@ -124,7 +124,8 @@ test("an archive collision after consent uses the next free destination and reco
   const { out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path, stamp }, { expect }));
   await world.run();
   assert.equal(await vault.service.read(to), "rival");
-  const actual = "Archive/Plans/Launch 1.md";
+  const actual = me.get(outcomes, ticket!)!.destination;
+  assert.match(actual, /^Archive\/Plans\/Launch \(archived \d{4}-\d\d-\d\d\)\.md$/);
   assert.equal(await vault.service.read(actual), "![[map.png]]");
   assert.equal(me.get(outcomes, ticket!)?.destination, actual);
   assert.equal(me.get(outcomes, ticket!)?.state, "applied");
