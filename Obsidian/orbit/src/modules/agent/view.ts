@@ -1,4 +1,5 @@
 import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { programKinds } from "../../contracts/crew.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
@@ -16,8 +17,8 @@ export interface Around { readonly host: Host; readonly fields: FieldsService }
 
 const both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
-  is: ["AlphainO · {state}", "AlphainO · {state}"],
-  about: ["AlphainO 的请求", "Request to AlphainO"],
+  is: ["{agent} · {state}", "{agent} · {state}"],
+  about: ["{agent} 的请求", "Request to {agent}"],
   stop: ["停止", "Stop"],
   undo: ["撤销回答", "Undo the answer"],
   copy: ["复制回答", "Copy the answer"],

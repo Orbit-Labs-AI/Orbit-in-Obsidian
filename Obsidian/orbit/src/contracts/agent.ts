@@ -3,9 +3,7 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import {
-  atOnce, harnessAdapters, listPrograms, maxMinutes, programChoices, programPaths, programs, scanPrograms,
-} from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
@@ -91,6 +89,9 @@ export const reasons = {
   cut: { zh: "回答达到了长度上限，请让模型简短回答。", en: "The answer reached its length limit. Ask for a shorter answer." },
   "no-answer": { zh: "Agent 没有给出回答，请换个问法。", en: "The agent gave no answer. Rephrase your question." },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
+  "signed-out": { zh: "这个程序还没有登录。请打开它登录，再问一次。", en: "This program isn’t signed in. Open it and sign in, then ask again." },
+  program: { zh: "这个程序没能启动，或中途出错退出。请先确认它本身能正常使用，再问一次。", en: "This program didn’t start or stopped with an error. Check that it works on its own, then ask again." },
+  tools: { zh: "这个程序没有按要求关闭自己的工具，Orbit 停止了它，没有采用它的回答。", en: "This program kept its own tools switched on, so Orbit stopped it and used none of its answer." },
 } as const satisfies Record<string, Words>;
 export type Why = keyof typeof reasons;
 
@@ -101,6 +102,7 @@ export const requests = collection({
   place: "device",
   key: { request: key("request") },
   fields: {
+    agent: maybe(text(40)),
     state: one(states),
     why: maybe(one(reasons)),
     on: list(item, 1_000),
@@ -111,6 +113,7 @@ export const requests = collection({
     run: maybe(key("run")),
     answer: maybe(item),
     unread: maybe(replies),
+    cost: maybe(costRecord),
   },
 });
 export type RequestRow = Rec<typeof requests>;
@@ -159,8 +162,8 @@ export const moveRequest = operation({
   agent: "asks",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread"] })],
+  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies, cost: maybe(costRecord) }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost"] })],
   refuses: { over: refusals.over },
 });
 
@@ -177,7 +180,7 @@ export const settleRequest = operation({
   refuses: { over: refusals.over },
 });
 
-/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. */
+/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. `used`: what a program outside Orbit says that it used; Orbit itself counts what AlphainO uses. */
 export interface Handoff {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -188,6 +191,7 @@ export interface Handoff {
   readonly signal: AbortSignal;
   readonly as: Reader;
   unread(replies: number): void;
+  used(cost: CostRecord): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
@@ -224,20 +228,19 @@ export const agentModule = contract({
   collections: [answers, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  settings: [atOnce, maxMinutes, programPaths],
-  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, listPrograms, moveRequest, placeAnswer, scanPrograms, settleRequest, stopRequest, viewAnswer },
-  points: [answering, belowAnswer, desk, drivers, harnessAdapters, programChoices, requestsView],
+  settings: [maxMinutes, programPaths],
+  operations: {
+    askProgram, confirmAnswer, connectProgram, createRequest, disconnectProgram, dropAnswer, keepAnswer, listPrograms, moveRequest, placeAnswer, scanPrograms, settleRequest, stopRequest, viewAnswer,
+  },
+  points: [answering, belowAnswer, desk, drivers, programsHere, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
-    give(harnessAdapters, { id: "agent.harness-once", feature: "agent.programs", data: { protocol: "once", kinds: ["claude", "codex", "agy", "pi"] } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
-    give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy" } }),
-    give(programChoices, { id: "agent.program-choices-here", feature: "agent.programs", data: {} }),
-    give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude" } }),
-    give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex" } }),
-    give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi" } }),
+    give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
+    give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),
+    give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],
@@ -245,6 +248,7 @@ export const agentModule = contract({
 
 export interface RequestSeen {
   readonly request: RequestKey;
+  readonly agent: string;
   readonly state: State;
   readonly why: Why | null;
   readonly at: string;
@@ -256,7 +260,7 @@ export const brokeOff = (state: State): Why => state === "working" ? "interrupte
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
-    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
+    request: row.request, agent: row.agent ?? BUILT_IN, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
     state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }

@@ -60,7 +60,6 @@ export const platformSupport = {
   themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   secrets: { feature: "config.no-secrets", name: { en: "Secure key storage", zh: "安全密钥存储" }, platforms: "all" },
   workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台任务" }, platforms: "all" },
-  themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   clipboard: {
     feature: "comment.copy", name: { en: "Copy to the clipboard", zh: "复制到剪贴板" },
     platforms: { mobile: { kind: "another way", says: {

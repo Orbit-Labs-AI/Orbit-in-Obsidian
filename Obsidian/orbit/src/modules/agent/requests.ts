@@ -2,11 +2,12 @@ import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
+import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
 import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
-const LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
@@ -25,6 +26,7 @@ interface Run {
   why: Why | null;
   ended: boolean;
   unread: number;
+  cost?: CostRecord;
   written?: Promise<void>;
 }
 
@@ -89,20 +91,20 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer, unread }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread, cost }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
     if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
+    tx.change(requests, request, { ...cost && { cost }, ...to === "publishing" ? { state: to, unread } : { state: to, why, answer } });
     return to === "publishing" ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0, cost }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost } }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
   }
@@ -138,12 +140,12 @@ export class Runs {
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
-    const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
+    const { work, signal: open } = this.#context, longest = this.#context.setting(maxMinutes) * 60_000, deadline = this.#context.now() + longest;
     const targetAgent = asked?.ask.to.agent ?? BUILT_IN;
     const matchedDriver = this.#drivers.filter(({ data }) => data.agent === targetAgent);
     const live: Run = this.#live = { request, run, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal]);
-    work.after(LONGEST, "limit", () => this.#break(live, "time"));
+    work.after(longest, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
     this.#clear();
@@ -169,6 +171,7 @@ export class Runs {
       const handoff: Handoff = Object.freeze({
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, item),
         unread: (replies: number) => { live.unread = replies; },
+        used: (cost: CostRecord) => { live.cost = cost; },
         publish: (write: Write) => this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);

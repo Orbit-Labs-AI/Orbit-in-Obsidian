@@ -1,8 +1,8 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Contract, type Of, type Rec, type Speaker, type Stop, type Words,
+  type Contract, type Look, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
-import type { RunKey, State, Why } from "./agent.ts";
+import type { State, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
@@ -11,7 +11,7 @@ export const crewLimits = {
   maxAtOnce: 4,
   maxParts: 12,
   maxProgramPaths: 20,
-  maxModels: 200,
+  maxModels: 1_000,
   maxActivity: 240,
   maxOutputBytes: 8 * 1024 * 1024,
   maxTimeoutMinutes: 240,
@@ -20,7 +20,7 @@ export const crewLimits = {
 const partStates = ["working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
 const partReasons = [
   "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
-  "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed",
+  "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed", "signed-out", "program", "tools",
 ] as const satisfies readonly [Why, ...Why[]];
 
 export const programKinds = {
@@ -31,28 +31,38 @@ export const programKinds = {
 } as const satisfies Record<string, Words>;
 export type ProgramKind = keyof typeof programKinds;
 
-export const programProtocols = {
-  once: { zh: "单次流式命令行", en: "One-shot streaming CLI" },
-  acp: { zh: "ACP 协议", en: "Agent Client Protocol (ACP)" },
-  rpc: { zh: "Pi RPC 协议", en: "Pi RPC protocol" },
-} as const satisfies Record<string, Words>;
-export type ProgramProtocol = keyof typeof programProtocols;
-
 export const programBounds = {
   "read-only": { zh: "仅读取并回答", en: "Read and answer only" },
   "orbit-tools": { zh: "仅通过 Orbit 操作修改", en: "Changes only through Orbit’s operations" },
-  "unbounded-own": { zh: "程序自身策略（仅限本人只读回答）", en: "Program’s own policy (own person, read and answer only)" },
+  "unbounded-own": { zh: "按程序自己的权限（只为本人回答）", en: "By the program’s own permissions (answers only its own person)" },
 } as const satisfies Record<string, Words>;
 export type ProgramBound = keyof typeof programBounds;
 
+/** The model of a program that follows its own settings. */
+export const OWN_MODEL = "default";
+
+/** All that a check asks of a program. It costs nothing and loads nothing that somebody has added to the program. */
+export const probes = {
+  version: ["--version"],
+  models: ["--no-extensions", "--no-mcp", "--offline", "--list-models"],
+} as const;
+
 export const programStatuses = {
-  ready: { zh: "可用", en: "Ready" },
-  missing: { zh: "未找到", en: "Not found" },
-  "refused-wrapper": { zh: "已拒绝（Windows .cmd/.bat 脚本）", en: "Refused (Windows .cmd/.bat wrapper)" },
-  unsupported: { zh: "版本不受支持", en: "Unsupported version" },
-  failed: { zh: "检查失败", en: "Check failed" },
+  unchecked: { zh: "还没有检查", en: "Not checked yet" },
+  ready: { zh: "已安装", en: "Installed" },
+  missing: { zh: "没有找到", en: "Not found" },
+  "refused-wrapper": { zh: "只找到启动脚本", en: "Only a launcher script found" },
+  failed: { zh: "没有正常回应检查", en: "Didn’t answer the check" },
 } as const satisfies Record<string, Words>;
 export type ProgramStatus = keyof typeof programStatuses;
+
+/** Orbit never looks for a sign-in. It knows only what the program said when it was last asked. */
+export const signIns = {
+  unknown: { zh: "还不知道是否已登录", en: "Not known yet" },
+  in: { zh: "已登录", en: "Signed in" },
+  out: { zh: "没有登录", en: "Not signed in" },
+} as const satisfies Record<string, Words>;
+export type SignIn = keyof typeof signIns;
 
 export const costSources = {
   reported: { zh: "程序上报", en: "Reported by program" },
@@ -73,10 +83,6 @@ export const crewRefusals = {
   "desktop-only": {
     zh: "其他 Agent 程序只能在电脑上运行。你可以在这里请 AlphainO 回答，或通过跨设备投递请求你电脑上的程序。",
     en: "External agent programs run only on a computer. Ask AlphainO here, or ask a program on your computer through delivery.",
-  },
-  "wrapper-cmd": {
-    zh: "不能通过命令行外壳启动 Windows 的 .cmd 或 .bat 包装脚本。请在「设置 → Agent → 运行 → 其他 Agent 程序的位置」中指定真实可执行文件（如 .exe 或 node.exe）。",
-    en: "Windows .cmd and .bat wrappers cannot run without a shell. Choose the real executable (such as .exe or node.exe) in Settings → Agents → Runs → Where other agent programs are.",
   },
   unbounded: {
     zh: "这个程序的权限无法限制在 Orbit 操作内，因此只为本人只读回答，不能替他人执行。",
@@ -106,9 +112,13 @@ export const crewRefusals = {
     zh: "这台电脑上没有找到对应的 Agent 程序。",
     en: "This agent program was not found on this computer.",
   },
-  "forbidden-flag": {
-    zh: "禁止传入跳过权限确认的参数。",
-    en: "Flags that skip a program’s own permission prompts are forbidden.",
+  "not-connected": {
+    zh: "请先检查这个程序，再连接它。",
+    en: "Check this program first, then connect it.",
+  },
+  "notice-changed": {
+    zh: "说明刚刚变了，请再看一遍。",
+    en: "The notice has just changed. Please read it again.",
   },
   "not-trusted": {
     zh: "只有这台设备的本人可以管理其他 Agent 程序或停止分工。",
@@ -118,15 +128,7 @@ export const crewRefusals = {
 export type CrewRefusal = keyof typeof crewRefusals;
 export const crewCannot = (code: CrewRefusal, says: Words = crewRefusals[code]): Refusal => new Refusal(code, says);
 
-export const FORBIDDEN_FLAGS: readonly string[] = [
-  "--dangerously-skip-permissions",
-  "--allow-dangerously-skip-permissions",
-  "--dangerously-bypass-approvals-and-sandbox",
-  "--yolo",
-  "-y",
-];
-
-const wordsShape = shape({ zh: text(400), en: text(400) });
+const wordsShape = shape({ zh: text(1_000), en: text(1_000) });
 
 export const programModel = shape({
   model: text(200),
@@ -155,18 +157,14 @@ export const programs = collection({
   place: "device",
   key: { program: key("program") },
   fields: {
-    kind: one(programKinds),
-    agent: text(40),
-    name: text(80),
     status: one(programStatuses),
     executable: maybe(text(600)),
     version: maybe(text(80)),
-    protocol: one(programProtocols),
-    bounds: one(programBounds),
-    bounded: flag(),
     models: list(programModel, crewLimits.maxModels),
-    why: maybe(text(400)),
+    why: maybe(wordsShape),
+    place: maybe(text(400)),
     checkedAt: text(40),
+    agreed: maybe(text(80)),
   },
 });
 export type ProgramRow = Rec<typeof programs>;
@@ -285,18 +283,23 @@ export const swarmDialog = dialog({
   input: shape({ request: key("request") }),
 });
 
+/** `says` is one true sentence about now, and `act` the one thing that leads on from there. `provider` is empty where the program itself lets him choose one. */
 const programView = shape({
   kind: one(programKinds),
   agent: text(40),
   name: text(80),
+  provider: orNull(text(80)),
   status: one(programStatuses),
+  connected: flag(),
+  signIn: one(signIns),
+  says: wordsShape,
+  act: orNull(one(["check", "choose"])),
+  notice: shape({ id: text(80), says: wordsShape }),
+  bounds: one(programBounds),
   executable: orNull(text(600)),
   version: orNull(text(80)),
-  protocol: one(programProtocols),
-  bounds: one(programBounds),
-  bounded: flag(),
   models: list(programModel, crewLimits.maxModels),
-  why: orNull(text(400)),
+  why: orNull(wordsShape),
   checkedAt: orNull(moment()),
 });
 export type ProgramSummary = Of<typeof programView>;
@@ -308,8 +311,8 @@ export const listPrograms = operation({
   agent: "may",
   name: { zh: "列出其他 Agent 程序", en: "List external agent programs" },
   what: {
-    zh: "返回本机已发现的 Claude Code、Codex、Antigravity 和 Pi 状态；在手机或平板上说明仅电脑可运行并给出跨设备状态。",
-    en: "Returns the status of Claude Code, Codex, Antigravity and Pi on this computer, or on phone and tablet explains that they run on your computer.",
+    zh: "说明 Claude Code、Codex、Antigravity 和 Pi 在这台电脑上是否已安装、已连接，以及连接前要读的说明；在手机和平板上说明它们在电脑上运行。",
+    en: "Says for Claude Code, Codex, Antigravity and Pi whether each is installed and connected on this computer, with the notice to read before connecting. On a phone or tablet it says that they run on a computer.",
   },
   input: shape({}),
   output: shape({
@@ -329,17 +332,65 @@ export const scanPrograms = operation({
   uses: [processes],
   name: { zh: "检查本机 Agent 程序", en: "Check external agent programs" },
   what: {
-    zh: "在电脑上用不产生费用的版本检查探测已安装的 Agent 程序；拒绝 Windows 的 .cmd/.bat 脚本。",
-    en: "Probes installed agent programs on a computer with non-paid version checks, refusing Windows .cmd/.bat wrappers.",
+    zh: "本人点按后，在这台电脑上找到这些 Agent 程序，并只问它们的版本和模型列表，不产生费用。",
+    en: "On the person’s press, finds these agent programs on this computer and asks them only for their version and list of models, which costs nothing.",
   },
   input: shape({ kinds: maybe(list(one(programKinds), 4)) }),
   output: shape({ programs: list(programView, 20) }),
-  writes: [writes(programs, { create: true, fields: ["kind", "agent", "name", "status", "executable", "version", "protocol", "bounds", "bounded", "models", "why", "checkedAt"] })],
-  refuses: {
-    "desktop-only": crewRefusals["desktop-only"],
-    "not-trusted": crewRefusals["not-trusted"],
-  },
+  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt"] })],
+  refuses: { "desktop-only": crewRefusals["desktop-only"] },
   example: { input: {} },
+});
+
+export const connectProgram = operation({
+  id: "agent.connect-program",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "连接 Agent 程序", en: "Connect an agent program" },
+  what: {
+    zh: "本人读过说明后，同意在这台电脑上把自己的问题交给这个程序。说明有变化时会再问一次。",
+    en: "After reading the notice, the person agrees that his questions go to this program on this computer. A changed notice asks again.",
+  },
+  input: shape({ kind: one(programKinds), notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
+  writes: [writes(programs, { fields: ["agreed"] })],
+  refuses: {
+    "not-connected": crewRefusals["not-connected"],
+    "notice-changed": crewRefusals["notice-changed"],
+  },
+});
+
+export const disconnectProgram = operation({
+  id: "agent.disconnect-program",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "断开 Agent 程序", en: "Disconnect an agent program" },
+  what: {
+    zh: "从现在起不再把问题交给这个程序，正在进行的回答也会停止。",
+    en: "From now on no question goes to this program, and an answer it is working on stops.",
+  },
+  input: shape({ kind: one(programKinds) }),
+  writes: [writes(programs, { fields: ["agreed"] })],
+  example: { input: { kind: "claude" } },
+});
+
+export const askProgram = operation({
+  id: "agent.ask-program",
+  feature: "agent.programs",
+  does: "reach",
+  agent: "may",
+  uses: [processes],
+  name: { zh: "把问题交给 Agent 程序", en: "Hand a question to an agent program" },
+  what: {
+    zh: "只由处理请求的运行自己调用：把本人确认过的问题和要读的内容交给他连接的程序，每次运行只交一次。",
+    en: "Called only by the run that works on a request: hands the confirmed question and what is read for it to the program he has connected, once for each run.",
+  },
+  input: shape({ request: key("request"), run: key("run") }),
+  says: (_, language) => language === "zh" ? "把问题交给 Agent 程序" : "Hand the question to an agent program",
+  refuses: { over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" } },
 });
 
 export const startPart = operation({
@@ -471,90 +522,18 @@ export const listParts = operation({
   example: { input: { root: "request:k7m2q9xd4p" } },
 });
 
-export interface ProgramChoiceSource {
-  choices(agent: string): Promise<readonly ProgramModel[]>;
-  watch?(changed: () => void): Stop;
-}
-export const programChoices = point<Record<never, never>, ProgramChoiceSource>({
-  id: "agent.program-choices",
-  feature: "agent.programs",
-  name: { zh: "外部 Agent 可选的模型和思考档位", en: "Models and thinking levels of external agent programs" },
-});
-
-export interface HarnessCapabilities {
-  readonly partials: boolean;
-  readonly steering: boolean;
-  readonly permissions: boolean;
-  readonly resume: boolean;
-  readonly orbitTools: boolean;
-  readonly bounded: boolean;
-  readonly cost: CostSource;
-}
-
-export interface HarnessLaunch {
-  readonly kind: ProgramKind;
-  readonly executable: string;
-  readonly cwd: string;
-  readonly request: RequestKey;
-  readonly run: RunKey;
-  readonly model: string | null;
-  readonly thinking: string | null;
-  readonly bounds: ProgramBound;
-  readonly sessionRef?: string | undefined;
-  readonly orbitDoor?: { readonly url: string; readonly secret: string } | undefined;
-}
-
-export type HarnessEvent =
-  | { readonly kind: "accepted"; readonly seq: number; readonly replay: boolean; readonly sessionId: string }
-  | { readonly kind: "draft"; readonly seq: number; readonly replay: boolean; readonly mode: "append" | "replace"; readonly text: string }
-  | { readonly kind: "activity"; readonly seq: number; readonly replay: boolean; readonly line: string }
-  | { readonly kind: "permission"; readonly seq: number; readonly replay: boolean; readonly id: string; readonly what: string; readonly options: readonly { readonly id: string; readonly label: string }[] }
-  | { readonly kind: "usage"; readonly seq: number; readonly replay: boolean; readonly cost: CostRecord }
-  | { readonly kind: "answer"; readonly seq: number; readonly replay: boolean; readonly text: string }
-  | { readonly kind: "settled"; readonly seq: number; readonly replay: boolean; readonly stopReason: string }
-  | { readonly kind: "failed"; readonly seq: number; readonly replay: boolean; readonly why: Why; readonly detail?: string | undefined }
-  | { readonly kind: "disconnected"; readonly seq: number; readonly replay: boolean; readonly detail?: string | undefined };
-
-export interface HarnessSession {
-  readonly sessionId: string;
-  readonly capabilities: HarnessCapabilities;
-  readonly events: AsyncIterable<HarnessEvent>;
-  submit(prompt: string, signal: AbortSignal): Promise<"started" | "queued" | "rejected">;
-  decide?(permissionId: string, optionId: string | null): Promise<void>;
-  cancel(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface HarnessAdapter {
-  readonly protocol: ProgramProtocol;
-  readonly kinds: readonly ProgramKind[];
-  open(launch: HarnessLaunch, signal: AbortSignal): Promise<HarnessSession>;
-}
-
-export interface OrbitDoorOpener {
-  open(run: Speaker, signal: AbortSignal): Promise<{ readonly url: string; readonly secret: string }>;
-}
-
-export const harnessAdapters = point<{ readonly protocol: ProgramProtocol; readonly kinds: readonly ProgramKind[] }, HarnessAdapter>({
-  id: "agent.harness-adapters",
-  feature: "agent.programs",
-  name: { zh: "外部 Agent 协议适配器", en: "External agent protocol adapters" },
+/** The programs of this computer as they stand now, for a module that has to answer at once; none where they can't run. Whoever asks declares that it reads `programs` and `requests`, so that its own answer follows them. */
+export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly ProgramSummary[] }
+export const programsHere = point<Record<never, never>, ProgramsHere>({
+  id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
 });
 
 export const crewToBuild = {
-  once: {
-    collections: [programs],
-    settings: [programPaths, atOnce, maxMinutes],
-    operations: { listPrograms, scanPrograms },
-    points: [programChoices, harnessAdapters],
-  },
-  acp: {},
-  rpc: {},
   swarm: {
     collections: [swarmParts],
+    settings: [atOnce],
     operations: { listParts, startPart, stopPart, updatePart },
   },
-  mention: {},
   views: {
     gives: [programsSettingsPart, swarmDialog],
   },

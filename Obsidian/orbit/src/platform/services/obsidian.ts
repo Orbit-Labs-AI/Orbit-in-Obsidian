@@ -173,14 +173,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
   const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
-  let defaultCwd: string | undefined;
+  let vault: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
     borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
-      defaultCwd = basePath;
+      vault = basePath;
       detectGit = () => desktopProbes.hasGitRepository(basePath);
     }
   }
@@ -235,7 +235,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
-    ...(defaultCwd !== undefined ? { defaultCwd } : {}),
+    ...(vault !== undefined ? { vault } : {}),
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });

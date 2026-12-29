@@ -1,193 +1,142 @@
-import { cannot, type Driver, type Handoff, type Terms, type Why } from "../../contracts/agent.ts";
-import { answering, type Answering } from "../../contracts/answer.ts";
-import { packer, type ContextPacket, type Packer, type Reader } from "../../contracts/context.ts";
-import {
-  crewRefusals, harnessAdapters, programPaths, programs,
-  type HarnessAdapter, type ProgramKind, type ProgramModel, type ProgramSummary,
-} from "../../contracts/crew.ts";
-import type { Ask, NewRequest } from "../../contracts/mention.ts";
+import { cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import type { Answering, Draft } from "../../contracts/answer.ts";
+import { packer, type Packer, type Reader } from "../../contracts/context.ts";
+import { askProgram, OWN_MODEL, programs, type ProgramSummary } from "../../contracts/crew.ts";
+import type { NewRequest } from "../../contracts/mention.ts";
 import { processes } from "../../contracts/services.ts";
-import { digest, type Context, type Item } from "../../kernel/index.ts";
-import { createOnceAdapter } from "./once.ts";
-import { parseProgramOverrides, probeProgram, PROGRAM_SPECS } from "./programs.ts";
+import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
+import { isConfirmed, questionFor, Readings, sentOf } from "../../shared/agent/question.ts";
+import { Line, TooMuch, type Harness, type Launch, type Question, type Said } from "./harness.ts";
+import type { Offered, Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
 
-function formatPrompt(ask: Ask, packet: ContextPacket | undefined): string {
-  const parts: string[] = [];
-  if (packet?.sources.length) {
-    parts.push("Context:");
-    for (const source of packet.sources) {
-      parts.push(`[${source.id}] ${source.title}\n${source.text}`);
-    }
-  } else {
-    const snippets = ask.about.map(one => one.words).filter((one): one is string => Boolean(one));
-    if (snippets.length) parts.push(`Context:\n${snippets.join("\n\n")}`);
+/** What the confirmed runs start. The kernel records that a question goes out before it lets one begin, and none begins twice. */
+export class Starts {
+  readonly #all = new Map<RunKey, () => Promise<void>>();
+  set(run: RunKey, start: () => Promise<void>): void { this.#all.set(run, start); }
+  forget(run: RunKey): void { this.#all.delete(run); }
+  async begin(run: RunKey): Promise<void> {
+    const start = this.#all.get(run);
+    if (!start) throw cannot("over");
+    this.#all.delete(run);
+    await start();
   }
-  parts.push(`Question:\n${ask.words}`);
-  parts.push("Answer directly in plain Markdown without invoking external tools.");
-  return parts.join("\n\n");
 }
 
-function fromRow(kind: ProgramKind, row: {
-  readonly agent: string;
-  readonly name: string;
-  readonly status: ProgramSummary["status"];
-  readonly executable?: string | null;
-  readonly version?: string | null;
-  readonly protocol: ProgramSummary["protocol"];
-  readonly bounds: ProgramSummary["bounds"];
-  readonly bounded: boolean;
-  readonly models: readonly ProgramModel[];
-  readonly why?: string | null;
-  readonly checkedAt: string;
-}): ProgramSummary {
-  return {
-    kind,
-    agent: row.agent,
-    name: row.name,
-    status: row.status,
-    executable: row.executable ?? null,
-    version: row.version ?? null,
-    protocol: row.protocol,
-    bounds: row.bounds,
-    bounded: row.bounded,
-    models: row.models,
-    why: row.why ?? null,
-    checkedAt: row.checkedAt || null,
-  };
-}
+export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
+type Heard = Extract<Said, { readonly kind: "answered" | "failed" }>;
 
-export class ExternalProgramDriver implements Driver {
+/** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
+export class ProgramDriver implements Driver {
   readonly #context: Context;
-  readonly #kind: ProgramKind;
-  readonly #answers: () => Answering;
-  #adapters: readonly Item<{ readonly protocol: ProgramSummary["protocol"]; readonly kinds: readonly ProgramKind[] }, HarnessAdapter>[] = [];
+  readonly #kind: Offered;
+  readonly #parts: Parts;
+  readonly #readings: Readings;
   #packers: readonly Item<Record<never, never>, Packer>[] = [];
 
-  constructor(context: Context, kind: ProgramKind, answers: () => Answering) {
+  constructor(context: Context, kind: Offered, parts: Parts) {
     this.#context = context;
     this.#kind = kind;
-    this.#answers = answers;
-    context.items(harnessAdapters, all => { this.#adapters = all; });
+    this.#parts = parts;
     context.items(packer, all => { this.#packers = all; });
+    this.#readings = new Readings(async () => {
+      const [one, more] = this.#packers;
+      if (!one || more) throw cannot("unavailable");
+      return one.load();
+    }, MOST_READ);
   }
 
-  async #resolve(signal: AbortSignal): Promise<ProgramSummary> {
-    if (!this.#context.has(processes)) throw cannot("unavailable", crewRefusals["desktop-only"]);
-    const key = `program:${this.#kind}` as `program:${string}`;
-    const cached = this.#context.get(programs, key);
-    if (cached) return fromRow(this.#kind, cached);
-    const overrides = parseProgramOverrides(this.#context.setting(programPaths));
-    return probeProgram(this.#kind, this.#context.use(processes), overrides[this.#kind], signal, new Date(this.#context.now()).toISOString());
-  }
-
-  async #pickAdapter(protocol: ProgramSummary["protocol"]): Promise<HarnessAdapter> {
-    const exact = this.#adapters.find(({ data }) => data.protocol === protocol && data.kinds.includes(this.#kind));
-    if (exact) return exact.load();
-    const once = this.#adapters.find(({ data }) => data.protocol === "once" && data.kinds.includes(this.#kind));
-    if (once) return once.load();
-    return createOnceAdapter(this.#context.use(processes));
-  }
-
-  async terms(request: NewRequest, as: Reader): Promise<Terms> {
-    const info = await this.#resolve(as.signal);
-    if (info.status === "refused-wrapper") throw cannot("unavailable", crewRefusals["wrapper-cmd"]);
-    if (info.status !== "ready" || !info.executable) throw cannot("unavailable", crewRefusals["program-missing"]);
-    if (!info.bounded && request.ask.asker !== request.ask.to.person) throw cannot("rule", crewRefusals.unbounded);
-    const spec = PROGRAM_SPECS[this.#kind];
-    const { wish } = request.ask;
-    const model = wish.model ?? spec.defaultModel;
-    const blocked = info.models.find(one => one.model === model)?.blocked;
-    if (blocked) throw cannot("unavailable", blocked);
-    if (wish.thinking !== null && !spec.levels.includes(wish.thinking)) throw cannot("unavailable");
+  #terms({ ask: { wish } }: Pick<NewRequest, "ask">, program: ProgramSummary): Terms {
+    const model = wish.model ?? OWN_MODEL, chosen = program.models.find(one => one.model === model), { thinking } = wish;
+    if (!chosen || chosen.blocked || (thinking !== null && !chosen.levels.includes(thinking))) throw cannot("unavailable", chosen?.blocked ?? undefined);
     return {
-      model,
-      thinking: wish.thinking,
-      account: `${this.#kind}-own`,
-      destination: `${spec.name.en} (local)`,
-      seal: digest(JSON.stringify([this.#kind, info.executable, info.version, model, wish.thinking, info.bounds])),
+      model, thinking, account: `program:${this.#kind}`, destination: program.provider ?? program.name,
+      seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model, thinking])),
     };
   }
 
-  async run(handoff: Handoff): Promise<Why | null> {
-    const { ask, terms, signal, as } = handoff;
-    const info = await this.#resolve(signal);
-    if (info.status === "refused-wrapper" || info.status !== "ready" || !info.executable) return "unavailable";
-    if (!info.bounded && ask.asker !== ask.to.person) return "rule";
-    let packet: ContextPacket | undefined;
-    const packItem = this.#packers[0];
-    if (packItem) {
-      try {
-        const pack = await packItem.load();
-        packet = await pack.pack(as, ask, MOST_READ);
-      } catch {
-      }
-    }
-    const prompt = formatPrompt(ask, packet);
-    const adapter = await this.#pickAdapter(info.protocol);
-    const session = await adapter.open({
-      kind: this.#kind,
-      executable: info.executable,
-      cwd: ".",
-      request: handoff.request,
-      run: handoff.run,
-      model: terms.model,
-      thinking: terms.thinking,
-      bounds: info.bounds,
-    }, signal);
-
-    const draft = this.#answers().begin(handoff, packet);
-    const onAbort = () => { void session.cancel(); };
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    let accumulated = "";
-    let finalAnswer: string | null = null;
-    let failure: Why | null = null;
+  async terms(request: NewRequest, as: Reader): Promise<Terms> {
+    const { ask } = request, { programs: known } = this.#parts;
+    if (!known.canRunHere) throw cannot("no-home");
+    const program = known.about(this.#kind), may = as.may(askProgram);
+    if (!program.connected) throw cannot("unavailable", program.says);
+    if (program.bounds !== "read-only" && ask.asker !== ask.to.person) throw cannot("not-trusted");
+    if (!may.yes) throw cannot("rule", may.says);
+    const terms = this.#terms(request, program);
     try {
-      const admitted = await session.submit(prompt, signal);
-      if (admitted === "rejected") return "unavailable";
-      for await (const event of session.events) {
-        if (signal.aborted) return "interrupted";
-        if (event.replay) continue;
-        if (event.kind === "draft") {
-          accumulated = event.mode === "append" ? accumulated + event.text : event.text;
-          draft.say(accumulated);
-        } else if (event.kind === "answer") {
-          finalAnswer = event.text;
-          draft.say(event.text);
-        } else if (event.kind === "failed") {
-          failure = event.why;
-        } else if (event.kind === "disconnected" && !finalAnswer) {
-          failure ??= "interrupted";
-        }
-      }
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      await session.close();
+      const changed = await this.#readings.before(as, ask);
+      if (changed) throw cannot("unavailable", changed);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      throw cannot(error.code === "too-long" ? "too-long" : "unavailable", error.says);
     }
+    return terms;
+  }
 
-    if (signal.aborted) return "interrupted";
-    if (failure) return failure;
-    const answerText = finalAnswer ?? accumulated;
-    if (!answerText.trim()) return "no-answer";
-    draft.say(answerText);
+  async run(handoff: Handoff): Promise<Why | null> {
+    const { ask, as, request, run, terms, signal } = handoff, { work } = this.#context, { answers, starts, harness, programs: known } = this.#parts;
+    const program = known.about(this.#kind);
+    if (!program.connected || !program.executable || this.#terms(handoff, program).seal !== terms.seal) return "changed";
+    const { newer, read } = this.#readings.during(as, ask), isBounded = program.bounds === "read-only";
+    const may = (me: Speaker): boolean => this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(askProgram, { request, run }).yes);
+    const compose = async (me: Speaker) => {
+      const reading = await read();
+      if (!isConfirmed(ask, reading)) return { why: "changed" } as const;
+      if (!may(me)) return { why: "rule" } as const;
+      return reading.isCurrent() ? reading : { why: "changed" } as const;
+    };
+    const ready = () => work.run({ lane: "now", signal }, compose).catch((error: unknown) => {
+      if (!(error instanceof Refusal)) this.#report(error);
+      return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
+    });
+    let draft: Draft | undefined;
+    const question: Question = async () => {
+      const reading = await ready();
+      if ("why" in reading) return reading;
+      const sent = sentOf(reading.packet), isShared = this.#context.workspace.kind === "team";
+      draft = answers.begin(handoff, { ...sent, hasPrivate: sent.hasPrivate || (isShared && !isBounded) });
+      return { text: questionFor(ask, reading.packet, { who: "You answer a question that a person has asked inside their own notes.", digest }) };
+    };
+    const first = await ready();
+    if ("why" in first) return first.why;
+    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text));
+    if (heard.kind === "failed") return heard.why;
+    if (!draft) return "no-answer";
+    draft.say(heard.text);
+    await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
+    handoff.unread(newer.size);
     return draft.finish();
   }
-}
 
-export function choicesFor(context: Context, agent: string): readonly ProgramModel[] {
-  const kind = (Object.keys(PROGRAM_SPECS) as ProgramKind[]).find(one => PROGRAM_SPECS[one].agent === agent);
-  if (!kind) return [];
-  const row = context.get(programs, `program:${kind}` as `program:${string}`);
-  if (row && row.models.length) return row.models;
-  return PROGRAM_SPECS[kind].fallbackModels;
-}
-
-export function resolveAnswering(context: Context, fallback: Answering): () => Answering {
-  let active = fallback;
-  context.items(answering, ([first]) => {
-    if (first?.code) active = first.code;
-  });
-  return () => active;
+  /** Starts the program, hears it to its last word and ends it, also when he disconnects it meanwhile. */
+  async #ask(handoff: Handoff, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void): Promise<Heard> {
+    const { request, run, signal } = handoff, { work } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController();
+    let line: Line | undefined;
+    const unwatch = this.#context.live(programs, {}, () => { if (!known.about(this.#kind).connected) cut.abort(); });
+    starts.set(run, async () => {
+      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command(launch) }, stop), AbortSignal.any([signal, cut.signal]));
+      await line.started();
+    });
+    try {
+      const begins = await work.run({ lane: "now", signal }, async me => may(me) && !!await me.call(askProgram, { request, run }, { key: run, signal }));
+      if (!begins || !line) return { kind: "failed", why: "rule" };
+      for await (const said of harness.talk(line, launch, question)) {
+        if (said.kind === "text") say(said.text);
+        else if (said.kind === "usage") handoff.used(said.cost);
+        else return said;
+      }
+      return { kind: "failed", why: cut.signal.aborted ? "changed" : await line.ending() };
+    } catch (error) {
+      if (signal.aborted) return { kind: "failed", why: "interrupted" };
+      if (error instanceof TooMuch) return { kind: "failed", why: "cut" };
+      if (!(error instanceof Refusal)) this.#report(error);
+      return { kind: "failed", why: cut.signal.aborted ? "changed" : "program" };
+    } finally {
+      unwatch();
+      starts.forget(run);
+      line?.close();
+    }
+  }
+  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw error; }); }
 }
