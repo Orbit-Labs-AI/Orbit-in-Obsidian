@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Write, send or leave in one box; what is typed stays on this device until it is sent, through a closed dialog, a failed sending and a crash. The device keeps 200 drafts; one more takes the place of the longest unedited one that isn't open."},
+  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Orbit retries a failed save on exit. Only confirmed text counts as kept. A retry preserves later typing and waits for unread drafts before replacing them. At 200 drafts, a new save replaces the oldest closed draft only if it succeeds. Age-based cleanup skips undated drafts."},
   {"id":"editor.edit-in-place","zh":"就地编辑文字","en":"Edit a text where it stands","what":"A title or description stands there rendered, its links, tags and check boxes work, it becomes a field where it is clicked, and is saved when one leaves it."},
   {"id":"editor.find-drafts","zh":"找回未发送的草稿","en":"Find unsent drafts","what":"An agent lists what was written on this device and never sent, and throws a draft away after a person says yes."},
   {"id":"editor.insert-menu","zh":"用 / 插入内容","en":"Insert with /","what":"A slash lists what can be put into the text, in notes and in every field, and nothing that acts on something else."},
