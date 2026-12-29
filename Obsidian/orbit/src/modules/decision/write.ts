@@ -1,5 +1,5 @@
 import {
-  CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
+  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
   type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
@@ -233,7 +233,7 @@ export function writes(device: string, team: boolean): Writes {
       tx.change(decisions, decision, { options: change.options, ...question !== undefined && { question: question.trim() } });
       const updated = tx.need(decisions, decision), to = wordingOf(updated);
       check(updated, change);
-      if (wording !== to) tx.change(decisions, decision, { same: { add: [{ from: wording, to }] } });
+      if (wording !== to) tx.change(decisions, decision, { same: { add: [correctionBetween(row, updated, wording, to)] } });
       return said(decision);
     },
     reword(tx, { decision, wording, question, options, add, remove, several, own, closes }) {
@@ -281,7 +281,7 @@ export function writes(device: string, team: boolean): Writes {
         const from = wordingOf(row), to = wordingOf(next);
         if (standing(row) && from !== to) {
           if (!row.outcome.options.every(id => next.options.some(one => one.id === id))) refuse("decided");
-          tx.change(decisions, key, { same: { add: [{ from, to }] } });
+          tx.change(decisions, key, { same: { add: [correctionBetween(row, next, from, to)] } });
         }
       }
       return said(key);

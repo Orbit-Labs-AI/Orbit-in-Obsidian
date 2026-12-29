@@ -682,9 +682,12 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         if (!this.#watchers.size) return;
         if (update.docChanged) {
           this.#effects.map(update.changes);
-          const changed: NoteSpan[] = [];
-          update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
-          this.#watchers.changed(changed, update.changes.desc);
+          const fromDisk = update.transactions.length > 0 && update.transactions.every(tr => tr.isUserEvent("orbit.sync"));
+          if (!fromDisk) {
+            const changed: NoteSpan[] = [];
+            update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
+            this.#watchers.changed(changed, update.changes.desc);
+          }
         }
         if (update.viewportChanged || update.geometryChanged) this.#watchers.viewport();
       }
