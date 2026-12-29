@@ -117,6 +117,30 @@ export function readOps({ context, register, identity }: ReadDeps) {
       const sinceMs = input.since ? Date.parse(input.since) : Number.NaN;
       const hasSince = !Number.isNaN(sinceMs);
       const hasMarks = eye.all(marks)[Symbol.iterator]().next().done !== true;
+      let noteKeys: ReadonlySet<Key> | null = null;
+      if (input.note) {
+        const raw = input.note.trim();
+        const keys = new Set<Key>();
+        if (raw.startsWith("file:")) {
+          keys.add(raw as Key);
+        } else if (raw) {
+          const reg = register();
+          const found = reg?.keyOf(raw, eye);
+          if (found) keys.add(found);
+          for (const extra of reg?.keysOf(raw, eye) ?? []) keys.add(extra);
+          const folded = raw.toLowerCase();
+          const stripped = folded.replace(/\.md$/i, "");
+          for (const fileRow of eye.all(registeredFiles)) {
+            if (fileRow.$.private) continue;
+            const p = fileRow.path.toLowerCase();
+            const base = p.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
+            if (p === folded || p.replace(/\.md$/i, "") === stripped || base === stripped) {
+              keys.add(fileRow.file);
+            }
+          }
+        }
+        noteKeys = keys;
+      }
 
       const matched: { readonly row: Message; readonly at: string; readonly read: boolean }[] = [];
       let unreadCount = 0;
@@ -132,6 +156,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
           if (Number.isNaN(parsed) || parsed < sinceMs) continue;
         }
         if (input.about && !row.about.includes(input.about) && !itemsOf(row).includes(input.about)) continue;
+        if (noteKeys !== null && (noteKeys.size === 0 || !itemsOf(row).some(item => noteKeys.has(item)))) continue;
         if (needle && !row.title.toLowerCase().includes(needle) && !row.said.text.toLowerCase().includes(needle)) continue;
         const read = hasMarks
           ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, Boolean(row.$.private)).read

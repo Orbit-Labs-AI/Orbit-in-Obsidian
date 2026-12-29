@@ -3,6 +3,7 @@ import {
 } from "../kernel/index.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { longest, said, sourceOf } from "./comment.ts";
+import { kinds } from "./component.ts";
 import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
@@ -119,7 +120,7 @@ export const createMessage = operation({
   writes: [writes(messages, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "nobody", "too-many", "not-here", "no-item", "private", "taken"),
   says: ({ title, text }, language) => language === "zh" ? `写消息：“${start(title || text)}”` : `Write a message: "${start(title || text)}"`,
-  replaces: ["team/orbit-notify/operation/notify.notice", "team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
+  replaces: ["team/orbit-notify/operation/notify.notice"],
   example: { input: { title: "Anchors checked", text: "All 214 links in the harbour guide lead somewhere again.", notes: ["Docs/Harbour guide.md"] } },
 });
 
@@ -176,6 +177,7 @@ export const listMessages = operation({
     of: maybe(one({ "to-me": { zh: "写给我的", en: "To me" }, "to-my-agents": { zh: "写给我的 Agent 的", en: "To my agents" }, "from-me": { zh: "我写的", en: "From me" } }, { zh: "哪些；不写则为全部", en: "Which ones; all without it" })),
     words: maybe(text(200, { zh: "标题和内容中的文字", en: "Words in title and text" })),
     about: maybe(text<Key>(400, { zh: "关于哪篇笔记或哪个条目", en: "About which note or item" })),
+    note: maybe(text(1_000, { zh: "关于哪篇笔记，写路径或编号", en: "About which note, by path or key" })),
     unread: maybe(flag({ zh: "只要未读的", en: "Only those not read yet" })),
     since: maybe(moment({ zh: "从什么时候起", en: "Written since" })),
     past: maybe(flag({ zh: "也包括已不在消息板上显示的", en: "Also those that no longer stand on the board" })),
@@ -239,6 +241,18 @@ export const messageItem = on.item({
 });
 export const withdraw = (message: MessageKey, revision: Message["$"]["revision"]) => act(withdrawMessage, { message }, [revision]);
 
+export const messagesBlockKind = give(kinds, {
+  id: "message.block", feature: "message.block", order: 70,
+  data: {
+    name: "messages", icon: "messages-square", words: { zh: "消息", en: "Messages" },
+    when: { zh: "关于一件事的消息，或者还没读的消息。", en: "Your messages about one matter, or those you haven't read." },
+    examples: [
+      { zh: "messages: 还没读的\nstatus: unread", en: "messages: Unread messages\nstatus: unread" },
+      { zh: "messages: 关于这篇笔记\nnote: this note", en: "messages: About this note\nnote: this note" },
+    ],
+  },
+});
+
 export const messageBoard = view({
   id: "message.board", feature: "message.board", name: { zh: "消息板", en: "Message board" }, icon: "messages-square", place: "main", rank: 40,
 });
@@ -258,6 +272,7 @@ export const messageModule = contract({
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
     newMessage,
     command(openMessages, { icon: "messages-square" }),
+    messagesBlockKind,
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,

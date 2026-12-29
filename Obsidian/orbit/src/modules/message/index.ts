@@ -3,6 +3,7 @@ import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { messageBoard, messageModule } from "../../contracts/message.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { messagesKindCode } from "./blocks.ts";
 import { boardView } from "./board.ts";
 import { composeDialog } from "./compose.ts";
 import { messageItemCode } from "./item.ts";
@@ -39,6 +40,7 @@ export default implement(messageModule, context => {
       },
     },
     gives: {
+      "message.block": messagesKindCode,
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
       "message.new": composeDialog(deps),
