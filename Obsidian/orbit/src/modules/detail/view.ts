@@ -198,6 +198,7 @@ export class PageView extends View {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
     const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
     if (!base) return sentence(words.loading, {}, "side");
+    if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (!field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
@@ -345,7 +346,7 @@ export class PageView extends View {
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
-      onOpen: row => row.item && this.go(row.item.key),
+      onOpen: row => row.item ? this.go(row.item.key) : row.to && this.go(row.to),
     };
     this.#lists.set(name, found);
     return found;

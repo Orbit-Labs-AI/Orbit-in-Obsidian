@@ -1,7 +1,8 @@
-import { net, secrets } from "./services.ts";
+import { itemKind, items } from "./detail.ts";
+import { clipboard, net, secrets } from "./services.ts";
 import { projects, projectModule } from "./project.ts";
 import { createTask, updateTask, tasks, taskModule, ties } from "./task.ts";
-import { collection, contract, give, key, operation, point, signal, writes, type Gesture, type Speaker, flag, list, maybe, one, shape, text, whole, type Of } from "../kernel/index.ts";
+import { collection, command, contract, give, key, view, way, operation, point, signal, writes, type Gesture, type Speaker, flag, list, maybe, one, shape, text, whole, type Of } from "../kernel/index.ts";
 
 export const number = whole(1, Number.MAX_SAFE_INTEGER);
 const time = whole(0, Number.MAX_SAFE_INTEGER);
@@ -29,8 +30,8 @@ export const readGitHub = operation({
   id: "forge.read", feature: "forge.lists", does: "read", agent: "may", uses: [net, secrets],
   name: { zh: "查看 GitHub 议题和拉取请求", en: "Read GitHub issues and pull requests" },
   what: {
-    zh: "按 owner/name 查看项目的仓库，指定编号可读正文和对话。copy 只读设备副本；请留意副本时间、是否完整和错误原因。",
-    en: "Read a project repository by owner/name. Give a number for the body and conversation. Copy uses only this device. Check age, completeness and any problem.",
+    zh: "按 owner/name 查看项目的仓库，指定编号可读正文和讨论。copy 只读设备副本；请留意副本时间、是否完整和错误原因。",
+    en: "Read a project repository by owner/name. Give a number for the body and thread. Copy uses only this device. Check age, completeness and any problem.",
   },
   input: shape({ repository: text(200), number: maybe(number), mode: maybe(mode) }), output: reading,
 });
@@ -49,7 +50,7 @@ export interface Entry { change(token: string | null, caller: Speaker, press: Ge
 export const gitHubEntry = point<Record<never, never>, Entry>({
   id: "forge.token", feature: "forge.account-pinned", name: { zh: "填写 GitHub 令牌", en: "Enter a GitHub token" },
 });
-export const changed = signal<{ reset: boolean }>({
+export const changed = signal<{ reset: boolean; problem?: Problem }>({
   id: "forge.changed", feature: "forge.api", name: { zh: "GitHub 副本已更新", en: "GitHub copy changed" },
 });
 export const linkItem = operation({
@@ -63,13 +64,45 @@ export const linkItem = operation({
   output: shape({ task: key("task") }),
   says: ({ repository, number }, language) => (language === "zh" ? "关联 " : "Link ") + repository + "#" + number,
 });
+export const openGitHub = operation({
+  id: "forge.open", feature: "forge.view", does: "read", agent: "may",
+  name: { zh: "打开 GitHub", en: "Open GitHub" },
+  what: { zh: "查看项目的拉取请求和议题。", en: "Show a project's pull requests and issues." },
+  input: shape({ project: maybe(key("project")), id: maybe(key("project")) }),
+  output: shape({ shown: one(["here", "offered"]) }),
+});
+export const copyLink = operation({
+  id: "forge.copy-link", feature: "forge.copy-open", does: "read", agent: "never", uses: [clipboard],
+  name: { zh: "复制 GitHub 链接", en: "Copy GitHub link" },
+  what: { zh: "复制议题或拉取请求的网址。", en: "Copy the address of this issue or pull request." },
+  input: shape({ repository: text(200), number }),
+});
+export const github = view({
+  id: "forge.github", feature: "forge.view", name: { zh: "GitHub", en: "GitHub" }, icon: "github", place: "main",
+  input: openGitHub.input, type: "orbit-projects", replaces: ["team/orbit-projects/view/orbit-projects", "personal/orbit-projects/view/orbit-projects-view"],
+});
+const on = itemKind("github");
+const details = on.item({
+  name: { zh: "GitHub 条目", en: "GitHub item" }, icon: "github",
+  fields: { title: on.field(item.fields.title, { name: { zh: "标题", en: "Title" }, in: "title", literal: true }) },
+  sentences: [{ words: { zh: "{state}", en: "{state}" } }],
+  parts: {
+    conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "main", order: 1, as: "own" }),
+    tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "beside", order: 1, as: "own" }),
+  },
+});
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
   needs: [projectModule, taskModule], reads: [projects, tasks], collections: [connection], signals: [changed],
-  operations: { rotate, linkItem, readGitHub },
+  operations: { rotate, copyLink, linkItem, openGitHub, readGitHub }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
+    github,
+    give(items, { id: "forge.item", feature: "forge.item", data: details }),
+    way("link", openGitHub, { id: "forge.link" }),
+    command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
+    way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
   ],
 });

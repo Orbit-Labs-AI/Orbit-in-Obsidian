@@ -1,25 +1,31 @@
-import { connection, forgeModule } from "../../contracts/forge.ts";
-import { projects, repository } from "../../contracts/project.ts";
-import { createTask, tasks, updateTask, type Task } from "../../contracts/task.ts";
-import { implement, Refusal, type Key, type Look } from "../../kernel/index.ts";
+import { changed, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { projects } from "../../contracts/project.ts";
+import { createTask, tasks, updateTask } from "../../contracts/task.ts";
+import { implement, Refusal } from "../../kernel/index.ts";
+import { clipboard } from "../../contracts/services.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
+import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { account, Session } from "./session.ts";
 
-export const itemKey = (repo: string, number: number): Key<"github"> => `github:${repo.toLowerCase()}#${number}`;
-export function address(key: string) {
-  const match = /^github:(.+)#([1-9]\d*)$/.exec(key);
-  return match && repository(match[1]!) && Number.isSafeInteger(Number(match[2])) ? { repository: match[1]!, number: Number(match[2]) } : undefined;
-}
-export const linked = (row: Task, key: Key<"github">) => row.related.includes(key) || row.prerequisites.includes(key);
-const allows = (names: readonly string[], repo: string) => names.some(name => name.toLowerCase() === repo.toLowerCase());
-export const bound = (look: Look, repo: string) => {
-  for (const project of look.all(projects)) if (!project.archived && allows(project.repositories, repo)) return project;
-};
-
 export default implement(forgeModule, ctx => {
-  const session = new Session(ctx);
+  const session = new Session(ctx), observers = new Set<() => void>();
+  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
     operations: {
+      async openGitHub(input, eye) {
+        const ui = ctx.use(screens), open = () => ui.open(github, input);
+        if (!eye.by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "forge.open", text: ["Agent 想给你看 GitHub 条目。", "Your agent has GitHub items to show you."],
+          action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
+      async copyLink({ repository: repo, number }, eye) {
+        const item = session.find(repo, number);
+        if (!item || eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item) });
+      },
       rotate(tx) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
         const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
@@ -46,7 +52,11 @@ export default implement(forgeModule, ctx => {
     },
     gives: {
       "forge.entry": { change: session.change },
+      "forge.github": view(ctx, session),
+      "forge.item": detail(ctx, session),
       "forge.ties": {
+        address: key => address(key) ? key.slice(7) : undefined,
+        watch(_, refresh) { observers.add(refresh); return () => { observers.delete(refresh); }; },
         read(key, look) {
           const point = address(key);
           if (!point || look.by.person !== ctx.me) return;

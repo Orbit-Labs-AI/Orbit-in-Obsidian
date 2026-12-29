@@ -29,6 +29,7 @@ export interface FieldData {
   readonly type: Type<any>;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
+  readonly literal?: true;
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly fits?: (value: never, workspace: Workspace) => boolean;
@@ -133,6 +134,7 @@ export interface Row {
   readonly key: string;
   readonly title: string;
   readonly item?: Seen;
+  readonly to?: Key;
   readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;

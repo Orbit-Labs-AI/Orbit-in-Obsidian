@@ -16,6 +16,7 @@ export class Session implements Entry {
   constructor(context: Context) {
     this.#ctx = context;
     this.#name = "github.com/" + digest(JSON.stringify([context.device, context.me]));
+    this.#revision = context.get(connection, account)?.revision ?? 0;
     context.live(connection, {}, () => this.#sync());
   }
   get login() { return this.#login; }
@@ -33,7 +34,7 @@ export class Session implements Entry {
     this.#client = undefined;
     this.#problem = problem;
     this.#login = "";
-    this.#ctx.emit(changed, { reset: true });
+    this.#ctx.emit(changed, { reset: true, problem });
   }
   #save(revision: number, value: string | null) {
     return this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async () => {
@@ -90,7 +91,9 @@ export class Session implements Entry {
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
-    if (answer.source === "live" || (answer.source === "none" && answer.problem)) this.#ctx.emit(changed, { reset: answer.source === "none" });
+    if (answer.source === "live") this.#ctx.emit(changed, { reset: false });
+    else if (answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem))
+      this.#ctx.emit(changed, { reset: true, problem: answer.problem });
     return answer;
   }
 }
