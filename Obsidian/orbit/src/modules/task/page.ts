@@ -11,7 +11,7 @@ import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
-import { rights } from "./rights.ts";
+import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import type { Work } from "./work.ts";
 
@@ -61,7 +61,7 @@ const says = {
   until: { zh: "{day}起才能开始。", en: "It can begin on {day}." },
   notHere: { zh: "它等待的内容还没到这台设备。", en: "What it waits for isn’t on this device yet." },
   circle: { zh: "这些任务互相等待，或互相放到了对方下面。改动其中一处就能继续。", en: "These tasks wait for each other, or each was put below the other. Change one of them to go on." },
-  yours: { zh: "等你验收。", en: "It waits for you to accept it." }, theirs: { zh: "等待 {person} 验收。", en: "It waits for {person} to accept it." },
+  yours: { zh: "等你验收。", en: "It waits for you to accept it." }, theirs: { zh: "等待 {person} 验收。", en: "It waits for {person} to accept it." }, unknownAcceptor: { zh: "等待验收，但验收人未知。", en: "It waits for acceptance; the acceptor is unknown." },
   again: { zh: "验收之后又有改动。", en: "It was changed after it was accepted." },
   partial: { zh: "它的一部分改动还没到这台设备。", en: "Some of its changes aren’t on this device yet." },
   broken: { zh: "这台设备读不出它的{fields}，所以只能查看。更新 Orbit 后再打开。", en: "This device can’t read its {fields}, so it can only be looked at. Update Orbit and open it again." },
@@ -136,7 +136,7 @@ const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (step
 
 function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean, stay: Stay): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), current = held(row), { may } = current;
-  const own = current.held.assignees.filter(one => one.person === stay.by.person && (!stay.by.agent || one.to === "agent" && one.agent === stay.by.agent.id));
+  const own = ownAssignees(current.held.assignees, stay.by);
   const giveBack: Step[] = !solo && !may("assign") && own.length > 0 && may("giveBack", own) && stay.may(assignTask, { tasks: [key], remove: own }).yes
     ? [{ id: "give-back", name: says.giveBack, after: says.handedBack, icon: "user-minus", item, rare: true, act: () => act(assignTask, { tasks: [key], remove: own }, []) }]
     : [];
@@ -195,6 +195,7 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
     const acceptor = acceptorOf(held.held);
     if (solo || acceptor === me) lines.push({ words: says.yours });
     else if (acceptor) lines.push({ words: says.theirs, with: { person: { person: acceptor } } });
+    else lines.push({ words: says.unknownAcceptor });
   }
   if (again) lines.push({ tone: "warn", words: says.again });
   if (row.$.open.some(one => one.is === "incomplete")) lines.push({ words: says.partial });
