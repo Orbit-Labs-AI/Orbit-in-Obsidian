@@ -37,6 +37,7 @@ export class Session implements Entry {
   #clearing: Promise<boolean> | undefined;
   #reads: IdentityReads | null = null;
   #wasWaiting = false;
+  readonly #watchers = new Set<() => void>();
   #base: string;
   #source: Profile["source"];
 
@@ -60,8 +61,9 @@ export class Session implements Entry {
     ctx.hear(identityChanged, () => this.#onIdentityChanged());
     ctx.live(connection, {}, () => this.#sync());
     ctx.settings([signInWith, hostAddress], () => this.#sync());
+    ctx.hear(changed, () => { for (const notify of this.#watchers) notify(); });
     ctx.hear(surroundingsChanged, status => { if (status.online) return this.#again(); });
-    ctx.defer(() => this.#stop("signed-out", false));
+    ctx.defer(() => { this.#watchers.clear(); this.#stop("signed-out", false); });
   }
 
   identityGate(): IdentityGateState {
@@ -421,16 +423,8 @@ export class Session implements Entry {
         return client.remoteHead(repo, branch, signal);
       },
       watch: listener => {
-        const stop = new AbortController();
-        const scoped = this.#ctx.signal;
-        const onAbort = () => stop.abort();
-        scoped.addEventListener("abort", onAbort, { once: true });
-        const off = () => {
-          stop.abort();
-          scoped.removeEventListener("abort", onAbort);
-        };
-        this.#ctx.hear(changed, () => { if (!stop.signal.aborted) listener(); });
-        return off;
+        this.#watchers.add(listener);
+        return () => { this.#watchers.delete(listener); };
       },
     };
   }

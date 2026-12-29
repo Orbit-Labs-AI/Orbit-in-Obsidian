@@ -262,7 +262,7 @@ test("team vault defers GitHub connection while identity is stopped or unverifie
   let seq = 0;
   const diskA = new Disk(), diskB = new Disk();
   const orbitA = await Orbit.open(
-    { disk: diskA, local: new Disk(), clock: new Time(), device: { id: hostA.id }, hash: diskHash, random: n => String(++seq).padStart(n, "a").slice(0, n) },
+    { disk: diskA, local: new Disk(), clock: new Time(), device: { id: hostA.id }, hash: async text => diskHash(text), random: n => String(++seq).padStart(n, "a").slice(0, n) },
     modulesA,
     {
       person: "alice",
@@ -276,7 +276,7 @@ test("team vault defers GitHub connection while identity is stopped or unverifie
     },
   );
   const orbitB = await Orbit.open(
-    { disk: diskB, local: new Disk(), clock: new Time(), device: { id: hostB.id }, hash: diskHash, random: n => String(++seq).padStart(n, "b").slice(0, n) },
+    { disk: diskB, local: new Disk(), clock: new Time(), device: { id: hostB.id }, hash: async text => diskHash(text), random: n => String(++seq).padStart(n, "b").slice(0, n) },
     modulesA,
     {
       person: "alice",
