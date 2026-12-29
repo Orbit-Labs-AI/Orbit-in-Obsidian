@@ -82,7 +82,7 @@ export function lookOf(context: Context) {
   const startedBefore = async (turn: Caller): Promise<boolean> => {
     if (!turn.may(beginStart, { settings: [] }).yes) return false;
     const { out } = await turn.call(beginStart, { settings: [] });
-    return out.again || Boolean(context.get(start, "here"));
+    return out.again || Boolean(context.get(start, "here")?.seen);
   };
   const runLook = async (look: "orbit" | "own", event: unknown, ground: typeof ui.host.home) => {
     const step = new AbortController();

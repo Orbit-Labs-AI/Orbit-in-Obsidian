@@ -1,7 +1,9 @@
 import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import type { Surroundings } from "../../contracts/services.ts";
-import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import { moduleGuides } from "../../contracts/system-guide.ts";
+import { inspect as inspectTransfer, transferStatus } from "../../contracts/transfer.ts";
+import { Button, component, h, isCovered, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
 import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
@@ -20,11 +22,14 @@ const words = {
   on: ["继续", "Continue"],
 } satisfies Record<string, Words>;
 
+type BeginInput = { readonly settings: readonly string[]; readonly welcome?: boolean | undefined };
 type Settings = { readonly settings: readonly string[] };
 /** What is new to this device is shown twice at most: once, and once more if Obsidian ended while the page stood there. */
-export function begun(tx: Tx, { settings }: Settings) {
+export function begun(tx: Tx, { settings, welcome }: BeginInput) {
   const row = tx.get(start, "here"), untold = settings.filter(id => !row?.told.includes(id)), again = Boolean(row?.seen);
-  const same = untold.every(id => row?.on.includes(id)), show = !untold.length ? false : !same || (row?.shown ?? 0) < 2;
+  const firstOnly = Boolean(welcome && !row?.seen && !(row?.told.length) && untold.length === 0);
+  const same = firstOnly ? (row !== undefined && row.on.length === 0) : untold.every(id => row?.on.includes(id));
+  const show = untold.length > 0 ? (!same || (row?.shown ?? 0) < 2) : firstOnly && (!same || (row?.shown ?? 0) < 2);
   if (!show) return { show, again, settings: [] };
   const shown = same && row ? row.shown + 1 : 1;
   if (row) tx.change(start, "here", { on: untold, shown }); else tx.create(start, { told: [], on: untold, shown }, { key: "here" });
@@ -111,12 +116,50 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
   try { return await promise; } finally { stop(); }
 }
 
-/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window: the one in which Orbit was switched on may be the settings, which close. */
+async function cameFromEarlier(me: Stay): Promise<boolean> {
+  if (me.may(inspectTransfer, {}).yes && (await me.call(inspectTransfer, {})).out.installed.length > 0) return true;
+  if (me.may(transferStatus, {}).yes) {
+    const { store, first, later } = (await me.call(transferStatus, {})).out;
+    if (store !== null || first !== null || later.length > 0) return true;
+  }
+  return false;
+}
+
+const dismissedByPerson = (reason: string) =>
+  reason === "done" || reason === "closed" || reason === "escape" || reason === "back" || reason === "outside";
+
+const covered = (ui: Screens) => Boolean(ui.host?.home && typeof ui.host.front === "function" && isCovered(ui.host.home));
+const HOST_MODAL = ".modal, .prompt";
+
+async function waitForHostModal(ui: Screens, signal: AbortSignal): Promise<boolean> {
+  if (!covered(ui)) return true;
+  const doc = ui.host.home.win.peek()?.document;
+  if (!doc?.body || !doc.querySelector(HOST_MODAL)) return false;
+  const watch = ui.host.life.child();
+  return await new Promise<boolean>(resolve => {
+    let settled = false;
+    const done = (ok: boolean) => { if (settled) return; settled = true; watch.end(); resolve(ok); };
+    watch.on(signal as EventTarget, "abort", () => done(false));
+    watch.own(() => done(false));
+    watch.observe(doc.body, { childList: true, subtree: true }, () => {
+      if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+    });
+    if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+  });
+}
+
+/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window once any Obsidian modal from enabling it has closed, and never over another open dialog. */
 export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form: Surroundings["form"]) {
   if (me.me === "unclaimed") return;
-  const lines = firstLines(stay, await firstOf(stay.modules), await firstOf(stay.parts));
-  const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
-  if (!show || stay.signal.aborted) return;
+  const allModules = await firstOf(stay.modules);
+  const lines = firstLines(stay, allModules, await firstOf(stay.parts));
+  if (stay.signal.aborted || !(await waitForHostModal(ui, stay.signal))) return;
+  const guideSetting = allModules.filter(({ state }) => state !== "off").flatMap(({ settings = [] }) => settings).find(({ id }) => id === moduleGuides.id);
+  const guideOn = Boolean(guideSetting && stay.setting(guideSetting));
+  const welcome = lines.length === 0 && guideOn && !(await cameFromEarlier(me));
+  if (stay.signal.aborted || covered(ui)) return;
+  const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id), ...(welcome ? { welcome: true } : {}) })).out;
+  if (!show || stay.signal.aborted || covered(ui)) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
   let rendered = false;
   const own = ui.host.life.child();
@@ -130,7 +173,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form
     },
     onClose: reason => {
       own.end();
-      if (rendered && reason === "done" && !stay.signal.aborted) {
+      if (rendered && dismissedByPerson(reason) && !stay.signal.aborted) {
         void Promise.resolve(me.call(finishStart, { settings })).catch((error: unknown) => {
           if (!stay.signal.aborted && !(error instanceof Refusal && error.reason === "over")) ui.host.report(error);
         });

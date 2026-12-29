@@ -580,6 +580,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         what: { zh: "常用的设置排在前面，少用的收在“高级设置”里，搜到会自动展开。", en: "Common settings come first; rare ones sit under Advanced settings and open on search." },
         press: { zh: "在设置页底部按“高级设置”展开更多选项。", en: "Press Advanced settings at the bottom of a settings page to expand more options." },
         selectors: [".orbit-setting-fold"],
+        desktopOnly: true,
         guidePage: "settings",
       },
       {
