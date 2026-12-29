@@ -106,8 +106,8 @@ const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot
 const byField = {
   parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept",
 } as const satisfies Partial<Record<TaskField, TaskAction>>;
-const step = (from: string, to: string): TaskAction => to === "done" ? "finish" : to === "canceled" ? "cancel" : to === "in-review" ? "submit"
-  : from === "done" || from === "canceled" ? "reopen" : from === "in-review" ? "send-back" : to === "in-progress" ? "start" : from === "in-progress" && to === "todo" ? "pause" : "update";
+const step = (from: string, to: string): TaskAction => to === "done" ? "finish" : to === "canceled" ? "cancel" : from === "done" || from === "canceled" ? "reopen"
+  : to === "in-review" ? "submit" : from === "in-review" ? "send-back" : to === "in-progress" ? "start" : from === "in-progress" && to === "todo" ? "pause" : "update";
 
 export function checkTaskRestoreParent(row: Task, parent: Task | null | undefined, solo: boolean): May {
   if (row.archived || closed(row) || !parent || (!parent.archived && !closed(parent))) return yes;
@@ -158,6 +158,8 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (change.field === "archived") return may(change.new ? "archive" : "unarchive") ? yes : notYours;
   const takesBack = (change.field === "status" || change.field === "accepted") && before.status === "done" && !by.agent && acceptorOf(held) === by.person && stood(wrote)?.person === by.person;
   if (takesBack) return yes;
+  if (change.field === "accepted" && !change.new) return may("reopen") ? yes : notYours;
+  if (change.field === "files" && may("submit")) return yes;
   const action = change.field === "status" ? step(change.old, change.new) : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";
   return may(action) ? yes : notYours;
 }

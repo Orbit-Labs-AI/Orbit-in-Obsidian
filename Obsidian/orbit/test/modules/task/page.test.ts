@@ -2,7 +2,8 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -392,4 +393,46 @@ test("#4429: an agent page omits Start while waiting and keeps Submit in solo wh
   strictEqual(stepsFor(active, agent).includes("submit"), true);
   strictEqual(stepsFor(active, human).includes("submit"), false);
   ctrl.abort();
+});
+
+test("in the dialog, Restore brings back a grandchild below a live edited middle, and asks with its name when the live middle blocks it", async () => {
+  const world = new World(19), hub = new Hub(world), devices = [new Member(world, [...taskModules], "ada"), new Member(world, [...taskModules], "bob")];
+  const [adaOrbit, bobOrbit] = await Promise.all(devices.map(one => one.open())) as [Orbit, Orbit];
+  for (const orbit of [adaOrbit, bobOrbit]) await world.finish(orbit.part("task").start());
+  const meet = async () => { for (let i = 0; i < 2; i++) for (const device of devices) { await world.finish(hub.meet(device, "sync")); await world.run(); } };
+  const make = async (orbit: Orbit, input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey;
+  const root = await make(adaOrbit, { title: "Book" }), middle = await make(adaOrbit, { title: "Part", parent: root }), leaf = await make(adaOrbit, { title: "Page", parent: middle }), other = await make(adaOrbit, { title: "Cover", parent: root });
+  await meet();
+  let code: ItemCode | undefined;
+  adaOrbit.me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const told: Note[] = [], click = { isTrusted: true, type: "click" };
+  const page = new Page({
+    stay: adaOrbit.me, during: signal => adaOrbit.stay(adaOrbit.me, signal), pressed: ev => (ev as { isTrusted?: boolean })?.isTrusted ? adaOrbit.press() : undefined,
+    wait: (ms, run) => world.later(ms, run), report: error => { throw error; }, tell: note => { told.push(note); },
+  }, root, taskItem, code!, []);
+  await world.finish(page.ready());
+  const del = (page.now.peek() as Here).steps.find(one => one.id === "delete")!;
+  await world.finish(page.take(del, click));
+  await world.finish(page.confirm("", new Set(), click));
+  await world.finish(bobOrbit.me.call(updateTask, { tasks: [middle], set: { title: "Canceled part" } }));
+  await world.finish(bobOrbit.me.call(cancelTask, { tasks: [middle] }, { expect: [bobOrbit.me.get(tasks, middle)!.$.revision] }));
+  await meet();
+  const deleted = page.now.peek();
+  if (deleted?.fate !== "deleted") throw new Error(String(deleted?.fate));
+  const restore = deleted.steps[0]!;
+  ok(restore.says?.some(({ words, with: values }) => words.en.includes("stays in the trash") && Object.values(values ?? {}).includes("Page")));
+  ok(restore.after.en.includes("Page") && restore.after.en.includes("stayed in the trash"));
+  strictEqual(await world.finish(page.take(restore, click)), false);
+  ok(page.question.peek() && !page.question.peek()!.gone);
+  await world.finish(bobOrbit.me.call(reopenTask, { tasks: [middle] }, { expect: [bobOrbit.me.get(tasks, middle)!.$.revision] }));
+  await meet();
+  ok(page.question.peek() && !page.question.peek()!.gone && page.question.peek()!.again);
+  page.look();
+  strictEqual(await world.finish(page.confirm("", new Set(), click)), true);
+  await meet();
+  deepStrictEqual([root, middle, leaf, other].map(key => adaOrbit.me.fate(tasks, key)), ["here", "here", "here", "here"]);
+  strictEqual(adaOrbit.me.get(tasks, middle)!.title, "Canceled part");
+  await world.finish(page.leave());
+  for (const device of devices) await device.close();
 });

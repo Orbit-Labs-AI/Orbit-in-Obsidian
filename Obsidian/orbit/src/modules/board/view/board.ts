@@ -7,6 +7,7 @@ import { asWritten, derived, fill, state, toast, type From, type Live, type Stat
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { asAct, dropOf, type Drop } from "../moves.ts"
 import { localDay } from "../../../shared/day.ts"
+import { stayedInTrash } from "../../../shared/tasks.ts"
 import { planDrop } from "../rows/drop.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Item } from "../tasks.ts"
@@ -28,6 +29,7 @@ const words = {
   now: ["“{title}”现在是：{state}", "{title} is now: {state}"], saved: ["“{title}”已修改", "{title} is changed"],
   archived: ["“{title}”已归档", "{title} is archived"], back: ["“{title}”已从归档取回", "{title} is out of the archive"],
   deleted: ["“{title}”已移到回收站", "{title} is in the trash"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
+  restoredLeft: ["“{title}”已恢复；{left}留在回收站", "{title} is back; {left} stayed in the trash"], restoredWithLeft: ["“{title}”已恢复，连同 {n} 个子任务；{left}留在回收站", "{title} is back, with {n} of its subtasks; {left} stayed in the trash"],
   to: ["移到“{state}”", "Move to {state}"], along: ["移到“{state}”，连同 {n} 项未完成的子任务", "Move to {state}, together with {n} open subtasks"],
 } as const satisfies Record<string, Words>
 
@@ -246,13 +248,15 @@ export class Board {
 
   mayRestore(row: InTrash): boolean {
     this.#rights.value
-    return row.may && this.stay.may(restoreTask, { tasks: [row.key] }).yes
+    return row.may && this.stay.may(restoreTask, { tasks: [row.key, ...row.along.map(one => one.key)] }).yes
   }
 
-  restore({ key, title, revision, along }: InTrash, event: Event): Promise<Came> {
+  restore({ key, title, revision, along, stays }: InTrash, event: Event): Promise<Came> {
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
-    return this.#during(keys, this.#send({ key, title }, back, event, () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })).then(came => {
+    const left = stays.length ? pair(stayedInTrash(stays).names) : null
+    const said = left ? () => n ? fill(words.restoredWithLeft, { title, n, left }) : fill(words.restoredLeft, { title, left }) : () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })
+    return this.#during(keys, this.#send({ key, title }, back, event, said).then(came => {
       if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
       return came
     }))
@@ -321,11 +325,12 @@ export class Board {
     return this.act(item, revision => write({ key: item.key, title: item.title, revision: revision(item.key) }, change), event, () => fill(words.saved, { title: item.title }), { ...asks && { asks }, holds })
   }
   changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
-  isNow(item: Item) {
+  isNow(item: Item, title = item.title) {
     return (row: Task | undefined): Words => {
-      if (!row) return fill(words.deleted, { title: item.title })
-      if (row.archived !== item.row.archived) return fill(row.archived ? words.archived : words.back, { title: item.title })
-      return fill(words.now, { title: item.title, state: pair(statuses[row.status]) })
+      const name = row?.title ?? title
+      if (!row) return fill(words.deleted, { title: name })
+      if (row.archived !== item.row.archived) return fill(row.archived ? words.archived : words.back, { title: name })
+      return fill(words.now, { title: name, state: pair(statuses[row.status]) })
     }
   }
 

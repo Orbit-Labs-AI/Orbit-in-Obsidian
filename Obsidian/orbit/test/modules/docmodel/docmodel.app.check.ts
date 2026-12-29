@@ -1,0 +1,263 @@
+// Writing into notes in the real Obsidian, with the real store and the real way to the file, in an isolated profile and vault: node test/modules/docmodel/docmodel.app.check.ts [folder for pictures] [desk | phone] [part of the name of one step]
+import assert from "node:assert/strict";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+
+const [shots, scenario = "desk", only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
+const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
+const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
+const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
+const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
+
+const ready = async () => {
+  await hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running);
+  await hand.run(() => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running, ada = () => orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "tool");
+    const it = (window as any).check = {
+      async call(name: string, input: unknown) { try { return { out: (await ada().call(orbit.named(name), input)).out }; } catch (error: any) { return { refused: error.code, says: error.says?.en ?? String(error), detail: error.detail }; } },
+      async open(path: string, where?: string) { const { workspace, vault } = (window as any).app, leaf = where ? workspace.getLeaf("split", where) : workspace.getLeaf(false); await leaf.openFile(vault.getFileByPath(path), { state: { mode: "source", source: false } }); },
+      editors(path: string) { return (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file?.path === path).map((leaf: any) => leaf.view.editor.cm); },
+      put(path: string, words: string, which = 0) { const cm = it.editors(path)[which], at = cm.state.doc.toString().indexOf(words) + words.length; cm.focus(); cm.dispatch({ selection: { anchor: at }, scrollIntoView: true }); },
+      answers: undefined as any, answer: undefined as any,
+    };
+    orbit.me.items(orbit.part("docmodel").of.points.find((one: any) => one.id === "docmodel.growing"), (items: any[]) => { it.answers = items[0]?.code; });
+    return orbit.part("docmodel").start().then(() => undefined);
+  });
+};
+const call = (name: string, input: unknown): Promise<any> => hand.run((name: string, input: unknown) => (window as any).check.call(name, input), name, input);
+const open = (path: string, where?: string) => hand.run((path: string, where?: string) => (window as any).check.open(path, where), path, where);
+const put = (path: string, words: string, which = 0) => hand.run((path: string, words: string, which: number) => (window as any).check.put(path, words, which), path, words, which);
+const texts = (path: string): Promise<string[]> => hand.run((path: string) => (window as any).check.editors(path).map((cm: any) => cm.state.doc.toString()), path);
+const read = async (path: string, words: string) => { const { out, says } = await call("docmodel.get", { file: path, words }); assert.ok(out, says); return { at: out.blocks[0].at as string, since: out.version as string }; };
+const patch = async (path: string, since: string | undefined, edits: unknown[]) => { const done = await call("docmodel.patch", { file: path, ...(since && { since }), edits }); assert.ok(done.out, done.says); return done.out; };
+const saved = async (name: string, wanted: string) => { for (const end = Date.now() + 6000; Date.now() < end && await file(name) !== wanted; await rest(80)); assert.equal(await file(name), wanted); };
+const begin = async (path: string, at: string, since: string, key: string, where = "after") => assert.equal(await hand.run(async (file: string, at: string, since: string, key: string, where: string) => {
+  const it = (window as any).check, { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  it.answer = await it.answers.begin({ file, at, since, where, key }, orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "tool"));
+  return it.answer.state ?? JSON.stringify(it.answer);
+}, path, at, since, key, where), "open");
+const push = (more: string) => hand.run((more: string) => (window as any).check.answer.push(more), more);
+const finish = (): Promise<any> => hand.run(async () => { const { refused, saved } = await (window as any).check.answer.finish(); return { refused, saved }; });
+const box = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-growing")].map(one => one.innerText.replace(/\n+/g, "\n").trim()));
+
+const steps: [string, () => Promise<void>][] = [
+  ["a person types in the paragraph in which an agent changes a word: every letter stands, and so does the word; one undo takes back the agent's", async () => {
+    await open("Delta.md");
+    const { at, since } = await read("Delta.md", "tonnes");
+    await put("Delta.md", "million tonnes");
+    let writing: Promise<any> | undefined;
+    for (const [i, letter] of [..." or so, they say"].entries()) { await hand.type(letter); if (i === 5) writing = patch("Delta.md", since, [{ do: "words", at, find: "120", text: "118" }]); }
+    assert.ok((await writing).saved !== undefined);
+    const wanted = DELTA.replace("120 million tonnes", "118 million tonnes or so, they say");
+    assert.deepEqual(await texts("Delta.md"), [wanted]);
+    await saved("Delta.md", wanted);
+    const now = await read("Delta.md", "retreats");
+    await patch("Delta.md", now.since, [{ do: "replace", at: now.at, text: "The coast stays." }, { do: "insert", at: now.at, text: "Or does it?" }]);
+    await hand.key("z", "KeyZ", 90, META);
+    assert.deepEqual(await texts("Delta.md"), [wanted]);
+    await saved("Delta.md", wanted);
+  }],
+  ["nothing is written into the middle of a character that is being composed", async () => {
+    const { at, since } = await read("Delta.md", "last paragraph");
+    await put("Delta.md", "stands here");
+    await session.host.cdp!.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+    const writing = patch("Delta.md", since, [{ do: "words", at, find: "last", text: "final" }]);
+    await rest(300);
+    assert.ok((await texts("Delta.md"))[0]!.includes("The last paragraph"));
+    await hand.type("你好");
+    await writing;
+    assert.ok((await texts("Delta.md"))[0]!.includes("The final paragraph stands here你好."));
+  }],
+  ["a note that is open twice: both editors and the file have the change, also after typing in turns in both", async () => {
+    await open("Twice.md");
+    await open("Twice.md", "vertical");
+    await rest();
+    const { at, since } = await read("Twice.md", "tonnes");
+    for (const which of [0, 1, 0]) { await put("Twice.md", "million tonnes", which); await hand.type(String(which)); await rest(120); }
+    const done = await call("docmodel.patch", { file: "Twice.md", since, edits: [{ do: "words", at, find: "120", text: "118" }] });
+    assert.ok(done.out, done.says);
+    const both = await texts("Twice.md");
+    assert.equal(both.length, 2);
+    assert.equal(both[0], both[1]);
+    assert.ok(/118 million tonnes[01]{3}\./.test(both[0]!), both[0]);
+    await saved("Twice.md", both[0]!);
+  }],
+  ["a closed note is changed in its file, and line ends and marks of Windows stay where they are, open or closed", async () => {
+    const { at, since } = await read("Closed.md", "tonnes");
+    assert.equal((await patch("Closed.md", since, [{ do: "words", at, find: "120", text: "118" }])).saved, true);
+    assert.equal(await file("Closed.md"), DELTA.replace("120", "118"));
+    const wanted = MIXED.replace("on Windows", "on an old PC").replace("a Mac.", "a Mac.\n\nAdded.");
+    for (const name of ["Mixed.md", "Mixed open.md"]) {
+      if (name === "Mixed open.md") { await open(name); await rest(); }
+      const mixed = await read(name, "Windows"), mac = await read(name, "Mac");
+      await patch(name, mac.since, [{ do: "words", at: mixed.at, find: "Windows", text: "an old PC" }, { do: "insert", at: mac.at, text: "Added." }]);
+      await rest(300);
+      const got = await file(name);
+      assert.equal(got.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), wanted.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), name);
+      assert.ok(got.startsWith("\uFEFF# Mixed\r\n\r\n") && got.endsWith("🙂.\r\n") && got.includes("a Mac.\n"), name + JSON.stringify(got));
+    }
+  }],
+  ["another program changes the file, closed or open: the write is refused with what stands there now, gets through at the second try, and all words are kept", async () => {
+    const first = await read("Disk.md", "tonnes");
+    await writeFile(join(session.vault, "Disk.md"), DELTA.replace("120", "121"));
+    await rest(500);
+    const no = await call("docmodel.patch", { file: "Disk.md", since: first.since, edits: [{ do: "remove", at: first.at }] });
+    assert.ok(no.refused && no.detail.refused[0].candidates[0].text.includes("121"), JSON.stringify(no));
+    assert.equal(await file("Disk.md"), DELTA.replace("120", "121"));
+    await patch("Disk.md", no.detail.version, [{ do: "words", at: no.detail.refused[0].candidates[0].at, find: "121", text: "122" }]);
+    await open("Disk.md");
+    await rest();
+    const { at, since } = await read("Disk.md", "tonnes");
+    await writeFile(join(session.vault, "Disk.md"), DELTA.replace("120", "122").replace("stands here", "stands there"));
+    const unsure = await call("docmodel.patch", { file: "Disk.md", since, edits: [{ do: "words", at, find: "122", text: "123" }] });
+    assert.equal(unsure.refused, "unsure", "a change from the disk proves nothing, also in an open note");
+    await patch("Disk.md", unsure.detail.version, [{ do: "words", at: unsure.detail.refused[0].candidates[0].at, find: "122", text: "123" }]);
+    await saved("Disk.md", DELTA.replace("120", "123").replace("stands here", "stands there"));
+    assert.deepEqual(await texts("Disk.md"), [await file("Disk.md")]);
+  }],
+  ["reading writes nothing", async () => {
+    const before = (await stat(join(session.vault, "Other.md"))).mtimeMs;
+    await call("docmodel.get-outline", { file: "Other.md" });
+    await call("docmodel.get", { file: "Other" });
+    await rest(300);
+    assert.equal((await stat(join(session.vault, "Other.md"))).mtimeMs, before);
+  }],
+  ["an answer grows beside its block while the person writes, enters the note once, and one undo takes it back", async () => {
+    // The first formula of a session makes Obsidian replace the first letter by itself, which is a step of undo.
+    await open("Formula.md");
+    await rest(900);
+    await open("Answer.md");
+    const { at, since } = await read("Answer.md", "tonnes");
+    await begin("Answer.md", at, since, "one");
+    await put("Answer.md", "million tonnes");
+    const answer = "About a **third** of it:\n\n| Year | Tonnes |\n| --- | --- |\n| 1990 | 120 |\n\n- [ ] check $E = mc^2$\n";
+    let typed = "";
+    for (const [i, token] of answer.match(/\s*\S+/g)!.entries()) { await push(token); if (i % 3 === 0) { typed += "x"; await hand.type("x"); } }
+    await put("Answer.md", "stands here");
+    await hand.type(", still");
+    const mine = DELTA.replace("million tonnes", "million tonnes" + typed).replace("stands here", "stands here, still");
+    assert.deepEqual(await texts("Answer.md"), [mine]);
+    await hand.until("the answer is drawn", () => document.querySelector(".orbit-growing table td") && document.querySelector(".orbit-growing strong"));
+    await rest(300);
+    await hand.picture("growing");
+    const beside = await hand.run(() => { const lines = [...document.querySelectorAll(".cm-line")], block = lines.find(one => one.textContent!.includes("million"))!.getBoundingClientRect(), box = document.querySelector(".orbit-growing")!.getBoundingClientRect(), next = lines.find(one => one.textContent!.includes("call Anna"))!.getBoundingClientRect(); return [block.bottom <= box.top + 1, box.bottom <= next.top + 1, box.width <= document.querySelector(".cm-content")!.getBoundingClientRect().width + 1, box.bottom - document.querySelector(".orbit-growing-ground")!.lastElementChild!.getBoundingClientRect().bottom < 40]; });
+    assert.deepEqual(beside, [true, true, true, true], "directly behind its block, before the next, no wider than the text, no higher than the answer");
+    assert.equal((await finish()).refused, undefined);
+    assert.deepEqual(await box(), []);
+    const whole = mine.replace(typed + ".", typed + ".\n\n" + answer.trimEnd());
+    assert.deepEqual(await texts("Answer.md"), [whole]);
+    await saved("Answer.md", whole);
+    await hand.picture("written");
+    await hand.key("z", "KeyZ", 90, META);
+    assert.deepEqual(await texts("Answer.md"), [mine]);
+    await saved("Answer.md", mine);
+  }],
+  ["letters, Enter and Backspace beside a shown answer do what they do without one, also on the last line of a note", async () => {
+    const enter = () => hand.key("Enter", "Enter", 13), back = () => hand.key("Backspace", "Backspace", 8);
+    for (const [name, words, whole] of [["Answer.md", "tonnesxxxxxxxxx.", null], ["Last.md", "behind me", null], ["Answer.md", "Delta", null]] as const) {
+      const results: string[] = [];
+      for (const isShown of [false, true]) {
+        await open("Other.md");
+        await writeFile(join(session.vault, name), name === "Last.md" ? "# Last\n\nNo line break behind me" : DELTA.replace("million tonnes", "million tonnesxxxxxxxxx"));
+        await rest(300);
+        await open(name);
+        await rest(200);
+        if (isShown) { const { at, since } = await read(name, words); await begin(name, at, since, "keys-" + name + words); await push("One.\n\nTwo."); await rest(200); }
+        await put(name, words);
+        await hand.type("a"); await hand.type("b"); await enter(); await hand.type("c"); await enter(); await hand.type("d"); await back(); await back(); await back(); await hand.type("e");
+        await hand.key("ArrowDown", "ArrowDown", 40); await hand.type("f"); await rest(150);
+        results.push((await texts(name))[0]!);
+        if (isShown) await hand.run(() => (window as any).check.answer.drop());
+      }
+      assert.equal(results[1], results[0], name + " " + words + String(whole ?? ""));
+    }
+  }],
+  ["the note is closed and opened again, and opened a second time, while the answer grows: it is there each time", async () => {
+    const { at, since } = await read("Answer.md", "retreats");
+    await begin("Answer.md", at, since, "two");
+    await push("Because the dam");
+    await hand.until("it is drawn", () => document.querySelector(".orbit-growing")?.textContent?.includes("Because"));
+    await open("Other.md");
+    await rest();
+    assert.deepEqual(await box(), []);
+    await push(" keeps the sand.");
+    await open("Answer.md");
+    await hand.until("it stands there again", () => document.querySelector(".orbit-growing")?.textContent?.includes("Because the dam keeps the sand."));
+    await open("Answer.md", "vertical");
+    await hand.until("in both", () => document.querySelectorAll(".orbit-growing").length >= 2);
+    await hand.run(() => (window as any).check.answer.drop());
+    assert.deepEqual(await box(), []);
+    assert.ok(!(await file("Answer.md")).includes("Because"));
+  }],
+  ["its paragraph is deleted: the answer says so, enters nowhere, and comes home with the undo", async () => {
+    await hand.run(() => { const [, second] = (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file?.path === "Answer.md"); second?.detach(); });
+    await open("Other.md");
+    await writeFile(join(session.vault, "Answer.md"), DELTA);
+    await rest(300);
+    await open("Answer.md");
+    await rest(200);
+    const { at, since } = await read("Answer.md", "retreats");
+    await begin("Answer.md", at, since, "three");
+    await push("It has no home now.");
+    await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), from = cm.state.doc.toString().indexOf("The coast"); cm.focus(); cm.dispatch({ changes: { from, to: cm.state.doc.toString().indexOf("The dam") }, userEvent: "delete.selection" }); });
+    await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
+    await hand.picture("lost");
+    assert.equal((await finish()).refused[0].why, "homeless");
+    await hand.key("z", "KeyZ", 90, META);
+    await hand.until("it is home", async () => { await (window as any).check.call("docmodel.get-outline", { file: "Answer.md" }); return !!document.querySelector(".orbit-growing:not([data-lost])"); });
+    assert.equal((await finish()).refused, undefined);
+    assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
+  }],
+  ["a person writes over the whole paragraph, letter by letter or with a paste, also the same words: the answer enters nowhere, the undo brings it home, and nobody else gets its key", async () => {
+    const WHOLE = "The coast retreats each year.";
+    for (const how of ["typed", "pasted"]) {
+      const { at, since } = await read("Answer.md", "retreats"), before = (await texts("Answer.md"))[0]!;
+      await begin("Answer.md", at, since, how);
+      assert.equal(await hand.run(async (at: string, since: string, key: string) => {
+        const it = (window as any).check, { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        return (await it.answers.begin({ file: "Answer.md", at, since, where: "after", key }, orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "tool"))).refused?.[0].why;
+      }, at, since, how), "busy");
+      await push("Said once it was " + how + ".");
+      await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), line = cm.state.doc.line(3); cm.focus(); cm.dispatch({ selection: { anchor: line.from, head: line.to } }); });
+      await rest(100);
+      if (how === "typed") { await hand.type(WHOLE[0]!); await hand.type(WHOLE.slice(1)); }
+      else await hand.run((text: string) => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", text); (window as any).check.editors("Answer.md")[0].contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })); }, WHOLE);
+      await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
+      assert.equal((await texts("Answer.md"))[0], before);
+      assert.equal((await finish()).refused[0].why, "homeless");
+      await hand.key("z", "KeyZ", 90, META);
+      assert.equal((await texts("Answer.md"))[0], before);
+      assert.equal((await finish()).refused, undefined);
+      assert.equal((await texts("Answer.md"))[0], before.replace(WHOLE, WHOLE + "\n\nSaid once it was " + how + "."));
+    }
+  }],
+];
+const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the answer stands in the width of the note, its table too, and says when it has lost its place", async () => {
+  await hand.run(() => { localStorage.setItem("language", "zh"); const { vault } = (window as any).app; vault.setConfig("theme", "obsidian"); return vault.saveConfig?.(); });
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
+  await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+  await rest(2500);
+  await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+  await ready();
+  await pastFirstPage(hand);
+  await writeFile(join(session.vault, "Answer.md"), "# 三角洲\n\n大坝每年拦住 1.2 亿吨泥沙。\n\n@AlphainO 海岸为什么后退？\n\n- [ ] 给安娜打电话\n");
+  await rest(400);
+  await open("Answer.md");
+  const { at, since } = await read("Answer.md", "海岸");
+  await begin("Answer.md", at, since, "phone");
+  await push("因为**三分之一**的泥沙留在了大坝后面：\n\n| 年份 | 泥沙 | 海岸线的变化和测量方法 |\n| --- | --- | --- |\n| 1990 | 1.2 亿吨 | 每年后退 3 米，由航空照片测得 |\n\n- [ ] 与 2025 年的测量核对\n");
+  await hand.until("it is drawn", () => document.querySelector(".orbit-growing table td"));
+  await rest(500);
+  const [left, right, box] = await hand.run(() => { const { left, right } = document.querySelector(".orbit-growing")!.getBoundingClientRect(); const table = document.querySelector(".orbit-growing table td")!.getBoundingClientRect(); return [left, right, document.elementFromPoint(table.left + 4, table.top + 4)?.closest(".orbit-growing") && document.body.classList.contains("theme-dark") ? "seen in the dark" : "not seen"]; });
+  assert.ok(left >= 0 && right <= 360 && box === "seen in the dark", String([left, right, box]));
+  await hand.picture("growing");
+  await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), text = cm.state.doc.toString(); cm.dispatch({ changes: { from: text.indexOf("@AlphainO"), to: text.indexOf("- [ ]") }, userEvent: "delete.selection" }); });
+  await hand.until("it says so", () => document.querySelector(".orbit-growing-lost")?.textContent?.includes("已无法确定所回答的是哪一段"));
+  await hand.picture("lost");
+  await hand.run(() => (window as any).check.answer.drop());
+  await hand.until("it is gone", () => !document.querySelector(".orbit-growing"));
+}]];
+await walk(session, hand, "docmodel", ready, (scenario === "phone" ? phone : steps).filter(([name]) => name.includes(only)));
