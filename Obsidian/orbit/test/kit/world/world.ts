@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { net, notes, type Notes } from "./contracts/platform.ts";
 import type { Clock, Disk, Host, Module, Screen, Setup } from "../../../src/kernel/index.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
@@ -167,6 +168,22 @@ export class MemoryDisk implements Disk {
   }
 }
 
+const require = createRequire(import.meta.url);
+
+/** The given modules and those of the package that they need, so that a test names only what it is about. What it brings itself stays. */
+export function withNeeds(given: readonly Module[]): readonly Module[] {
+  const all = [...given], known = new Set(given.map(({ of }) => of.id));
+  for (const { of } of all) for (const { id } of of.needs ?? []) {
+    if (known.has(id)) continue;
+    const { modules } = require("../../../src/modules/index.ts") as typeof import("../../../src/modules/index.ts");
+    const needed = modules.find(module => module.of.id === id);
+    if (!needed) continue;
+    known.add(id);
+    all.push(needed);
+  }
+  return all;
+}
+
 export class Device {
   readonly world: World;
   readonly person: string;
@@ -184,7 +201,7 @@ export class Device {
     this.world = world;
     if (modules.some(module => module.of.id === "calendar" && module.of.alarms)) world.standing();
     this.person = person;
-    this.modules = modules;
+    this.modules = withNeeds(modules);
     this.disk = new MemoryDisk(world, this.fuse);
     this.local = new MemoryDisk(world, this.fuse);
     this.#more = more;

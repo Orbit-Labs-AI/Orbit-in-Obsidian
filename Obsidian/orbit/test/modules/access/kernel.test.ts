@@ -552,6 +552,8 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    ...Object.fromEntries(["edit-through", "join", "move", "recover", "show", "split", "take-out", "undo"].map(name => ["compose." + name, "the journal checks each source and destination through managed.create and managed.write"])),
+    "export.copy-markdown": "reads Markdown and writes only to the clipboard",
     "search.copy": "reads matching notes and sends the selected text to the clipboard, without changing files",
     "search.rebuild": "reads vault files to refresh the search index without modifying them",
     "template.create": "managed.create checks the actual template path through docmodel.patch",
@@ -564,7 +566,7 @@ test("every operation that can write files names its targets or explains where t
     "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
     ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
     "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
-    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+    ...Object.fromEntries(["approve", "give-back", "reopen", "revise", "send-back", "submit", "update", "withdraw"].map(name => ["review." + name, reads])),
   };
   const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
   assert.deepEqual(silent.sort(), Object.keys(none).sort());
