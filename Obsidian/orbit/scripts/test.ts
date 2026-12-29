@@ -5,10 +5,12 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
 import { bundleInputs } from "./build.ts";
-import { imports, paths } from "./imports.ts";
+import { imports } from "./imports.ts";
+import { discoverTestFiles, namedTests } from "./test-files.ts";
 
-const testPattern = "test/**/*.test.{ts,mts,cts,js,mjs,cjs}";
-const globalFiles = new Set(["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"]);
+export { namedTests };
+
+const globalFiles = new Set(["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts", "scripts/test-files.ts"]);
 
 export type Selection = { tests: string[]; unread: string[] };
 
@@ -68,24 +70,10 @@ function mirroredFloor(file: string) {
   return `test/${parts[1]}`;
 }
 
-export function namedTests(dir: string, filters: string[]) {
-  const tests = paths(dir, testPattern);
-  if (!filters.length) return tests;
-  const selected = new Set<string>();
-  for (const filter of filters) {
-    const name = filter.split(sep).join("/");
-    const exact = tests.find(file => file === name || resolve(filter) === join(dir, file));
-    const matches = exact ? [exact] : tests.filter(file => file.includes(name));
-    if (!matches.length) throw new Error(`No test matches ${filter}`);
-    for (const file of matches) selected.add(file);
-  }
-  return tests.filter(file => selected.has(file));
-}
-
 export function selectTests(dir: string, changed: string[]): Selection {
   if (!changed.length) return { tests: [], unread: [] };
   const root = realRoot(dir);
-  const tests = paths(root, testPattern);
+  const tests = discoverTestFiles(root);
   const testSet = new Set(tests);
   const affected = new Set(changed);
   if (changed.some(file => globalFiles.has(file))) return { tests, unread: [] };

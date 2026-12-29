@@ -1,5 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict"
 import { after, before, describe, test } from "node:test"
+import { assertLocalBudget } from "../../kit/timing.ts"
 import type { BoardView } from "../../../src/contracts/board.ts"
 import { openChrome } from "../../ui/kit/chrome.ts"
 import type { Screen } from "../../ui/kit/screen.ts"
@@ -301,7 +302,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
 })
 
 describe("measured alone, when no other page takes the processor", () => {
-  test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000, tags: ["board.long-lists"] }, () => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
+  test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000, tags: ["board.long-lists"] }, t => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
     const took = await page.screen.run(async () => {
@@ -316,7 +317,7 @@ describe("measured alone, when no other page takes the processor", () => {
       return all.sort((a, b) => a - b).map(Math.round)
     })
     console.log("a key in the search, until it is drawn, ms:", took.join(" "), "· elements", elements)
-    ok(took[5]! <= 50, `the median key took ${took[5]} ms`)
+    assertLocalBudget(t, took[5]!, 50, "median search keystroke in 2,000-task list", { inclusive: true })
     const drawn = await page.screen.run(async () => {
       const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")], [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === `item:0:${key}`)![0], touched = new Set<string>()
       const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-list-line[data-kind=row]"); if (line) touched.add(line.dataset["id"]!) } })
