@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { register } from "../../../src/platform/host/location.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 
-test("a phone that has only read or drafted keeps its device and drafts at the next start", async () => {
+test("a phone that has only read or drafted keeps its device and drafts at the next start", { tags: ["store.device-id"] }, async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (devices: string[]) => register(registry, { folder: "app-id" }, devices, signal);
   const first = await open(["a-colleague"]);
