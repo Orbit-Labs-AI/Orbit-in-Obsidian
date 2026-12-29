@@ -4,6 +4,8 @@ import type { StillTheme } from "../../../shared/still-theme.ts";
 import type { Still, StillListItem } from "../../../shared/still.ts";
 import type { LocaleLabels } from "./themes.ts";
 
+import type { TablePlan } from "./table-layout.ts";
+
 export type WordExportWarningCode =
   | "math-fallback"
   | "math-partial"
@@ -64,5 +66,6 @@ export type BuildContext = {
   listInstance: number;
   inFootnote: boolean;
   quoteDepth: number;
+  nextTable: TablePlan | undefined;
   readonly stats: { -readonly [K in Exclude<keyof WordExportStats, "durationMs">]: number };
 };

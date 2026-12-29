@@ -912,3 +912,27 @@ for (const [system, installed, body, heading, alternate] of [
     assert.equal(findAll(entry, "w:altName")[0]?.attrs["w:val"], alternate);
   });
 }
+
+test("export.word: extending a row after a vertical merge keeps every value and warns only for the overlap", async () => {
+  const result = await exportWord({
+    meta: {},
+    blocks: [{
+      is: "table",
+      head: ["Left", "Right"],
+      align: ["left", "right"],
+      rows: [
+        ["A", { content: "B", rowSpan: 2 }],
+        [{ content: "C", colSpan: 2 }, "D", "E"],
+      ],
+    }],
+  });
+  assert.deepEqual(result.warnings.map(w => [w.code, w.detail]), [["table-cell-overflow", "C"]]);
+  const report = validateDocxPackage(result.bytes);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+  const rows = findAll(report.xml.get("word/document.xml")!, "w:tr");
+  assert.deepEqual(rows.map(row => findAll(row, "w:tc").map(cell => collectText(cell))), [
+    ["Left", "Right", "", ""],
+    ["A", "B", "", ""],
+    ["C", "", "D", "E"],
+  ]);
+});

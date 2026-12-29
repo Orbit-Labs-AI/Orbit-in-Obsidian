@@ -6,11 +6,10 @@ import type { BuildContext, WordExportOptions, WordExportResult } from "./contex
 import { buildFontTableXml, eastAsianFonts } from "./fonts.ts";
 import { collapseSingleLine, buildCoverElements, buildTocElements } from "./front-matter.ts";
 import { createNumberingConfig } from "./numbering.ts";
-import { buildRuns } from "./runs.ts";
 import { preIndexBookmarks } from "./bookmarks.ts";
-import { mmToTwip, ptToHalfPt, sanitizeXmlText } from "./sanitize.ts";
+import { mmToTwip, sanitizeXmlText } from "./sanitize.ts";
 import { buildStylesXml, textHeightTwip, textWidthTwip } from "./styles.ts";
-import { buildTable, shouldUseLandscapeForTable } from "./tables.ts";
+import { buildTable, needsLandscape } from "./tables.ts";
 import { isCjkLanguage, paperDimensionsMm, resolveLocale, themeForLanguage } from "./themes.ts";
 
 function makeHeadersFooters(
@@ -126,6 +125,7 @@ export async function exportWord(
     listInstance: 0,
     inFootnote: false,
     quoteDepth: 0,
+    nextTable: undefined,
     stats: {
       blocks: 0,
       headings: 0,
@@ -181,7 +181,8 @@ export async function exportWord(
     sections[sections.length - 1]!.children.push(...items);
   };
 
-  const initialWidth = theme.paper.orientation === "landscape" ? landscapeWidth : portraitWidth;
+  const initialWidth = allowLandscapeWide ? portraitWidth : landscapeWidth;
+  const initialHeight = allowLandscapeWide ? portraitHeight : landscapeHeight;
   const coverBuilt = buildCoverElements(ctx, doc, initialWidth);
   pushToCurrent(coverBuilt.elements);
   let pendingPageBreak = coverBuilt.wantsBreakAfter;
@@ -193,7 +194,7 @@ export async function exportWord(
   }
 
   const isWideTable = (b: Still | undefined): b is Extract<Still, { is: "table" }> =>
-    Boolean(allowLandscapeWide && b && b.is === "table" && shouldUseLandscapeForTable(b, portraitWidth));
+    Boolean(allowLandscapeWide && b && b.is === "table" && needsLandscape(ctx, b, portraitWidth));
 
   const isShortLeadIn = (b: Still | undefined): boolean => {
     if (!b) return false;
@@ -219,36 +220,18 @@ export async function exportWord(
         landscapeChildren.push(...buildBlock(ctx, doc.blocks[j]!, landscapeWidth, landscapeHeight, "Normal"));
       }
       const wideBlock = doc.blocks[wideIdx] as Extract<Still, { is: "table" }>;
-      const built = buildTable(
-        docx,
-        wideBlock,
-        theme,
-        landscapeWidth,
-        (t, ov) => buildRuns(ctx, t, landscapeWidth, ov),
-        {
-          ...(ctx.blockBookmarks.get(wideBlock) ? { bookmarkId: ctx.blockBookmarks.get(wideBlock)! } : {}),
-          captionSizeHalfPt: ptToHalfPt(theme.sizes.captionPt),
-        },
-      );
       ctx.stats.blocks++;
-      ctx.stats.tables++;
-      if (built.scaled) {
-        ctx.warnings.push({
-          code: "wide-table-scaled",
-          message: "Wide landscape table font and padding were scaled down to fit",
-        });
-      }
-      for (const w of built.warnings) ctx.warnings.push(w);
-      landscapeChildren.push(...built.elements);
+      landscapeChildren.push(...buildTable(ctx, wideBlock, landscapeWidth, {
+        kind: "landscape",
+        bookmarkId: ctx.blockBookmarks.get(wideBlock),
+      }));
       sections.push({ orientation: "landscape", children: landscapeChildren });
       sections.push({ orientation: "portrait", children: [] });
       i = wideIdx;
       continue;
     }
 
-    const availW = theme.paper.orientation === "landscape" ? landscapeWidth : portraitWidth;
-    const availH = theme.paper.orientation === "landscape" ? landscapeHeight : portraitHeight;
-    const built = buildBlock(ctx, block, availW, availH, "Normal", pendingPageBreak);
+    const built = buildBlock(ctx, block, initialWidth, initialHeight, "Normal", pendingPageBreak);
     if (built.length > 0) pendingPageBreak = false;
     pushToCurrent(built);
   }

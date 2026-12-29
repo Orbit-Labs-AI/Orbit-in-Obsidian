@@ -427,24 +427,10 @@ function buildPicture(
   }
 
   if (block.table) {
-    ctx.stats.tables++;
-    const keepWholeTable = Boolean(keepNextAfter && block.table.rows.length <= 3);
-    const built = buildTable(
-      ctx.docx,
-      block.table,
-      ctx.theme,
-      availableWidthTwip,
-      (t, ov) => buildRuns(ctx, t, availableWidthTwip, ov),
-      { keepAllWithNext: keepWholeTable, captionSizeHalfPt: captionMathSize },
-    );
-    if (built.scaled) {
-      ctx.warnings.push({
-        code: "wide-table-scaled",
-        message: "Wide picture data table font and padding were scaled down to fit the page width",
-      });
-    }
-    for (const w of built.warnings) ctx.warnings.push(w);
-    elements.push(...built.elements);
+    elements.push(...buildTable(ctx, block.table, availableWidthTwip, {
+      kind: "picture",
+      keepAllWithNext: Boolean(keepNextAfter && block.table.rows.length <= 3),
+    }));
   }
 
   return elements;
@@ -531,27 +517,7 @@ export function buildBlock(
   }
 
   if (block.is === "table") {
-    ctx.stats.tables++;
-    const built = buildTable(
-      ctx.docx,
-      block,
-      ctx.theme,
-      availableWidthTwip,
-      (t, ov) => buildRuns(ctx, t, availableWidthTwip, ov),
-      {
-        ...(bm ? { bookmarkId: bm } : {}),
-        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
-        captionSizeHalfPt: ptToHalfPt(ctx.theme.sizes.captionPt),
-      },
-    );
-    if (built.scaled) {
-      ctx.warnings.push({
-        code: "wide-table-scaled",
-        message: "Wide table font and padding were scaled down to fit the page width",
-      });
-    }
-    for (const w of built.warnings) ctx.warnings.push(w);
-    return built.elements;
+    return buildTable(ctx, block, availableWidthTwip, { kind: "body", bookmarkId: bm, pageBreakBefore });
   }
 
   if (block.is === "numbers") {
