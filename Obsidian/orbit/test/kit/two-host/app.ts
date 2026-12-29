@@ -12,7 +12,7 @@ import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import { startOrbitTeam } from "./team-guard.ts";
 import type {
-  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, ReviewSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, ReviewSummary, RightsCheck, RightsEvidence, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -48,6 +48,8 @@ interface RenderedCopy {
 
 export interface AdapterContext {
   login: string;
+  otherLogin?: string;
+  autoTrust?: boolean;
   home: string;
   vault: string;
   userdata: string;
@@ -68,6 +70,8 @@ export interface PeerAdapter {
   ownsApp(): Promise<boolean>;
   person(): Promise<string>;
   personId(): Promise<string>;
+  trustPeer(): Promise<void>;
+  rights(check: RightsCheck): Promise<Partial<RightsEvidence>>;
   pauseSync(): Promise<void>;
   resumeSync(): Promise<void>;
   syncOnce(): Promise<SyncSnapshot>;
@@ -617,6 +621,12 @@ class Dev23Adapter implements PeerAdapter {
 
   async personId(): Promise<string> {
     return "";
+  }
+
+  async trustPeer(): Promise<void> {}
+
+  async rights(_check: RightsCheck): Promise<Partial<RightsEvidence>> {
+    return {};
   }
 
   async captureScreenshot(name: string): Promise<string | null> {
@@ -1302,6 +1312,7 @@ export class OrbitAdapter implements PeerAdapter {
         return true;
       }, this.ctx.login);
       await this.waitKernelReady(host);
+      if (this.ctx.founding === false && this.ctx.autoTrust === true) await this.trustPeer();
       await startOrbitTeam((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
       await pollUntil(async () => {
         const now = await this.orbitRequest<{ phase?: string }>("sync.now", {});
@@ -1348,6 +1359,83 @@ export class OrbitAdapter implements PeerAdapter {
       const running = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { host?: { person?: { id?: string } } } } } } } }).app?.plugins?.plugins?.orbit?.running;
       return running?.host?.person?.id ?? "";
     });
+  }
+
+  async trustPeer(): Promise<void> {
+    const other = this.ctx.otherLogin;
+    if (!other) return;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const listed = await this.orbitRequest<Array<{ source: string; person?: string | null; whose?: string | null; is?: string }>>("identity.list-devices", {});
+      if (!listed.ok) throw new Error(this.ctx.login + ": identity.list-devices failed: " + listed.error);
+      const rows = listed.value.filter(row => (row.person === other || row.whose === other) && row.is !== "gone" && row.is !== "stopped");
+      const waiting = rows.filter(row => row.is === "waiting");
+      if (rows.length && !waiting.length) return;
+      if (waiting.length) {
+        for (const row of waiting) {
+          const trusted = await this.orbitRequest("identity.trust-device", { key: row.source, person: other }, true);
+          if (!trusted.ok) throw new Error(this.ctx.login + ": identity.trust-device failed: " + trusted.error);
+        }
+        await this.orbitRequest("sync.now", {});
+        continue;
+      }
+      await this.orbitRequest("sync.now", {});
+      await new Promise<void>(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error(this.ctx.login + ": the device of " + other + " never appeared to trust");
+  }
+
+  async rights(check: RightsCheck): Promise<Partial<RightsEvidence>> {
+    type TeamStatus = { maintains?: boolean | null; maintainers?: string[]; protection?: { topLevel?: boolean } };
+    const teamStatus = async () => {
+      const res = await this.orbitRequest<TeamStatus>("guard.team-status", {});
+      return res.ok ? res.value : null;
+    };
+    if (check === "self-promote") {
+      const own = await this.orbitRequest<{ person?: string }>("identity.get", {});
+      const person = own.ok ? String(own.value?.person ?? "") : "";
+      const attempt = await this.orbitRequest("guard.hand-over-maintainers", { add: [person] }, true);
+      const after = await teamStatus();
+      return {
+        joinerPerson: person,
+        selfPromoteRefused: !attempt.ok,
+        selfPromoteError: attempt.ok ? "" : attempt.error,
+        joinerMaintainsBefore: after ? after.maintains ?? null : null,
+        joinerMaintainersBefore: after?.maintainers ?? [],
+      };
+    }
+    if (check === "maintainers") {
+      const status = await teamStatus();
+      return { adminMaintains: status ? status.maintains ?? null : null, adminMaintainers: status?.maintainers ?? [] };
+    }
+    if (check === "appoint-maintainer") {
+      const other = this.ctx.otherLogin ?? "";
+      const res = await this.orbitRequest("guard.hand-over-maintainers", { add: [other] }, true);
+      return { appointed: res.ok, appointedError: res.ok ? "" : res.error };
+    }
+    if (check === "accept-appointment") {
+      const status = await teamStatus();
+      return { joinerMaintainsAppointed: status ? status.maintains ?? null : null, joinerMaintainersAppointed: status?.maintainers ?? [] };
+    }
+    if (check === "remove-maintainer") {
+      const other = this.ctx.otherLogin ?? "";
+      const res = await this.orbitRequest("guard.hand-over-maintainers", { remove: [other] }, true);
+      return { removedMaintainer: res.ok, removedMaintainerError: res.ok ? "" : res.error };
+    }
+    if (check === "after-removal") {
+      const status = await teamStatus();
+      const attempt = await this.orbitRequest("guard.update-protection", { topLevel: false }, true);
+      return {
+        joinerMaintainsAfter: status ? status.maintains ?? null : null,
+        joinerMaintainersAfter: status?.maintainers ?? [],
+        removedWriteRefused: !attempt.ok,
+        removedWriteError: attempt.ok ? "" : attempt.error,
+      };
+    }
+    if (check === "observe-removed") {
+      const status = await teamStatus();
+      return { adminMaintainersAfter: status?.maintainers ?? [] };
+    }
+    throw new Error("unknown rights check " + check);
   }
 
   async pauseSync(): Promise<void> {
