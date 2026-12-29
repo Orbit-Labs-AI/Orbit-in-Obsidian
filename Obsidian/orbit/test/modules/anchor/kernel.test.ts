@@ -1984,6 +1984,47 @@ async function manyPassages() {
   return { ...setup, read };
 }
 
+test("rapid autosaves coalesce checked positions, keeping the latest proof on leaving the note and on sleep", { tags: ["anchor.restart", "anchor.follow-typing"] }, async t => {
+  const { world, ann, file, anchor } = await manyPassages();
+  t.after(ann.close);
+  const watch = () => ann.anchors.watch(file, () => {});
+  const stop = watch(), other = watch();
+  let text = INITIAL_TEXT;
+  ann.anchors.see(file, text);
+  await world.run();
+  const saved = () => ann.seen(anchor)!.$.last.act;
+  const edit = async (price: number) => {
+    const next = INITIAL_TEXT.replace("40 crowns", price + " crowns");
+    ann.anchors.see(file, next, [Edits.of([minimalChange(text, next)])]);
+    text = next;
+    ann.services.files.put(NOTE_PATH, text);
+    await world.run(world.now + 500);
+  };
+  const writes = new Set([saved()]);
+  for (let price = 41; price <= 48; price++) {
+    await edit(price);
+    writes.add(saved());
+  }
+  assert.ok(writes.size <= 2, `eight saves inside four seconds made ${writes.size - 1} writes`);
+  const first = saved();
+  stop();
+  await world.run(world.now + 500);
+  assert.equal(saved(), first, "the second pane is still open");
+  await world.run(world.now + 10_000);
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text));
+  await edit(49);
+  other();
+  await world.run(world.now + 500);
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text), "last pane closed");
+  const close = watch();
+  await edit(50);
+  await edit(51);
+  await world.finish(ann.orbit.leaving());
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text), "host leaving");
+  assert.equal(new Set([...ann.orbit.me.all(seen)].map(row => row.$.last.act)).size, 1);
+  close();
+});
+
 test("200 passages share one useful step per note in ten seconds over ten minutes and flush the last edit on leaving", { tags: ["anchor.share-step"] }, async t => {
   const { world, ann, file, anchor } = await manyPassages();
   t.after(ann.close);
