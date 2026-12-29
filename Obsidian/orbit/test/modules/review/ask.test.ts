@@ -22,7 +22,7 @@ async function desk(t: TestContext) {
   return { ...crew, dev, orbit, vault, context, who, agent, check };
 }
 
-test("team submission requires a current member and a valid day, agents default to their own person, and the team sets a minimum", {
+test("team submission requires named non-self reviewers and a valid day, refuses unnamed agent submissions, and the team sets a minimum", {
   tags: ["review.request", "review.several"],
 }, async t => {
   const { world, orbit, agent, check } = await desk(t);
@@ -33,9 +33,10 @@ test("team submission requires a current member and a valid day, agents default 
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [enoughApprovals.id]: "every" } }));
   await assert.rejects(world.finish(orbit.me.call(submitReview, { path, people: ["bob"], enough: "one" as const })), { code: "too-loose" });
   assert.equal([...orbit.me.all(reviews)].length, 0);
-  await world.finish(agent("alice").call(submitReview, { path, due }));
+  await assert.rejects(world.finish(agent("alice").call(submitReview, { path, due })), { code: "nobody-asked" });
+  await world.finish(agent("alice").call(submitReview, { path, people: ["bob"], due }));
   const now = await check();
-  assert.deepEqual(now.turn, ["alice"]);
+  assert.deepEqual(now.turn, ["bob"]);
   assert.equal(now.due, due);
   assert.equal(now.enough, "every");
   assert.equal(now.askedBy?.agent, "alphaino");
@@ -118,7 +119,7 @@ test("two devices asking concurrently keep both reviewers, the earlier due day a
   }
 });
 
-test("each author of a simultaneous cross-request can answer the other request on its own record", {
+test("each author of a simultaneous cross-request answers on the review record while the round's asker cannot self-approve", {
   tags: ["review.two-devices", "review.approve", "review.withdraw"],
 }, async t => {
   const { dev, world, hub, openDevice, orbit, check } = await desk(t);
@@ -131,9 +132,15 @@ test("each author of a simultaneous cross-request can answer the other request o
   const { version } = (await world.finish(orbit.me.call(submitReview, { path, people: ["bob"], enough: "every" as const }))).out;
   await world.finish(other.orbit.me.call(submitReview, { path, people: ["alice"], enough: "every" as const }));
   await meet();
+  const askerId = (await check()).askedBy!.person;
   for (const one of [orbit, other.orbit]) {
     const before = (await world.finish(one.me.call(checkReview, { path }))).out;
     assert.ok(before.can.includes("withdraw"));
+    if (one.me.me === askerId) {
+      assert.ok(!before.can.includes("approve"));
+      await assert.rejects(world.finish(one.me.call(approveReview, { path, version }, { press: one.press() })), { code: "self-review" });
+      continue;
+    }
     await world.finish(one.me.call(approveReview, { path, version }, { press: one.press() }));
     for (const row of one.me.all(reviews)) for (const decision of row.decisions) assert.ok(row.asked.includes(decision.by));
   }

@@ -33,7 +33,7 @@
 | [`config`](config.zh-CN.md) | 设置 | 一个入口，一页一类，用自己的话就能找到。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 14 全平台，2 有差异 |
 | [`context`](context.zh-CN.md) | 上下文 | 为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。 | [`docmodel`](docmodel.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`search`](search.zh-CN.md) | 可开关 | 4 全平台 |
 | [`decision`](decision.zh-CN.md) | 决策 | 记下要决定的问题、选项、结果和理由，以后还能查到。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 全平台 |
-| [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
+| [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论或消息，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
 | [`detail`](detail.zh-CN.md) | 详情 | 不论从哪里点开，条目都在同一个弹窗里打开。 | [`editor`](editor.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
 | [`diagram`](diagram.zh-CN.md) | 示意图 | 用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。 | [`component`](component.zh-CN.md) | 可开关 | 13 全平台，4 有差异 |
 | [`docmodel`](docmodel.zh-CN.md) | 文档模型 | 按块读取笔记，并作为唯一的写入途径，只改指定的位置。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 13 全平台 |
@@ -73,10 +73,10 @@
 | [`split`](split.zh-CN.md) | 分栏视图 | 把文件分栏列出，人和 Agent 的分开。 | [`ui`](ui.zh-CN.md) | 可开关 | 22 全平台，4 有差异 |
 | [`store`](store.zh-CN.md) | 存储与记录 | 查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录和获准抹除的共享任务与评论。 | `host`、`jobs`、[`runtime`](runtime.zh-CN.md) | 可开关 | 35 全平台 |
 | [`sync`](sync.zh-CN.md) | 同步与备份 | 让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 21 全平台，11 有差异 |
-| [`system`](system.zh-CN.md) | 诊断与维护 | 有事需要你处理时，告诉你原因和下一步。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，19 有差异 |
+| [`system`](system.zh-CN.md) | 诊断与维护 | 有事需要你处理时，告诉你原因和下一步。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 12 全平台，19 有差异 |
 | [`task`](task.zh-CN.md) | 任务 | 任务，以及它们的状态、日期、子任务和要等的事。 | [`anchor`](anchor.zh-CN.md)、[`detail`](detail.zh-CN.md) | 可开关 | 51 全平台，1 有差异 |
 | [`telemetry`](telemetry.zh-CN.md) | 使用数据 | 在本机汇总错误和使用次数，在后台发送汇总，不含任何内容，可以停用。 | [`config`](config.zh-CN.md)、`events`、`host` | 可开关 | 2 全平台，1 有差异 |
 | [`template`](template.zh-CN.md) | 模板 | 用模板新建笔记或插入内容，要填的先问你，任务一起创建，一步就能撤回。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 13 全平台 |
 | [`tool`](tool.zh-CN.md) | 工具 | Agent 直接执行可撤销的修改，只在需要你决定时才问一次。 | [`agent`](agent.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
 | [`transfer`](transfer.zh-CN.md) | 迁移 | 检查旧版插件并在重新加载后切换到新版。 | [`config`](config.zh-CN.md)、`host`、[`store`](store.zh-CN.md) | 始终启用 | 4 全平台，9 有差异 |
-| [`ui`](ui.zh-CN.md) | 界面基础 | Orbit 的界面和窗口的外观。 | [`runtime`](runtime.zh-CN.md) | 始终启用 | 16 全平台，1 有差异 |
+| [`ui`](ui.zh-CN.md) | 界面基础 | Orbit 的界面和窗口的外观。 | [`runtime`](runtime.zh-CN.md) | 始终启用 | 17 全平台，1 有差异 |

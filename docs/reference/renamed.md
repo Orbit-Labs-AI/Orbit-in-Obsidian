@@ -36,7 +36,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
-| `personal/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `personal/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | View | [`activity.main`](activity.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
@@ -412,7 +411,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/setting/kinds.mention` | Setting | [`notify.mentions`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.task` | Setting | [`notify.tasks`](notify.md) | — |
-| `team/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `team/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/view/orbit-changes` | View | [`history.note`](history.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | View | [`activity.main`](activity.md) | — |
@@ -527,6 +525,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Edition | Plugin | Key | Fate |
 | --- | --- | --- | --- |
 | Team and Personal | `orbit-board` | `projectRoot` | Stored as record |
+| Team and Personal | `orbit-notify` | `openIn` | Decided by Orbit |
 | Team and Personal | `orbit-notify` | `schema` | Stored as state |
 | Team and Personal | `orbit-split-explorer` | `labels` | Decided by Orbit |
 | Team and Personal | `orbit-split-explorer` | `position` | Decided by Orbit |

@@ -2,9 +2,6 @@
 
 English | [简体中文](together.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 In a team vault, Orbit shows who is editing a note, names colleagues on conflict cards, tracks who owns each note, locks read-only notes when rules are enforced, and holds unauthorized edits on this device without losing your work. For personal sync and conflict basics, see [When two devices changed the same thing](two-versions.md) and [When something is wrong](trouble.md).
 
 ## See who is at work, and how soon you see it
