@@ -31,6 +31,24 @@ async function days(world: World, orbit: Orbit, said: Said): Promise<void> {
   await orbit.store.saveNow();
 }
 
+test("one failed directory flush cannot lose an acknowledged comment on a power cut", { tags: ["store.atomic-staging"] }, async () => {
+  const world = new World(1), mac = new Device(world, modules, "me");
+  const orbit = await mac.open(), disk = mac.disk, flush = disk.flush.bind(disk);
+  let attempts = 0;
+  disk.flush = path => {
+    if (path === "log/" + orbit.store.device && ++attempts === 1) disk.fails = 1;
+    return flush(path);
+  };
+  const { out: { id } } = await world.finish(orbit.me.call(postComment, { on: "page:plan", text: "Keep this" }));
+  mac.cut("power");
+  const fresh = new Device(world, modules, "me");
+  for (const path of mac.disk.names("log")) fresh.disk.put(path, mac.disk.peek(path)!);
+  const again = await fresh.open();
+  await world.finish(again.part("comments").start());
+  strictEqual(again.me.get(comments, id)?.text, "Keep this");
+  strictEqual(attempts, 2);
+});
+
 async function trial(seed: number, cut: Cut, at: number): Promise<number | undefined> {
   const world = new World(seed), mac = new Device(world, modules, "me", { carrier: carrier(() => true) }), said: Said = { made: new Set(), done: new Set(), linked: new Map(), moved: false };
   mac.fuse.left = at;
