@@ -1,6 +1,7 @@
 import { amongOf, openItem, type ItemCode, type ItemTool, type Mark } from "../../contracts/detail.ts";
-import { changed, connectGitHub, copyLink, linkItem, openGitHub, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
+import { changed, connectGitHub, copyLink, linkItem, openGitHub, readGitHub, retryConnection, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
 import { copiesCleared } from "../../contracts/forge-act.ts";
+import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
@@ -18,6 +19,8 @@ const words = {
   add: ["添加仓库", "Add repository"], format: ["请输入 owner/name。", "Enter owner/name."],
   projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."],
   connect: ["连接 GitHub", "Connect to GitHub"],
+  openIdentity: ["打开身份状态", "Open identity status"],
+  waitingIdentity: ["正在等待仓库身份核验就绪，完成前不会连接 GitHub。", "Waiting for verified vault identity before connecting to GitHub."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
   search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
@@ -168,11 +171,38 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       search.value = "";
       error.value = null;
     });
-    stay.on(changed, ({ reset, repository }) => { if (reset && !repository) search.value = ""; });
-    void session.opened().then(result => {
-      if (!life.signal.aborted && "problem" in result && result.problem !== "signed-out") error.value = reasons[result.problem];
+    const waitingIdentity = state(session.identityGate().waiting);
+    const problemKind = state<Problem | null>(null);
+    const tryAutoConnect = () => {
+      if (session.identityGate().waiting) return;
+      void session.opened().then(result => {
+        if (life.signal.aborted) return;
+        if ("problem" in result && result.problem !== "signed-out") {
+          problemKind.value = result.problem;
+          error.value = reasons[result.problem];
+        } else {
+          problemKind.value = null;
+        }
+      });
+    };
+    stay.on(identityChanged, () => {
+      const wasWaiting = waitingIdentity.peek();
+      const nowWaiting = session.identityGate().waiting;
+      waitingIdentity.value = nowWaiting;
+      if (wasWaiting && !nowWaiting) tryAutoConnect();
     });
-    const disconnect = async ({ event }: From) => { await session.change(null, stay, screen.pressed(event)); };
+    stay.on(changed, ({ reset, repository, problem }) => {
+      if (reset && !repository) search.value = "";
+      if (problem && problem !== "signed-out") problemKind.value = problem;
+      else if (session.login) { problemKind.value = null; error.value = null; }
+    });
+    tryAutoConnect();
+    const disconnect = async ({ event }: From) => { await session.disconnect(stay, screen.pressed(event)); };
+    const retryNow = async () => {
+      const { out } = await stay.call(retryConnection, { now: true });
+      if (out.status === "connected") { error.value = null; problemKind.value = null; }
+      else error.value = [out.guidance.zh, out.guidance.en];
+    };
     const add = async () => {
       const row = project.peek(), name = typed.peek().trim();
       if (!row || !repository(name)) { error.value = words.format; return; }
@@ -204,13 +234,22 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
         ],
         says: reading && status(reading, ctx.now(), reader.refresh),
       },
-      error.value && h(AlertBar, { text: error.value, tone: "warn" }),
+      waitingIdentity.value && h(AlertBar, {
+        text: words.waitingIdentity,
+        tone: "warn",
+        exits: [{ label: words.openIdentity, onPress: () => stay.call(openIdentity, {}) }],
+      }),
+      !waitingIdentity.value && error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : [
         (!name || adding.value) && [
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        !waitingIdentity.value && !!name && !login && reading && [
+          (problemKind.value === "offline" || problemKind.value === "failed" || problemKind.value === "limited") &&
+            h(Button, { label: words.retry, icon: "refresh-cw", onPress: retryNow }),
+          h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        ],
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,

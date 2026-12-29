@@ -1,4 +1,4 @@
-import { changed, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { changed, connectGitHub, connection, forgeModule, github } from "../../contracts/forge.ts";
 import { projects } from "../../contracts/project.ts";
 import { createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
@@ -26,6 +26,47 @@ export default implement(forgeModule, ctx => {
         toast(ui.here, { key: "forge.open", text: ["Agent 想给你看 GitHub 条目。", "Your agent has GitHub items to show you."],
           action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
         return { shown: "offered" };
+      },
+      async openConnect(_, eye) {
+        if (!ctx.has(screens)) return { shown: "offered" };
+        const ui = ctx.use(screens), open = () => ui.open(connectGitHub, {});
+        if (!eye.by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "forge.open-connect", text: ["Agent 请求你连接 GitHub 账号。", "Your agent wants you to connect a GitHub account."],
+          action: { label: ["连接 GitHub", "Connect GitHub"], onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
+      async autoConnect(_, eye) {
+        if (eye.by.person !== ctx.me) return { connected: false, problem: "denied", waitingIdentity: false };
+        const gate = session.identityGate();
+        if (gate.waiting) return { connected: false, problem: "denied", waitingIdentity: true };
+        const reply = await session.opened();
+        if ("login" in reply) return { connected: true, login: reply.login, waitingIdentity: false };
+        return { connected: false, problem: reply.problem, waitingIdentity: false };
+      },
+      accountMatch(_, eye) {
+        if (eye.by.person !== ctx.me) return { expected: null, connected: null, pending: null, matched: false, alternate: false };
+        return session.matchStatus();
+      },
+      retryConnection({ now }, eye) {
+        if (eye.by.person !== ctx.me) {
+          return { status: "signed-out" as const, retryAt: null, attempts: 0, guidance: { zh: "只有当前用户可以查看或重试 GitHub 连接。", en: "Only the current user can inspect or retry the GitHub connection." } };
+        }
+        return session.retryStatus(!!now);
+      },
+      memberScope(_, eye) {
+        if (eye.by.person !== ctx.me) return { isolated: false, storageKey: "", connected: false, copyCount: 0 };
+        return session.memberScope();
+      },
+      identityGate() {
+        return session.identityGate();
+      },
+      disconnectGitHub(tx) {
+        if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
+        const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
+        const fields = { revision, copies: [], blocked: true, active: null, old: !!(row?.old) };
+        if (row) tx.change(connection, session.key, fields);
+        else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
+        return { revision };
       },
       async copyLink({ repository: repo, number }, eye) {
         const item = session.find(repo, number);
@@ -73,6 +114,7 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
+      "forge.consumer-hub": session.consumers(),
       "forge.entry": { change: session.change, opened: session.opened },
       "forge.account": accountLines(ctx, session),
       "forge.maintenance": clearLines,

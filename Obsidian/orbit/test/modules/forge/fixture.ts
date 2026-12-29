@@ -4,11 +4,18 @@ import { oldSecret } from "../../../src/contracts/transfer.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { createProject } from "../../../src/contracts/project.ts";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import { FakeGitHub, repo } from "./fake-github.ts";
 
 export async function start(options: { team?: boolean; processes?: Processes; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
-  const world = new World(), modules = [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const world = new World(), modules = [
+    ...taskModules,
+    { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
+  ];
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub(), raw = new Map<string, string>();
   const vault: Secrets = {

@@ -1,13 +1,16 @@
-import { changed, connection, keepCopies, rotate, type Account, type Entry, type Mode, type Problem } from "../../contracts/forge.ts";
+import { changed, connection, disconnectGitHub, keepCopies, rotate, type Account, type ConnectedAccount, type Entry, type GitHubConsumers, type Mode, type Problem } from "../../contracts/forge.ts";
 import { active, copiesCleared, hostAddress, signInWith, type Account as Identity } from "../../contracts/forge-act.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { net, processes, secrets, surroundings, surroundingsChanged } from "../../contracts/services.ts";
 import { diagnostic } from "../../contracts/system.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
-import { digest, Refusal, type Context, type Key, type Moment, type Of } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Gesture, type Key, type Moment, type Of, type Speaker } from "../../kernel/index.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { empty, GitHub } from "./client.ts";
 import { refuse, type Line } from "./once.ts";
 import { defaultBase, hostOf, normalizeBase } from "./connection/host.ts";
 import { previous, probe, toolsFor, validLogin, validToken, type Method } from "./connection/sources.ts";
+import { gateOf, guidanceFor, retryStatusOf, type IdentityGateState } from "./connection/wait.ts";
 
 type Profile = Of<typeof active>;
 type Candidate = { token: string; method: Method; old?: true };
@@ -29,8 +32,11 @@ export class Session implements Entry {
   #opening: Promise<Account> | undefined;
   #pending: Pending | undefined;
   #retry: Candidate | undefined;
+  #retryAt: number | null = null;
   #failures = 0;
   #clearing: Promise<boolean> | undefined;
+  #reads: IdentityReads | null = null;
+  #wasWaiting = false;
   #base: string;
   #source: Profile["source"];
 
@@ -47,10 +53,34 @@ export class Session implements Entry {
     this.#blocked = row?.blocked ?? false;
     if (row?.active && !row.blocked && row.active.base === this.#base && row.active.source === this.#source && !row.active.temporary)
       this.#profile = row.active;
+    watchPoint(ctx, identityReads, code => {
+      this.#reads = code ?? null;
+      this.#onIdentityChanged();
+    });
+    ctx.hear(identityChanged, () => this.#onIdentityChanged());
     ctx.live(connection, {}, () => this.#sync());
     ctx.settings([signInWith, hostAddress], () => this.#sync());
     ctx.hear(surroundingsChanged, status => { if (status.online) return this.#again(); });
     ctx.defer(() => this.#stop("signed-out", false));
+  }
+
+  identityGate(): IdentityGateState {
+    return gateOf(this.#ctx.workspace.kind, this.#ctx.me, this.#reads ? this.#reads.here() : null);
+  }
+
+  #onIdentityChanged() {
+    const gate = this.identityGate();
+    const wasWaiting = this.#wasWaiting;
+    this.#wasWaiting = gate.waiting;
+    if (gate.waiting) {
+      if (this.#profile || this.#client || this.#pending || this.#retry) {
+        this.#stop("signed-out");
+      }
+      return;
+    }
+    if (wasWaiting && !this.#ctx.signal.aborted) {
+      this.#ctx.emit(changed, { reset: true });
+    }
   }
 
   get host() { return this.#base ? hostOf(this.#base) : ""; }
@@ -68,12 +98,24 @@ export class Session implements Entry {
   }
   get account(): Identity | undefined {
     const connection = this.#sync();
+    if (this.identityGate().waiting) return undefined;
     return this.login ? { host: this.host, login: this.login, connection } : undefined;
   }
-  get info() {
+  get info(): ConnectedAccount | null {
     this.#sync();
+    if (this.identityGate().waiting) return null;
     const profile = this.#profile;
-    return profile ? { host: this.host, login: profile.login, id: profile.id, since: profile.since } : null;
+    return profile
+      ? {
+          host: this.host,
+          login: profile.login,
+          id: profile.id,
+          since: profile.since,
+          method: profile.method,
+          source: profile.source,
+          temporary: profile.temporary,
+        }
+      : null;
   }
   get copies() { return this.#profile ? this.#client?.copies : []; }
   get saved() {
@@ -129,6 +171,7 @@ export class Session implements Entry {
     this.#opening = undefined;
     this.#pending = undefined;
     this.#retry = undefined;
+    this.#retryAt = null;
     this.#failures = 0;
     this.#problem = problem;
     if (notify) this.#ctx.emit(changed, { reset: true, problem });
@@ -185,9 +228,18 @@ export class Session implements Entry {
     }
   }
 
+  disconnect = async (caller: Speaker, press: Gesture | undefined): Promise<{ readonly revision: number }> => {
+    if (!this.#ctx.me || caller.by.agent || caller.by.person !== this.#ctx.me)
+      throw new Refusal("person-only", "Only the current person can change accounts.");
+    const { out } = await caller.call(disconnectGitHub, {}, { press });
+    if (this.#clearing) await this.#clearing;
+    return out;
+  };
+
   change: Entry["change"] = async (value, caller, press, base = defaultBase) => {
     if (!this.#ctx.me || caller.by.agent || caller.by.person !== this.#ctx.me)
       throw new Refusal("person-only", "Only the current person can change accounts.");
+    if (value !== null && this.identityGate().waiting) return { problem: "denied" };
     const scope = this.base;
     if (value !== null && (!scope || scope !== normalizeBase(base))) return { problem: "denied" };
     const pending = this.#pending;
@@ -216,6 +268,7 @@ export class Session implements Entry {
 
   opened: Entry["opened"] = async () => {
     const revision = this.#sync();
+    if (this.identityGate().waiting) return { problem: "denied" };
     if (!this.#ctx.me || !this.#base || !this.#ctx.has(net)) return { problem: "denied" };
     await this.#ensure();
     if (revision !== this.#sync()) return { problem: "signed-out" };
@@ -239,8 +292,9 @@ export class Session implements Entry {
 
   async #again() {
     const candidate = this.#retry;
-    if (!candidate || !this.#ctx.has(net) || !this.#ctx.use(net).online) return;
+    if (!candidate || this.identityGate().waiting || !this.#ctx.has(net) || !this.#ctx.use(net).online) return;
     this.#retry = undefined;
+    this.#retryAt = null;
     this.#ctx.work.forget(retry);
     await this.#verify(candidate, this.#revision);
   }
@@ -255,8 +309,10 @@ export class Session implements Entry {
       this.#problem = answer.problem;
       this.#report(answer.problem);
       if (["offline", "limited", "failed"].includes(answer.problem)) {
+        const delay = Math.min(300_000, 15_000 * 2 ** this.#failures++);
         this.#retry = candidate;
-        this.#ctx.work.after(Math.min(300_000, 15_000 * 2 ** this.#failures++), retry, () => this.#again());
+        this.#retryAt = Math.floor(this.#ctx.now()) + delay;
+        this.#ctx.work.after(delay, retry, () => this.#again());
       } else {
         this.#blocked = true;
         await this.#remember(revision);
@@ -286,6 +342,7 @@ export class Session implements Entry {
     if (!this.#client) this.#start(candidate.token, revision, login);
     this.#profile = profile;
     this.#blocked = false;
+    this.#retryAt = null;
     this.#failures = 0;
     await this.#remember(revision);
     if (this.#sync() !== revision || this.#profile !== profile) return { problem: "signed-out" };
@@ -303,8 +360,84 @@ export class Session implements Entry {
     return copy?.answer.items.find(item => item.number === number);
   }
 
+  matchStatus() {
+    this.#sync();
+    const expected = this.#ctx.workspace.kind === "team" && this.#ctx.me ? this.#ctx.me : null;
+    const connected = this.info?.login ?? null;
+    const pending = this.#pending?.profile.login ?? null;
+    const matched = expected === null
+      ? !!connected
+      : !!connected && connected.toLowerCase() === expected.toLowerCase();
+    const alternate = expected !== null && !!connected && connected.toLowerCase() !== expected.toLowerCase();
+    return { expected, connected, pending, matched, alternate };
+  }
+
+  async retryStatus(now = false) {
+    this.#sync();
+    if (now && this.#retry && !this.identityGate().waiting) {
+      await this.#again();
+    }
+    const waiting = this.identityGate().waiting;
+    const status = retryStatusOf(!!this.info, waiting, !!this.#pending, !!this.#retry, this.#problem);
+    const until = this.#client?.retryUntil();
+    const retryAt = this.#retryAt ?? (until !== undefined && until !== null ? Math.floor(until) : null);
+    return {
+      status,
+      retryAt,
+      attempts: this.#failures,
+      guidance: guidanceFor(status, retryAt),
+    };
+  }
+
+  memberScope() {
+    this.#sync();
+    const row = this.#ctx.get(connection, this.key);
+    return {
+      isolated: this.#ctx.workspace.kind === "team",
+      storageKey: this.key,
+      connected: !!this.info,
+      copyCount: this.#client ? this.#client.copies.length : (row?.copies?.length ?? 0),
+    };
+  }
+
+  consumers(): GitHubConsumers {
+    return {
+      account: () => this.info,
+      ready: () => !this.identityGate().waiting && !!this.info,
+      fetchCard: async (path, signal) => {
+        if (this.identityGate().waiting) return { ok: false, problem: "denied" };
+        const revision = this.#sync();
+        await this.#ensure();
+        const client = this.#client;
+        if (revision !== this.#sync() || !client || !this.login) return { ok: false, problem: this.#problem };
+        return client.consumerGet(path, signal);
+      },
+      remoteHead: async (repo, branch, signal) => {
+        if (this.identityGate().waiting) return { problem: "denied" };
+        const revision = this.#sync();
+        await this.#ensure();
+        const client = this.#client;
+        if (revision !== this.#sync() || !client || !this.login) return { problem: this.#problem };
+        return client.remoteHead(repo, branch, signal);
+      },
+      watch: listener => {
+        const stop = new AbortController();
+        const scoped = this.#ctx.signal;
+        const onAbort = () => stop.abort();
+        scoped.addEventListener("abort", onAbort, { once: true });
+        const off = () => {
+          stop.abort();
+          scoped.removeEventListener("abort", onAbort);
+        };
+        this.#ctx.hear(changed, () => { if (!stop.signal.aborted) listener(); });
+        return off;
+      },
+    };
+  }
+
   async read(repo: string, number?: number, mode?: Mode) {
     const revision = this.#sync();
+    if (this.identityGate().waiting) return empty("denied");
     await this.#ensure();
     const client = this.#client;
     if (revision !== this.#sync() || !client || !this.login) return empty(this.#problem);
