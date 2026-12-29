@@ -20,6 +20,7 @@ import {
 } from "../../../src/contracts/anchor.ts";
 import { documentModule, ensureFile, registeredFiles, updateRegister } from "../../../src/contracts/document.ts";
 import {
+  agentEntry,
   collection,
   contract,
   give,
@@ -34,6 +35,7 @@ import {
   text,
   undo,
   writes,
+  type AgentEntry,
   type Clock,
   type Module,
   type Setup,
@@ -1324,6 +1326,48 @@ test("gone passage reports last.text as the passage as it last stood rather than
   } finally {
     await ann.close();
   }
+});
+
+test("a shared agent cannot read a private page through a shared passage, even when the file moves during the read", { tags: ["anchor.agent-read"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const world = new World(104), node = await startNode(world, "me", { extraModules: [client] });
+  const { me } = node.orbit, stop = new AbortController();
+  t.after(async () => { stop.abort(); await node.close(); });
+  const file = (await world.finish(me.call(ensureFile, { path: NOTE_PATH }))).out.file;
+  const board = (await world.finish(me.call(ensureFile, { path: OTHER_PATH }))).out.file;
+  const evidence = await node.anchors.read(file, node.anchors.versionOf(INITIAL_TEXT));
+  const { out: { anchor } } = await world.finish(me.call(createAnchor, evidence));
+  const run = entry.open({ from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), answer: { at: board } });
+  const answer = async () => (await world.finish(run.call(getPassage, { anchors: [anchor] }))).out;
+  assert.equal((await answer()).passages[0]?.now.is, "here");
+  const { files } = node.services, path = "Private/Spec.md", secret = "Unpublished balance";
+  const original = files.service.bytes.bind(files.service);
+  const service = files.service as { bytes: typeof original };
+  let moving = true;
+  service.bytes = async source => {
+    if (!moving || source !== NOTE_PATH) return original(source);
+    moving = false;
+    files.rename(source, path, { is: "other" });
+    files.seed(path, INITIAL_TEXT.replace("every boat", secret));
+    files.flush();
+    return original(path);
+  };
+  const during = await answer();
+  assert.equal(moving, false);
+  assert.ok(!JSON.stringify(during).includes(secret));
+  assert.notEqual(during.passages[0]?.now.is, "here");
+  await world.run();
+  const owner = (await world.finish(me.call(getPassage, { anchors: [anchor] }))).out;
+  assert.ok(JSON.stringify(owner).includes(secret));
+  const later = await answer();
+  assert.ok(!JSON.stringify(later).includes(secret));
+  assert.notEqual(later.passages[0]?.now.is, "here");
+  assert.equal(entry.drew(run), false);
 });
 
 test("a key retired by a private move cannot reveal the current version through a stale anchor request", { tags: ["anchor.choose-again", "anchor.share-step"] }, async t => {

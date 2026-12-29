@@ -261,8 +261,14 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     if (info.is !== "here") { if (!eye) clearDeletedFile(canon); return { is: info.is }; }
     const vault = vaultFiles(), live = liveSnapshots.get(canon);
     if (!vault) return live ? { is: "here", snapshot: live.snapshot } : { is: "unknown" };
+    const stillHere = () => {
+      const now = register?.about(canon, eye);
+      return now?.is === "here" && now.path === info.path && now.private === info.private;
+    };
     let raw: string;
-    try { raw = await vault.read(info.path); } catch { return live ? { is: "here", snapshot: live.snapshot } : { is: "unknown" }; }
+    try { raw = await vault.read(info.path); }
+    catch { return live && stillHere() ? { is: "here", snapshot: live.snapshot } : { is: "unknown" }; }
+    if (!stillHere()) return { is: "unknown" };
 
     const diskText = normalizeText(raw), prevDiskText = lastDiskText.get(canon);
     if (live) {
@@ -307,10 +313,13 @@ export function createNoteManager(context: Context): AnchorNoteManager {
 
   const snapshotAt = async (file: FileKey, since: Version, eye?: Look): Promise<NoteSnapshot | null> => {
     await regWatch.ready;
-    const canon = canonical(file, eye), cached = snapshots.get(canon)?.get(since);
+    const canon = canonical(file, eye);
+    if (eye && register?.about(canon, eye).is !== "here") return null;
+    const cached = snapshots.get(canon)?.get(since);
     if (cached) return cached;
     const state = await current(canon, eye);
-    if (state.is === "here" && state.snapshot.version === since) return state.snapshot;
+    if (state.is !== "here") return null;
+    if (state.snapshot.version === since) return state.snapshot;
     return snapshots.get(canon)?.get(since) ?? null;
   };
 
