@@ -36,7 +36,6 @@ export interface OldSource {
 export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
-  now(): number;
   settled(): Promise<boolean>;
   paths(): AsyncIterable<string> | Iterable<string>;
   read(path: string): Promise<string | undefined>;

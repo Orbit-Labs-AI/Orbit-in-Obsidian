@@ -2,7 +2,7 @@ import type { ConflictVersion, Divergence, Landing } from "../../../contracts/co
 import { registerChanged, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { getVersion, historyModule, listVersions } from "../../../contracts/history.ts";
 import { files as vaultFiles, filesChanged, Refusal, type Context, type Speaker } from "../../../kernel/index.ts";
-import { checksum, type CompareHooks, type JoiningFiles } from "./join.ts";
+import type { CompareHooks, JoiningFiles } from "./join.ts";
 
 type Candidate = { from: string; path: string; moved?: FileKey };
 type Done = { key: FileKey | null; path: string; sum: string };
@@ -10,6 +10,11 @@ type Compare = (entry: Divergence, who: Speaker, hooks?: CompareHooks) => Promis
 type Permit = (paths: readonly string[], signal: AbortSignal) => (() => boolean) | undefined;
 const encoder = new TextEncoder();
 const historyRefusals = new Set(["no-note", "gone", "too-large", "unreadable", "off"]);
+
+export async function checksum(bytes: Uint8Array) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+}
 
 function bytesEqual(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length && a.every((value, i) => value === b[i]);

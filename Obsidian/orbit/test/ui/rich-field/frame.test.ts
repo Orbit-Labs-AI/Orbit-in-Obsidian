@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App, Component } from "obsidian";
@@ -190,8 +191,7 @@ class FramedWriter extends Writer {
   readonly sentBases: Array<Base | undefined> = [];
 
   constructor(parent: SimpleEl, options: WritingOptions, shared: Shared) {
-    super({ app: { vault: { getFileByPath: () => null } } as unknown as App, owner: {} as Component }, options, shared);
-    this.syncLanguage(parent as unknown as HTMLElement);
+    super({ app: { vault: { getFileByPath: () => null } } as unknown as App, owner: {} as Component, language: signal("en" as const) }, options, shared);
     this.attachFrame(parent as unknown as HTMLElement);
     this.showBar = this.bar(parent as unknown as HTMLElement);
   }

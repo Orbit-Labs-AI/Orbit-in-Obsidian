@@ -14,7 +14,7 @@ Start a decision when you want to weigh options in one place and keep the reason
 
 If you close the window before pressing **Create**, your draft is kept. Next time you run **New decision**, press **Go on with it** to bring it back or **Throw it away** to drop it.
 
-After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Edit options and points** to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, but only you can decide.
+After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, but only you can decide.
 
 ## Decide, with a reason
 
@@ -28,7 +28,7 @@ To change your mind later, press **Decide again** at the top, pick an option, an
 
 Edit the question or options when a typo needs fixing or pros and cons change while the decision still stands. When you want a different outcome, press **Decide again** first.
 
-Press **Edit options and points** to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. Orbit keeps your chosen outcome unless you try to remove the chosen option, which is refused while the decision stands. An agent can't edit a decided question until you press **Decide again**.
+Press **Add details**, then **Edit options and points**, to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. Orbit keeps your chosen outcome unless you try to remove the chosen option, which is refused while the decision stands. An agent can't edit a decided question until you press **Decide again**.
 
 ## Look at it again
 
@@ -46,6 +46,6 @@ Under **Dependent tasks**, press **Add a task that follows** to pick an existing
 
 Run **Open decisions** from the command palette to look up past choices or tidy old ones.
 
-Switch between **Current**, **Archive**, and **Trash**, and use **Find decisions** to search questions, options, outcomes, background, and reasons.
+Switch between **Current**, **Archive**, and **Trash** below the title, and use **Find decisions** to search questions, options, outcomes, background, and reasons. On a phone, the three are under **More**.
 
 Use **Archive** (under **All actions**) to put a decision aside while keeping it readable; it can't be edited and releases waiting tasks. Use **Delete** (also under **All actions**) to move it to **Trash**: Orbit asks first and lists open tasks that will stop waiting. Press **Restore** inside the open decision, or find it in **Archive** or **Trash** and press **Restore**, to bring it back. An agent asks before archiving, deleting, or restoring.
