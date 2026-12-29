@@ -197,6 +197,20 @@ describe("guard-team G2: one-shot Orbit import against core/old-stores", () => {
     return { world, dev, orbit, runImport };
   }
 
+  test("ui-19: takeover preserves the device trust root, commit and all three maintainer fingerprints", { tags: ["guard.maintainer-signatures"] }, async t => {
+    const { dev, orbit, runImport } = await openGuardImportDevice(19);
+    t.after(() => dev.close());
+    const root = "1".repeat(40), commit = "6".repeat(40);
+    const fingerprints = ["A", "B", "C"].map(letter => "SHA256:" + letter.repeat(43));
+    const pin = { schema: 1, root, commit, fingerprints, how: "pinned", at: 1788220800000 };
+    const file = ".git/orbit-sync/signers-pin.json";
+    const { remarks } = await runImport(new Map([[file, Buffer.from(JSON.stringify(pin))]]));
+    deepStrictEqual(remarks, []);
+    const saved = orbit.me.get(signerPin, GUARD_SIGNER_PIN_KEY)!;
+    deepStrictEqual([saved.root, saved.commit, saved.fingerprints], [root, commit, fingerprints]);
+    strictEqual(signerPin.place, "device");
+  });
+
   test("imports all 7 team core/old-stores fixtures once and is idempotent on second run", { tags: ["guard.maintainer-chain", "guard.protected-paths", "guard.maintainer-signatures"] }, async () => {
     for (const storeName of [
       "team-dev20", "team-dev21", "team-dev22", "team-dev23",

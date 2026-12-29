@@ -1,8 +1,5 @@
 @layer orbit.parts {
   .orbit-plane {
-    position: relative;
-    display: flex;
-    flex-direction: column;
     block-size: 100%;
     min-block-size: 360px;
     background: var(--background-primary);
@@ -12,8 +9,6 @@
   }
 
   .orbit-plane-bar {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
     gap: 8px;
     min-block-size: 36px;
@@ -22,15 +17,8 @@
     flex-wrap: wrap;
   }
 
-  .orbit-plane-tools {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
   .orbit-plane-zoom {
     font-size: 12.5px;
-    font-variant-numeric: tabular-nums;
     min-inline-size: 44px;
     text-align: center;
     color: var(--text-muted);
@@ -49,22 +37,10 @@
     cursor: grab;
   }
 
-  .orbit-plane-viewport[data-panning] {
-    cursor: grabbing;
-  }
-
   .orbit-plane-stage {
     position: absolute;
     inset: 0;
     transform-origin: 0 0;
-  }
-
-  .orbit-plane-lines {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    overflow: visible;
-    pointer-events: none;
   }
 
   .orbit-plane-edge {
@@ -107,8 +83,6 @@
     border: 1px solid var(--background-modifier-border);
     box-shadow: var(--shadow-s);
     cursor: move;
-    display: flex;
-    flex-direction: column;
     gap: 4px;
   }
 
@@ -122,25 +96,14 @@
     border-color: var(--orbit-here);
   }
 
-  .orbit-plane-card-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
   .orbit-plane-card-title {
     font-size: 14px;
     line-height: 20px;
     font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     flex: 1 1 auto;
   }
 
   .orbit-plane-card-facts {
-    display: flex;
-    align-items: center;
     gap: 8px;
     font-size: 12.5px;
     line-height: 18px;
@@ -174,8 +137,6 @@
   }
 
   .orbit-plane-empty {
-    display: flex;
-    align-items: center;
     justify-content: center;
     flex: 1 1 auto;
     padding: 24px;

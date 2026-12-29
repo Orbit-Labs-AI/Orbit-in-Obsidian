@@ -9,8 +9,6 @@
   }
 
   .orbit-lint-popover {
-    display: flex;
-    flex-direction: column;
     gap: 12px;
     max-inline-size: min(360px, calc(100vw - 32px));
   }
@@ -21,15 +19,7 @@
     line-height: 1.45;
   }
 
-  .orbit-lint-popover-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
   .orbit-lint-choose {
-    display: flex;
-    flex-direction: column;
     gap: 16px;
     inline-size: min(400px, calc(100vw - 32px));
     max-block-size: 70vh;
@@ -52,8 +42,6 @@
   }
 
   .orbit-lint-rule-copy {
-    display: flex;
-    flex-direction: column;
     gap: 2px;
     min-inline-size: 0;
   }
@@ -63,22 +51,15 @@
     font-weight: 500;
   }
 
-  .orbit-lint-rule-why {
+  .orbit-lint-rule-why,
+  .orbit-lint-aside-head {
     font-size: var(--orbit-small, 12.5px);
     color: var(--text-muted);
   }
 
   .orbit-lint-aside-section {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
     padding-block-start: 8px;
-  }
-
-  .orbit-lint-aside-head {
-    font-size: var(--orbit-small, 12.5px);
-    font-weight: 600;
-    color: var(--text-muted);
   }
 
   .orbit-lint-aside-words {

@@ -4,7 +4,7 @@ import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Place, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, EditableWord, PersonMark, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type State, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
@@ -104,7 +104,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
   end(): void;
 } {
   const syntax = fieldTree();
-  const shown = new Map<HTMLElement, ShownEntry>(), ownLines = new Map<HTMLElement, OwnEntry>(), underLines = new Map<HTMLElement, UnderEntry>(), isOpen = state(false);
+  const shown = new Map<HTMLElement, ShownEntry>(), ownLines = new Map<HTMLElement, OwnEntry>(), underLines = new Map<HTMLElement, UnderEntry>();
   const holdAll = (items: readonly { readonly agent: AgentRef; readonly wish: Wish }[]): (() => void) => {
     const stops = items.map(({ agent, wish }) => offers.hold(agent, wish));
     return () => { for (const stop of stops) stop(); };
@@ -122,7 +122,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
     label: Words = words.going,
     own?: { choose?: (wish: Wish) => void },
     record?: (key: string, reading: Reading) => void,
-    several = false, leads = false, act?: LineAct,
+    openKeys?: State<readonly string[]>, leads = false, act?: LineAct,
   ): Child => {
     const match = () => agents.value.find(one => addressKey(one.agent) === addressKey(agent) && one.place?.key === choice.wish.at?.key);
     const name = nameOf(agents.value, agent), can = match()?.can;
@@ -132,8 +132,8 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
       return program ? { ...says, model: runs.model === OWN_MODEL ? words.itsOwn : says.model,
         account: fill(["{name} 的账号", "{name} sign-in"], { name: program.name }) } : says;
     };
-    const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Place =>
-      !editable || !choices().length ? on : wordFor(
+    const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Child =>
+      !editable || !choices().length ? null : wordFor(
         words.model, wish.model, on,
         choices().filter(one => !match()?.program || one.model !== OWN_MODEL).map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })),
         id => pick({ model: id, thinking: null }),
@@ -149,7 +149,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
     if (how === "pasted") return can && h(ActionRow, { key, label }, sentence(words.pasted, who, "side"));
     if (how === "lost") return h(ActionRow, { key, label }, sentence(words.lost, who, "side"));
     if (how === "named") return h(ActionRow, { key, label }, sentence(can ? words.named : words.idle, who, "side"), can && h(Button, { label: words.ask, onPress: () => set({ ask: true }) }));
-    const leave = change && h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) });
+    const leave = change && h(Button, { label: words.leaveOut, onPress: () => set({ ask: false }) });
     if (!can && change) return h(ActionRow, { key, label }, sentence(words.stuck, who, "side"), leave);
     const asks = (blocked?: Words): Child => act && h(Button, { label: act.label, tone: "main", blocked, onPress: act.onPress });
     const reading = offers.of(agent, choice.wish).value;
@@ -167,7 +167,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
         const nowSays = nowRuns && describe(nowRuns);
         const nowNamed = choices().find(one => one.model === choice.wish.model)?.name;
         const nowOn = nowSays?.model ?? (nowNamed ? asWritten(nowNamed) : words.itsOwn);
-        const nowModel = modelWord(editable, choice.wish, nowOn, wish);
+        const nowModel = modelWord(editable, choice.wish, nowOn, wish) ?? nowOn;
         if (!nowRuns || !nowSays) {
           const account: Words = nowNot ? [nowNot.zh, nowNot.en] : words.looking;
           return sentence(words.runsOf, { agent: nowName, model: nowModel, account }, "side");
@@ -192,30 +192,31 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
         onPress: popover({ title: choiceWords.which, draw: drawPopover }),
       });
     }
-    const model = modelWord(editable, choice.wish, on, wish);
     if (not) {
       const isNew = !payers.value.length;
       if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
       return h(ActionRow, { key, label, end: [leave, h(Button, { label: isNew ? words.connect : words.setUp, tone: leads ? "main" : "quiet", onPress: setUp })] }, sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"));
     }
-    const runsOn = (account: Words): Child => several ? sentence(words.runsOf, { ...who, model, account }, "side") : sentence(words.runs, { model, account }, "side");
-    if (!runs || !says) return h(ActionRow, { key, label, end: [leave, asks(words.looking)] }, runsOn(words.looking));
+    const mark = h(PersonMark, { name: name[host.language.value === "zh" ? 0 : 1], kind: "agent" });
+    if (!runs || !says) return h(ActionRow, { key, label, end: [leave, asks(words.looking)] }, mark, sentence(words.looking, {}, "side"));
     const levels = choices().find(one => one.model === runs.model)?.levels ?? [], level = says.level ?? words.itsOwn;
-    const more = sentence(words.thinks, { to: says.to, level: editable && levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: thinking(level) })), id => wish({ thinking: id })) : level }, "side");
-    const narrow = host.home.win.peek().matchMedia("(hover: none)").matches;
-    const end = [
-      h(UnfoldingAction, { icon: isOpen.value ? "chevron-up" : "chevron-down", words: "icon", label: words.more, pressed: isOpen.value, onPress: () => { isOpen.value = !isOpen.value; } }),
-      !narrow && leave,
-      asks(),
-    ];
+    const plain = (value: Words) => sentence(["{value}", "{value}"], { value });
+    const model = modelWord(editable, choice.wish, on, wish) ?? plain(says.model);
+    const levelWord = editable && levels.length ? wordFor(words.level, choice.wish.thinking, level,
+      levels.map(level => ({ id: level, label: thinking(level) })), id => wish({ thinking: id })) : plain(level);
+    const open = openKeys?.value.includes(key);
+    const more = change && openKeys && h(UnfoldingAction, {
+      icon: open ? "chevron-up" : "chevron-down", words: "icon", label: fill(words.more, who), pressed: open,
+      onPress: () => { openKeys.value = open ? openKeys.value.filter(id => id !== key) : [...openKeys.value, key]; },
+    });
     return [
-      h(ActionRow, { key, label, end }, runsOn(says.account)),
-      isOpen.value && h(ActionRow, { key: `${key} more`, label: words.more }, more, narrow && change && h(Button, { label: words.leaveOut, onPress: () => set({ ask: false }) })),
+      h(ActionRow, { key, label, end: [more, (!openKeys || open) && leave, asks()] }, mark, model, levelWord),
+      sentence(words.facts, { account: says.account, to: says.to }, "side"),
     ];
   };
-  const lines = (going: readonly Going[], change: Change | null, label?: Words, record?: (key: string, reading: Reading) => void, leads = false, act?: LineAct): Child => {
+  const lines = (going: readonly Going[], change: Change | null, label?: Words, record?: (key: string, reading: Reading) => void, openKeys?: State<readonly string[]>, leads = false, act?: LineAct): Child => {
     const last = act && going.findLast(({ agent, how, choice }) => how === "asked" && !lacks(offers.of(agent, choice.wish).value));
-    return going.map(one => line(one, change, label, undefined, record, going.length > 1, leads, one === last ? act : undefined));
+    return going.map(one => line(one, change, label, undefined, record, openKeys, leads, one === last ? act : undefined));
   };
 
   const connectedOwn = () => [...ownLines.entries()].filter(([place]) => place.isConnected);
@@ -289,7 +290,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
   };
 
   return {
-    lines: (going, change, how) => lines(going, change, how?.label, undefined, how?.leads, how?.act),
+    lines: (going, change, how) => lines(going, change, how?.label, undefined, undefined, how?.leads, how?.act),
     scope,
     line(to, place, change) {
       ownLines.get(place)?.end();
@@ -356,9 +357,10 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
       if (going.length) {
         const release = holdAll(going.filter(({ how }) => how === "asked").map(({ agent, choice: { wish } }) => ({ agent, wish })));
         const terms = new Map<string, Reading>();
+        const openKeys = state<readonly string[]>([]);
         const mounted = mount(host, place, () => {
           terms.clear();
-          return lines(going, change, words.going, (k, r) => terms.set(k, r));
+          return lines(going, change, words.going, (k, r) => terms.set(k, r), openKeys);
         });
         shown.set(place, { mounted, seen: false, terms, release });
       }

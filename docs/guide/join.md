@@ -2,7 +2,7 @@
 
 English | [简体中文](join.zh-CN.md)
 
-This page covers what a team workspace adds to [Start with Orbit](start.md) and [Make Orbit fit you](settings.md).
+This page covers what a team workspace adds to [Start with Orbit](start.md), [Make Orbit fit you](settings.md) and [Talk with AlphainO](chat.md).
 
 ## Enter the vault
 
@@ -20,7 +20,13 @@ Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctr
 
 If this device was removed elsewhere, or if a restored backup leaves older device records, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
 
+If this device loses its key, choosing your earlier name links only the bylines on your past work. It doesn’t restore access, private records or drafts. Ask a teammate to compare the new device code before trusting this device again.
+
 ## What the others see of you
+
+In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. Retrying the same send on another device does not duplicate the question. Shared text can remain in Git history.
+
+The model receives only the question and earlier exchanges from this chat. **New private chat** keeps notes, attachments and personal instructions separate. Earlier private chats, model choices, source records and drafts are never copied into a team chat. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on this device, but not add it to the team chat.
 
 Other confirmed devices see this device's name (changed with **Rename**), its comparison code, and the agents under **Agents here** that accept requests. Once another confirmed device allows an agent, that agent appears under **Agents on your other devices**.
 

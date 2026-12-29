@@ -7,7 +7,7 @@ import { answers, type KeptAnswer } from "../../../contracts/answer.ts";
 import { drafts, fields, type ComposerHandle, type ComposerOptions } from "../../../contracts/editor.ts";
 import { asking, choiceOf, TRIGGER, type AskingField, type Handle, type Name as Named, type Recipient, type RequestKey, type Wish } from "../../../contracts/mention.ts";
 import { privateFiles } from "../../../contracts/services.ts";
-import { Refusal, type Context, type Draw, type Implementation, type Item, type Json, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Implementation, type Item, type Json, type Screen, type Stay } from "../../../kernel/index.ts";
 import { holdsSecret } from "../../../shared/secret.ts";
 import { given } from "../../../ui/given.ts";
 import {
@@ -74,7 +74,7 @@ function wordsOf(stay: Stay, life: Life) {
   return { known, read };
 }
 
-function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surface: Surface<any, Stay>): () => Child {
+function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surface: Surface<Screen, Stay>): () => Child {
   const { stay, screen, life, live, ground } = surface, { host } = ground, service = context.use(fields), say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const around: Around = { context, surface, screens, fields: service, box, subjects, ...(parts.probe ? { probe: parts.probe } : {}) };
   const shown = state<Shown | null>(null), at = state<TurnKey | null>(null), view = state<string>("chat"), listing = derived(() => view.value === "list"), problem = state<Words | null>(null), trouble = state<{ readonly on: TurnKey; readonly says: Words } | null>(null);

@@ -1,9 +1,9 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
-import type { ExchangeEvidence, ExchangeUsage } from "../../contracts/door.ts";
+import type { ExchangeEvidence, ExchangeUsage, UnknownExchangeUsage, UnknownUsageReason } from "../../contracts/door.ts";
+import { isPart as isRecord, wholeAtLeast, type Part } from "../../shared/model/routes.ts";
 
-type Part = Record<string, unknown>;
-const isRecord = (value: unknown): value is Part => typeof value === "object" && value !== null && !Array.isArray(value);
-const isNonNegativeSafeInt = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const unknownUsage = (reason: UnknownUsageReason): UnknownExchangeUsage => ({ status: "unknown", reason });
+const isNonNegativeSafeInt = (value: unknown): value is number => wholeAtLeast(value, 0);
 const hasText = (value: unknown): boolean => typeof value === "string" && value.length > 0;
 export const noUsage = (): AssistantMessage["usage"] =>
   ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
@@ -44,13 +44,13 @@ export function evaluateUsageCounts(
   reported: AssistantMessage["usage"],
 ): ExchangeUsage {
   if (!evidence.streamComplete) {
-    return { status: "unknown", reason: evidence.stopReason === "aborted" ? "interrupted" : "failed" };
+    return unknownUsage(evidence.stopReason === "aborted" ? "interrupted" : "failed");
   }
   if (!counts) {
-    return { status: "unknown", reason: "missing" };
+    return unknownUsage("missing");
   }
   if (counts.malformed) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
 
   const {
@@ -64,35 +64,35 @@ export function evaluateUsageCounts(
     total,
   } = counts;
   if ((input !== undefined && rawRead !== undefined) || (rawWritten !== undefined && rawAnswer !== undefined)) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
   if (!isNonNegativeSafeInt(rawReread) || !isNonNegativeSafeInt(rawCacheWrite)) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
 
   let read: number;
   if (input !== undefined) {
     if (!isNonNegativeSafeInt(input) || rawReread + rawCacheWrite > input) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
     read = input - rawReread - rawCacheWrite;
   } else if (rawRead !== undefined) {
     if (!isNonNegativeSafeInt(rawRead)) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
     read = rawRead;
   } else {
-    return { status: "unknown", reason: "partial-output" };
+    return unknownUsage("partial-output");
   }
 
   const reread = rawReread;
   const cacheWrite = rawCacheWrite;
   const totalInput = read + reread + cacheWrite;
   if (!isNonNegativeSafeInt(read) || !isNonNegativeSafeInt(totalInput)) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
   if (rawThinking !== undefined && !isNonNegativeSafeInt(rawThinking)) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
 
   const hasAnswerOutput = evidence.producedText || evidence.producedToolCall || evidence.stopReason === "toolUse";
@@ -102,41 +102,41 @@ export function evaluateUsageCounts(
   let thinking: number;
   if (rawWritten !== undefined) {
     if (!isNonNegativeSafeInt(rawWritten)) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
     written = rawWritten;
     thinking = rawThinking ?? 0;
     if (thinking > written) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
   } else {
     if (rawAnswer !== undefined && !isNonNegativeSafeInt(rawAnswer)) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
     if (rawAnswer === undefined && rawThinking === undefined) {
-      return { status: "unknown", reason: "partial-output" };
+      return unknownUsage("partial-output");
     }
     if ((hasAnswerOutput && rawAnswer === undefined) || (evidence.producedThinking && rawThinking === undefined)) {
-      return { status: "unknown", reason: "partial-output" };
+      return unknownUsage("partial-output");
     }
     if ((hasAnswerOutput && rawAnswer === 0) || (evidence.producedThinking && rawThinking === 0)) {
-      return { status: "unknown", reason: "zero-after-output" };
+      return unknownUsage("zero-after-output");
     }
     thinking = rawThinking ?? 0;
     written = (rawAnswer ?? 0) + thinking;
     if (!isNonNegativeSafeInt(written)) {
-      return { status: "unknown", reason: "ambiguous" };
+      return unknownUsage("ambiguous");
     }
   }
 
   if (totalInput === 0) {
-    return { status: "unknown", reason: "missing" };
+    return unknownUsage("missing");
   }
   if (written === 0) {
-    return { status: "unknown", reason: hasAnyOutput ? "zero-after-output" : "missing" };
+    return unknownUsage(hasAnyOutput ? "zero-after-output" : "missing");
   }
   if (total !== undefined && (!isNonNegativeSafeInt(total) || total !== totalInput + written)) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
   if (
     reported.input !== read ||
@@ -144,12 +144,13 @@ export function evaluateUsageCounts(
     reported.cacheWrite !== cacheWrite ||
     reported.output !== written
   ) {
-    return { status: "unknown", reason: "ambiguous" };
+    return unknownUsage("ambiguous");
   }
 
-  const costMicrodollars = isModelPriced(model) ? ceilMicrodollars(reported.cost.total) : null;
-  if (isModelPriced(model) && costMicrodollars === null) {
-    return { status: "unknown", reason: "ambiguous" };
+  const priced = isModelPriced(model);
+  const costMicrodollars = priced ? ceilMicrodollars(reported.cost.total) : null;
+  if (priced && costMicrodollars === null) {
+    return unknownUsage("ambiguous");
   }
 
   return {

@@ -1,8 +1,138 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
-import type { DeviceFiles, Kept, TransferSupport } from "../../contracts/transfer.ts";
+import { oldDevice, oldVersion, type DeviceFiles, type Kept, type OldVersion, type TransferSupport } from "../../contracts/transfer.ts";
+import type { OldDevice } from "../../contracts/old-records.ts";
+import { GITHUB_LOGIN } from "../../contracts/identity.ts";
+import { offer, Refusal } from "../../kernel/index.ts";
+import { oldTeamConfig, plain, UUID } from "../../shared/old.ts";
+import { taskPage } from "../../shared/orbit-root.ts";
+import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "../host/names.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
 import { workspace } from "../host/location.ts";
+
+export function legacyVault(app: App, who: () => { readonly me: string; readonly team: boolean } | undefined) {
+  const { vault } = app, { adapter } = vault;
+  const instance = app as App & { appId: string };
+  const check = physicalVaultCheck(adapter, vault.configDir);
+  const ordinaryNote = (path: string) => /\.md$/i.test(path) && path !== taskPage &&
+    !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
+  const read = async (path: string) => {
+    if (!oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
+    const personal = /^Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)/.test(path);
+    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal });
+    const stat = await adapter.stat(path);
+    if (!stat) return null;
+    if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldVersion.missing);
+    if (personal) {
+      const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
+      if (base) {
+        const { verifyPhysicalPath } = await import("../desktop/paths.ts");
+        await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true });
+      }
+    } else await check(path);
+    return adapter.read(path);
+  };
+  const entries = (prefix: string) => {
+    if (!instance.appId || !/^(?:orbit-|split-explorer-)/.test(prefix)) return {};
+    const start = instance.appId + "-", found: Record<string, unknown> = Object.create(null);
+    for (const name of Object.keys(localStorage)) {
+      if (!name.startsWith(start + prefix)) continue;
+      const key = name.slice(start.length);
+      if (!/^(?:orbit-(?:personal|identity|notify|comments|projects|personal-history|board|lifecycle|ui)|split-explorer)-/.test(key)) continue;
+      const raw = localStorage.getItem(name);
+      if (raw !== null) found[key] = JSON.parse(raw);
+    }
+    return found;
+  };
+  const forDevice = (edition?: OldDevice["edition"]): OldDevice => ({
+    get edition() { return edition ?? (who()?.team ? "team" : "personal"); },
+    get login() {
+      const account = who();
+      if (!account?.team || !account.me.startsWith("gh-")) return null;
+      const login = account.me.slice(3);
+      return GITHUB_LOGIN.test(login) ? login : null;
+    },
+    get ids() {
+      const keys = [
+        ...this.edition === "personal" ? [] : ["orbit-identity-device"],
+        ...this.edition === "team" ? [] : ["orbit-personal-device", "orbit-notify-device-id"],
+      ];
+      return [...new Set(keys.map(key => app.loadLocalStorage(key)).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
+    },
+    entries,
+    async file(plugin, path) {
+      const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
+      const personal = path === "data.json" && this.edition !== "team";
+      const pin = this.edition !== "personal" && plugin === "orbit-sync" && path === "signers-pin.json";
+      if (!pin && (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!)))) throw new Refusal("forbidden", oldDevice.missing);
+      const name = pin ? ".git/orbit-sync/signers-pin.json" : vault.configDir + "/plugins/" + plugin + "/" + path;
+      const stat = await adapter.stat(name);
+      if (!stat) return null;
+      if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldDevice.missing);
+      const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
+      if (base) {
+        const { verifyPhysicalPath } = await import("../desktop/paths.ts");
+        await verifyPhysicalPath(base, name, { configDir: vault.configDir, allowProtected: true, singleLink: true });
+      }
+      return adapter.read(name);
+    },
+    async list(plugin, folder) {
+      if (plugin !== "orbit-notify" || folder !== "delivery") throw new Refusal("forbidden", oldDevice.missing);
+      const path = vault.configDir + "/plugins/" + plugin + "/" + folder;
+      return await adapter.exists(path) ? (await adapter.list(path)).files : [];
+    },
+  });
+  const local = forDevice();
+  const marker = async (path: string) => {
+    const raw = await read(path);
+    return raw === null ? null : JSON.parse(raw) as unknown;
+  };
+  const stores = async () => {
+    const account = who();
+    if (!account) return null;
+    const personalMarker = await marker("Orbit/store.json");
+    const personal = plain(personalMarker) && personalMarker.schema === 1 && personalMarker.layout === 1 && personalMarker.store === "orbit-personal";
+    const teamMarker = account.team ? await marker("Collaboration/store.json") : null;
+    const team = account.team && (plain(teamMarker) && teamMarker.schema === 1 && teamMarker.layout === 2 ||
+      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events"));
+    return team || personal ? { team, personal } : null;
+  };
+  const old: OldVersion = {
+    read,
+    async devices() {
+      const found = await stores(), login = local.login;
+      const reports = (edition: "team" | "personal", login: string | null) =>
+        forDevice(edition).ids.map(device => ({ device, login, build: "", seen: null }));
+      return [
+        ...found?.team && login ? reports("team", login) : [],
+        ...found?.personal ? reports("personal", null) : [],
+      ];
+    },
+    async records(signal) {
+      const found = await stores();
+      if (!found) return null;
+      const { team, personal } = found;
+      const roster = team ? await marker("Collaboration/team/members.json") : null;
+      const people = plain(roster) && Array.isArray(roster.members) ? roster.members.flatMap((member: unknown) =>
+        plain(member) && typeof member.id === "string" && GITHUB_LOGIN.test(member.id) ?
+          [{ login: member.id, ...(typeof member.label === "string" && { label: member.label }) }] : []) : [];
+      const paths = function* () {
+        for (const file of vault.getFiles()) {
+          signal.throwIfAborted();
+          const p = file.path;
+          if (/^(?:Collaboration|Agent\/collaboration|Tools\/obsidian)\//i.test(p)) {
+            if (team) yield p;
+          } else if (p.startsWith("Orbit/")) {
+            if (personal && /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/.test(p)) yield p;
+          } else if (ordinaryNote(p)) yield p;
+        }
+      };
+      const store = team ? personal ? "mixed" : "team" : "personal";
+      return { store, host: { paths, roster: people, device: forDevice(store), read: async path => (await read(path)) ?? undefined } };
+    },
+  };
+  return [offer(oldVersion, old), offer(oldDevice, local)] as const;
+}
 
 interface Legacy {
   hasUnsavedWork?(): boolean;

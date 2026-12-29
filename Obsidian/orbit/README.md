@@ -30,7 +30,7 @@ Moving a note never publishes its private discussions or takes back words alread
 
 ## Team chats with AlphainO
 
-Choose **New team chat** to share a new text conversation under your name. Only your own local AlphainO answers; teammates can read but not continue your chat. Private conversations, personal instructions, drafts and files are not copied. See [Talk with AlphainO](../../docs/guide/chat.md).
+Choose **New team chat** to share a new text conversation under your name. Only your own local AlphainO answers; teammates can read but not continue your chat. Private conversations, personal instructions, drafts and files are not copied. See [What the others see of you](../../docs/guide/join.md#what-the-others-see-of-you).
 
 ## Words you have not sent
 

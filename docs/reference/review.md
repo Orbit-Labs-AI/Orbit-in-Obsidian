@@ -8,7 +8,7 @@ Tracks review rounds on a note by its lasting file key, approves one version, re
 | --- | --- |
 | Module | `review` |
 | Needs | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) |
-| Availability | Can be switched off; Personal space |
+| Availability | Can be switched off |
 | Platforms | 26 all, 2 different ([details](platforms.md)) |
 
 ## Commands
@@ -16,6 +16,8 @@ Tracks review rounds on a note by its lasting file key, approves one version, re
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `review.approve` | Approve | — | `review.approve` | A note is open |
+| `review.open-list` | Show notes to review in the panes | — | `review.open-list` | — |
+| `review.open-new` | Ask for a review | — | `review.open-new` | A note is open; Team space |
 | `review.reopen` | Reopen review | — | `review.reopen` | A note is open |
 | `review.submit` | Submit for review | — | `review.submit` | A note is open |
 
@@ -312,6 +314,83 @@ Opens the reviewed note in its own tab without opening private or system paths.
   },
   "output": {
     "shown": "here"
+  }
+}
+```
+
+### Show notes to review in the panes (`review.open-list`)
+
+Shows the notes that wait for you in place of the files of a pane; once more brings the files back.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `review.explorer-list` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
+  }
+}
+```
+
+### Ask for a review (`review.open-new`)
+
+Opens a small dialog to choose who reviews the note, by when and how many have to approve. Nothing is written yet.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; Team space |
+| Feature | `review.ask` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | No | Review key (review:…) |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `enough` | `enum: one \| every` | No | — |
+| `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+| `note` | `string (<= 2000)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | This note cannot be found. |
+| `no-target` | Name a note path, file key or review key. |
+| `private` | A private note stays with you, so nobody else can review it. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
   }
 }
 ```

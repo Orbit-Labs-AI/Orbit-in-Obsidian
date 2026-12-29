@@ -242,6 +242,42 @@ export class GitHub {
     return this.#wire.line(account, AbortSignal.any([this.#ctx.signal, this.#life.signal]), current, () => this.#reject());
   }
 
+  retryUntil(): number | null {
+    return this.#wire.limits.wait().until ?? null;
+  }
+
+  async consumerGet(path: string, signal: AbortSignal): Promise<{ readonly ok: true; readonly status: number; readonly data: unknown } | { readonly ok: false; readonly problem: Problem }> {
+    if (this.#closed || this.#ctx.signal.aborted) return { ok: false, problem: "signed-out" };
+    if (!/^\/(?:repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:\/(?:issues|pulls|commits)\/[A-Za-z0-9._~/%-]+)?|users\/[A-Za-z0-9-]+)$/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) {
+      return { ok: false, problem: "denied" };
+    }
+    try {
+      const scope = AbortSignal.any([this.#ctx.signal, this.#life.signal, signal]);
+      const reply = await this.#ctx.work.run({ signal: scope }, caller =>
+        this.#wire.request(this.#wire.base + path, caller.signal, "GET", undefined, "", undefined, true));
+      return { ok: true, status: reply.status, data: reply.data };
+    } catch (error) {
+      const why = error instanceof Failure ? error.problem : "failed";
+      if (why === "rejected") await this.#reject();
+      return { ok: false, problem: why };
+    }
+  }
+
+  async remoteHead(repo: string, branch: string, signal: AbortSignal): Promise<{ readonly sha: string } | { readonly problem: Problem }> {
+    const cleanBranch = branch.trim();
+    if (!repository(repo) || !cleanBranch || /[\s?#\\]/.test(cleanBranch) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(cleanBranch)) {
+      return { problem: "denied" };
+    }
+    const reply = await this.consumerGet("/repos/" + repo.toLowerCase() + "/commits/" + encodeURIComponent(cleanBranch), signal);
+    if (!reply.ok) return { problem: reply.problem };
+    try {
+      const sha = string(object(reply.data).sha, 64);
+      return sha ? { sha } : { problem: "failed" };
+    } catch {
+      return { problem: "failed" };
+    }
+  }
+
   #wait() { return this.#wire.limits.wait(); }
   async #ask(url: string, signal: AbortSignal, tag = "", body?: string) {
     const reply = await this.#wire.request(url, signal, body ? "POST" : "GET", body, tag);
