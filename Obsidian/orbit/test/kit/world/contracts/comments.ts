@@ -14,7 +14,7 @@ export const sections = point<Section>("detail.sections");
 
 export const postComment = operation({
   name: "comments.post", does: "write", feature: "comment.post", words: { en: "Comment", zh: "评论" },
-  input: shape({ on: ref, text: words, quote: maybe(text(2000)), answers: maybe(ref) }), output: shape({ id: ref }),
+  input: shape({ on: ref, text: words, private: maybe(flag()), quote: maybe(text(2000)), answers: maybe(ref) }), output: shape({ id: ref }),
 });
 export const solveComment = operation({
   name: "comments.solve", does: "write", feature: "comment.solve", words: { en: "Resolve", zh: "解决" }, input: shape({ id: ref, solved: flag() }),

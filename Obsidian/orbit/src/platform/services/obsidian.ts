@@ -10,6 +10,7 @@ import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-c
 import {
   clipboard,
   net,
+  web,
   printing,
   processes,
   saveAs,
@@ -18,6 +19,7 @@ import {
   workers,
   type Clipboard,
   type Net,
+  type Web,
   type Printing,
   type Processes,
   type SaveAs,
@@ -28,6 +30,7 @@ import {
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
+import { createObsidianWeb } from "../net/obsidian.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
@@ -224,6 +227,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
+    offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));

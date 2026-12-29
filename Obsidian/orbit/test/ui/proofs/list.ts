@@ -308,4 +308,39 @@ export const list: readonly Proof[] = [
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
+  { name: "an empty fact draws nothing and shows no leader dots, while a filled fact keeps its dots", async run({ screen }) {
+    await screen.size(1100, 760, false);
+    await screen.run(() => {
+      type Item = { readonly id: string; readonly name: string; readonly under: string | null };
+      const rows: readonly Item[] = [
+        { id: "empty", name: "Order the paper", under: null },
+        { id: "blank-words", name: "Blank words", under: "" },
+        { id: "filled", name: "Print the plates", under: "Due tomorrow" },
+      ];
+      orbit.stand("dots-check", () => orbit.list<Item>({
+        label: ["后续任务", "Dependent tasks"],
+        place: "proof:dots",
+        rows,
+        id: row => row.id,
+        name: row => row.name,
+        empty: ["还没有", "Nothing yet"],
+        facts: [{ id: "under", name: ["信息", "Facts"], width: 168, end: true, draw: row => row.id === "blank-words" ? ["", ""] : row.under }],
+        actions: () => [{ id: "remove", icon: "x", label: ["移除", "Remove link"], onPress: () => {} }],
+      }), "width:640px;padding:20px");
+    });
+    await screen.rest(60);
+    const state = await screen.run(() => {
+      const of = (id: string) => {
+        const line = document.querySelector<HTMLElement>(`#dots-check [data-id="${id}"]`)!;
+        const name = line.querySelector<HTMLElement>(".orbit-list-name")!;
+        const cell = line.querySelector<HTMLElement>(".orbit-list-cell")!;
+        const dots = getComputedStyle(name, "::before").content;
+        return { dots: dots !== "none" && dots !== "", cellText: cell.textContent ?? "" };
+      };
+      return { empty: of("empty"), blank: of("blank-words"), filled: of("filled") };
+    });
+    assert.deepEqual(state.empty, { dots: false, cellText: "" }, JSON.stringify(state));
+    assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
+    assert.deepEqual(state.filled, { dots: true, cellText: "Due tomorrow" }, JSON.stringify(state));
+  } },
 ];

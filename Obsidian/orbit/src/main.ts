@@ -1,5 +1,6 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
+import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
@@ -52,9 +53,10 @@ export default class OrbitPlugin extends Plugin {
       import("./ui/shell/shell.ts"),
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
+      import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
@@ -82,14 +84,21 @@ export default class OrbitPlugin extends Plugin {
         get carrier() { return services.surroundings.service.carrier; },
       } });
       this.register(() => tab.dispose());
+      const layout = createObsidianLayoutHost(this, this.app, { desktop: services.desktop });
+      this.register(() => layout.dispose());
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        report: (where, error) => {
+          void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
+        },
+      });
       const diagrams = this.#diagrams = createObsidianDiagramAdapter({
         app: this.app,
         getLanguage: () => services.surroundings.service.language,
         clipboard: services.clipboard,
       });
       diagrams.start();
-      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = () => {
       const previous = this.#window;
@@ -106,7 +115,7 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
+        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
