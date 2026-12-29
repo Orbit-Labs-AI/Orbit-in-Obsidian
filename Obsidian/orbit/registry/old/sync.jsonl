@@ -44,5 +44,11 @@
 {"old":"sync/sync.status-bar","to":"sync.status-bar"}
 {"old":"sync/sync.status-op","to":"sync.status-op"}
 {"old":"sync/sync.wake","to":"sync.wake"}
+{"old":"team/orbit-sync/operation/sync.cleanup","why":"Legacy sync leftover cleanup operation for old sync format; obsolete; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
+{"old":"team/orbit-sync/setting/obsidianGit","why":"Legacy saved Obsidian Git timer values; Obsidian Git retains its own data.json; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
+{"old":"team/orbit-sync/setting/sync.plugins.*.defaults","why":"Legacy shared third-party plugin default values in sync.json; maintainers configure team plugin settings directly in the new Settings; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
+{"old":"team/orbit-sync/setting/sync.plugins.*.keys","why":"Legacy shared third-party plugin sync key list in sync.json; maintainers configure team plugin settings directly in the new Settings; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
+{"old":"team/orbit-sync/setting/sync.plugins.*.local","why":"Legacy local third-party plugin overrides in sync.json; maintainers configure team plugin settings directly in the new Settings; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
+{"old":"team/orbit-sync/setting/sync.plugins.*.policy","why":"Legacy shared third-party plugin sync policy in sync.json; maintainers configure team plugin settings directly in the new Settings; owner decision 2026-12-30 03:37 (都不带，丢掉旧版本兼容性考量), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"}
 {"old":"team/orbit-sync/setting/upstream","why":"Dead or unused legacy setting `upstream`; no runtime code reads it; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"work/task.merge-devices","to":"sync.merge-tasks"}

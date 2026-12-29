@@ -35,6 +35,11 @@ Released Team and Personal keys that live on under another kind, shared reader, 
 
 On 2026-12-30 the owner approved retiring 98 legacy Team and Personal keys (可以不再读取旧名字). Those names no longer need a runtime reader. Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"`, and any existing files stay on disk untouched. Everything else without a verified runtime reader and asserting test stays open in `--release --all`; only these 98 keys and the two earlier owner-approved retirements (`owner:bc4740f21#work/board.bases-view` and `owner:bc4740f21#Q10`) are recorded as retired.
 
+<a id="owner-2026-12-30-0337"></a>
+## Owner decision 2026-12-30 03:37: retire 29 legacy display, marker, plugin-sync and command keys
+
+At 03:37 on 2026-12-30 the owner retired all 29 remaining legacy keys: the 15 old Board display settings, the last-opened project, the third-party plugin sync settings and snapshot record, the saved Obsidian Git values, the four page marker properties, and the three operations and command (都不带). Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`. Files already on disk remain untouched, and this decision covers no key outside those 29.
+
 ## Import a module’s feature list
 
 Do not create an empty `features.ts` or fill it with placeholders. Once the module’s feature list is ready in `<staging>/features/<module>.jsonl`, import it with:
