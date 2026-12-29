@@ -224,6 +224,29 @@ test("a call that is stopped just as a redirect arrives still ends", async t => 
   assert.equal(made.stats.active, 0);
 });
 
+test("desktop rechecks a withdrawn question at connect before writing bytes", { tags: ["host.unknown-outcome"] }, async t => {
+  const arrivals: string[] = [];
+  const url = await serve(t, async (req, res) => { arrivals.push(await rest(req)); res.end("ok"); });
+  const { made, open } = await service(true);
+  const { request } = http;
+  let current = true, checks = 0;
+  t.mock.method(http, "request", (to: URL, options: http.RequestOptions, answered: (res: http.IncomingMessage) => void) => {
+    const req = request(to, options, answered);
+    req.once("socket", socket => socket.prependOnceListener("connect", () => { current = false; }));
+    return req;
+  });
+  const result = await refused(open(url, never, { method: "POST", body: () => {
+    checks++;
+    if (!current) throw new Refusal("withdrawn", "Question deleted");
+    return "withdrawn question";
+  } }));
+  assert.partialDeepStrictEqual(result, { code: "withdrawn", sent: false });
+  assert.deepEqual([arrivals, checks, made.stats.active, made.stats.bytesOut, made.stats.starts], [[], 1, 0, 0, 0]);
+  const fresh = "允许";
+  assert.equal(await rest((await open(url, never, { method: "POST", body: () => fresh })).out), "ok");
+  assert.deepEqual([arrivals, made.stats.bytesOut], [[fresh], Buffer.byteLength(fresh)]);
+});
+
 for (const desktop of [true, false]) test(`a body that is a function is asked once, when a place is free and nothing is left to wait for ${desktop ? "on desktop" : "on a phone"}`, async t => {
   const arrived: string[] = [], url = await serve(t, async (req, res) => { arrived.push(await rest(req)); res.end("ok"); }), { made, open } = await service(desktop, 1);
   const held = Promise.withResolvers<void>(), slow = await serve(t, async (_, res) => { res.write("first"); await held.promise; res.end(); });
@@ -295,6 +318,10 @@ test("only a request that found no connection says that nothing was sent", { tag
     "http://127.0.0.1:" + port, "https://127.0.0.1:" + port, NOWHERE,
     "https://127.0.0.1:" + (keyless.address() as tcp.AddressInfo).port, plain.replace("http:", "https:"),
   ]) assert.partialDeepStrictEqual(await refused(open(url, never, { method: "POST", body: "question" })), { code: "failed", sent: false }, url);
+  let checks = 0;
+  const secure = "https://127.0.0.1:" + (keyless.address() as tcp.AddressInfo).port;
+  assert.partialDeepStrictEqual(await refused(open(secure, never, { method: "POST", body: () => { checks++; return "private"; } })), { code: "failed", sent: false });
+  assert.equal(checks, 0, "a TLS handshake failure never requests the body");
   assert.equal(made.stats.active, 0);
 });
 
