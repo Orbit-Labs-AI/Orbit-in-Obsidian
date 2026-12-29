@@ -1,7 +1,7 @@
 import {
   collection, command, contract, flag, key, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Name } from "../kernel/index.ts";
+import type { Json, Key, Name, Setting } from "../kernel/index.ts";
 import type { Kind } from "./inbox.ts";
 import { banners } from "./services.ts";
 
@@ -112,7 +112,7 @@ export interface Matter {
   readonly matter: MatterKey;
   /** The gift that it comes from, such as `comment.waiting`. When a gift appears that `here` doesn’t know, all that it has counts as told. */
   readonly source: string;
-  readonly kind: KindSetting | "always";
+  readonly kind: Setting<boolean> | "always";
   /** What makes one banner together and is quiet for a while after it: the item or note, and who acted. */
   readonly group: string;
   /** A mention or something given to him always gets a banner of its own. */
@@ -144,7 +144,7 @@ export interface Pace {
 
 export const told = collection({
   id: "notify.told", feature: "notify.receipts", name: { zh: "已经通知过的事", en: "What has been told" }, place: "device", most: limits.remembered,
-  key: { matter: key("matter") }, fields: { group: text(40), at: maybe(moment()) },
+  key: { matter: key("matter") }, fields: { group: text(40), inboxItem: maybe(text(40)), at: maybe(moment()) },
 });
 /** One record. While it is missing, this device has never told anything: everything that waits then counts as told. `sources` are the gifts it knows, also those that have nothing. */
 export const here = collection({
@@ -160,10 +160,10 @@ export const rememberTold = operation({
   name: { zh: "记住通知过什么", en: "Remember what was told" },
   what: { zh: "在这台设备上记住哪些事已经通知过。先记住再弹出横幅；系统没有接收时，再把它们去掉。", en: "Remembers on this device what has been told. It is noted before the banner is shown, and taken back if the system refuses it." },
   input: shape({
-    told: list(shape({ matter, group: text(40), quiet: maybe(flag()) }), limits.remembered),
+    told: list(shape({ matter, group: text(40), inboxItem: maybe(text(40)), quiet: maybe(flag()) }), limits.remembered),
     sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
   }),
-  writes: [writes(told, { create: true, fields: ["group", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
+  writes: [writes(told, { create: true, fields: ["group", "inboxItem", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
 });
 
 export const withdrawTold = operation({
@@ -251,7 +251,6 @@ export const toBuild = {
     ] })],
   },
   pace: { settings: [groupMinutes, quietHours] },
-  news: { settings: [edits] },
 } as const;
 
 export const notifyModule = contract({
@@ -260,7 +259,7 @@ export const notifyModule = contract({
   alarms: true, uses: [banners],
   collections: [here, told],
   operations: { rememberTold, withdrawTold },
-  settings: [agents, comments, decisions, mentions, reviews, systemBanners, tasks],
+  settings: [agents, comments, decisions, edits, mentions, reviews, systemBanners, tasks],
   gives: [mobileBanners],
   skill: {
     zh: "使用者没有收到横幅时，先请他查看收件箱和设备上的横幅设置。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",

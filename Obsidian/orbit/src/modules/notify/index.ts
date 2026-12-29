@@ -2,11 +2,12 @@ import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { here, limits, notifyModule, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
+import { edits, groupMinutes, here, limits, notifyModule, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
-import { implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
+import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { reminder, waitingMatter } from "./matters.ts";
+import { followNews } from "./news.ts";
 import { messages, refusal, tell } from "./tell.ts";
 
 export default implement(notifyModule, context => {
@@ -17,6 +18,7 @@ export default implement(notifyModule, context => {
   let identity: IdentityReads | undefined, daily: Matter | undefined;
   let ready = false, blocked: string | undefined;
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
+  const news = followNews(context, schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
   context.items(waiting, items => { sources = items; });
   context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
@@ -61,7 +63,31 @@ export default implement(notifyModule, context => {
     }
     if (daily) consider(daily, false);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
-    const added = ready && (!state?.sources || known.size !== state.sources.length);
+    const activity = news(), now = context.now();
+    const inInbox = new Set(entries.map(row => digest(row.item)));
+    if (activity.matters.length) {
+      const since = now - context.setting(groupMinutes) * 60_000;
+      for (const receipt of context.own.all(told)) {
+        if (receipt.inboxItem && receipt.at && Date.parse(receipt.at) >= since) inInbox.add(receipt.inboxItem);
+      }
+    }
+    let pause = Infinity;
+    for (const one of activity.matters) {
+      if (context.own.get(told, one.matter)) continue;
+      const skip = !known.has(one.source) || !!one.item && inInbox.has(digest(one.item));
+      if (!skip && one.kind === edits) {
+        const at = Date.parse(one.from) + limits.gatherSeconds * 1000;
+        if (at > now && at <= now + limits.gatherSeconds * 1000) {
+          pause = Math.min(pause, at);
+          continue;
+        }
+      }
+      consider(one, skip);
+    }
+    if (pause !== Infinity) context.work.after(pause - now, "edits", schedule, context.own);
+    else context.work.forget("edits");
+    for (const source of activity.sources) known.add(source);
+    const added = known.size !== (state?.sources?.length ?? 0) || ready && !state?.sources;
     for (let i = 0; i < quiet.length; i += limits.atOnce) await caller.call(rememberTold, {
       told: quiet.slice(i, i + limits.atOnce).map(({ matter, group }) => ({ matter, group, quiet: true })),
     });
@@ -73,9 +99,9 @@ export default implement(notifyModule, context => {
     }
     for (const one of fresh) {
       const { matter, group } = one;
-      await caller.call(rememberTold, { told: [{ matter, group }] });
-      if (context.signal.aborted) return;
       const entry = byMatter.get(matter);
+      await caller.call(rememberTold, { told: [{ matter, group, ...(entry && { inboxItem: digest(entry.item) }) }] });
+      if (context.signal.aborted) return;
       const source = entry && sources.find(item => item.id === entry.source);
       if (await tell(track, context, ui, front ? undefined : system, mode === "text", [one], async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
@@ -94,9 +120,9 @@ export default implement(notifyModule, context => {
     operations: {
       rememberTold(tx, input) {
         if (tx.by.agent) throw new Refusal("not-allowed", rememberTold.name);
-        for (const { matter, group, quiet } of input.told) {
+        for (const { matter, group, quiet, inboxItem } of input.told) {
           if (tx.get(told, matter)) continue;
-          tx.create(told, { group, ...(!quiet && { at: tx.now }) }, { key: matter });
+          tx.create(told, { group, ...(inboxItem && { inboxItem }), ...(!quiet && { at: tx.now }) }, { key: matter });
         }
         if (input.sources || input.refused !== undefined) {
           const patch = { ...(input.sources && { sources: input.sources }), ...(input.refused !== undefined && { refused: input.refused ? tx.now : null }) };
