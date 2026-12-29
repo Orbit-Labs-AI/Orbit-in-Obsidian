@@ -37,7 +37,7 @@ async function controller(desktop: boolean, signal: AbortSignal, maxConcurrent: 
 const refused = async (work: Promise<unknown>) => {
   const error = await work.then(() => assert.fail("it was answered"), (reason: unknown) => reason);
   assert.ok(error instanceof Refusal, String(error));
-  return { code: error.code, sent: (error as { sent?: unknown }).sent, says: error.says };
+  return { code: error.code, detail: error.detail, sent: (error as { sent?: unknown }).sent, says: error.says };
 };
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
@@ -91,9 +91,10 @@ for (const desktop of [true, false]) {
       const url = await serve(t, (_, res) => { res.writeHead(status, { location: other }); res.end(); });
       const { made, open } = await service(desktop);
       for (const headers of [{ "x-api-key": "SECRET" }, { accept: "text/plain" }]) {
-        const { code, sent, says } = await refused(open(url, never, { method: "POST", body: "question", headers }));
+        const { code, sent, says, detail } = await refused(open(url, never, { method: "POST", body: "question", headers }));
         assert.deepEqual([code, sent], ["failed", undefined]);
         assert.match(says.en, /leads to another address/);
+        assert.deepEqual(detail, { redirect: true });
       }
       assert.equal(made.stats.active, 0);
     }
@@ -241,6 +242,35 @@ for (const desktop of [true, false]) test(`a body that is a function is asked on
   assert.deepEqual([asked, arrived, made.stats.active], [1, ["as it is at the end"], 0], "what was refused has left nothing behind, not even its place");
   assert.equal(await rest((await open(url, never, { method: "POST", body: () => { asked++; return words = "asked again"; } })).out), "ok");
   assert.deepEqual([asked, arrived.at(-1)], [2, "asked again"], "the same request made again asks again");
+});
+
+for (const desktop of [true, false]) test(`a GET rechecks the account when a slot opens and never sends a body (${desktop ? "desktop" : "phone"})`, async t => {
+  const arrivals: string[] = [], held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
+  const url = await serve(t, async (req, res) => {
+    arrivals.push(req.method + ":" + await rest(req));
+    entered.resolve();
+    await held.promise;
+    res.end("ok");
+  });
+  const { open, made } = await service(desktop, 1);
+  const first = open(url).then(({ out }) => rest(out));
+  await entered.promise;
+  let same = true, checks = 0;
+  const body = () => {
+    checks++;
+    if (!same) throw new Refusal("account", "The account changed");
+    return undefined;
+  };
+  const second = refused(open(url, never, { method: "GET", body }));
+  assert.equal(checks, 0);
+  same = false;
+  held.resolve();
+  await first;
+  assert.partialDeepStrictEqual(await second, { code: "account", sent: false });
+  assert.deepEqual([made.stats.starts, checks, arrivals], [1, 1, ["GET:"]]);
+  same = true;
+  assert.equal(await rest((await open(url, never, { method: "GET", body })).out), "ok");
+  assert.deepEqual([made.stats.active, checks, arrivals], [0, 2, ["GET:", "GET:"]]);
 });
 
 test("a function is asked neither for an address that is refused nor after a stop", async () => {
