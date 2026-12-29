@@ -139,3 +139,60 @@ test("membership lost between recording an intent and writing the note stops a h
   assert.equal(desk.text(path), note("Owner: ada"));
   assert.ok(!history().some(record => record.done));
 });
+
+test("editor undo cannot restore a removed author's right to hand over an unowned note", { tags: ["property.change-authors", "property.transfer-owner"] }, async t => {
+  const { desk, path, me, read, hand } = await team(t, "Author: [ada, lee]");
+  const pane = desk.pages.open(path);
+  await desk.finish(me.call(updatePeople, { path, authors: { remove: ["ada"] } }));
+  assert.deepEqual((await read()).people?.authors, ["lee"]);
+  pane.undo();
+  desk.pages.save(path);
+  await assert.rejects(hand(null, "bo"), refused);
+  assert.deepEqual((await read()).people?.authors, ["lee"]);
+});
+
+test("author edits on an owned note and ordinary text keep their undo steps", { tags: ["property.change-authors", "property.transfer-owner"] }, async t => {
+  const { desk, path, me, hand, read } = await team(t, "Owner: ada\nAuthor: [ada]");
+  const pane = desk.pages.open(path);
+  await desk.finish(me.call(updatePeople, { path, authors: { add: ["lee"] } }));
+  assert.equal(pane.steps, 1);
+  pane.undo();
+  desk.pages.save(path);
+  assert.deepEqual((await read()).people?.authors, ["ada"]);
+  const end = pane.text.length;
+  pane.type({ from: end, to: end, insert: "More text.\n" });
+  await hand("ada", "lee");
+  assert.equal(pane.steps, 1);
+  pane.undo();
+  desk.pages.save(path);
+  assert.ok(!desk.text(path).includes("More text."));
+  assert.equal((await read()).people?.owner, "lee");
+});
+
+test("only a fresh authorized handover can return the note", { tags: ["property.transfer-owner"] }, async t => {
+  const { desk, path, hand, history } = await team(t, "Owner: ada");
+  const pane = desk.pages.open(path);
+  await hand("ada", "lee");
+  await assert.rejects(hand("lee", "ada"), { code: "not-yours" });
+  desk.orbit.setRole("maintainer");
+  await hand("lee", "ada");
+  assert.equal(pane.steps, 0);
+  assert.deepEqual(history(), [
+    { from: "ada", to: "lee", done: true },
+    { from: "lee", to: "ada", done: true },
+  ]);
+});
+
+test("if ownership disappears during an ordinary author edit, the write cannot leave an undoable grant", { tags: ["property.change-authors", "property.transfer-owner"] }, async t => {
+  const { desk, path, me } = await team(t, "Owner: ada\nAuthor: [ada, lee]");
+  const unowned = note("Author: [ada, lee]");
+  let moved = false;
+  desk.pages.meanwhile = when => {
+    if (when !== "decided" || moved) return;
+    moved = true;
+    desk.pages.outside(path, unowned);
+  };
+  await assert.rejects(desk.finish(me.call(updatePeople, { path, authors: { remove: ["ada"] } })), { code: "changed" });
+  assert.ok(moved);
+  assert.equal(desk.text(path), unowned);
+});

@@ -1,6 +1,6 @@
 import { localRights } from "../../contracts/access.ts";
 import { startsWithOrbit } from "../../contracts/config.ts";
-import { patchNote, type ManagedWork, type NoteText } from "../../contracts/docmodel.ts";
+import { patchNote, type ManagedWork, type ManagedWrite, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import {
   about, agentAuthor, handOver, handovers, refusals, updatePeople, updateProperties, type About,
@@ -90,15 +90,17 @@ function prepare(desk: Desk, { path, text }: NoteText, turn: Caller, update: Upd
   if (!about.check(result).ok) refuse("unclear");
   if ((values.Owner ?? before.people?.owner) !== result.people?.owner) refuse("unclear");
   const changes = plan.before === plan.after ? [] : [{ from: 0, to: plan.before.length, insert: plan.after }];
-  return { result, changes };
+  const changesRights = values.Owner !== undefined || values.Author !== undefined && !before.people?.owner;
+  return { result, changes, changesRights };
 }
 
-async function write(desk: Desk, file: string, key: string, work: ManagedWork, update: Update, dryRun = false) {
+async function write(desk: Desk, file: string, key: string, work: ManagedWork, update: Update, undo: ManagedWrite["undo"], dryRun = false) {
   const notes = await desk.notes;
   if (dryRun) return prepare(desk, await notes.read({ file }, work.turn), work.turn, update).result;
   let result: About | undefined;
-  const written = await notes.write({ file, key, undo: "own step", make(now) {
+  const written = await notes.write({ file, key, undo, make(now) {
     const plan = prepare(desk, now, work.turn, update);
+    if (plan.changesRights && undo !== "none") refuse("changed");
     result = plan.result;
     return plan.changes;
   } }, work);
@@ -135,11 +137,13 @@ export const people: PeoplePart = desk => {
   return {
     reads, getProperties,
     saveHandover: history.save,
-    updatePeople: { run(input, turn) {
-      return write(desk, input.path, turn.key, { operation: updatePeople, input, turn }, peopleEdit(desk, turn, input));
+    updatePeople: { async run(input, turn) {
+      const now = input.authors && await (await desk.notes).read({ file: input.path }, turn);
+      const undo = now && !read(desk, { ...now, scheme: desk.schemeOf(now.path) }).people?.owner ? "none" : "own step";
+      return write(desk, input.path, turn.key, { operation: updatePeople, input, turn }, peopleEdit(desk, turn, input), undo);
     } },
     updateProperties: { run(input, turn) {
-      return write(desk, input.path, turn.key, { operation: updateProperties, input, turn }, propertiesEdit(input), input.dryRun);
+      return write(desk, input.path, turn.key, { operation: updateProperties, input, turn }, propertiesEdit(input), "own step", input.dryRun);
     } },
     handOver: { async run(input, turn) {
       const { path, from, to } = input;
@@ -167,7 +171,7 @@ export const people: PeoplePart = desk => {
       const file = previous?.file ?? (await turn.call(ensureFile, { path: now.path })).out.file;
       if (!shared(now.path, turn)) refuse("left");
       if (!previous) await history.begin(turn, key, { file, ...from && { from }, to: destination });
-      const result = await write(desk, file, turn.key, { operation: handOver, input, turn }, update);
+      const result = await write(desk, file, turn.key, { operation: handOver, input, turn }, update, "none");
       if (result.people?.owner !== destination) return refuse("changed");
       await history.complete(turn, key);
       return result;
