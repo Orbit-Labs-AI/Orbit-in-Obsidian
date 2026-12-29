@@ -1,5 +1,5 @@
 import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import { options, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
+import { options, pages, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
@@ -59,6 +59,9 @@ const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Review the plan before continuing.", zh: "请先确认方案再继续。" });
 }
+const privateEvent = () => new Refusal("private", { en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。" });
+const onPages = ({ uses }: Operation): boolean => uses?.length === 1 && uses[0] === pages;
+const leaves = (operation: Operation): boolean => operation.does === "reach" && !onPages(operation);
 const privateRun = () => new Refusal("private", { en: "This run read a private record and cannot share its contents.", zh: "本次运行读取了私密记录，不能分享其中的内容。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
@@ -347,6 +350,10 @@ export class Gate {
       if (external) throw privateRun();
       if (hidden) return false;
     };
+    const follow: typeof observe = (name, id) => {
+      if (this.#deciding) return this.#deciding.observe?.(name, id);
+      for (const turn of turns()) if (!turn.own && !turn.run) turn.observe?.(name, id);
+    };
     const newest: Context["newest"] = (of, scope) => {
       const active = this.#deciding ? [this.#deciding] : turns();
       for (const turn of active) if (turn.run?.shared) {
@@ -358,7 +365,7 @@ export class Gate {
       }
       return last;
     };
-    return { observe, newest };
+    return { observe, follow, newest };
   }
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal"): Look & Archive {
@@ -436,10 +443,18 @@ export class Gate {
     return true;
   }
 
+  readonly #inPrivate = new WeakSet<Caller>();
+  confine(caller: Caller, readers: "private" | "shared" | "unknown"): void {
+    const { run, cause } = caller;
+    if (readers !== "private" && this.#store.privateEvent(cause)) throw privateEvent();
+    if (readers === "private" ? run?.shared : run?.reads.signal.aborted) throw privateRun();
+    if (readers === "private") this.#inPrivate.add(caller);
+  }
+
   #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): void {
     const { run } = caller;
     if (!run || !run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
-    if (run.shared || operation.does === "reach" || operation.does === "write" && key && !changes.length ||
+    if (run.shared || leaves(operation) || operation.does === "write" && key && !changes.length ||
       changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
   }
 
@@ -601,7 +616,7 @@ export class Gate {
 
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const run = caller.run, until = caller.own ? caller.signal : run?.signal;
-    if (run && operation.does === "reach") caller = { ...caller, external: true };
+    if (run && leaves(operation)) caller = { ...caller, external: true };
     const call = new Call<O, P>(until && options.signal ? AbortSignal.any([until, options.signal]) : until ?? options.signal, String(++this.#next));
     return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
   }
@@ -612,9 +627,7 @@ export class Gate {
     this.outside();
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
-    if (operation.does === "reach" && this.#store.privateEvent(caller.cause)) throw new Refusal("private", {
-      en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。",
-    });
+    if (leaves(operation) && this.#store.privateEvent(caller.cause)) throw privateEvent();
     requirePlan(operation, options);
     if (options.plan !== undefined) {
       const [at, , owner] = typeof options.plan === "string" ? options.plan.split(".") : [];
@@ -881,7 +894,7 @@ export class Gate {
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
     this.#protect(caller, operation, changes, key);
     const asks = this.#effects(caller, invoked, changes, undoing, pressed || !!options.dry, hasSeen);
-    const signal = AbortSignal.any([call.signal, living.signal, ...(reaching && caller.run ? [caller.run.reads.signal] : [])]);
+    const signal = AbortSignal.any([call.signal, living.signal, ...(leaves(operation) && caller.run ? [caller.run.reads.signal] : [])]);
     let because = cause?.act;
     if (options.dry || options.plan !== undefined || (by.agent && asks) || (undoing && tx.words)) {
       const list = changes.flatMap(c => Object.entries(c.set).map(([path, value]) => ({ what: `${c.in}/${c.id}/${path}`, after: JSON.stringify(value) })));
@@ -953,12 +966,14 @@ export class Gate {
           };
           const eye = { ...this.look(by, turn, observe), ...(active.importing && { importProgress: alive }) };
           const speaker = this.#speak(active, eye, key ?? this.#host.random(16));
-          return this.#look(reach.run(input, speaker), call, alive);
+          const answer = await this.#look(reach.run(input, speaker), call, alive);
+          readPrivate ||= this.#inPrivate.has(active);
+          return answer;
         }, () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {
-        if (caller.run?.reads.signal.aborted) throw privateRun();
+        if (leaves(operation) && caller.run?.reads.signal.aborted) throw privateRun();
         if (!began || (!signal.aborted && !(error instanceof Refusal && error.code === "too-long"))) throw error;
         throw new Refusal("uncertain", { en: "This may have happened; check before trying again.", zh: "操作可能已经完成，请在重试前检查。" });
       }
@@ -973,9 +988,10 @@ export class Gate {
     this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
     const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
+    const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, tx.private || this.#store.privateEvent(cause));
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate);
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);

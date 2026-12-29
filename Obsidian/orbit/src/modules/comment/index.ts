@@ -1,3 +1,5 @@
+import { oldComments, oldThreads } from "./old.ts";
+import { oldCommentsWriter, oldThreadsWriter } from "../../contracts/comment.ts";
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -136,6 +138,8 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
+      importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
       createComment: {
         checkUndo,
         async look({ on, text: body }: Of<typeof createComment.input>, eye: Eye): Promise<About> {
@@ -308,6 +312,8 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
+      "comment.old-comments": oldComments(context),
+      "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },

@@ -32,10 +32,10 @@ test("a week holds what has a date in it, what is late while today is one of its
   const { project } = await call(createProject, { name: "Harbour guide" });
   await task("Order the maps", { due: on(-9), project });
   await task("Call the printer", { due: on(0) });
-  await task("Walk the quay", { start: on(2) });
+  await task("Walk the quay", { start: on(2), due: null });
   await task("Read the proofs", { due: on(5), start: on(1) });
   await task("Far away", { due: on(40) });
-  await task("Some day");
+  await task("Some day", { due: null });
   const canceled = await task("Give it up", { due: on(1) }), archived = await task("Put away", { due: on(1) });
   await call(cancelTask, { tasks: [canceled], reason: "" });
   await call(archiveTask, { tasks: [archived] });

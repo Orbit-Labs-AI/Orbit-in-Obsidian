@@ -22,7 +22,7 @@ const short = (all: readonly Counted[]) => all.map(({ metric, by, to }) => [metr
 test("a finished task counts for whoever finished it, also when it is archived, but not once it is reopened or deleted", { tags: ["metrics.completed", "metrics.team-facts"] }, async () => {
   const { all: [alice, bob], meet } = await people("gh-alice", "gh-bob");
   const make = async (title: string, set = {}) => (await alice!.me(createTask, { title, ...set })).out.tasks[0];
-  const printed = await make("Print the maps", { assignees: [{ to: "person", person: "gh-bob" }] }), put = await make("Put away"), again = await make("Once more"), gone = await make("Never mind");
+  const printed = await make("Print the maps", { assignees: [{ to: "person", person: "gh-bob" }] }), put = await make("Put away"), again = await make("Once more", { due: null }), gone = await make("Never mind");
   await meet();
   await bob!.finish([printed]);
   await meet();

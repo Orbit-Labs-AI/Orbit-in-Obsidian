@@ -53,7 +53,12 @@ export const page = (context: Context): Draw => (screen, stay) => {
       try { await work(); return true; } catch (error) { if (!stay.signal.aborted) problem.value = why(error); return false; }
     };
     const mark = async (which: readonly Listed[], change: Of<typeof updateEntries.input>["set"]) => {
-      for (let at = 0; at < which.length; at += limits.atOnce) await stay.call(updateEntries, { entries: which.slice(at, at + limits.atOnce).map(({ entry, round }) => ({ entry, round })), set: change });
+      for (const isPrivate of [false, true]) {
+        const part = which.filter(one => Boolean(one.private) === isPrivate);
+        for (let at = 0; at < part.length; at += limits.atOnce) {
+          await stay.call(updateEntries, { entries: part.slice(at, at + limits.atOnce).map(({ entry, round }) => ({ entry, round })), set: change, ...(isPrivate && { private: true }) });
+        }
+      }
     };
     const set = (which: readonly Listed[], change: Of<typeof updateEntries.input>["set"]) => guarded(() => mark(which, change));
     const readAll = () => guarded(async () => { await mark((await stay.call(listWaiting, { ...asked(), limit: limits.most })).out.entries.filter(one => !one.read), { read: true }); });
