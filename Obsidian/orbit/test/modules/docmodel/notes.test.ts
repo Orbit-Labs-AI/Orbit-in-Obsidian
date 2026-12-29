@@ -8,6 +8,8 @@ import { FileText } from "../../../src/shared/markdown/text.ts"
 import { unitsOf } from "../../../src/shared/markdown/units.ts"
 import { dice, FILE } from "../../shared/markdown/world.ts"
 import { AGENT, Crash, MemoryPages, notesOn, PATH, reading } from "./pages.ts"
+import { Notes } from "../../../src/modules/docmodel/notes.ts"
+import type { Pages } from "../../../src/kernel/index.ts"
 import type { TestPane } from "./pages.ts"
 
 const TEXT = "# Delta\n\nThe first paragraph says why the coast retreats each year.\n\n@ao how much sediment is lost since the dam was built?\n\n- [ ] call Anna\n- [ ] ask for the figures of last winter\n\nThe last paragraph stands here.\n"
@@ -318,6 +320,30 @@ test("a renamed note keeps what was read of it", { tags: ["docmodel.patch"] }, a
   notes.renamed("Delta.md", later)
   assert.ok(open.length === 0 && (await notes.patch({ path: later, since: version, edits: [words(at("- [ ] call"), "[ ] call", "[x] call")], by: AGENT, key: "k" })).ok)
   assert.equal(pages.files.get(later), TEXT.replace("[ ] call", "[x] call"))
+})
+
+test("a turn that waits through a rename checks rights and tracks the note at its current path", { tags: ["docmodel.places"] }, async () => {
+  const pages = new MemoryPages()
+  pages.files.set("A.md", "at A\n\n")
+  pages.files.set("B.md", "at B\n\n")
+  const moved: Pages = {
+    panes: path => pages.panes(path === "A.md" ? "B.md" : path),
+    turn: (path, origin, work, signal) => pages.turn(path, origin, now => work({ ...now, path: "B.md", raw: "at B\n\n" }), signal),
+  }
+  const stop = new AbortController()
+  const notes = new Notes({
+    pages: moved, signal: stop.signal, guards: () => [], exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!,
+    lost: "gone", soon: (_, run) => queueMicrotask(run), mount: () => { throw new Error("no window") },
+    intents: { get: () => undefined, set: async () => {}, drop: async () => {} },
+  })
+  const checked: string[] = []
+  const check = Object.assign((path: string) => { checked.push(path); return null }, { requested: undefined })
+  const answer = await notes.now("A.md", AGENT, check)
+  assert.ok(answer.ok)
+  assert.equal(answer.tree.text, "at B\n\n")
+  assert.ok(checked.length >= 2 && checked.at(-1) === "B.md" && checked.slice(1).every(path => path === "B.md"), JSON.stringify(checked))
+  assert.ok(notes.told("B.md", answer.version), "live tree is tracked under the current path")
+  assert.equal(notes.told("A.md", answer.version), null, "old path is not used for the live tree")
 })
 
 test("a check writes nothing, and nothing after the module has ended", { tags: ["docmodel.patch"] }, async () => {

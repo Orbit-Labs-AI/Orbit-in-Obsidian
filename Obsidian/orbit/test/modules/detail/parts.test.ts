@@ -587,7 +587,7 @@ test("detail.open-mode: open-notes is a device setting with known, current and n
   strictEqual(openNotes.id, "detail.open-notes");
   strictEqual(openNotes.for, "device");
   strictEqual(openNotes.normal, "known");
-  deepStrictEqual(openNotes.replaces?.map(one => [one.read("reuse"), one.read("tab"), one.read("current"), one.read("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
+  deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
   const world = new World(23);
   const vdev = new VaultDevice(world, baseModules, "ada");
   vdev.vault.seed("Notes/Open.md", "# Open\n");

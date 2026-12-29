@@ -11,32 +11,32 @@ type FileIssue = FindsOut["files"][number];
 const allLabel: Words = ["全部", "All"];
 
 export async function showFinds(screen: Screen, stay: Stay) {
-  const initialOf = (screen.input as { readonly of?: Find } | undefined)?.of;
-  const active = state<Find | undefined>(initialOf);
+  let active = (screen.input as { readonly of?: Find } | undefined)?.of;
   const data = state<FindsOut | null>(null);
-  const flagOf = (of: Find | undefined): State<boolean> => ({
-    get value() { return active.value === of; },
-    set value(on: boolean) { if (on) active.value = of; else if (active.peek() === of) active.value = undefined; },
-    peek: () => active.peek() === of,
-  }) as unknown as State<boolean>;
-  const allFlag = flagOf(undefined);
-  const flags = new Map<Find, State<boolean>>((Object.keys(finds) as Find[]).map(of => [of, flagOf(of)]));
 
   const load = async (of: Find | undefined) => {
     const { out } = await stay.call(listFinds, of ? { of } : {});
     if (!screen.signal.aborted) data.value = out;
   };
-  const reload = () => load(active.peek());
+  const reload = () => load(active);
   await reload();
   if (screen.signal.aborted) return;
 
   mount(screen, stay, ui => {
-    let first = true;
-    ui.life.effect(() => {
-      const chosen = active.value;
-      if (first) { first = false; return; }
-      void load(chosen);
-    });
+    const flags = new Map<Find | undefined, State<boolean>>();
+    for (const of of [undefined, ...Object.keys(finds) as Find[]]) {
+      const flag = state(active === of);
+      flags.set(of, flag);
+      ui.life.own(flag.subscribe(on => {
+        if (on === (active === of)) return;
+        const previous = active;
+        active = on ? of : undefined;
+        flags.get(active)!.value = true;
+        if (previous === active) return;
+        flags.get(previous)!.value = false;
+        void reload();
+      }));
+    }
     return () => {
     const current = data.value;
     if (!current) return [];
@@ -71,7 +71,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
     children.push(h(FilterChip, {
       label: allLabel,
       count: totalCount,
-      on: allFlag,
+      on: flags.get(undefined)!,
     }));
     for (const c of current.counts) {
       if (!c.count) continue;
