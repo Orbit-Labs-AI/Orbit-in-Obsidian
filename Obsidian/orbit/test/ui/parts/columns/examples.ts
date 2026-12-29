@@ -2,8 +2,8 @@ import { createElement } from "preact";
 import { state, type Example } from "../../../../src/ui/component.ts";
 import { Button } from "../../../../src/ui/parts/button/button.ts";
 import { TASKS, entries, type Task } from "../list/examples.ts";
-import { StateMark } from "../../../../src/ui/parts/state-mark/state-mark.ts";
 import type { Verdict } from "../../../../src/ui/entries.ts";
+import { StateMark } from "../../../../src/ui/parts/state-mark/state-mark.ts";
 import { columns, type ColumnsProps, type Lane, type Widths } from "../../../../src/ui/parts/columns/columns.ts";
 
 export const lanes: readonly Lane[] = [
