@@ -304,8 +304,12 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
   linkDependencies(root);
-  const files = await buildPlugin(root);
+  const { files, metafiles } = await compileBundle(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const graph = metafiles[0]!;
+  const payload = measureParts(graph).get("workers")!.files[0]!.file;
+  const consumers = Object.entries(graph.inputs).filter(([, input]) => input.imports.some(edge => edge.path === payload));
+  assert.deepEqual(consumers.map(([file]) => file), ["src/platform/worker.ts"]);
   let decodes = 0;
   const context = {
     atob(payload: string) {

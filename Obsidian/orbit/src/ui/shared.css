@@ -914,13 +914,11 @@
 
   .orbit-plane-card-head,
   .orbit-tool-step,
-  .orbit-window-sketch-group,
-  .orbit-search .orbit-page-controls {
+  .orbit-window-sketch-group {
     gap: 6px;
   }
 
-  .orbit-page-views > .orbit-segmented,
-  .orbit-search .orbit-page-controls {
+  .orbit-page-views > .orbit-segmented {
     flex-wrap: nowrap;
   }
 
@@ -935,8 +933,7 @@
     visibility: hidden;
   }
 
-  .orbit-bar-chart-plot[data-scroll],
-  .orbit-search .orbit-page-controls {
+  .orbit-bar-chart-plot[data-scroll] {
     overflow-x: auto;
   }
 

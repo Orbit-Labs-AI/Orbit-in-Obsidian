@@ -15,7 +15,7 @@ const session = await openOrbitApp({
   },
 });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
-const input = ".orbit-search .orbit-page-title input";
+const input = ".orbit-search .orbit-page-find input";
 const command = (id: string) => hand.run(id => (window as any).app.commands.executeCommandById("orbit:" + id), id);
 const setting = (on: boolean) => hand.run(async on => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -42,9 +42,9 @@ if (phone) {
       await touch.tap(input);
       await touch.keyboard(336);
       await touch.visible("field above keyboard", input);
-      await touch.target("filter trigger", ".orbit-search .orbit-page-tools button");
+      await touch.target("filter trigger", ".orbit-search .orbit-page-tool button");
       await touch.keyboard(0);
-      await touch.tap(".orbit-search .orbit-page-tools button");
+      await touch.tap(".orbit-search .orbit-page-tool button");
       await touch.until("filters", () => document.querySelector(".orbit-popover"));
       await touch.dismiss(".orbit-popover");
       await touch.tap(".orbit-search .orbit-list-more");
