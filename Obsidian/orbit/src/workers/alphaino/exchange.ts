@@ -61,37 +61,31 @@ export class Exchange {
   }
 
   installTools(tools?: readonly ToolSpec[]): void {
-    if (tools !== undefined) {
-      this.#registry.install(defineExtension({
-        name: "orbit",
-        tools: tools.map(tool => defineTool({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-          replay: "unsafe",
-          execute: (args, { taskId }, context) => this.operate(taskId, { operation: tool.name, input: objectOf(args) }, context.abortSignal),
-        })),
-      }));
-      return;
-    }
     this.#registry.install(defineExtension({
       name: "orbit",
-      tools: [defineTool({
-        name: "invoke", description: "Request a declared Orbit operation",
-        parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
-        replay: "unsafe",
-        execute: (args, { taskId }, context) => this.operate(taskId, operationOf(args), context.abortSignal),
-      })],
-      hooks: [hook(ToolTask, {
-        beforeTool: async (call, api, context) => {
-          if (!isOperation(call.arguments)) return { block: "Invalid operation" };
-          const decision = await api.readSignal(approval, call.id, context);
-          if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
-          if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
-            return { block: "Operation not approved" };
-          }
-        },
-      })],
+      tools: tools !== undefined
+        ? tools.map(({ name, description, parameters }) => defineTool({
+          name, description, parameters, replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, { operation: name, input: objectOf(args) }, abortSignal),
+        }))
+        : [defineTool({
+          name: "invoke", description: "Request a declared Orbit operation",
+          parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
+          replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, operationOf(args), abortSignal),
+        })],
+      ...(tools === undefined && {
+        hooks: [hook(ToolTask, {
+          beforeTool: async (call, api, context) => {
+            if (!isOperation(call.arguments)) return { block: "Invalid operation" };
+            const decision = await api.readSignal(approval, call.id, context);
+            if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
+            if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
+              return { block: "Operation not approved" };
+            }
+          },
+        })],
+      }),
     }));
   }
 
