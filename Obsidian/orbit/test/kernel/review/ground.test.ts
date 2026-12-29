@@ -120,6 +120,29 @@ test("records stay whole when a colleague's joined file takes the place of the s
   assert.deepEqual(b.tasks().map(row => row.title).sort(), ["four", "one", "three", "two"]);
 });
 
+test("records stay whole and clear unread warnings when a delayed joined file replaces small ones during a load", async () => {
+  const files = await three(), b = await open(2, {}, false);
+  await b.receive(files);
+  const joined = encode(files.flatMap(decode), files[0]![0].split("/").slice(0, 2).join("/") + "/joined");
+  let once = true;
+  b.disk.hook = async (kind, path) => {
+    if (kind === "read" && path === joined[0]) { await turn(); return; }
+    if (kind !== "read" || !once) return;
+    once = false;
+    b.disk.data.set(...joined);
+    for (const [name] of files) b.disk.data.delete(name);
+    b.disk.notify(joined[0]);
+    for (const [name] of files) b.disk.notify(name);
+  };
+  await b.load();
+  await b.still();
+  const c = await open(4);
+  await c.create("four");
+  await b.receive(c.files().slice(-1));
+  assert.deepEqual(b.tasks().map(row => row.title).sort(), ["four", "one", "three", "two"]);
+  assert.equal(b.store.log.unread.size, 0);
+});
+
 test("a kill in the middle of a long arrival loses no news for a follower that had just finished another one", async () => {
   const a = await open(1), told: string[] = [];
   for (let i = 0; i < 40; i++) await a.create("task " + i);

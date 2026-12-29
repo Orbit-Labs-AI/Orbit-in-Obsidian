@@ -23,7 +23,7 @@ export function checkedName(label: string, login = "") {
 }
 
 /** A deleted or undone record can't be made again, so whoever comes back gets the next number behind the same key. */
-export const baseOf = (key: PersonId): PersonId => key.replace(/~\d+$/, "");
+export const baseOf = (key: PersonId): PersonId => key.includes("~") ? key.replace(/~\d+$/, "") : key;
 export function keyFor(look: Pick<Look, "fate">, base: PersonId): PersonId {
   let key = base;
   for (let n = 2; look.fate(people, key) === "deleted"; n += 1) key = `${base}~${n}`;

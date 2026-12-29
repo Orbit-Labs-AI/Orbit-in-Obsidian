@@ -139,10 +139,14 @@ export interface DeadlineChange {
   readonly set: (due: string) => PromiseLike<unknown>;
 }
 
+export interface MarkTarget { readonly entry: string; readonly round: string }
+export interface Markable extends MarkTarget { readonly private: boolean }
+
 /** All that waits now, one matter once. `next`: when the clock alone will change it, such as a day that begins. */
 export interface Waiting { readonly entries: readonly Found[]; readonly next?: string | null }
 export interface WaitingSource {
   read(look: Eye): Waiting | Promise<Waiting>;
+  resolve?(look: Eye, wanted: readonly MarkTarget[]): readonly Markable[] | Promise<readonly Markable[]>;
   opens?(one: Listed): Act;
   steps?(one: Listed, stay: Stay): readonly Step[];
   reply?(one: Listed, stay: Stay): Pick<ComposerOptions, "draft" | "send">;

@@ -356,6 +356,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       answers: agent => rules.answers(now(), me, agent),
       mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
       vouches: (key, device, person) => rules.vouches(now(), me, key, device, person),
+      wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
     };
 
     const unanswered = () => {

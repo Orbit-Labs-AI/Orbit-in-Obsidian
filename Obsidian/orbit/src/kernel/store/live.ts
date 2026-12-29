@@ -132,6 +132,7 @@ export class Lives {
     for (const live of this.#rows.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
   refresh(only?: string): void { for (const name of only ? [only] : this.#rows.keys()) this.attach(name); }
+  flush(name: string): void { for (const live of this.#rows.get(name) ?? []) live.show(); }
 
   touch(name: string, id: string, act: Act): void {
     this.#indexes.get(name)?.dirty.add(id);

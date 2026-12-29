@@ -5,7 +5,7 @@ import { settingUp } from "../../../src/contracts/model.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
-import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode, type TriggerFound } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { askAgents, mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
 import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
@@ -20,6 +20,14 @@ import { documentEntry, sharedRegister } from "../document/harness.ts";
 
 const NOTE = "Notes/Harbour.md", NAME = "@AlphainO", ASK = `${NAME} how many boats pay?`;
 const around = (words: string): string => `# Harbour\n\nTwelve boats lie here.\n\n${words}\n\nThe end.\n`;
+async function foundRows<T>(found: TriggerFound<T>): Promise<readonly T[]> {
+  const value = await found;
+  if (!("items" in value)) return value;
+  if (!(Symbol.asyncIterator in value.more)) return [...value.items, ...await value.more];
+  const out = [...value.items];
+  for await (const batch of value.more) out.push(...batch);
+  return out;
+}
 
 class Open extends Desk {
   readonly notes: MemoryPages;
@@ -79,7 +87,7 @@ class Open extends Desk {
     if (why !== "closed") void this.waiting;
   }
   async pick(id = "a", nth = 0, isRested = true): Promise<PickedItem> {
-    const [row] = await this.list.find({ query: "", note: NOTE, where: "note", sends: false, inside: [], signal: new AbortController().signal }) as readonly Row[];
+    const [row] = await foundRows(this.list.find({ query: "", note: NOTE, where: "note", sends: false, inside: [], signal: new AbortController().signal }));
     let from = this.text.indexOf(NAME);
     while (nth--) from = this.text.indexOf(NAME, from + 1);
     const pick = { id, trigger: TRIGGER, value: this.list.value!(row!)!, text: NAME, from, to: from + NAME.length };

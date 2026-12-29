@@ -89,6 +89,12 @@ function checkbox(item: Choice) {
   });
 }
 
+const allChoice = (offered: readonly Choice[]): State<boolean> => ({
+  get value() { return offered.every(item => item.take.value); },
+  set value(next: boolean) { for (const item of offered) item.take.value = next; },
+  peek: () => offered.every(item => item.take.peek()),
+}) as unknown as State<boolean>;
+
 function linked(choices: readonly Choice[]): Fold[] {
   const offered = choices.filter(item => !item.stays), staying = choices.filter(item => item.stays);
   const taken = offered.filter(item => item.take.value), rest = offered.length - taken.length;
@@ -97,8 +103,7 @@ function linked(choices: readonly Choice[]): Fold[] {
     const says = !taken.length ? words.none : fill(rest ? words.some : words.along, { what: amount(taken), n: rest });
     folds.push({ id: "along", says, waits: offered.some(item => item.fresh), draw: () => [
       offered.length > 1 && h(Checkbox, {
-        key: "all", label: words.all, checked: state(rest === 0), mixed: taken.length > 0 && rest > 0,
-        onChange: next => { for (const item of offered) item.take.value = next; },
+        key: "all", label: words.all, checked: allChoice(offered), mixed: taken.length > 0 && rest > 0,
       }),
       offered.map(checkbox),
     ] });

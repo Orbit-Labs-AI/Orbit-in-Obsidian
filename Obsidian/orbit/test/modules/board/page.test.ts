@@ -659,8 +659,14 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
   for (const lang of ["zh", "en"] as const) test(`nothing in the head moves while one types, whoever the matches belong to, and a person chosen in Filter is always seen there (${lang})`, { timeout: 40_000, tags: ["board.search", "board.filter"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1300, 900] }, async page => {
     const { screen } = page, stands = () => screen.run(() => {
-      const field = document.querySelector(".orbit-page-find input")!.getBoundingClientRect()
-      return [field.left, field.top, field.width, field.height]
+      const box = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height] }
+      const corner = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top } = one.getBoundingClientRect(); return [left, top] }
+      const end = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { top, right } = one.getBoundingClientRect(); return [top, right] }
+      return {
+        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more"].map(box),
+        corners: [".orbit-page-find input", ".orbit-page-views"].map(corner),
+        ends: [".orbit-page-counts"].map(end),
+      }
     })
     const shown = await screen.run(() => board.all().length)
     await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })

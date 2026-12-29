@@ -41,7 +41,12 @@ export function agentsFor(agents: readonly AgentRow[], query: string): readonly 
   return index.search(query).flatMap(({ entry }) => entry.data && goesOn(entry.name, query) ? [entry.data] : []);
 }
 
-export function listOf({ host, notes, agents, names, fileOf, register, extra }: Known): Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value"> & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> } {
+type BaseList = Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value">;
+type Found = readonly Row[] | Promise<readonly Row[]> | { readonly items: readonly Row[]; readonly more: Promise<readonly Row[]> };
+export function listOf(known: Known & { readonly extra: NonNullable<Known["extra"]> }): BaseList & { find(asking: TriggerAsking<Row>): Found };
+export function listOf(known: Omit<Known, "extra">): BaseList & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> };
+export function listOf(known: Known): BaseList & { find(asking: TriggerAsking<Row>): Found };
+export function listOf({ host, notes, agents, names, fileOf, register, extra }: Known): BaseList & { find(asking: TriggerAsking<Row>): Found } {
   const say = (text: Words): string => text[host.language.value === "zh" ? 0 : 1];
   const says = (text: Words): readonly SaysRow[] => [{ is: "says", says: text }];
   const within = async (note: NoteRow, query: string, inside: readonly Row[], signal: AbortSignal): Promise<readonly Row[]> => {
@@ -80,7 +85,12 @@ export function listOf({ host, notes, agents, names, fileOf, register, extra }: 
         ...entries.map((entry): EntryRow => ({ is: "entry", entry })),
         ...tail,
       ];
-      return Array.isArray(more) ? combine(more) : Promise.resolve(more).then(combine);
+      if (Array.isArray(more)) return combine(more);
+      const rest = Promise.resolve(more).then(entries => [
+        ...entries.map((entry): EntryRow => ({ is: "entry", entry })),
+        ...tail,
+      ]);
+      return head.length ? { items: head, more: rest } : rest;
     },
     show(row, line) {
       if (line.classList.contains("orbit-suggest-way-step") && row.is !== "says") {
