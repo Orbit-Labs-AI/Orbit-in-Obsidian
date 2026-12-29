@@ -247,3 +247,14 @@ test("1,000 people are listed in under 5 ms", { tags: ["identity.members"] }, ()
   assert.ok(rows.slice(-20).every(one => one.left) && !rows[0]!.left);
   assert.ok(times[7]! < 5, `the middle of 15 runs took ${times[7]!.toFixed(2)} ms`);
 });
+
+test("members keep the collator's order, those who left last and equal names by key", { tags: ["identity.members"] }, () => {
+  const entries = ["a", "A", "Ömer", "Omer", "陈东", "Bob", "Bob", " Bob"].map((name, n) => ({
+    person: `gh-m${n}`, name, was: [], ids: [], hue: 0, left: n === 4 ? "2026-12-01T00:00:00Z" : null,
+  }));
+  const collator = new Intl.Collator();
+  const expected = entries.map(({ person, name, left }) => ({ key: person, name, left: !!left }))
+    .sort((a, b) => Number(a.left) - Number(b.left) || collator.compare(a.name, b.name) || (a.key < b.key ? -1 : 1));
+  const rows = names(entries, () => null, new Map(), me).rows;
+  assert.deepEqual(rows.map(({ key, name, left }) => ({ key, name, left })), expected);
+});

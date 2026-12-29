@@ -40,6 +40,44 @@ test("the archive preview puts the original and destination paths in separate ro
   assert.ok(el.querySelector("[data-fold=along]"), "related content still has its own controls");
 });
 
+test("the linked fold opens and its select-all choice follows and sets every offered item", { tags: ["lifecycle.preview-impact"] }, async t => {
+  const { world, device, add } = await start(), dom = domHost(), end = new AbortController();
+  t.after(async () => { end.abort(); dom.dispose(); await device.close(); });
+  await add("Print the maps");
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: { path }, signal: end.signal, host: dom.host, title() {}, close: () => end.abort(), pressed: () => device.orbit.press() };
+  await world.finish(show("archive", screen, device.orbit.stay(device.orbit.me, end.signal)));
+  dom.flushFrames();
+  el.querySelector<HTMLButtonElement>('button[data-fold="along"]')!.click();
+  await world.run();
+  dom.flushFrames();
+  assert.deepEqual(dom.errors.map(error => String(error instanceof Error ? error.stack : error)), []);
+  assert.equal(el.querySelector(".orbit-broken"), null);
+  const alongBody = el.querySelector('[role="region"]')!, text = alongBody?.textContent ?? "";
+  assert.ok(text.includes("Pack") && text.includes("Print the maps"), text);
+  const inputs = [...alongBody.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  assert.ok(inputs.length >= 3, "select-all plus at least the two tasks");
+  assert.ok(inputs.every(input => input.checked));
+
+  inputs[1]!.click();
+  await world.run();
+  dom.flushFrames();
+  assert.equal(inputs[0]!.checked, false);
+  assert.equal(inputs[0]!.getAttribute("aria-checked"), "mixed");
+
+  inputs[0]!.click();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(inputs.every(input => input.checked), "select-all from mixed checks every offered item");
+
+  inputs[0]!.click();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(inputs.every(input => !input.checked), "select-all from all checked clears every offered item");
+  assert.deepEqual(dom.errors, []);
+});
+
 test("an unregistered note gets a key on approval and an absent task module stays unknown", { tags: ["lifecycle.archive", "lifecycle.reference-registry"] }, async () => {
   const world = new World(2), device = new VaultDevice(world, [lifecycle]);
   device.vault.seed(path, "New note");
