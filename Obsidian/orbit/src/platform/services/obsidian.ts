@@ -1,7 +1,7 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
-import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
-import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
+import { editorInfoField, getFrontMatterInfo, getLanguage, MarkdownView, Notice, parseYaml, Platform, stringifyYaml, type App, type FileSystemAdapter } from "obsidian";
+import { offer, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
@@ -28,6 +28,7 @@ import {
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
+import { installLinkGuard, type LinkGuardHost } from "./link-guard.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
@@ -127,6 +128,7 @@ function pageInput(files: ObsidianFilesController): Extension {
 
 interface HostServicesOptions {
   readonly versions: () => Local | undefined;
+  readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
@@ -213,6 +215,19 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
+  const linkGuardHost: LinkGuardHost = {
+    parseYaml,
+    stringifyYaml,
+    getFrontMatterInfo,
+    notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
+    language: () => getLanguage(),
+  };
+  const uninstallLinkGuard = installLinkGuard(app, {
+    host: linkGuardHost,
+    pages: options.pages,
+    signal,
+    onWarn: (event, data) => { attachedOrbit?.report(event, data); },
+  });
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
@@ -232,6 +247,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed) return;
     disposed = true;
     attachedOrbit = undefined;
+    uninstallLinkGuard();
     unbindLeaving();
     lifetime.abort();
     filesCtrl.dispose();
