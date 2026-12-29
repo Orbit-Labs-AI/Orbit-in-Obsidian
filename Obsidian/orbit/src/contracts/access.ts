@@ -1,9 +1,12 @@
 import {
   collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Of, Operation, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { createTask } from "./task.ts";
+
+export { touches, touching, type Deed, type Touch, type Touches } from "./access-touches.ts";
 
 export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
@@ -104,21 +107,6 @@ export const places = collection({
   quiet: ["path"], signed: ["owners", "edits", "editors"],
 });
 export type Place = Rec<typeof places>;
-
-/** What somebody is about to do with files. `path` is a path or the lasting key of a note; a folder means all that lies in it. */
-export type Touch =
-  /** `puts`: every change only puts a block into the note, here are their texts. Some may go into a closed note, such as one's own vote. */
-  | { readonly does: "edit"; readonly path: string; readonly puts?: readonly string[] }
-  | { readonly does: "create" | "delete" | "hand-over"; readonly path: string }
-  | { readonly does: "move" | "copy"; readonly path: string; readonly into: string }
-  /** Something for the whole workspace that a team leaves to its maintainers, such as tidying all notes. */
-  | { readonly does: "look-after" };
-export type Deed = Touch["does"];
-
-/** Which places an operation changes, worked out from its input alone and at once. Whoever declares the operation gives it; then access answers for its button, its call, the command line and an agent alike, and nobody asks for a role. */
-export interface Touches<I = any> { readonly of: Operation<I, any, any>; readonly places: (input: I) => readonly Touch[] }
-export const touches = point<Touches>({ id: "access.touches", feature: "access.check", name: { zh: "操作会改动哪些文件", en: "Which files an operation changes" } });
-export const touching = <I>(of: Operation<I, any, any>, places: (input: I) => readonly Touch[]) => give(touches, { id: of.id, feature: of.feature, data: { of, places } });
 
 export const refusals = {
   "in-charge": { zh: "由{ask}负责“{from}”，请先申请修改权限。", en: "{ask} is in charge of “{from}”. Ask for the right to edit it." },
