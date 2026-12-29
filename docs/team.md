@@ -21,6 +21,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
+| [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
 
 ## Common guide pages
 
@@ -69,11 +70,20 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
 
+### Files and devices
+
+| Page | Question |
+| --- | --- |
+| [Get an earlier version back](guide/versions.md) | What did this note say before, and how do I get it back? |
+| [Keep your computers in step](guide/devices.md) | How do my notes and tasks reach my other computer or phone? |
+| [When two devices changed the same thing](guide/two-versions.md) | Both of my devices changed it: is anything lost, and which version counts? |
+
 ### GitHub
 
 | Page | Question |
 | --- | --- |
 | [Work with GitHub](guide/github.md) | How do I see and answer issues and pull requests beside my notes? |
+| [Put a note on GitHub](guide/publish.md) | How do I publish a note, and what doesn't go along? |
 <!-- guide:end -->
 
 ## Setup, migration, and policies
