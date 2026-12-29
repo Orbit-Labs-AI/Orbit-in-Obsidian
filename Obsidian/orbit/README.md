@@ -39,13 +39,15 @@ A draft stays until you send it or throw it away. Once its field is closed it go
 
 ## Files in panes
 
-Open **Files** in the sidebar. In an older Agent or middle tab, choose **Open Files** to get there without losing the saved tab. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
+Open Files in the sidebar. In an older Agent or middle tab, choose “Open Files” to get there without losing the saved tab. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
 
-Choose **Pane options**, then **Manage panes**. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. **Use one list** returns to the original file tree. Run **Switch between panes and one list** to bring the panes back.
+Choose “Pane options”, then “Manage panes”. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. “Use one list” returns to the original file tree. Run “Switch between panes and one list” to bring the panes back.
 
-In a team, moving or marking a selection stays on this device unless every path is confirmed as shareable. Orbit tells you when that happens. Shared panes, rules, snapshot restores and undo cannot publish private paths. Making a previously shared path private removes it from the current arrangement, not from earlier history.
+In a solo vault, a note keeps its section when you rename it or move it into `Private/`. Orbit reads `.split-explorer` once when it takes over the vault. Later edits to that file have no effect.
 
-On supported desktop versions, turn on **Show dot-prefixed items** to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
+When you connect a team, Orbit checks each path separately. If you select both shared and private notes, teammates see the section changes and marks for the shared notes. Private paths and paths whose status is unknown stay on your device. The same check applies to pane folders, rules and restored snapshots. When a path becomes private, Orbit removes it from the current shared arrangement. This automatic change cannot be undone. Earlier log entries remain.
+
+On supported desktop versions, turn on “Show dot-prefixed items” to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
 
 ## Decisions in a solo workspace
 
