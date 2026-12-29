@@ -19,4 +19,5 @@
 {"old":"store/document.moves","to":"document.move-tracking"}
 {"old":"store/document.state","to":"document.lifecycle-status"}
 {"old":"sync/sync.tabs-follow","to":"document.tabs-follow"}
+{"old":"team/orbit-identity/setting/defaultFolder","why":"Obsolete legacy setting `defaultFolder`; the unified product no longer reads this old plugin preference; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"work/config.scan-scope","to":"document.scan-scope"}

@@ -44,4 +44,5 @@
 {"old":"sync/sync.status-bar","to":"sync.status-bar"}
 {"old":"sync/sync.status-op","to":"sync.status-op"}
 {"old":"sync/sync.wake","to":"sync.wake"}
+{"old":"team/orbit-sync/setting/upstream","why":"Dead or unused legacy setting `upstream`; no runtime code reads it; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"work/task.merge-devices","to":"sync.merge-tasks"}

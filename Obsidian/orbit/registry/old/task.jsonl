@@ -6,6 +6,8 @@
 {"old":"kernel/task.bridge-history","to":"task.history"}
 {"old":"kernel/task.bridge-links","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
 {"old":"kernel/task.bridge-read","to":"task.query"}
+{"old":"personal/orbit-personal/operation/history.query","why":"Legacy operation `history.query` from the old plugins is retired and has no runtime reader; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
+{"old":"personal/orbit-personal/operation/workspace.scan","why":"Legacy operation `workspace.scan` from the old plugins is retired and has no runtime reader; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"personal/orbit-personal/property/orbit_id","reader":"Obsidian/orbit/src/modules/task/old/note.ts#readNote","test":"Obsidian/orbit/test/modules/task/old/note.test.ts#a whole note has the ID its own edition gave: each reads one property, and an empty one counts as none"}
 {"old":"team/orbit-core/property/orbit_archived","reader":"Obsidian/orbit/src/modules/task/old/note.ts#readNote","test":"Obsidian/orbit/test/modules/task/old/note.test.ts#the task page of dev.20 with one task is read as dev.23 reads it"}
 {"old":"team/orbit-core/property/orbit_blocked_by","reader":"Obsidian/orbit/src/modules/task/old/note.ts#readNote","test":"Obsidian/orbit/test/modules/task/old/note.test.ts#the task page of dev.20 with one task is read as dev.23 reads it"}

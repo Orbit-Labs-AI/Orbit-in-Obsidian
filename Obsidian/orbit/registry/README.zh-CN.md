@@ -30,6 +30,11 @@
   - `successor`（可选）：单个已声明条目（`<kind>:<id>`）或功能（`feature:<id>`），或旧项拆分为多个后继时的非空列表。当 `old` 的固定字面部分未出现在有效读取器代码或测试文件中时必须填写。运行 `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` 可输出全部带有 `successor` 的条目供审计。
 - 已发布键退役记录（`old`、`why`、`source`）：在 `old/<module>.jsonl` 中退役已发布的 `team/*` 或 `personal/*` 键必须提供可核验的 `source`（`owner:<rev>#<id>`、`contract:src/<path>.ts` 或仓库中真实存在的 `doc:<path>#<anchor>`）；纯自由文本退役会被拒绝。
 
+<a id="owner-2026-12-30"></a>
+## 2026-12-30 负责人决定：退役 98 个旧名称
+
+2026-12-30 负责人批准退役 98 个旧团队版和个人版键（可以不再读取旧名字）。这些名称不再需要运行时读取器。它们在 `old/<module>.jsonl` 中的记录使用 `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"`，磁盘上的既有文件保持不变。其余没有经过验证的运行时读取器和断言测试的名称在 `--release --all` 中继续保持未决；只有这 98 个键和此前两项经负责人批准的退役（`owner:bc4740f21#work/board.bases-view` 与 `owner:bc4740f21#Q10`）记为已退役。
+
 ## 导入模块的功能清单
 
 不要创建空的 `features.ts`，也不要用占位内容填充。模块的功能清单在 `<staging>/features/<module>.jsonl` 中准备好后，运行以下命令导入：

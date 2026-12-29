@@ -30,6 +30,11 @@ Released Team and Personal keys that live on under another kind, shared reader, 
   - `successor` (optional): one declared item (`<kind>:<id>`) or feature (`feature:<id>`), or a non-empty list of them when one old item split across several successors. Required whenever the fixed literal part of `old` does not appear in the active reader code or test file. Run `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` to list every row carrying `successor` for audit.
 - Retired released rows (`old`, `why`, `source`): retiring a released `team/*` or `personal/*` key in `old/<module>.jsonl` requires a verifiable `source` (`owner:<rev>#<id>`, `contract:src/<path>.ts`, or `doc:<path>#<anchor>` whose file exists in the repository); bare free-text retirements are refused.
 
+<a id="owner-2026-12-30"></a>
+## Owner decision 2026-12-30: retire 98 legacy names
+
+On 2026-12-30 the owner approved retiring 98 legacy Team and Personal keys (可以不再读取旧名字). Those names no longer need a runtime reader. Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"`, and any existing files stay on disk untouched. Everything else without a verified runtime reader and asserting test stays open in `--release --all`; only these 98 keys and the two earlier owner-approved retirements (`owner:bc4740f21#work/board.bases-view` and `owner:bc4740f21#Q10`) are recorded as retired.
+
 ## Import a module’s feature list
 
 Do not create an empty `features.ts` or fill it with placeholders. Once the module’s feature list is ready in `<staging>/features/<module>.jsonl`, import it with:
