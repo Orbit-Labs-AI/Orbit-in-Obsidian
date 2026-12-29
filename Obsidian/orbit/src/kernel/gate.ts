@@ -352,7 +352,9 @@ export class Gate {
     if (operation === switchModule && !own && typeof (input as any)?.module === "string" && this.#protectedModule((input as any).module, by) && (by.agent || (via !== "window" && via !== "note")))
       return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     let notice: Words | undefined;
-    for (const home of this.#guards) {
+    const owner = this.#homes.get(operation.id)?.home;
+    const guards = owner?.living?.guard && !this.#guards.includes(owner) ? [...this.#guards, owner] : this.#guards;
+    for (const home of guards) {
       if (!home.on) continue;
       const living = home.living;
       if (!living && operation.id === "runtime.switch-module" && (input as any)?.module === home.id && (input as any)?.on === false) continue;
@@ -368,21 +370,12 @@ export class Gate {
           }
         }
       } catch (error) {
-        if (error instanceof Refusal) return no(error.reason, error.message, "没有权限");
+        if (error instanceof Refusal) return home === owner
+          ? { yes: false, code: error.code, says: error.says }
+          : no(error.reason, error.message, "没有权限");
         this.#report(home.id, error);
       }
       return no("forbidden", "rights cannot be checked", "无法检查权限");
-    }
-    const owner = this.#homes.get(operation.id)?.home;
-    if (owner && !this.#guards.includes(owner) && owner.living?.may) {
-      try {
-        const asked = freeze({ by, via, operation, input, ...(changes ? { changes } : {}), ...(past && { past }) });
-        owner.living.may(asked);
-      } catch (error) {
-        if (error instanceof Refusal) return { yes: false, code: error.code, says: error.says };
-        this.#report(owner.id, error);
-        return no("forbidden", "rights cannot be checked", "无法检查权限");
-      }
     }
     if (run) for (const bound of run.bounds) {
       try {

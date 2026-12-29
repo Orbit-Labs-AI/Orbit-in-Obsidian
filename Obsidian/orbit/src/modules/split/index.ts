@@ -248,52 +248,56 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   return {
     alarms: caller => context.work.run({ keys: ["legacy"], from: caller }, resume),
-    may(asked) {
-      if (team) {
-        const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
-        const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
-          op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
-          (op === updateRules || op === importRules || op === followPaths && asked.via !== "automatic") && input?.scope === "vault" ||
-          op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
-        if (shared) gate.requireMaintainer(asked.by);
-      }
-      if (asked.operation === markKind) {
-        if (!engine.resolve(context).hasAgentPane) {
-          throw new Refusal("no-agent-pane", splitModule.operations.markKind.refuses!["no-agent-pane"]!);
+    guard: {
+      sees: () => true,
+      may(asked) {
+        if (team) {
+          const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
+          const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
+            op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
+            (op === updateRules || op === importRules || op === followPaths && asked.via !== "automatic") && input?.scope === "vault" ||
+            op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
+          if (shared) gate.requireMaintainer(asked.by);
         }
-        const input = asked.input as Of<typeof markKind.input> | undefined;
-        if (input?.marked && input.paths?.length) {
-          engine.syncClassifier(context);
-          const wanted = input.kind === "ordinary" ? null : input.kind;
-          const fits = input.paths.some(path => {
-            const { kind, reason } = engine.classifier.explainKind(path, vaultFiles?.get(path)?.folder);
-            return wanted === "inherit" ? reason.by === "place" : kind !== wanted;
-          });
-          if (!fits) throw new Refusal("unchanged", { zh: "无需修改标记。", en: "The mark is already set." });
-        }
-      }
-      if (asked.operation === switchSection) {
-        const input = asked.input as Of<typeof switchSection.input> | undefined;
-        if (input?.section === "agent" && !engine.resolve(context).hasAgentPane) {
-          throw new Refusal("no-agent-pane", splitModule.operations.switchSection.refuses!["no-agent-pane"]!);
-        }
-        if (!asked.past && input?.paths?.length) {
-          engine.syncClassifier(context);
-          if (input.paths.every(p => engine.classifier.sectionOf(p, vaultFiles?.get(p)?.folder) === input.section)) {
-            throw new Refusal("unchanged", { zh: "所选项目已在该分区。", en: "The selection is already in that file section." });
+        if (asked.operation === markKind) {
+          if (!engine.resolve(context).hasAgentPane) {
+            throw new Refusal("no-agent-pane", splitModule.operations.markKind.refuses!["no-agent-pane"]!);
+          }
+          const input = asked.input as Of<typeof markKind.input> | undefined;
+          if (input?.marked && input.paths?.length) {
+            engine.syncClassifier(context);
+            const wanted = input.kind === "ordinary" ? null : input.kind;
+            const fits = input.paths.some(path => {
+              const { kind, reason } = engine.classifier.explainKind(path, vaultFiles?.get(path)?.folder);
+              return wanted === "inherit" ? reason.by === "place" : kind !== wanted;
+            });
+            if (!fits) throw new Refusal("unchanged", { zh: "无需修改标记。", en: "The mark is already set." });
           }
         }
-      }
-      if (asked.operation === toggleKindVisibility && !asked.past) {
-        const input = asked.input as Of<typeof toggleKindVisibility.input> | undefined;
-        if (input?.folder && input.visible !== undefined) {
-          const key = revealKey(input.kind, input.pane ?? null, input.folder);
-          const shown = engine.readDeviceState(context).reveals.includes(key);
-          if (shown === input.visible || !engine.resolve(context).hasAgentPane) {
-            throw new Refusal("unchanged", { zh: "无需更改显示状态。", en: "Visibility would not change." });
+        if (asked.operation === switchSection) {
+          const input = asked.input as Of<typeof switchSection.input> | undefined;
+          if (input?.section === "agent" && !engine.resolve(context).hasAgentPane) {
+            throw new Refusal("no-agent-pane", splitModule.operations.switchSection.refuses!["no-agent-pane"]!);
+          }
+          if (!asked.past && input?.paths?.length) {
+            engine.syncClassifier(context);
+            if (input.paths.every(p => engine.classifier.sectionOf(p, vaultFiles?.get(p)?.folder) === input.section)) {
+              throw new Refusal("unchanged", { zh: "所选项目已在该分区。", en: "The selection is already in that file section." });
+            }
           }
         }
-      }
+        if (asked.operation === toggleKindVisibility && !asked.past) {
+          const input = asked.input as Of<typeof toggleKindVisibility.input> | undefined;
+          if (input?.folder && input.visible !== undefined) {
+            const key = revealKey(input.kind, input.pane ?? null, input.folder);
+            const shown = engine.readDeviceState(context).reveals.includes(key);
+            if (shown === input.visible || !engine.resolve(context).hasAgentPane) {
+              throw new Refusal("unchanged", { zh: "无需更改显示状态。", en: "Visibility would not change." });
+            }
+          }
+        }
+        return { yes: true };
+      },
     },
 
     operations: {

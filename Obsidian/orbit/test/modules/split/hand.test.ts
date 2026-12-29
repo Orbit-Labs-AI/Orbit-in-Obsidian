@@ -137,6 +137,7 @@ async function setupHand(t: TestContext, options: {
     here: dom.ground,
     note: { value: null, peek: () => null, subscribe: () => () => {} } as unknown as Screens["note"],
     notes: {
+      cursor: () => null,
       picked: () => null,
       text: async () => null,
       show: async () => {},

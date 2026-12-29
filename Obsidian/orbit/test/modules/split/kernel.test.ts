@@ -117,8 +117,8 @@ test("two-device concurrent switchSection undo keeps place where the other perso
   const filesB = memoryFiles({ "Drafts/a.md": "a" });
   const devA = new Device(world, [splitMod], "ann");
   const devB = new Device(world, [splitMod], "ben");
-  const orbitA = await world.finish(Orbit.open(devA.host(), [splitMod], { ...devA.setup(), workspace: { kind: "team", name: "T" }, services: [offer(files, filesA.service), offer(splitHost, makeHost())] }));
-  const orbitB = await world.finish(Orbit.open(devB.host(), [splitMod], { ...devB.setup(), workspace: { kind: "team", name: "T" }, services: [offer(files, filesB.service), offer(splitHost, makeHost())] }));
+  const orbitA = await world.finish(Orbit.open(devA.host(), [splitMod], { ...devA.setup(), environment: { role: "maintainer" }, workspace: { kind: "team", name: "T" }, services: [offer(files, filesA.service), offer(splitHost, makeHost())] }));
+  const orbitB = await world.finish(Orbit.open(devB.host(), [splitMod], { ...devB.setup(), environment: { role: "maintainer" }, workspace: { kind: "team", name: "T" }, services: [offer(files, filesB.service), offer(splitHost, makeHost())] }));
 
   const actA = await world.finish(orbitA.me.call(switchSection, { paths: ["Drafts"], section: "agent", scope: "vault" }));
   await world.finish(orbitB.me.call(switchSection, { paths: ["Drafts"], section: "agent", scope: "vault" }));
@@ -234,8 +234,8 @@ test("moveDeviceRulesToVault and restoreSnapshot cross space+device cleanly via 
   const fB = memoryFiles({ "Notes/plan.md": "a", "Drafts/x.md": "b" });
   const devA = new Device(w2, [splitMod], "ann");
   const devB = new Device(w2, [splitMod], "ben");
-  const orbA = await w2.finish(Orbit.open(devA.host(), [splitMod], { ...devA.setup(), workspace: { kind: "team", name: "Team" }, services: [offer(files, fA.service), offer(splitHost, makeHost())] }));
-  const orbB = await w2.finish(Orbit.open(devB.host(), [splitMod], { ...devB.setup(), workspace: { kind: "team", name: "Team" }, services: [offer(files, fB.service), offer(splitHost, makeHost())] }));
+  const orbA = await w2.finish(Orbit.open(devA.host(), [splitMod], { ...devA.setup(), environment: { role: "maintainer" }, workspace: { kind: "team", name: "Team" }, services: [offer(files, fA.service), offer(splitHost, makeHost())] }));
+  const orbB = await w2.finish(Orbit.open(devB.host(), [splitMod], { ...devB.setup(), environment: { role: "maintainer" }, workspace: { kind: "team", name: "Team" }, services: [offer(files, fB.service), offer(splitHost, makeHost())] }));
 
   await w2.finish(orbA.me.call(updatePane, { action: "hide", pane: "upper", scope: "vault" }));
   await w2.finish(orbB.me.call(updatePane, { action: "hide", pane: "middle", scope: "vault" }));
@@ -303,7 +303,7 @@ test("panes made offline and after a restart keep their names and folders on bot
   const world = new World(30), hub = new Hub(world);
   const ann = new Device(world, [splitMod], "ann"), ben = new Device(world, [splitMod], "ben");
   const open = (device: Device) => world.finish(Orbit.open(device.host(), [splitMod], {
-    ...device.setup(), workspace: { kind: "team", name: "Team" },
+    ...device.setup(), environment: { role: "maintainer" }, workspace: { kind: "team", name: "Team" },
     services: [offer(files, memoryFiles({}).service), offer(splitHost, makeHost())],
   }));
   const add = (orbit: Orbit, name: string, path: string) => world.finish(orbit.me.call(updatePane, {
