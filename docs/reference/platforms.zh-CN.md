@@ -25,7 +25,7 @@
 | [`decision`](decision.zh-CN.md) | 37 | 0 | 0 | 37 |
 | [`delivery`](delivery.zh-CN.md) | 7 | 7 | 0 | 0 |
 | [`detail`](detail.zh-CN.md) | 13 | 11 | 2 | 0 |
-| [`diagram`](diagram.zh-CN.md) | 19 | 15 | 4 | 0 |
+| [`diagram`](diagram.zh-CN.md) | 17 | 13 | 4 | 0 |
 | [`docmodel`](docmodel.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.zh-CN.md) | 10 | 0 | 0 | 10 |
 | [`editor`](editor.zh-CN.md) | 10 | 8 | 2 | 0 |
@@ -48,7 +48,7 @@
 | [`logs`](logs.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`memory`](memory.zh-CN.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.zh-CN.md) | 17 | 16 | 1 | 0 |
-| [`message`](message.zh-CN.md) | 20 | 0 | 0 | 20 |
+| [`message`](message.zh-CN.md) | 21 | 21 | 0 | 0 |
 | [`metrics`](metrics.zh-CN.md) | 40 | 37 | 3 | 0 |
 | [`model`](model.zh-CN.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.zh-CN.md) | 20 | 14 | 6 | 0 |
@@ -69,7 +69,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 1035 | 565 | 134 | 336 |
+| 合计 | 1034 | 584 | 134 | 316 |
 
 ## 各模块平台差异
 

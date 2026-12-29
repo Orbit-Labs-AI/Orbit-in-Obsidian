@@ -264,7 +264,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
     assert.ok(lastCanvas.width <= 4096 && lastCanvas.height <= 4096, "oversized SVG must clamp raster scale within 4096 px");
   });
 
-  test("diagram adapter manages Pele lazy wrap/restore, deferred nearest-first mounts, buttons, FullViewModal, LiveHeatmap, LiveFolderMap, language, and diagnostics", { tags: ["diagram.pele", "diagram.lazy", "diagram.buttons", "diagram.full-view", "diagram.fit", "diagram.heatmap", "diagram.folders", "diagram.language", "diagram.diagnostics", "diagram.settings", "diagram.no-trace"] }, async () => {
+  test("diagram adapter manages Pele lazy wrap/restore, deferred nearest-first mounts, buttons, FullViewModal, LiveHeatmap, LiveFolderMap, language, and diagnostics", { tags: ["diagram.pele", "diagram.lazy", "diagram.buttons", "diagram.full-view", "diagram.fit", "diagram.heatmap", "diagram.folders", "diagram.diagnostics", "diagram.settings", "diagram.no-trace"] }, async () => {
     const doc = new FakeDoc();
     const ioInstances: { cb: (entries: any[]) => void; opts: any; observed: Set<any>; disconnected: boolean }[] = [];
     const roInstances: { cb: (entries: any[]) => void; observed: Set<any>; disconnected: boolean }[] = [];

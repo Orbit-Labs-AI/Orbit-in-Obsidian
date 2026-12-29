@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
-import { Device as Team } from "../task/fixture.ts";
+import { test, type TestContext } from "node:test";
+import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject, type Project, type ProjectKey } from "../../../src/contracts/project.ts";
+import { createTask, getTask, listTasks, type TaskKey } from "../../../src/contracts/task.ts";
+import { Device as Team, people } from "../task/fixture.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 
@@ -174,4 +175,96 @@ test("an imported project without a known author never grants maker rights to it
   }));
   await assert.rejects(world.finish(orbit.me.call(updateProject, { project, set: { name: "Stolen" } })), { code: "not-allowed" });
   await team.close();
+});
+
+async function projectPair(t: TestContext, second = "gh-ada") {
+  const { all, meet } = await people("gh-ada", second);
+  for (const at of all) t.after(() => at.device.close());
+  return { both: [all[0]!, all[1]!] as const, meet };
+}
+
+for (const kind of ["git", "sync"] as const) {
+  test(`${kind}: offline project edits merge, stale updates fail and conflicting names survive on both devices`, { tags: ["project.fresh-table"] }, async t => {
+    const { both, meet } = await projectPair(t), [laptop, phone] = both;
+    const { out: { project } } = await laptop.me(createProject, { name: "Guide", about: "The harbour", repositories: ["Orbit/Docs", "Orbit/Old"] });
+    const row = (at: typeof laptop): Project => at.orbit.me.get(projects, project)!;
+    await meet([0, 1], kind);
+    const before = row(phone).$.revision;
+    await laptop.me(updateProject, { project, set: { about: "The harbour in winter", repositories: { add: ["Orbit/Tools"], remove: ["orbit/old"] } } });
+    await phone.me(updateProject, { project, set: { name: "Handbook", repositories: { add: ["Orbit/Site"] } } });
+    await phone.me(setPeople, { project, set: { members: { add: ["gh-bob"] } } });
+    await meet([1, 0], kind);
+    for (const at of both) {
+      const { out } = await at.me(getProject, { project });
+      assert.deepEqual([out.name, out.formerNames, out.about, out.repositories.toSorted(), out.members, out.lead], ["Handbook", ["Guide"], "The harbour in winter", ["Orbit/Docs", "Orbit/Site", "Orbit/Tools"], ["gh-bob"], "gh-ada"]);
+      assert.deepEqual(row(at).$.open, []);
+    }
+    await assert.rejects(phone.me(updateProject, { project, set: { about: "Written over it" } }, { expect: before }), { code: "changed" });
+    assert.equal((await phone.me(getProject, { project })).out.about, "The harbour in winter");
+
+    await laptop.me(updateProject, { project, set: { name: "Harbour" } });
+    await phone.me(updateProject, { project, set: { name: "Port" } });
+    await meet([0, 1], kind);
+    assert.equal(row(laptop).name, row(phone).name);
+    for (const at of both) {
+      const others = row(at).$.open.map(one => one.is === "other-value" && one.field === "name" ? one.value : one.is);
+      assert.deepEqual([row(at).name, ...others].toSorted(), ["Harbour", "Port"]);
+      await assert.rejects(at.me(updateProject, { project, set: { name: "Quay" } }), { code: "conflict" });
+      assert.deepEqual((await at.me(listProjects, { called: "handbook" })).out.projects.map((one: { key: string }) => one.key), [project]);
+    }
+  });
+}
+
+test("restoring a project reconnects its tasks, including one a colleague added offline", { tags: ["project.end"] }, async t => {
+  const { both, meet } = await projectPair(t, "gh-bob"), [ada, bob] = both;
+  const { out: { project } } = await ada.me(createProject, { name: "Guide" });
+  const { out: { tasks: [print] } } = await ada.me(createTask, { title: "Print", project });
+  await meet();
+  const saw = (at: typeof ada) => ({ expect: at.orbit.store.table(projects).revision(project) });
+  const homes = async (at: typeof ada, tasks: readonly TaskKey[]) => Promise.all(tasks.map(async task => {
+    const { out } = await at.me(getTask, { task });
+    return out.project?.name ?? null;
+  }));
+  const listed = async (at: typeof ada, scope?: "archive" | "all") => (await at.me(listProjects, scope ? { in: scope } : {})).out.projects.length;
+  const open = async (at: typeof ada) => (await at.me(listTasks, {})).out.tasks.map((one: { title: string }) => one.title).toSorted();
+
+  await assert.rejects(bob.me(deleteProject, { project }, saw(bob)), { code: "not-allowed" });
+  await ada.me(deleteProject, { project }, saw(ada));
+  const { out: { tasks: [bind] } } = await bob.me(createTask, { title: "Bind", project });
+  await meet();
+  for (const at of both) {
+    assert.equal(await listed(at, "all"), 0);
+    assert.deepEqual(await homes(at, [print, bind]), [null, null]);
+    assert.deepEqual([at.get(print).project, at.get(bind).project], [project, project]);
+    assert.deepEqual(await open(at), ["Bind", "Print"]);
+  }
+  await assert.rejects(bob.me(restoreProject, { project }, saw(bob)), { code: "not-allowed" });
+  await ada.me(restoreProject, { project }, saw(ada));
+  await meet();
+  for (const at of both) assert.deepEqual(await homes(at, [print, bind]), ["Guide", "Guide"]);
+
+  await ada.me(archiveProject, { project });
+  await meet();
+  for (const at of both) {
+    assert.deepEqual([await listed(at), await listed(at, "archive")], [0, 1]);
+    assert.deepEqual(await homes(at, [print, bind]), ["Guide", "Guide"]);
+    assert.deepEqual(await open(at), ["Bind", "Print"]);
+  }
+});
+
+test("a project edited offline survives deletion until the person deleting it sees the edit", { tags: ["project.end", "project.fresh-table"] }, async t => {
+  const { both, meet } = await projectPair(t), [laptop, phone] = both;
+  const { out: { project } } = await laptop.me(createProject, { name: "Guide" });
+  await meet();
+  await laptop.me(deleteProject, { project }, { expect: laptop.orbit.me.get(projects, project)!.$.revision });
+  await phone.me(updateProject, { project, set: { about: "Still at work" } });
+  await meet();
+  for (const at of both) {
+    assert.equal((await at.me(getProject, { project })).out.about, "Still at work");
+    const row: Project = at.orbit.me.get(projects, project)!;
+    assert.deepEqual(row.$.open.map(one => one.is), ["deleted-unseen"]);
+  }
+  await laptop.me(deleteProject, { project }, { expect: laptop.orbit.me.get(projects, project)!.$.revision });
+  await meet();
+  for (const at of both) assert.equal(at.orbit.me.get(projects, project), undefined);
 });

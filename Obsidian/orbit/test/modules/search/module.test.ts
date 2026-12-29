@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
-import { noteScope } from "../../../src/contracts/document.ts";
+import { noteScope, vaultIgnores } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, listExcerpts, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchStatus } from "../../../src/contracts/search.ts";
+import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, listExcerpts, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchMoved, searchStatus } from "../../../src/contracts/search.ts";
 import { pdf, type Pdf } from "../../../src/contracts/services.ts";
 import { createTask } from "../../../src/contracts/task.ts";
-import { agentEntry, contract, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, offer, undo, updateSettings, type Context, type Module } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import type { FromIndex, ToIndex } from "../../../src/shared/search/types.ts";
@@ -30,6 +30,8 @@ async function setup(withScope = true, team = false, pdfReader?: Pdf) {
   let agents!: Context;
   const notices: string[] = [];
   class SearchDevice extends Device {
+    readonly ignored = new Set<string>();
+    readonly indexed = new Set<string>();
     readonly kit = createTestServices({ clock: this.clock, omit: ["net"] });
     override setup() {
       this.kit.workers.register("index", worker => {
@@ -43,7 +45,11 @@ async function setup(withScope = true, team = false, pdfReader?: Pdf) {
           now: this.clock.now,
           later: (ms, run) => world.later(ms, run),
         });
-        worker.onMessage(message => post(message as ToIndex));
+        worker.onMessage(message => {
+          const input = message as ToIndex;
+          if (input.do === "text") this.indexed.add(input.path);
+          post(input);
+        });
       });
       const base = this.kit.setup(super.setup());
       return {
@@ -52,6 +58,7 @@ async function setup(withScope = true, team = false, pdfReader?: Pdf) {
         services: [
           ...base.services!,
           ...(pdfReader ? [offer(pdf, pdfReader)] : []),
+          offer(vaultIgnores, { ignored: path => this.ignored.has(path), watch: () => () => {} }),
           offer(settingsTab, { device: { form: "computer" } } as unknown as SettingsTab),
         ],
       };
@@ -64,14 +71,16 @@ async function setup(withScope = true, team = false, pdfReader?: Pdf) {
   for (const id of ["lifecycle", "search"]) {
     assert.equal(appModules.filter(module => module.of.id === id).length, 1, `the application registers ${id} exactly once`);
   }
-  const modules = [
+  const modules: Module[] = [
     ...appModules.filter(part => part.of.id !== agentContract.id).map(module => withScope || module.of.id !== "document" ? module : {
       ...module, of: { ...module.of, gives: module.of.gives?.filter(one => !("to" in one) || one.to !== noteScope) ?? [] },
     }),
     { of: agentContract, load: async () => ({ default: implement(agentContract, context => { agents = context; return {}; }) }) },
   ];
   const device = new SearchDevice(world, modules, "ada", team ? { privacy: { sharedSync: true, tell: words => notices.push(words.en) } } : {});
+  modules.push(...device.kit.modules);
   const orbit = await device.open();
+  await world.finish(device.kit.attach(orbit));
   await world.finish(orbit.part("task").start());
   await world.finish(orbit.part("project").start());
   await world.finish(orbit.part("tool").start());
@@ -81,7 +90,10 @@ async function setup(withScope = true, team = false, pdfReader?: Pdf) {
     device,
     orbit,
     notices,
-    agents: () => agents,
+    agent: (session: string) => agents.use(agentEntry).open({
+      from: orbit.me, agent: { id: "assistant", session, model: "local" },
+      bounds: () => ({ yes: true }), signal: new AbortController().signal,
+    }),
     async close() { await device.close(); },
   };
 }
@@ -141,10 +153,7 @@ test("copy takes a single press and writes links for every visible page but no c
     device.kit.files.seed("Personal/Harbour.md", "harbour");
     await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [closedFolders.id]: ["Personal"] } }));
     const { out: { tasks } } = await world.finish(orbit.me.call(createTask, { title: "Harbour [today](x)" }));
-    const run = v.agents().use(agentEntry).open({
-      from: orbit.me, agent: { id: "assistant", session: "s2", model: "local" },
-      bounds: () => ({ yes: true }), signal: new AbortController().signal,
-    });
+    const run = v.agent("s2");
     await assert.rejects(world.finish(run.call(rememberSearch, { question: { words: "agent" } })), { code: "person-only" });
     const agent = (await world.finish(run.call(copyFound, { words: "harbour" }))).out;
     assert.equal(agent.copied, 0);
@@ -195,6 +204,120 @@ test("the joined search module can read text excerpts without a PDF service", { 
     const { out } = await v.world.finish(v.orbit.me.call(listExcerpts, { file: "Projects/report.txt" }));
     assert.equal(out.excerpts[0]?.text, "harbour");
   } finally { await v.close(); }
+});
+
+test("people and agents lose closed folders even mid-read, without hiding similarly named neighbours", { tags: ["search.closed-folders"] }, async t => {
+  const v = await setup();
+  t.after(v.close);
+  const { device, world, orbit } = v, disk = device.kit.files, agent = v.agent("scope");
+  const visible = "Caféteria/Public.md", closing = "Re\u0301sume\u0301/Draft.md";
+  const ignored = "Notes/Ignored.md";
+  device.ignored.add(ignored);
+  const close = (folders: string[]) => orbit.me.call(updateSettings, { for: "person", set: { [closedFolders.id]: folders } });
+  await world.finish(close(["CAFÉ"]));
+  for (const path of [visible, closing, ignored, "Notes/.hidden.md", ".secret/Note.md", "cAfE\u0301/Nested/Note.md"]) {
+    disk.seed(path, "sediment");
+  }
+  const query = { words: "sediment" };
+  const both = () => Promise.all([orbit.me.call(find, query), agent.call(find, query)]);
+  for (const { out } of await world.finish(both())) {
+    assert.deepEqual(out.found.map(row => row.file).sort(), [visible, closing]);
+  }
+
+  assert.deepEqual([...device.indexed].sort(), [visible, closing]);
+  device.indexed.clear();
+  const resume = Promise.withResolvers<void>(), bytes = disk.service.bytes;
+  let paused = false;
+  t.mock.method(disk.service, "bytes", async (path: string) => {
+    if (path === closing) {
+      paused = true;
+      await resume.promise;
+    }
+    return bytes(path);
+  });
+  disk.seed(closing, "sediment newly edited");
+  const pending = both();
+  await world.run(world.now + 50);
+  assert.ok(paused);
+  const update = close(["CAFÉ", "RÉSUMÉ"]);
+  await world.run(world.now + 50);
+  assert.ok(orbit.me.setting(closedFolders).includes("RÉSUMÉ"));
+  resume.resolve();
+  const [results] = await world.finish(Promise.all([pending, update]));
+  for (const { out } of [...results, ...await world.finish(both())]) {
+    assert.deepEqual(out.found.map(row => row.file), [visible]);
+  }
+  assert.deepEqual([...device.indexed], [visible]);
+});
+
+test("file events update the index and signal search views before another query can refresh the listing", { tags: ["search.keep-up"] }, async t => {
+  const v = await setup();
+  t.after(v.close);
+  const { device, world, orbit } = v, disk = device.kit.files;
+  const paths = async (words: string) => (await world.finish(orbit.me.call(find, { words }))).out.found.map(row => row.file);
+  assert.deepEqual(await paths("sediment"), []);
+  const moved: { read: number; all: number }[] = [];
+  orbit.me.on(searchMoved, notes => { moved.push(notes); });
+  const changed = async (text: string) => {
+    await world.run(world.now + 100);
+    const count = text ? 1 : 0;
+    assert.deepEqual(moved.at(-1), { read: count, all: count });
+    moved.length = 0;
+    assert.equal((await world.finish(orbit.me.call(searchStatus, {}))).out.characters, text.length);
+  };
+  disk.put("Sample.md", "sediment");
+  await changed("sediment");
+  assert.deepEqual(await paths("sediment"), ["Sample.md"]);
+  disk.put("Sample.md", "basalt");
+  await changed("basalt");
+  assert.deepEqual(await paths("sediment"), []);
+  assert.deepEqual(await paths("basalt"), ["Sample.md"]);
+  disk.rename("Sample.md", "Core.md");
+  await changed("basalt");
+  assert.ok(device.indexed.has("Core.md"));
+  assert.deepEqual(await paths("basalt"), ["Core.md"]);
+  disk.remove("Core.md");
+  await changed("");
+  assert.deepEqual(await paths("basalt"), []);
+});
+
+test("status counts unread notes and memory; rebuilding empties the cache and rereads the unchanged originals", { tags: ["search.status"] }, async t => {
+  const v = await setup();
+  t.after(v.close);
+  const { device, world, orbit } = v, disk = device.kit.files;
+  const originals = { "Core.md": "sediment sample", "Log.md": "sediment log" };
+  for (const [path, text] of Object.entries(originals)) disk.seed(path, text);
+  const status = async () => (await world.finish(orbit.me.call(searchStatus, {}))).out;
+  const search = async () => (await world.finish(orbit.me.call(find, { words: "sediment" }))).out.found.map(row => row.file).sort();
+  const resume = Promise.withResolvers<void>(), bytes = disk.service.bytes;
+  let rebuilding = false;
+  t.mock.method(disk.service, "bytes", async (path: string) => {
+    if (rebuilding) await resume.promise;
+    else if (path === "Log.md") throw new Error("read failed");
+    return bytes(path);
+  });
+  assert.deepEqual(await search(), ["Core.md"]);
+  const partial = await status();
+  assert.equal(partial.state, "ready");
+  assert.deepEqual(partial.notes, { read: 1, all: 2 });
+  assert.equal(partial.characters, originals["Core.md"].length);
+  assert.equal(partial.room, 40_000_000);
+  assert.deepEqual(partial.left, [{ why: "unread", what: null, count: 1 }]);
+
+  rebuilding = true;
+  await world.finish(orbit.me.call(rebuildIndex, {}));
+  const reading = await status();
+  assert.equal(reading.state, "reading");
+  assert.deepEqual(reading.notes, { read: 0, all: 2 });
+  assert.equal(reading.characters, 0);
+  resume.resolve();
+  assert.deepEqual(await search(), ["Core.md", "Log.md"]);
+  const ready = await status();
+  assert.equal(ready.state, "ready");
+  assert.deepEqual(ready.notes, { read: 2, all: 2 });
+  assert.equal(ready.characters, Object.values(originals).join("").length);
+  assert.deepEqual(ready.left, []);
+  for (const [path, text] of Object.entries(originals)) assert.equal(await disk.service.read(path), text);
 });
 
 test("joined search module finds notes and items together on a cold worker, respects closed folders and rebuilds", async () => {
@@ -254,12 +377,7 @@ test("joined search module fails closed without noteScope and keeps agent shared
   try {
     v.device.kit.files.seed("Notes/Public.md", "Shared harbour log");
     await v.world.finish(v.orbit.me.call(createTask, { title: "Shared harbour task" }));
-    const run = v.agents().use(agentEntry).open({
-      from: v.orbit.me,
-      agent: { id: "assistant", session: "s1", model: "local" },
-      bounds: () => ({ yes: true }),
-      signal: new AbortController().signal,
-    });
+    const run = v.agent("s1");
     const ans = (await v.world.finish(run.call(find, { words: "harbour" }))).out;
     assert.ok(ans.found.some(row => row.file === "Notes/Public.md"));
     assert.ok(ans.found.some(row => row.kind === "task" && row.title === "Shared harbour task"));
