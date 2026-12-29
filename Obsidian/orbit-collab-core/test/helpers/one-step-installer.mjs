@@ -92,7 +92,8 @@ export function createInstaller(t) {
 
 export function teamInstaller(t) {
   const fixture = createInstaller(t);
-  return { ...fixture, release: fixture.stage("team", LABEL, "0.2.0") };
+  const install = (args, options) => fixture.install(options?.script ? args : ["--edition", "team", ...args], options);
+  return { ...fixture, install, release: fixture.stage("team", LABEL, "0.2.0") };
 }
 
 export function shellInstaller(scenarios) {

@@ -12,8 +12,14 @@ export interface FillOptions {
   readonly loadInclude?: IncludeLoader;
 }
 
+export const TOO_LARGE = {
+  zh: "填写后的内容超过 500,000 个字符。请缩短答案或模板后再试。",
+  en: "The filled template exceeds 500,000 characters. Shorten the answers or the template and try again.",
+};
+
 export interface FilledTemplate {
   readonly text: string;
+  readonly tooLarge: boolean;
   readonly about: string | undefined;
   readonly folder: string | undefined;
   readonly title: string | undefined;
@@ -202,7 +208,8 @@ export function fillTemplate(raw: string, options: FillOptions): FilledTemplate 
   }
 
   return {
-    text: finalText.slice(0, templateLimits.text),
+    text: finalText,
+    tooLarge: finalText.length > templateLimits.text,
     about: parsed.about,
     folder: resolvedFolder || undefined,
     title: resolvedTitle || undefined,
