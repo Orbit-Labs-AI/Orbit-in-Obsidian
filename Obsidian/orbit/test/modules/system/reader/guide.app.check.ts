@@ -13,6 +13,7 @@ const FORBIDDEN_SOLO = /\b(?:colleague|teammate|share tasks|team space)\b|同事
 const session = await openOrbitApp({
   name: "guide-walk",
   deadlineMs: 170_000,
+  guide: true,
   seedFiles: { "Notes/Welcome.md": "# Welcome\n\nA solo vault for checking the offline Guide.\n" },
 });
 await installWith(session.pluginDir, sample, "modules", true);

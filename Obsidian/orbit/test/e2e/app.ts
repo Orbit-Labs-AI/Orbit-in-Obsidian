@@ -130,6 +130,7 @@ export interface OrbitAppOptions {
   tmp?: string;
   deadlineMs?: number;
   seedFiles?: Record<string, string | Buffer>;
+  guide?: boolean;
   log?: (line: string) => void;
 }
 
@@ -177,6 +178,16 @@ function levelDbVarint(value: number): number[] {
   }
   bytes.push(rest);
   return bytes;
+}
+
+export const deviceSettingsFile = "Orbit-Ob/kernel/device.config.device-settings";
+
+export function guideOffSettings(): string {
+  const body = JSON.stringify({
+    rows: [["system", 0, 0, [0], [["values/system.module-guides", [[0, { value: false }]]]], null, null, null]],
+    stamps: [{ act: "sh2j985agb9l.1", n: 1, at: "2026-12-29T00:00:00.000Z", by: { person: "me" }, device: null }],
+  });
+  return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
 }
 
 export function storedRecord(key: string, value: string): Buffer {
@@ -841,16 +852,18 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
     }, null, 2) + "\n");
     await writeFile(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2) + "\n");
 
-    if (options.seedFiles) {
-      for (const [relPath, content] of Object.entries(options.seedFiles)) {
-        const target = resolve(vault, relPath);
-        const rel = relative(vault, target);
-        if (rel.startsWith("..") || rel.length === 0) {
-          throw new Error("Refusing seed file outside synthetic vault: " + relPath);
-        }
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, content);
+    const seeded: Record<string, string | Buffer> = {
+      ...(options.guide === true ? {} : { [deviceSettingsFile]: guideOffSettings() }),
+      ...options.seedFiles,
+    };
+    for (const [relPath, content] of Object.entries(seeded)) {
+      const target = resolve(vault, relPath);
+      const rel = relative(vault, target);
+      if (rel.startsWith("..") || rel.length === 0) {
+        throw new Error("Refusing seed file outside synthetic vault: " + relPath);
       }
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, content);
     }
 
     return new OrbitAppSession({

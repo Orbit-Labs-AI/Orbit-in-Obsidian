@@ -8,7 +8,7 @@ import { Touch } from "../../../e2e/touch.ts";
 
 const ESCAPE = ["Escape", "Escape", 27] as const;
 const folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
-const session = await openOrbitApp({ name: "module-onboarding", deadlineMs: 360_000, seedFiles: { "Plan.md": "# Plan\n\nA note to export.\n" } });
+const session = await openOrbitApp({ name: "module-onboarding", deadlineMs: 360_000, guide: true, seedFiles: { "Plan.md": "# Plan\n\nA note to export.\n" } });
 const hand = new Touch(session), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const running = () => !!(window as any).app?.plugins?.plugins?.orbit?.running;
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));

@@ -18,7 +18,7 @@ const HOW: Name = JSON.parse(readFileSync(new URL("../../../../../../docs/guide/
 const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|同事|团队|登录|投票/i;
 const TASK = "Count the terns 清点燕鸥", COMMENT = "Which tide was it? 当时是什么潮位？", ESCAPE = ["Escape", "Escape", 27] as const;
 
-const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
+const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, guide: true, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
 const hand = new Touch(session), folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
 const picture = async (name: string) => {
   await new Promise(done => setTimeout(done, 350));
