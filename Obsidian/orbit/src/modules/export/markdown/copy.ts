@@ -19,7 +19,7 @@ import type { MakeBundle } from "./parts.ts";
 
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
 export interface MarkdownHost extends Pick<ExportHostAdapter, "getLanguage" | "getVaultName" | "getVaultConfig" | "markdownPlace">,
-  Pick<WordHostAdapter, "renderMermaid"> {
+  Pick<WordHostAdapter, "drawDiagram"> {
   picked(): Picked | null;
   readonly stay?: Speaker;
   readonly getBlock?: Live;
@@ -130,9 +130,8 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
         if (now.version !== version) return null;
         return liveText(context, host.getBlock!, turn, path, block, info, version, now.text);
       } },
-      ...host.renderMermaid && { async draw(diagram, path) {
-        if (diagram.info !== "mermaid") return null;
-        return (await host.renderMermaid!(diagram.source, path))?.png ?? null;
+      ...host.drawDiagram && { async draw(diagram, path) {
+        return (await host.drawDiagram!(diagram.info, diagram.source, path))?.png ?? null;
       } },
     };
     return { source, resolve };
