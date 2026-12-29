@@ -28,6 +28,25 @@ const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const dialog: readonly Proof[] = [
+  { name: "a rich dialog title shows the accent underline only while focus is inside it", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e } = orbit;
+      orbit.stand("title", () => null);
+      orbit.openDialog(orbit.grounds.get("title")!, orbit.lives.get("title")!, {
+        key: "task:title", title: ["任务", "Task"], start: {},
+        heading: () => e("div", { class: "orbit-field" }, e("span", { tabIndex: 0 }, "定稿第三章")),
+        draw: () => e(orbit.Button, { label: ["完成", "Done"], onPress: () => {} }),
+      });
+    });
+    await screen.rest(60);
+    const background = (focus: string) => screen.run(selector => {
+      document.querySelector<HTMLElement>(selector)!.focus();
+      return getComputedStyle(document.querySelector(".orbit-dialog-title .orbit-field")!).backgroundImage;
+    }, focus);
+    assert.match(await background(".orbit-dialog-title .orbit-field span"), /linear-gradient/);
+    assert.equal(await background(".orbit-dialog-body button"), "none");
+    await screen.key("Escape");
+  } },
   { name: "a restored draft warns of a conflict before Save is pressed", async run({ screen }) {
     await screen.run(() => {
       orbit.speak("en");
@@ -213,7 +232,7 @@ export const dialog: readonly Proof[] = [
     await screen.key("Escape"); await screen.key("Escape");
     assert.equal(await screen.run(there), false);
   } },
-  { name: "the sign and the head are dragged by a finger, and a tap on the sign explains the keys", async run({ screen }) {
+  { name: "a finger takes the dialog by its head, and no sign for keys stands where there are only fingers", async run({ screen }) {
     await screen.size(1100, 800, true);
     await screen.run(view);
     await screen.run(() => { document.querySelector<HTMLElement>("#view .orbit-unfolding-action")!.click(); });
@@ -227,13 +246,9 @@ export const dialog: readonly Proof[] = [
       return (await screen.run(frame)).map((value, index) => value - before[index]!);
     };
     const [left, top] = await screen.run(frame);
-    assert.deepEqual([await pull({ x: left + 160, y: top + 20 }), await pull(await screen.at(`${SIGN} .orbit-icon`)), await screen.run(keysTold)], [[-40, 30, 0, 0], [-40, 30, 0, 0], 0]);
-    const at = await screen.at(`${SIGN} .orbit-icon`);
-    await screen.touch("touchStart", at);
-    await screen.touch("touchEnd");
-    await screen.rest(60);
-    assert.equal(await screen.run(keysTold), 1);
-    await screen.key("Escape"); await screen.key("Escape");
+    assert.deepEqual(await pull({ x: left + 160, y: top + 20 }), [-40, 30, 0, 0]);
+    assert.equal(await screen.run((sign: string) => document.querySelector(sign)?.getClientRects().length ?? 0, SIGN), 0);
+    await screen.key("Escape");
   } },
   { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
     await screen.run(view);
@@ -254,12 +269,12 @@ export const dialog: readonly Proof[] = [
       });
       await screen.click(await screen.at("#long .orbit-unfolding-action"));
       await screen.rest(120);
-      const seen = await screen.run((touch: boolean) => {
+      const seen = await screen.run(() => {
         const range = document.createRange(), close = document.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-unfolding-action:last-child")!, middle = ({ top, bottom }: DOMRect) => (top + bottom) / 2;
         range.selectNodeContents(document.querySelector(".orbit-dialog-title > .orbit-dialog-words")!);
-        const lines = range.getClientRects(), shown = close.querySelector(touch ? ".orbit-unfolding-action-words" : "svg")!.getBoundingClientRect();
+        const lines = range.getClientRects(), shown = close.querySelector("svg")!.getBoundingClientRect();
         return { lines: lines.length, lower: middle(close.getBoundingClientRect()) - middle(lines[0]!), beyond: shown.right - document.querySelector("#long-text")!.getBoundingClientRect().right };
-      }, touch);
+      });
       assert.ok(seen.lines > 1 && Math.abs(seen.lower) <= 1 && Math.abs(seen.beyond) <= 1, `${width}: ${JSON.stringify(seen)}`);
     }
   } },
@@ -500,7 +515,8 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([await screen.run(there), await other.run(there), await other.run(title)], [false, true, "Mine"]);
     await other.size(500, 400);
     await other.rest(100);
-    assert.deepEqual(await other.run(frame), [0, 0, 500, 400]);
+    const moved = await other.run(frame);
+    assert.ok(moved[0] === 8 && moved[2] === 484 && moved[1] >= 8 && moved[1] + moved[3] <= 392, `popout 500x400: ${JSON.stringify(moved)}`);
     await other.key("Escape");
     await other.rest(50);
   } },

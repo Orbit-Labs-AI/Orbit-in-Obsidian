@@ -12,6 +12,7 @@ import { layoutFeedback } from "./feedback.ts";
 import { availableOffers, drawLayoutOffers, layoutNotice, localTabs, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
 import { defaultSideTabs, sideTabs } from "./panels.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
+import { widthSlip } from "./width-slip.ts";
 import {
   applyTeamToLayout, captureSidebars, closedCoreTabs, forTeam, hasGhostLeaf, keptAfterActive,
   keptAfterLayout, planDefaultRightTab, refusesSideLeaf, restoreExactSidebars, sanitizeTabPaths, snapshotDigest, startupForTeam, validStartupEntry,
@@ -78,15 +79,18 @@ export default implement(layoutModule, (context, caller) => {
 
   const keep = (end: (() => void) | undefined) => { if (end) context.defer(end); };
   context.defer(() => host?.clearWidths?.());
+  const openWidth = widthSlip({
+    now: currentTextWidth,
+    preview: pixels => { if (pixels === null) syncTextWidthVisuals(); else host?.applyDeviceWidth?.(pixels); },
+    store: pixels => changeWidth(mine(), () => pixelsToScale(pixels)),
+    reset: async () => { await mine().call(resetTextWidth, { scope: "device" }); },
+  });
   keep(host?.statusBar?.configure({
     order: () => readDevice().statusBarOrder,
-    sliderFor: id => id !== statusTextWidth.id ? undefined : {
-      resolved: currentTextWidth(),
-      words: value => widthWords({ pixels: scaleToPixels(clampScale(value)), source: "device" }),
-      onPreview: value => { host?.applyDeviceWidth?.(scaleToPixels(clampScale(value))); },
-      onCommit: value => { void changeWidth(mine(), () => value).catch(err => ui?.host.report(err, ui.here)); },
-      onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
-    },
+    actionFor: id => id === statusTextWidth.id && ui ? {
+      sign: currentTextWidth().source !== "note",
+      open: (at, event) => { openWidth({ at, ground: ui.here, life: ui.host.life, event }); },
+    } : undefined,
   }));
 
   const checkGuards = async () => {

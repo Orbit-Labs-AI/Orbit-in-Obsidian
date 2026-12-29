@@ -14,7 +14,7 @@ In Git sync on a computer, **Sort Git-ignored files** is on by default: during s
 
 Under **Protection rules and signing** in team settings, a verified maintainer can configure **Protected paths**, **Restrict top-level folders to maintainers**, and the optional **Check protection before Git commits** hook. Only the single verified **Super administrator** can open **Hand over maintainers** to add or remove maintainers or **Transfer authority**.
 
-Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
+Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Mass-deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
 ## What rules can't prevent
 

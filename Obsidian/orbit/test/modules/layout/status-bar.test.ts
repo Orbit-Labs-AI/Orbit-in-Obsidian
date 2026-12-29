@@ -243,7 +243,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "layout.text-width-status", "sync.state"]);
     assert.deepEqual(state.overflow.map(e => e.id), ["gamma.state", "delta.state"]);
 
-    state.handlers?.onPress("sync.state", {} as Event);
+    state.handlers?.onPress("sync.state", {} as Element, {} as Event);
     await world.finish(Promise.resolve());
     assert.deepEqual(opened, [sync.targetView]);
 
@@ -327,7 +327,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     await phone.world.finish(phone.orbit.close());
   });
 
-  it("switching off layout removes its slider, not other modules’ live, keyboard-operable items", async () => {
+  it("switching off layout removes its width control, not other modules’ live, keyboard-operable items", async () => {
     const broken = makeGuest({
       id: "broken",
       itemId: "broken.state",
@@ -352,7 +352,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     await world.finish(orbit.still());
     assert.deepEqual(state.visible.map(entry => [entry.id, entry.clickable]), [["good.state", true]]);
     assert.equal(good.stopped(), false);
-    state.handlers?.onPress("good.state", {} as Event);
+    state.handlers?.onPress("good.state", {} as Element, {} as Event);
     await world.finish(Promise.resolve());
     assert.deepEqual(opened, [good.targetView]);
     await world.finish(orbit.me.call(switchModule, { module: "layout", on: true, for: "device" }, { press: orbit.press() }));

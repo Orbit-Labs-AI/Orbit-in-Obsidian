@@ -14,9 +14,9 @@ On a phone or tablet, open **Export…** in the note menu or run **Export this n
 
 ## Set the page
 
-The preview shows the pages whole, as they will come out. Press a page to read it closely, and press it again to see the whole sheet. For a PDF, paper, orientation and page range stand in the line above the pages; margins, content, page breaks, header and footer, fonts and links open in the line below them.
+The preview shows the pages whole, as they will come out. Press a page to read it closely, and press it again to see the whole sheet. For a PDF, paper, orientation and pages are chosen in the toolbar above. **Options** opens margins, content, page breaks, header and footer, fonts and links beside the pages, or as a separate tab in a narrow window, and the pages follow every change. The arrow beside the name of a changed option puts the default back.
 
-Press the number of pages to choose **All pages** or **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow.
+In the menu for pages, choose **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow. In a narrow window, **Options** also shows the vault-link warning. Orbit checks the range against the final layout before saving. If a selected page is missing, revise the range first.
 
 - Under **Paper**, pick a preset size, **Custom size**, or **One long page** when you want no page breaks for reading on a screen. Under **Margins and scale**, use **Same lines as the note** to match line endings in Obsidian.
 - Under **Content and colors**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
@@ -32,7 +32,7 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 **Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
 
-Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices says that links carry the name of the vault and the paths of notes. Press **text only** in it before saving a file that leaves your vault.
+Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the pages says that the links contain the name of the vault and the paths of notes. Press **Keep the text only** beside it before you save a file that leaves your vault.
 
 Word and PDF exports stop if a note or attachment they need is private or Orbit cannot verify that it is shared. Orbit checks again before saving.
 
@@ -40,7 +40,7 @@ Word and PDF exports stop if a note or attachment they need is private or Orbit 
 
 Where the finished file lands depends on your device, and exporting several separate files never overwrites an existing one.
 
-On a computer, pressing **Export** opens the system save window (or a folder window for separate files), starting in the folder you used last time. If saving fails, a file that was there before stays as it was. When **Open when saved** under **Links and saving** (for Word, **After saving**) is on, Orbit opens the file or folder afterwards and shows its path. When separate files are saved and a name is taken, Orbit adds 2, 3 and so on to the new one.
+On a computer, pressing **Export** opens the system save window (or a folder window for separate files), starting in the folder you used last time. If saving fails, a file that was there before stays as it was. When **Open when saved** in **Options** is on, Orbit opens the file or folder afterwards and shows its path. When separate files are saved and a name is taken, Orbit adds 2, 3 and so on to the new one.
 
 On a phone or tablet, there is no system save window. Orbit writes the `.docx` file into your vault root, adds a number suffix if that name already exists, and shows the vault path in a notice.
 
@@ -56,4 +56,4 @@ On a computer, **Replace built-in PDF export** starts on in **Writing and export
 
 - If Obsidian's built-in PDF dialog opens instead of Orbit's, **Replace built-in PDF export** is off. Search for it in [settings](settings.md#say-what-is-wrong-or-find-a-setting) and turn it back on.
 - If Chinese, Japanese or Korean characters look wrong on Windows or Linux, select a font under **Chinese, Japanese, Korean**. If styling differs from the screen, check **Print styles of the theme** under **Links and saving** and **Extra CSS for PDF export** in [settings](settings.md#change-a-setting).
-- If wide tables or code lines clip, turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or change **Portrait** to **Landscape** (or pick **One long page**). If the line about links appears, press **text only** before saving.
+- If wide tables or code lines clip, turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or change **Portrait** to **Landscape** (or pick **One long page**). If the line about links appears, press **Keep the text only** before saving.

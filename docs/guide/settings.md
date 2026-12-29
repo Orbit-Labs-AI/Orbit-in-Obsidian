@@ -12,9 +12,9 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
+Settings are grouped by topic so you only look at the area you want to change. Each one has its name and a full explanation at the left and its control at the right: a switch, a choice, a number or a field. On a narrow screen, controls sit below the explanation, except for switches. Orbit saves a change at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. If there is only one advanced setting, Orbit shows it directly on the page. To go back to Orbit's normal value, press **Use default**.
+The explanation says when a setting counts for this device only; the others follow you to all your devices when your vault is synced. At the end of the page, **Advanced settings** summarizes the less common settings. Open it to see the controls instead. A setting that you have changed shows a small arrow beside its name, which brings back the default value.
 
 ## Switch a feature off
 
@@ -34,7 +34,7 @@ If Orbit asks who is using this device after local storage was cleared, choose y
 
 Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.
 
-On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under **Advanced** → Window. A phone has no status bar; there the same views are under the page title.
+On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, turn off its switch under Status bar items in the advanced settings of General. A phone has no status bar; there the same views are under the page title.
 
 ## Language, look and text width
 

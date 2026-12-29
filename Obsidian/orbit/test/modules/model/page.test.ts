@@ -34,13 +34,14 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
   stay.items(settingsParts, items => { void items.find(one => one.id === accountsPart.id)?.load().then(draw => { draw(stay, next => { lines = next; }); }); });
   await settle();
   const press = async (operation: AnyOperation, input: unknown, more: object = {}) => { await world.finish(orbit.me.call(operation, input, { press: orbit.press(), ...more })); await settle(); };
-  const next = () => lines.find(one => one.kind === "todo"), ways = () => { const line = next(); return line?.kind === "todo" ? [...line.act ? [line.act] : [], ...line.or ?? []] : []; };
+  const state = () => { const line = lines.find(one => one.kind === "state"); return line?.kind === "state" ? line : undefined; }, next = () => { const now = state(); return now?.tone === "good" ? undefined : now; };
+  const ways = () => { const now = next(); return now ? [...now.act ? [now.act] : [], ...now.or ?? []] : []; };
   return {
     world, orbit, web, providers, settle, press, next, ways,
     lines: () => lines,
-    says: () => { const line = next(); return line?.kind === "todo" ? line.says.en : null; },
+    says: () => { const now = next(); return now ? `${now.name.en}. ${now.says!.en}` : null; },
     names: () => ways().map(({ name }) => name?.en),
-    sentences: () => lines.filter(one => one.kind === "says").map(({ id }) => id),
+    settings: () => lines.filter(one => one.kind === "row").map(({ id }) => id),
     blocked: async () => (await world.finish(orbit.me.call(status, {}))).out.blocked,
     payers: async () => (await world.finish(orbit.me.call(listAccounts, {}))).out.accounts,
     rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
@@ -58,19 +59,19 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
 
 for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
   const it = await open(form);
-  match(it.says()!, /No model account is connected yet/);
+  match(it.says()!, /No model account connected yet/);
   const [first] = it.ways();
   ok(first && "opens" in first && first.opens === connecting);
   strictEqual(it.lines().length, 1);
   await it.connect("Work");
-  deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
+  deepStrictEqual([it.says(), it.names(), it.rows()], ["No model chosen yet. Your agents can answer once a model is chosen.", ["Choose a model"], [["Work", "Google, ready"]]]);
   await it.press(choose, { model: neon.model, level: neon.level });
-  deepStrictEqual([it.names(), it.sentences()], [["Pay with “Work”", "Choose a model"], ["model.answers"]]);
+  deepStrictEqual([it.names(), it.settings()], [["Pay with “Work”", "Choose a model"], ["model.answers", "model.thinks"]]);
   await it.take(it.ways()[0]!);
   const [read] = it.ways();
   ok(read && "opens" in read && read.opens === reading);
   await it.agree();
-  deepStrictEqual([it.next(), it.sentences(), it.rows()], [undefined, ["model.answers", "model.pays", "model.receives"], [["Work", "Google, in use"]]]);
+  deepStrictEqual([it.next(), it.settings(), it.rows()], [undefined, ["model.answers", "model.thinks", "model.pays", "model.receives"], [["Work", "Google, in use"]]]);
 });
 
 test("connecting, choosing and agreeing follow each other, and only the one account there is pays without being chosen", { tags: ["model.why-not", "model.account-in-use", "model.disclosure"] }, async () => {
@@ -161,6 +162,6 @@ test("the row of an account can be used by its name, and choosing a model opens 
   await it.take(way!);
   deepStrictEqual(it.rows().sort(), [["Home", "Google, in use"], ["Work", "Google, ready"]]);
   const pays = it.lines().find(one => one.id === "model.pays"), answers = it.lines().find(one => one.id === "model.answers");
-  ok(pays?.kind === "says" && "choose" in pays.places.account! && pays.places.account.choose.length === 2);
-  ok(answers?.kind === "says" && !("choose" in answers.places.model!) && answers.places.model!.act && "opens" in answers.places.model!.act && answers.places.model!.act.opens === choosing);
+  ok(pays?.kind === "row" && "choose" in pays.control && pays.control.choose.length === 2);
+  ok(answers?.kind === "row" && !("choose" in answers.control) && answers.control.act && "opens" in answers.control.act && answers.control.act.opens === choosing);
 });

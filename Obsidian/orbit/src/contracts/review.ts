@@ -484,12 +484,12 @@ export const openWaiting = operation({
 
 export const enoughApprovals = setting({
   id: "review.enough", feature: "review.several", type: one(enoughs), normal: "one", for: "team", level: "main", agent: "asks", when: { workspace: "team" },
-  name: { zh: "几个人通过才算数", en: "How many have to approve" }, what: { zh: "请了几位成员审阅时的规则。选“每个人”后，发起人不能放宽。", en: "The rule when several members are asked. With everybody, whoever asks can’t loosen it." },
+  name: { zh: "多人审阅通过规则", en: "Required approvals" }, what: { zh: "设置请求多位成员审阅时的通过条件：任意一人通过即可，或需要每位审阅人都通过。设为“每个人都要通过”后，发起人不能单方面放宽。", en: "Sets how many reviewers must approve when several members are asked: any one reviewer, or everybody. When set to everybody, the requester cannot lower the requirement." },
   says: { one: { zh: "请了几个人审阅时，{一人通过即可}。", en: "When several people review a note, {one approval is enough}." }, every: { zh: "请了几个人审阅时，{每个人都要通过}。", en: "When several people review a note, {everybody has to approve}." } },
 });
 export const freeProperties = setting({
   id: "review.free-properties", feature: "review.what-counts", type: list(text(100), 50), normal: ["Status", "Reviewer", "updated", "modified"], for: "team", level: "advanced", agent: "asks",
-  name: { zh: "修改后不必重新审阅的属性", en: "Properties that may change after an approval" }, what: { zh: "只改了这些属性时，通过仍然有效；其他任何修改都会标出。", en: "An approval still counts when only these properties have changed. Any other change is shown." },
+  name: { zh: "豁免重审的笔记属性", en: "Review-exempt properties" }, what: { zh: "笔记通过审阅后，若仅修改列表中的属性，原有的通过状态继续有效；其他任何内容或属性修改都会标出。留空则任何属性修改都需要重新审阅。", en: "Changes limited to these properties keep an existing approval valid; any other edit is marked as changed since approval. Leave empty to require re-review after any property edit." },
   says: { none: { zh: "通过之后，{任何属性}有修改都要重新审阅。", en: "After an approval, a change of {any property} needs another look." }, one: { zh: "通过之后，只改了属性{…}时不必重新审阅。", en: "After an approval, a change of the property {…} needs no other look." }, some: { zh: "通过之后，只改了属性{…}时不必重新审阅。", en: "After an approval, changes of the properties {…} need no other look." } },
 });
 

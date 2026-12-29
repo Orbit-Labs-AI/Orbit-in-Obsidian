@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { fences, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Name, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
+import { deviceSettings, fences, personSettings, settings, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Look, type Name, type Point, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
@@ -103,7 +103,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     me: stay.me, signal: stay.signal, form: device.form,
     get carrier() { return carrier.value; },
     get workspace() {
-      return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
+      return team ? { kind: "team" as const, name: workspace.name, role: stay.role() === "maintainer" ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
     explain: of => { void identityTick.value; return explained(stay, of, identity.value); },
@@ -145,6 +145,9 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       };
         }));
       });
+    },
+    among(of, show) {
+      return of.among && stay.items(of.among.of as Point<{ readonly name: Name }>, items => { show(items.map(({ id, data }) => ({ id, name: data.name }))); });
     },
     async check(id) {
       const of = operations.get(id);

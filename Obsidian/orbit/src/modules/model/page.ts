@@ -5,11 +5,11 @@ import {
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { money, pays } from "./words.ts";
+import { money } from "./words.ts";
 import { modelSize, type LocalPanel } from "./dialogs.ts";
 
-/** More than so many are no choice in one word. */
-const FEW = 6;
+/** So many ways stand side by side at the state; the others are at their accounts. */
+const FEW = 3;
 type Out<O> = O extends Operation<any, infer T, any> ? T : never;
 export interface Known {
   readonly now: Out<typeof status>;
@@ -20,73 +20,97 @@ export interface Known {
 }
 type Payer = Known["payers"]["accounts"][number];
 
-const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>> = {}): Line => ({ kind: "says", id, says: { zh, en }, places });
 const called = (name: string): Words => ({ zh: name, en: name });
 const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
-const retype = (account: string): Press => ({ opens: newKey, input: { account }, name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round" });
-const check = (account: string): Press => ({ by: checkAccount, input: { account }, name: { zh: "再检查一次", en: "Check again" }, icon: "refresh-cw" });
-const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改限额", en: "Change limit" } });
+const retype = (account: string): Press => ({ opens: newKey, input: { account }, name: { zh: "更换密钥", en: "Enter another key" }, icon: "key-round" });
+const check = (account: string): Press => ({ by: checkAccount, input: { account }, name: { zh: "重新检查", en: "Check again" }, icon: "refresh-cw" });
+const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改上限", en: "Change the limit" } });
 const payWith = ({ account, label }: Payer): Press => ({ by: chooseAccount, input: { account }, name: { zh: `用“${label}”付费`, en: `Pay with “${label}”` } });
 
-/** What keeps the agent from answering, with the ways out, or nothing. */
-function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
-  const line = (says: Words, ...ways: readonly Press[]): Line => ({ kind: "todo", id: "model.next", says, ...(ways[0] && { act: ways[0], or: ways.slice(1) }) });
-  if (kept.blocked) return line(kept.blocked.says);
+const unready: Words = { zh: "模型账号暂时不可用", en: "Model accounts can't be used now" };
+/** What is the matter, in a few words; the reason below them says the rest. */
+const matters: Readonly<Record<string, Words>> = {
+  "no-choice": { zh: "尚未选择模型", en: "No model chosen yet" },
+  "no-level": { zh: "尚未选择思考档位", en: "No thinking level chosen yet" },
+  "model-gone": { zh: "所选模型已不在目录中", en: "The chosen model is no longer listed" },
+  "no-account": { zh: "尚未连接这个服务商的账号", en: "No account at this provider yet" },
+  "which-account": { zh: "尚未选择付费账号", en: "No paying account chosen yet" },
+  "account-gone": { zh: "付费账号已移除", en: "The paying account was removed" },
+  "account-missing": { zh: "钥匙串中没有密钥", en: "No key in the keychain" },
+  "account-refused": { zh: "服务商不接受密钥", en: "The provider refuses the key" },
+  "account-unchecked": { zh: "账号尚未检查", en: "The account isn't checked yet" },
+  consent: { zh: "等待你同意发送", en: "Waiting for you to agree" },
+  "month-limit": { zh: "已达到每月费用上限", en: "The limit of this month is reached" },
+  "hard-output-limit-unsupported": { zh: "回答的上限不适用于这个模型", en: "The limit of an answer doesn't fit this model" },
+  "output-token-limit-exceeded": { zh: "回答的上限不适用于这个模型", en: "The limit of an answer doesn't fit this model" },
+  "accounts-off": unready, "accounts-unreadable": unready,
+  "catalogue-off": { zh: "暂时读不到模型目录", en: "The list of models can't be read now" },
+  "usage-off": { zh: "暂时读不到用量", en: "The use can't be read now" },
+};
+const cannot: Words = { zh: "所选模型暂时不能回答", en: "The chosen model can't answer now" };
+
+/** Whether the agents can answer, and if not, why and what mends it. */
+function stateOf({ now: { blocked }, kept, payers, models }: Known): Extract<Line, { kind: "state" }> {
+  const state = (tone: "good" | "warn" | "off", name: Words, says: Words, ...ways: readonly Press[]) => ({ kind: "state", id: "model.state", tone, name, says, ...(ways[0] && { act: ways[0], or: ways.slice(1) }) }) as const;
+  if (kept.blocked) return state("off", unready, kept.blocked.says);
   const provider = models.models.find(({ chosen }) => chosen)?.provider, there = payers.accounts.filter(one => one.provider === provider);
   const used = there.find(({ inUse }) => inUse), others = there.filter(one => one !== used && one.state === "ready").slice(0, FEW).map(payWith);
-  if (!kept.accounts.some(({ state }) => state !== "leaving")) return line(blocked?.why === "account-gone" ? blocked.says : {
-    zh: "还没有连接模型账号，所以你的 Agent 还不能回答。", en: "No model account is connected yet, so your agents can't answer.",
-  }, connect());
-  if (!blocked) return used?.usedUp ? line({
-    zh: `服务商拒绝了“${used.label}”的上一次请求：额度或余额可能已用完，或者当前请求过多。请到服务商处查看余额，稍后重试，或切换其他账号。`,
-    en: `The provider rejected the last request on “${used.label}”: its quota or credit may be exhausted, or requests are being rate-limited. Check your balance with the provider, try again later, or switch accounts.`,
-  }, ...others, pick) : null;
+  const wrong = (says: Words, ...ways: readonly Press[]) => state("warn", matters[blocked!.why] ?? cannot, says, ...ways);
+  if (!kept.accounts.some(({ state }) => state !== "leaving")) return blocked?.why === "account-gone" ? wrong(blocked.says, connect())
+    : state("warn", { zh: "尚未连接模型账号", en: "No model account connected yet" }, { zh: "连接一个模型服务商的账号后，你的 Agent 才能回答提问。", en: "Your agents can answer once an account at a model provider is connected." }, connect());
+  if (!blocked) return used?.usedUp ? state("warn", { zh: "服务商没有接受上一次提问", en: "The provider turned the last question away" }, {
+    zh: `“${used.label}”的额度或余额可能已用完，或者请求过于频繁。请在服务商处查看余额，稍后再试，或者改用其他账号或模型。`,
+    en: `The allowance or credit of “${used.label}” may be used up, or there were too many requests. Look at your credit there and try again later, or use another account or model.`,
+  }, ...others, pick) : state("good", { zh: "Agent 可以回答提问", en: "Your agents can answer" }, { zh: "在笔记、评论或任务中输入 @AlphainO 并写下问题，即可提问。", en: "Type @AlphainO and your question in a note, a comment or a task." });
   const says = kept.accounts.find(({ account }) => account === used?.account)?.blocked?.says ?? blocked.says;
   switch (blocked.why) {
+    case "no-choice": return wrong({ zh: "选择模型后，你的 Agent 才能回答提问。", en: "Your agents can answer once a model is chosen." }, pick);
     case "which-account": case "account-gone": {
       const all = there.slice(0, FEW).map(payWith);
-      return line(blocked.says, ...all.length ? all : [connect(provider)], pick);
+      return wrong(blocked.says, ...all.length ? all : [connect(provider)], pick);
     }
-    case "no-account": return line(blocked.says, connect(provider), pick);
-    case "account-missing": case "account-refused": return line(says, retype(used!.account), ...others);
-    case "account-unchecked": return line(says, check(used!.account), retype(used!.account), ...others);
-    case "consent": return line(blocked.says, { opens: reading, input: {}, name: { zh: "查看并决定", en: "Read and decide" } });
-    case "month-limit": return line(blocked.says, settingOf(monthLimit), pick);
-    case "hard-output-limit-unsupported": return line(blocked.says, settingOf(longestAnswer), pick);
-    case "accounts-off": case "accounts-unreadable": case "catalogue-off": case "usage-off": return line(blocked.says);
-    default: return line(blocked.says, pick);
+    case "no-account": return wrong(blocked.says, connect(provider), pick);
+    case "account-missing": case "account-refused": return wrong(says, retype(used!.account), ...others);
+    case "account-unchecked": return wrong(says, check(used!.account), retype(used!.account), ...others);
+    case "consent": return wrong(blocked.says, { opens: reading, input: {}, name: { zh: "查看并决定", en: "Read and decide" } });
+    case "month-limit": return wrong(blocked.says, settingOf(monthLimit), pick);
+    case "hard-output-limit-unsupported": case "output-token-limit-exceeded": return wrong(blocked.says, settingOf(longestAnswer), pick);
+    case "accounts-off": case "accounts-unreadable": case "catalogue-off": case "usage-off": return wrong(blocked.says);
+    default: return wrong(blocked.says, pick);
   }
 }
 
-function sentences({ now: { choice, terms, blocked }, payers, models, usage }: Known): readonly Line[] {
-  const lines: Line[] = [], option = models.models.find(({ chosen }) => chosen);
+function modelRows({ now: { choice, terms, blocked }, payers, models, usage }: Known): readonly Line[] {
+  const rows: Line[] = [], option = models.models.find(({ chosen }) => chosen);
+  const row = (id: string, name: Words, what: Words, control: LineWord): void => { rows.push({ kind: "row", id, name, what, control }); };
   if (choice) {
-    const model: LineWord = { words: called(choice.name), act: { opens: choosing, input: {}, name: { zh: "模型", en: "Model" } } }, { level } = choice;
-    if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push(say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
-      model,
-      level: { now: level, name: { zh: "思考档位", en: "Thinking level" }, choose: option.levels.map(id => ({
-        id, words: levelName(id), caption: levelName(id), act: { by: choose, input: { model: choice.model, level: id } },
-      })) },
-    }));
-    else lines.push(say("model.answers", "由{model}回答。", "{model} answers.", { model }));
+    row("model.answers", { zh: "模型", en: "Model" }, {
+      zh: "回答提问时使用的模型。单个对话或一次提问可以另选模型。更换后，第一次发送前需要重新同意发送条件。",
+      en: "The model that answers. A chat or a single question can have another one. After a change you agree to the terms once more before anything is sent.",
+    }, { words: called(choice.name), act: { opens: choosing, input: {}, name: { zh: "模型", en: "Model" } } });
+    const { level } = choice;
+    if (level && option && option.levels.length > 1 && option.levels.includes(level)) row("model.thinks", { zh: "思考档位", en: "Thinking level" }, {
+      zh: "模型在回答之前思考多少。档位越高，回答越慢，写出的 Token 越多，费用随之增加。",
+      en: "How much the model thinks before it answers. A higher level makes answers slower and writes more tokens, which cost more.",
+    }, { now: level, name: { zh: "思考档位", en: "Thinking level" }, choose: option.levels.map(id => ({ id, words: levelName(id), caption: levelName(id), act: { by: choose, input: { model: choice.model, level: id } } })) });
   }
   const there = payers.accounts.filter(one => one.provider === option?.provider), used = there.find(({ inUse }) => inUse);
-  if (used && option) {
-    const isNamed = there.length > 1 || used.label !== option.providerName, { zh, en } = pays(option.providerName, isNamed ? "{account}" : "");
-    lines.push(say("model.pays", zh, en, isNamed ? {
-      account: there.length > 1 && there.length <= FEW
-        ? { now: used.account, name: { zh: "付费的账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })) }
-        : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
-    } : {}));
-  }
-  if (terms && blocked?.why !== "consent") lines.push(say("model.receives", "你的问题和 AlphainO 为它读到的内容会发给{provider}。", "Your questions, and what AlphainO reads for them, go to {provider}.", {
-    provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
-  }));
-  if (usage.lines.length) lines.push(say("model.spent", "按 Orbit 的估算，这台设备本月到现在{cost}。", "By Orbit's estimate, this device has spent {cost} so far this month.", {
-    cost: { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "This month’s usage" } } },
-  }));
-  return lines;
+  if (used && option) row("model.pays", { zh: "付费账号", en: "Account that pays" }, {
+    zh: `提问产生的费用由你在 ${option.providerName} 的这个账号支付。其他账号不会自动代付。`,
+    en: `This account of yours at ${option.providerName} pays for your questions. Another one never steps in by itself.`,
+  }, there.length > 1 ? {
+    now: used.account, name: { zh: "付费账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })),
+  } : { words: called(used.label) });
+  if (terms && blocked?.why !== "consent") row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, {
+    zh: "你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发送给这个服务商。可以随时查看发送条件，或收回同意。",
+    en: "Your questions, and the notes and pictures that AlphainO reads to answer them, go to this provider. You can read the terms or take your consent back at any time.",
+  }, { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } });
+  if (usage.lines.length) row("model.spent", { zh: "本月用量", en: "Use of this month" }, {
+    zh: "Orbit 按公开价格估算的费用，只包括这台设备。实际费用以服务商的账单为准。",
+    en: "What this device has spent, as Orbit estimates it from published prices. The bill of the provider is what counts.",
+  }, { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "Use of this month" } } });
+  return rows;
 }
 
 function rowOf(one: AccountLine, payer: Payer | undefined): Line {
@@ -99,19 +123,23 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
     acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Try removing again" }, icon: "trash-2" }] : [] : [
       ...payer && !payer.inUse ? [{ ...payWith(payer), icon: "wallet" }] : [],
       check(account), retype(account),
-      { opens: renaming, input, name: { zh: "改名", en: "Rename" }, icon: "pencil" },
+      { opens: renaming, input, name: { zh: "重命名", en: "Rename" }, icon: "pencil" },
       { opens: removing, input, name: { zh: "移除", en: "Remove" }, icon: "trash-2" },
     ],
   };
 }
 
 export function linesOf(known: Known): readonly Line[] {
-  const next = todo(known), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one]));
-  if (blocked && next) return [next];
-  const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting;
+  const state = stateOf(known), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one])), rows = modelRows(known);
+  if (blocked) return [state];
+  const isOffered = !!state.act && "opens" in state.act && state.act.opens === connecting;
   return [
-    ...next ? [next] : [], ...sentences(known), ...accounts.map(one => rowOf(one, payers.get(one.account))),
-    ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
+    state,
+    ...rows.length ? [{ kind: "section", id: "model.model", name: { zh: "模型", en: "Model" }, scope: "device" } as const, ...rows] : [],
+    ...accounts.length ? [{ kind: "section", id: "model.accounts", name: { zh: "账号", en: "Accounts" }, scope: "device", says: {
+      zh: "密钥只保存在这台设备的钥匙串中，不写入仓库，也不会同步到其他设备。", en: "The keys stay in the keychain of this device. They are never written into the vault and are not synced.",
+    } } as const, ...accounts.map(one => rowOf(one, payers.get(one.account)))] : [],
+    ...isOffered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
   ];
 }
 
@@ -142,7 +170,7 @@ export const drawAccounts = (panel?: LocalPanel): Lines => (stay: Stay, show) =>
     if (names.every(one => one in known)) show([...linesOf(known as unknown as Known), ...panel ? [localLine(panel)] : []]);
   };
   const unread = (why: unknown) => {
-    show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "暂时无法读取模型和账号信息，请关闭设置后重新打开试试。", en: "Unable to load models and accounts right now. Close Settings and open it again." } }]);
+    show([{ kind: "state", id: "model.unread", tone: "warn", name: { zh: "暂时读不到模型和账号", en: "Models and accounts can't be read now" }, says: (why as { readonly says?: Words } | null)?.says ?? { zh: "请关闭设置后重新打开。", en: "Close the settings and open them again." } }]);
   };
   for (const name of names) stay.answer(all[name] as Operation<Of<typeof status.input>, unknown, any>, {}, answer => {
     known[name] = answer;

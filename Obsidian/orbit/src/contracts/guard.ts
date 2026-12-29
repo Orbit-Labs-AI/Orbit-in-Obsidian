@@ -71,7 +71,7 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "main", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "advanced", agent: "asks", at: "sync/protection", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
   what: { zh: "输入一个文件夹名，任何层级下的同名文件夹及内置私有文件夹和 Git 忽略文件均不共享，仅旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name so matching folders at any depth stay private alongside built-in private folders and Git-ignored files, pausing uploads only if a legacy protection file cannot be read." },
   says: {
@@ -154,10 +154,10 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "person",
-  at: "sync/method", order: 30, level: "main", agent: "asks",
-  words: [{ zh: "大量删除 确认 上限", en: "many deletions confirmation limit" }],
-  name: { zh: "删除限额", en: "Deletion limit" },
-  what: { zh: "十分钟内删除的文件数超过各项设置中最低的限额时，需要确认。", en: "Ask before deleting more files in ten minutes than the lowest applicable limit allows." },
+  at: "sync/protection", order: 30, level: "advanced", agent: "asks",
+  name: { zh: "批量删除限额", en: "Mass-deletion limit" },
+  what: { zh: "10 分钟内删除或回退的文件超过此数量时，同步会暂停并等待确认，范围为 0 至 100 个。多处规则同时存在时，以最低的限额为准。", en: "Pauses sync and asks for confirmation when more than this many files are deleted or reverted within 10 minutes, from 0 to 100. Where several rules apply, the lowest limit counts." },
+  words: [{ zh: "批量 删除 误删 确认 保护 上限", en: "delete many files by mistake ask confirm protect" }],
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 

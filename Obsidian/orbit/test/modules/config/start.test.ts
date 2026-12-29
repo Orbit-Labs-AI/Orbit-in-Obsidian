@@ -26,7 +26,7 @@ for (const exit of ["Escape", "Start", "Inbox"]) test(`closing the first page wi
       return { out: { show: true, again: false, settings: [lookPart.id] } };
     } } as unknown as Stay;
     const ui = { host: env.host, lines: () => [{ id: "inbox.ribbon", label: ["收件箱", "Inbox"], icon: "inbox", onPress: () => {} }] } as unknown as Screens;
-    await firstStart(ui, me, { ...stay, invoke: async choice => { invoked.push(choice); } });
+    await firstStart(ui, me, { ...stay, invoke: async choice => { invoked.push(choice); } }, "computer");
     const { document } = env.dom;
     assert.deepEqual(env.errors, []);
     assert.match(document.body.textContent!, /Start puts on “Orbit”/);

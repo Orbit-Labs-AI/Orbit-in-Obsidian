@@ -32,6 +32,8 @@ type Around = {
   readonly stay: SettingsStay; readonly tab: SettingsTab; readonly now: Search; readonly mod: string; env(): SettingEnv;
   modules(): readonly ModuleState[]; parts?(): readonly SettingsPartItem[]; /** The pages that are there, each with the line below its name. */
   pages(): ReadonlyMap<string, string>; commands(): readonly Line[];
+  /** Opens what stands behind the fold of a page. */
+  unfold(page: string): void;
   pathOf?(id: string): readonly string[] | undefined;
 };
 
@@ -45,7 +47,7 @@ const Cause = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { of, around: { stay, modules, tab } } = ui.props.peek(), verdict = state<Verdict | "failed" | null>(null), mended = state(false);
+  const { of, around } = ui.props.peek(), { stay, modules, tab } = around, verdict = state<Verdict | "failed" | null>(null), mended = state(false);
   const settings = modules().flatMap(({ settings = [] }) => settings), concerned = settings.filter(({ id }) => of.causes.some(cause => "setting" in cause && cause.setting === id));
   let turn = 0;
   const look = () => {
@@ -60,7 +62,9 @@ const Cause = component({
     else if ("setting" in by) {
       const setting = settings.find(({ id }) => id === by.setting)!;
       if (by.to === null) {
-        return tab.open([levelOf(setting).page.id], setting.id);
+        const { page, advanced } = levelOf(setting);
+        if (advanced) around.unfold(page.id);
+        return tab.open(around.pathOf?.(setting.id) ?? [page.id], setting.id);
       }
       const target = targetScopeOf(setting, stay.workspace);
       if (!target.writable || readExplain(stay, setting).locked) return look();
@@ -105,7 +109,7 @@ const Results = component({
     shown = typed;
     ui.life.after(0, () => tab.settle());
   });
-  const go = (page: PageId, row?: string) => () => tab.open([page], row);
+  const go = (page: PageId, advanced = false, row?: string) => () => { if (advanced) around.unfold(page); return tab.open((row && around.pathOf?.(row)) || [page], row); };
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
       case "part": {
@@ -118,7 +122,7 @@ const Results = component({
         return h(SettingFound, {
           key: "part:" + hit.of.id,
           where,
-          ...(available ? { onOpen: go(loc.page.id, `part:${hit.of.id}`) } : {}),
+          ...(available ? { onOpen: go(loc.page.id, loc.advanced, `part:${hit.of.id}`) } : {}),
         }, h(SettingItemRow, {
           key: hit.of.id,
           name: available ? name : worksOn({ name, on: hit.of.data.when?.device ?? "computer" }),
@@ -139,9 +143,7 @@ const Results = component({
     for (const hit of hits) if (hit.kind === "setting") { const { page, advanced } = levelOf(hit.of), key = `${page.id}${advanced ? ".advanced" : ""}`; groups.set(key, [...groups.get(key) ?? [], hit.of]); }
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
-      const target = around.pathOf?.(all[0]!.id);
-      const open = target && target.length > 0 ? () => tab.open(target, all[0]!.id) : go(page.id, all[0]!.id);
-      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: open },
+      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
         ...all.map((of): Child => {
           if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
           const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);

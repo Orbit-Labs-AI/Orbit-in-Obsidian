@@ -176,7 +176,7 @@ export class Hand {
 
 export const shows = (words: string) => document.body.innerText.includes(words);
 
-/** In a new vault "Orbit is ready" comes once. Whoever checks something else presses Start and goes on. */
+/** In a new vault "Orbit is ready" comes once. Whoever checks something else closes it, because Start opens the board. */
 export async function pastFirstPage(at: Hand | OrbitAppSession) {
   const hand = at instanceof Hand ? at : new Hand((method, params) => at.host.cdp!.send(method, params));
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
@@ -188,7 +188,7 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
     return false;
   });
   if (!comes) return;
-  await hand.press("the first page", "Start").catch(() => hand.press("the first page", "开始使用"));
+  await hand.press("the first page", "Close").catch(() => hand.press("the first page", "关闭"));
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 

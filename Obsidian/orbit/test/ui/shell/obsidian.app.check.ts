@@ -509,9 +509,9 @@ if (scenario === "detail") {
     await hand.picture("dialog");
     await hand.press("close", "关闭");
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
-    await hand.until("it is off", shows, "“样例”已关闭。");
+    await hand.until("it is off", shows, "“样例”已停用。");
     await hand.picture("off");
-    await hand.press("on", "开启");
+    await hand.press("on", "启用");
     await hand.until("it is back", shows, "清单 全部");
     await show("orbit-crew.view");
     await hand.until("what is for a team stays neutral", shows, "这里现在没有可以显示的内容。");

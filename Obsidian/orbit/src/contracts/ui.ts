@@ -70,7 +70,7 @@ export const uiLanguage = setting({
   id: "ui.language", feature: "ui.language", type: one(languages), normal: "obsidian",
   for: "person", level: "main", agent: "may", at: "general/basics", order: 10,
   name: { zh: "界面语言", en: "Interface language" },
-  what: { zh: "决定 Orbit 的按钮、菜单和提示用哪种语言。", en: "Sets the language of Orbit's buttons, menus and messages." },
+  what: { zh: "设置 Orbit 的按钮、菜单、设置项与系统提示所使用的语言，可选与 Obsidian 相同、简体中文或英文。更改后立即生效，不会翻译或修改任何笔记内容。", en: "Sets the language used for Orbit's buttons, menus, settings, and messages. Applies immediately and never translates or modifies note content." },
   says: {
     obsidian: { zh: "Orbit 的界面使用{与 Obsidian 相同的语言}，笔记内容不会被翻译。", en: "Orbit speaks {the same language as Obsidian}; notes are never translated." },
     "zh-CN": { zh: "Orbit 的界面使用{简体中文}，笔记内容不会被翻译。", en: "Orbit speaks {Simplified Chinese}; notes are never translated." },
@@ -91,7 +91,7 @@ export const uiLanguage = setting({
 });
 
 export const lookPart = settingsPart({
-  id: "ui.look", feature: "ui.look", name: { zh: "窗口的外观", en: "Look of the window" }, icon: "palette", at: "general/basics", order: 20, first: 20,
+  id: "ui.look", feature: "ui.look", name: { zh: "窗口外观", en: "Window appearance" }, icon: "palette", at: "general/basics", order: 20, first: 20,
 });
 
 /** Who somebody is that a field offers, and by what else he is found. The module that owns the field gives one with each of its choices. */

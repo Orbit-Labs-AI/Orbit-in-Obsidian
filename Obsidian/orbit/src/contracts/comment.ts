@@ -817,8 +817,8 @@ export const showInMargin = setting({
   for: "device",
   level: "main",
   agent: "may",
-  name: { zh: "在正文旁边显示评论", en: "Show comments beside the text" },
-  what: { zh: "放不下时只显示小标记，点开就是整段讨论。", en: "Where there is no room only small marks stand there; one press opens the thread." },
+  name: { zh: "在页边显示评论", en: "Show comments in the margin" },
+  what: { zh: "在笔记正文右侧的空白区域直接显示关联评论；空间不足时折叠为小标记。停用后正文页边保持整洁，仍可在右侧评论栏查看全部讨论。", en: "Displays anchored comments directly in the margin beside note text, collapsing to compact markers when space is tight. When disabled, all threads remain available in the comment sidebar." },
   words: [{ zh: "页边 便签 批注 评论 显示", en: "margin sticky notes annotations comments show" }, { zh: "正文右边的评论太占地方", en: "comments on the right take too much room" }],
   replaces: wasFlag("team/orbit-comments/setting/margin", "personal/orbit-personal/setting/comments.margin"),
   says: {
@@ -834,8 +834,8 @@ export const collapseMargin = setting({
   for: "device",
   level: "advanced",
   agent: "may",
-  name: { zh: "不用时收起页边", en: "Collapse the margin when nobody uses it" },
-  what: { zh: "有草稿或正在操作时不会收起。", en: "Never while there is a draft or a control in use." },
+  name: { zh: "空闲时自动收起页边", en: "Auto-collapse margin" },
+  what: { zh: "未操作正文旁边的评论时自动收起为小标记，减少阅读干扰。存在未发送草稿或正在操作时不会收起。", en: "Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active." },
   replaces: wasFlag("team/orbit-comments/setting/marginAutoFold", "personal/orbit-personal/setting/comments.marginAutoFold"),
   says: {
     on: { zh: "不用时，页边的评论{自动收起}。", en: "When nobody uses them, comments beside the text {collapse}." },
@@ -850,8 +850,8 @@ export const marginWidth = setting({
   for: "device",
   level: "advanced",
   agent: "may",
-  name: { zh: "页边的宽度", en: "Width of the margin" },
-  what: { zh: "单位是像素，也可以直接拖动页边的左缘。", en: "In pixels; you can also drag the left edge of the margin." },
+  name: { zh: "页边评论宽度", en: "Comment margin width" },
+  what: { zh: "设置这台设备上正文右侧页边评论区的默认宽度，范围为 220 至 400 像素。也可以直接拖动页边左缘实时调整。", en: "Sets the default width of the comment margin beside note text on this device, from 220 to 400 px. You can also drag the left edge of the margin directly." },
   replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
     .map(key => ({ key, read: (was: Json) => typeof was === "number" && Number.isInteger(was) && was >= 220 && was <= 400 ? was : undefined })),
   says: { some: { zh: "页边的评论宽 {<n> 像素}。", en: "Comments beside the text are {<n> pixels} wide." } },
@@ -866,8 +866,8 @@ export const showResolved = setting({
   for: "device",
   level: "advanced",
   agent: "may",
-  name: { zh: "也显示已解决的讨论", en: "Show resolved threads too" },
-  what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
+  name: { zh: "显示已解决的讨论", en: "Show resolved threads" },
+  what: { zh: "启用后，笔记正文中的标记和页边区域都会同时显示已解决的讨论。停用后仅隐藏，不会删除历史讨论记录。", en: "Shows resolved threads in both note text markers and the comment margin. Disabling hides them without deleting past discussions." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
   says: {
     on: { zh: "这台设备的正文里和页边{也显示}已解决的讨论。", en: "On this device, resolved threads {are shown} in the text and beside it." },

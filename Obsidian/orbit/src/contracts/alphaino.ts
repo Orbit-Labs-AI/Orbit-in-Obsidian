@@ -276,8 +276,8 @@ export const sendQuestion = operation({
 export const answerLength = setting({
   id: "alphaino.answer-length", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 10,
   type: one({ "as-needed": { zh: "按需要", en: "As needed" }, short: { zh: "简短", en: "Short" }, thorough: { zh: "详细", en: "Thorough" } }), normal: "as-needed",
-  name: { zh: "回答的长短", en: "Length of answers" },
-  what: { zh: "只是给 AlphainO 的要求，问题里写明的长短优先。", en: "Guidance for AlphainO; what the question itself asks for comes first." },
+  name: { zh: "回答详略程度", en: "Answer length" },
+  what: { zh: "为 AlphainO 设定默认回答长度（按需要、简短或详细）。若单次提问中明确指定了篇幅要求，以提问中的要求为准。", en: "Sets the default length for AlphainO's responses (As needed, Short, or Thorough). Explicit length instructions inside a question always take priority." },
   words: [
     { zh: "回答 长度 简短 详细 啰嗦", en: "answer length short long verbose" },
     { zh: "AlphainO 回答太长", en: "answers are too long" },
@@ -305,7 +305,7 @@ export const instructions = setting({
 
 export const enterSends = setting({
   id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/chat", order: 10, type: flag(), normal: true,
-  name: { zh: "按回车发送", en: "Enter sends" },
+  name: { zh: "按回车键发送", en: "Enter key sends message" },
   what: { zh: "开启后按回车发送、Shift 加回车换行，关闭后用 Mod 加回车发送；触屏键盘上的回车始终换行。", en: "When enabled, Enter sends and Shift with Enter starts a new line; otherwise use Mod with Enter to send, and on a touch keyboard Enter always starts a new line." },
   words: [{ zh: "回车 发送 换行 对话 键盘", en: "enter send message line break chat keyboard" }],
   says: { on: { zh: "在这台设备的对话中，按回车{发送消息}。", en: "On this device, Enter in a chat {sends the message}." }, off: { zh: "在这台设备的对话中，按回车{换行}。", en: "On this device, Enter in a chat {starts a new line}." } },

@@ -38,7 +38,7 @@ export type LayerOptions = {
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
-const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
+export const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
 const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";

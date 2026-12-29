@@ -114,6 +114,7 @@ describe("frame-elsewhere", () => {
       modules: () => [{ id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "", en: "" }, state: "running", takes: [], needs: [], settings: [replaceBuiltinPdf] }],
       pages: () => new Map([["writing", "writing"]]),
       commands: () => [],
+      unfold: () => {},
     })(searchHost);
     t.after(stopSearch);
     assert.match(searchHost.textContent ?? "", /Replace built-in PDF export works on a computer./);

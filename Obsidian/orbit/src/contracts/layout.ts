@@ -63,14 +63,6 @@ export const teamOfferShape = shape({
 });
 export type TeamOffer = Of<typeof teamOfferShape>;
 
-export interface TextWidthSliderState {
-  readonly resolved: ResolvedTextWidth;
-  /** The width that this step of the slider means, in words. */
-  words(value: number): string;
-  onPreview(value: number): void;
-  onCommit(value: number): void;
-  onReset(): void;
-}
 export interface RenderedStatusEntry {
   readonly id: string;
   readonly name: { readonly zh: string; readonly en: string };
@@ -78,16 +70,17 @@ export interface RenderedStatusEntry {
   readonly words: string;
   readonly tone: "quiet" | "attention";
   readonly clickable: boolean;
-  readonly slider?: TextWidthSliderState | undefined;
+  /** Only its icon stands in the bar; the words are said to a pointer that rests on it and to a screen reader. */
+  readonly sign: boolean;
 }
 export interface StatusBarHandlers {
   readonly language: "zh" | "en";
-  onPress(id: string, event: Event): void;
+  onPress(id: string, at: Element, event: Event): void;
   onMore(anchor: HTMLElement, event: Event): void;
 }
 export interface StatusBarOptions {
   order(): readonly string[];
-  sliderFor(id: string): TextWidthSliderState | undefined;
+  actionFor(id: string): { readonly sign: boolean; open(at: Element, event: Event): void } | undefined;
 }
 export const ribbonRegistration = new WeakMap<object, (id: string, button: HTMLElement) => void>();
 
@@ -355,10 +348,10 @@ const legacyWidthToPx = (old: Json): number | undefined => typeof old === "numbe
 const legacySliderToHidden = (old: Json): readonly string[] | undefined => old === false ? ["Text width"] : old === true ? [] : undefined;
 
 export const settingStatusBarEntries = setting({
-  id: "layout.status-bar-entries", feature: "layout.status-bar", type: list(idText, 64), normal: [],
+  id: "layout.status-bar-entries", feature: "layout.status-bar", type: list(idText, 64), normal: [], among: { of: statusItems, listed: "off" },
   for: "device", level: "advanced", agent: "may", when: { device: "computer" }, at: "general/window", order: 20,
-  name: { zh: "状态栏里不显示的条目", en: "Left out of the status bar" },
-  what: { zh: "列在这里的条目不出现在窗口底部的状态栏里，请照条目的名称填写，例如“正文宽度”。", en: "Entries named here, such as Text width, don't show in the status bar at the bottom." },
+  name: { zh: "状态栏条目", en: "Status bar items" },
+  what: { zh: "选择在窗口底部的状态栏中显示哪些 Orbit 条目。仅影响这台设备的显示，隐藏后对应功能仍可通过命令面板使用。", en: "Choose which items of Orbit the status bar at the bottom of the window shows. It affects this device only; what is hidden remains available from the command palette." },
   says: {
     none: { zh: "这台设备的状态栏{显示 Orbit 的全部条目}。", en: "The status bar of this device {shows everything from Orbit}." },
     one: { zh: "这台设备的状态栏{不显示“<first>”}。", en: "The status bar of this device {leaves out “<first>”}." },
@@ -375,7 +368,7 @@ export const settingTextWidthDefault = setting({
   type: { ...whole(TEXT_WIDTH_BASE_PX, TEXT_WIDTH_MAX_PX), step: TEXT_WIDTH_STEP_PX, unit: { zh: "像素", en: "px" } },
   normal: TEXT_WIDTH_BASE_PX, for: "device", level: "main", agent: "may", at: "general/basics", order: 40,
   name: { zh: "正文默认宽度", en: "Default text width" },
-  what: { zh: "单篇笔记可以另设宽度，那一篇以它自己的为准。", en: "A single note can have a width of its own, which then counts for it." },
+  what: { zh: "设置笔记正文的最大宽度，范围为 700 至 1700 像素。窗口较窄时，正文随窗口收窄；单独设置过宽度的笔记不受影响。", en: "Sets the maximum width of note text on this device, from 700 to 1700 px. In a narrower window the text narrows with it, and notes with a width of their own keep it." },
   says: { some: { zh: "这台设备上，笔记正文最宽 {<n> 像素}，窗口变窄时跟着变窄。", en: "On this device, note text is at most {<n> px} wide and narrows with the window." } },
   words: [
     { zh: "行宽 版心 宽屏 排版 正文太窄 正文太宽", en: "line length readable width column too narrow too wide" },

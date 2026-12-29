@@ -58,6 +58,12 @@
     text-align: end;
   }
 
+  @media (hover: none) {
+    .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+      min-inline-size: var(--orbit-target);
+    }
+  }
+
   @supports (field-sizing: content) {
     .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
       inline-size: auto;
@@ -92,7 +98,7 @@
   }
 
   .orbit-plain-field-step:last-child {
-    margin-inline-end: calc((1em - var(--orbit-target)) / 2);
+    margin-inline-end: max(-10px, calc((1em - var(--orbit-target)) / 2));
   }
 
   .orbit-plain-field-step:disabled {

@@ -1,5 +1,6 @@
 import { PRODUCT_NAME } from "../kernel/brand.ts";
 import {
+  type Point,
   collection,
   command,
   contract as declare,
@@ -135,7 +136,7 @@ export const list = <Item = string>(of: SettingType<Item>, max: number): ListTyp
 export const places = {
   general: ["basics", "window", "work"],
   features: [],
-  sync: ["method", "git"],
+  sync: ["method", "protection", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
@@ -162,6 +163,10 @@ export interface Group {
   readonly level: "main" | "advanced";
   readonly as?: As;
   readonly name?: Name;
+  /** One sentence below its heading, where the names of its rows don't say it. */
+  readonly says?: Name;
+  /** For whom all of its rows count: it stands at the right of the heading, and so at none of them. */
+  readonly scope?: "device" | "person" | "team";
   readonly module?: string;
   readonly parts?: readonly GroupPartRef[];
 }
@@ -176,6 +181,8 @@ export interface Page {
   readonly icon: string;
   readonly name: Name;
   readonly what: readonly Topic[];
+  /** What the page governs, in two sentences at its top. */
+  readonly lead?: Name;
   readonly when?: When;
   readonly module?: string;
   readonly tells?: string;
@@ -220,6 +227,12 @@ export interface Setting<T = any> {
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  /** What a list chooses from: all that modules give to this point, by its name. Then each of them stands there with a switch, and nobody has to know a name. */
+  readonly among?: { readonly of: Point; readonly listed: "on" | "off" };
+  /** What the two sides of a switch are called where they are two ways and not on and off. */
+  readonly optionName?: Readonly<Record<string, Name>>;
+  /** What each option does. With it the choice stands on the page as a list in which one compares them. */
+  readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: true;
   readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
@@ -287,7 +300,13 @@ export type Line =
       readonly acts?: readonly Press[];
     }
   | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+  | { readonly kind: "act"; readonly id: string; readonly act: Press }
+  /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
+  | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Name; readonly says?: Name; readonly act?: Press; readonly or?: readonly Press[] }
+  /** A heading; what follows stands in its box. */
+  | { readonly kind: "section"; readonly id: string; readonly name: Name; readonly says?: Name; readonly scope?: "device" | "person" | "team" }
+  /** As a setting stands: its name, the full explanation, and its control at the right. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control: LineWord; readonly note?: Name };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
 
@@ -347,6 +366,8 @@ export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
   update(id: string, value: Json, scope: "team" | "person" | "device", lock?: boolean): Promise<void>;
   restart?(moduleId: string): Promise<void>;
+  /** What there is to choose from for a setting that says so. */
+  among?(of: Setting, show: (all: readonly { readonly id: string; readonly name: Name }[]) => void): Stop | void;
   /** What the check of a module finds, or nothing where the package does not have it. */
   check?(id: string): Promise<readonly Finding[] | undefined>;
   /** `from` is the press, for what only a person may start. */
@@ -422,6 +443,7 @@ export interface TabRow {
 
 export interface TabPage {
   readonly id: string;
+  readonly icon?: string;
   readonly name: string;
   readonly desc: string;
   readonly value: () => string;
@@ -434,6 +456,11 @@ export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
   readonly features?: readonly string[];
+  /** A sentence below the heading, and for whom all of it counts, at its right. */
+  readonly says?: string;
+  readonly scope?: string;
+  /** "plain" has no box around its rows; "advanced" shows its first row alone until that one is opened. */
+  readonly look?: "plain" | "advanced";
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
@@ -472,8 +499,8 @@ export const keepOwnAppearance = declareSetting({
   level: "advanced",
   agent: "may",
   when: { workspace: "team" },
-  name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
-  what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
+  name: { zh: "保留这台设备的外观", en: "Keep this device's appearance" },
+  what: { zh: "启用后，这台设备的主题、配色、字体与 CSS 片段不再跟随团队统一配置。停用后将恢复跟随团队外观设置。", en: "Keeps this device's theme, colors, fonts, and CSS snippets independent from team appearance updates. Disable to follow the team's appearance again." },
   replaces: [{ key: "team/orbit-sync/setting/keepsAppearance", read: old =>
     old === true
     || old === "true"

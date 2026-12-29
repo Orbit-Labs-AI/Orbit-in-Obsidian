@@ -1,6 +1,6 @@
 import {
   DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
-  type LayoutHost, type RenderedStatusEntry, type StatusBarOptions, type TextWidthSliderState,
+  type LayoutHost, type RenderedStatusEntry, type StatusBarOptions,
 } from "../../contracts/layout.ts";
 import { statusItems, type Item, type StatusData, type Stay } from "../../kernel/index.ts";
 import type { Screens } from "../host.ts";
@@ -27,7 +27,7 @@ export function isStatusItemHidden(item: Pick<StatusItem, "id" | "data">, hidden
 }
 
 export function planStatusBar(
-  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly slider?: TextWidthSliderState | undefined }[],
+  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly sign?: boolean }[],
   capacity: number,
   customOrder: readonly string[] = [],
 ): { readonly visible: readonly RenderedStatusEntry[]; readonly overflow: readonly RenderedStatusEntry[] } {
@@ -41,8 +41,7 @@ export function planStatusBar(
     })
     .map(({ entry }): RenderedStatusEntry => ({
       id: entry.item.id, name: entry.item.data.name, icon: entry.item.data.icon,
-      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable,
-      ...(entry.slider ? { slider: entry.slider } : {}),
+      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable, sign: entry.sign ?? false,
     }));
   const limit = Math.max(1, capacity);
   return active.length <= limit ? { visible: active, overflow: [] } : { visible: active.slice(0, limit), overflow: active.slice(limit) };
@@ -88,11 +87,11 @@ function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => S
     try { entry.cleanup?.(); } catch (error) { ui.host.report(error); }
   };
 
-  const openItem = (id: string) => {
+  const openItem = (id: string, at: Element, event: Event) => {
     void (async () => {
       try {
-        const slider = options()?.sliderFor(id);
-        if (slider) { slider.onReset(); return; }
+        const width = options()?.actionFor(id);
+        if (width) { width.open(at, event); return; }
         const target = live.get(id)?.item.data.opens;
         if (target?.kind === "view" || target?.kind === "dialog") await ui.open(target as Parameters<Screens["open"]>[0]);
       } catch (error) { ui.host.report(error, ui.here); }
@@ -103,7 +102,7 @@ function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => S
     lastSnapshot.overflow.map((entry, index): Line => ({
       id: `layout.status.${entry.id}`, icon: entry.icon, label: [entry.words, entry.words],
       section: entry.tone === "attention" ? "open" : "change", order: index,
-      onPress: () => { openItem(entry.id); },
+      onPress: ({ at, event }) => { openItem(entry.id, at, event); },
     })),
   );
 
@@ -120,8 +119,8 @@ function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => S
       if (isStatusItemHidden(item, hiddenList)) { hiddenCount += 1; continue; }
       const entry = live.get(item.id);
       if (!entry) continue;
-      const slider = options()?.sliderFor(item.id);
-      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || slider), ...(slider ? { slider } : {}) });
+      const action = options()?.actionFor(item.id);
+      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || action), sign: action?.sign ?? false });
     }
     const planned = planStatusBar(candidates, Math.min(DEFAULT_STATUS_MAX_VISIBLE, host.statusBarCapacity()), options()?.order() ?? []);
     lastSnapshot = { ...planned, hiddenCount };

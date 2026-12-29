@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title and closes when you press **Start**. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title; **Start** closes it and opens the board. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 
@@ -41,5 +41,5 @@ Every device that syncs the vault holds a copy of the vault's files, so removing
 Settings work as described in [Change a setting](settings.md#change-a-setting). When you press an underlined word in a setting sentence, the card shows where a change counts: **For the whole team**, **On all your devices**, or **On this device only**.
 
 - Team settings show a lock sign to members who are not maintainers and display **This setting counts for the whole team; only a maintainer can change it**.
-- When the team sets a suggested value for a personal or device setting that differs from yours, the card displays the suggested value. Press **Remove my choice** to follow the team's value again.
+- When the team sets a suggested value for a personal or device setting that differs from yours, the setting shows the suggested value below its explanation. Press the arrow beside its name to follow the team's value again.
 - When another member changes an open setting, or when you change it on another device, opening the word shows the new value and who changed it.

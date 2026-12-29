@@ -67,10 +67,10 @@ export const exchanges = collection({
 export const longestAnswer = setting({
   id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 16_000, for: "person", level: "advanced", agent: "asks",
   at: "agents/runs", order: 5,
-  name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
+  name: { zh: "单次回答 Token 上限", en: "Maximum tokens per answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
-    zh: "回答连同思考写到这么多 Token（一小段文字）就会截断并标明，模型自己的上限更小时以模型为准，设为 0 则由模型决定。",
-    en: "An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.",
+    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，超出即截断并给出提示。若所选模型自身上限更低则以模型为准；设为 0 表示交由模型自行决定。",
+    en: "Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.",
   },
   words: [
     { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },
@@ -85,8 +85,8 @@ export const longestAnswer = setting({
 export const monthLimit = setting({
   id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", agent: "asks",
   at: "agents/answers", order: 30,
-  name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
-  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单；发出后停下的提问，或没有完整用量的回答，会按最高估算计入，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit." },
+  name: { zh: "每月费用限额（估算）", en: "Monthly cost limit (estimated)" }, short: { zh: "每月费用限额", en: "Most per month" },
+  what: { zh: "为这台设备设置每月模型调用的估算费用限额（美元），基于服务商公开单价计算，并非实际账单。发出后中断或缺少完整用量的请求会按最高估算计入；设为 0 表示不限制。", en: "Sets a monthly estimated spending limit (in US dollars) for model requests on this device based on published pricing; actual provider bills may differ. Interrupted requests or responses missing usage counts reserve their maximum estimate; set to 0 for no limit." },
   words: [
     { zh: "费用 花钱 预算 限额 账单 美元", en: "cost money budget limit bill dollars" },
     { zh: "担心模型花太多钱", en: "afraid of a high bill for models" },

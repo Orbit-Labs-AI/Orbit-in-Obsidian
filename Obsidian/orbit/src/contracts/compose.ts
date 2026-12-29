@@ -223,8 +223,8 @@ export const listWorks = operation({
 export const leaveSetting = setting({
   id: "compose.leave", feature: "compose.take-out", for: "person", agent: "may", level: "advanced", at: "general/work", order: 40, normal: "link",
   type: one(leaves),
-  name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
-  what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },
+  name: { zh: "取出内容后原处保留", en: "Leave in place after extract" }, short: { zh: "原处留下", en: "Left in place" },
+  what: { zh: "决定将一段内容提取为新笔记或移走后，原位置保留链接、保留嵌入原文还是不留内容。可在单次操作中按需调整。", en: "Choose whether extracting text into another note leaves a link, embeds the moved text, or leaves nothing behind." },
   words: [
     { zh: "拆分 提取 移动 链接 嵌入 笔记重组", en: "split extract move link embed note composer" },
     { zh: "取出一段后原来的地方空了", en: "nothing is left where I took a passage out" },

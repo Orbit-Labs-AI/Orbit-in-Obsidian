@@ -20,7 +20,7 @@ Press **Choose a model** on **Agents** (or the model name in the summary sentenc
 
 If the model offers more than one **Thinking level**, pick one in that window or directly in the summary sentence on **Agents**. Higher levels think longer and write more tokens, which cost more. A level the model does not offer is never silently replaced.
 
-To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
+To cap how long one reply gets (including thinking), open **Run limits** under **Agents** and set **Maximum tokens per answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
 
 Under **Model and accounts**, choose **Check the local search model** on the **Search by meaning: EmbeddingGemma 2 (local)** row. On a computer with llama.cpp’s `llama-embedding`, **Check size on Hugging Face** retrieves only the model details. Review Google’s Apache 2.0 licence, the Q8 file size and free space, then press the button showing the download size to accept the licence and start the download. Orbit reserves another 512 MiB. **Stop** discards the partial file. Check storage on the same row. The removal button beside it shows how much space deleting the local model will free. If the cache points into your vault or uses a symbolic link, Orbit leaves it alone. Search uses words on phones and tablets, or while the model is unavailable. It never switches to a server by itself.
 
@@ -38,7 +38,7 @@ Any change to the address, model, account, key, price, or notice wording ends th
 
 Keep spending on this device predictable with an estimate and an explicit paying account.
 
-Under **Answers** on **Agents**, set **Most per month, by estimate** (20 US dollars by default; `0` removes the limit). Before a request leaves, Orbit reserves the most it can cost from published prices; a request that could go past the limit is not sent. A question stopped after sending, or without a complete count, stays at its highest estimate. These figures are estimates for this device, separate from the provider's bill.
+Under **Answers and spending** on **Agents**, set **Monthly cost limit (estimated)** (20 US dollars by default; `0` removes the limit). Before a request leaves, Orbit reserves the most it can cost from published prices; a request that could go past the limit is not sent. A question stopped after sending, or without a complete count, stays at its highest estimate. These figures are estimates for this device, separate from the provider's bill.
 
 When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has spent tokens this month, click the cost in the summary sentence to open **What models used this month**, grouped by model and account, including how many requests stand at their highest estimate.
 

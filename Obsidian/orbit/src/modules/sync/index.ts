@@ -1,19 +1,22 @@
 import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { controls } from "./controls.ts";
 import {
-  gitCarries, heldPage, heldReasons, syncChanged, syncModule, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  gitCarries, heldPage, heldReasons, openSync, syncChanged, syncModule, syncNow, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../contracts/sync.ts";
-import { implement, Refusal, type Moment } from "../../kernel/index.ts";
+import { implement, Refusal, type Lines, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
 import { questions } from "./conflict/waiting.ts";
+import { follow } from "./follow.ts";
 import { page } from "./page.ts";
 import { editingPresence } from "./presence.ts";
-import { meant, together, turns } from "./said.ts";
+import { meant, said, together, turns, type Mark } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
 const place = (why: HeldWhy) => together(why) ? 3 : ["you", "orbit", "rule"].indexOf(turns[why]);
+const toneOf = (mark: Mark | null): "good" | "warn" | "busy" | "off" =>
+  mark === "synced" ? "good" : mark === null ? "busy" : mark === "canceled" ? "off" : "warn";
 
 export default implement(syncModule, async context => {
   let guard: Guard | null = null, telling = false;
@@ -39,6 +42,24 @@ export default implement(syncModule, async context => {
     guard = items.find(({ module }) => module === "guard")?.code ?? null;
     if (context.has(transport)) carrier();
   });
+  const drawGitState: Lines = (stay, show) => {
+    const stop = new AbortController();
+    follow(stay, syncStatus, () => ({}), status => {
+      if (!status.by.includes("git")) return show([]);
+      const info = said(status);
+      show([{
+        kind: "state", id: "sync.git-state", tone: toneOf(info.mark),
+        name: { zh: `Git 同步：${info.short[0]}`, en: `Git sync: ${info.short[1]}` },
+        says: { zh: info.long[0], en: info.long[1] },
+        act: { by: openSync, input: {}, name: openSync.name },
+        ...status.phase !== "not-set-up" && { or: [{ by: syncNow, input: {}, name: syncNow.name }] },
+      }]);
+    }, why => {
+      console.error(why);
+      show([{ kind: "state", id: "sync.git-state", tone: "warn", name: { zh: "无法读取 Git 同步状态", en: "Git sync status is unavailable" } }]);
+    }, AbortSignal.any([stay.signal, stop.signal]));
+    return () => { stop.abort(); };
+  };
   if (context.has(transport)) {
     const road = context.use(transport);
     context.defer(road.watch(tell));
@@ -106,7 +127,7 @@ export default implement(syncModule, async context => {
     gives: {
       ...review.gives,
       "sync.boundary": { settle: actions.settle, pending: actions.pending },
-      "sync.editing-item": presence.status, "sync.page": page, "sync.status-item": statusItem,
+      "sync.editing-item": presence.status, "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem,
     },
   };
 });

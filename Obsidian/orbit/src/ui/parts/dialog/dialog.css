@@ -40,7 +40,7 @@
     grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-target), 1fr) auto;
     align-items: start;
     column-gap: 12px;
-    padding: 18px calc(24px + var(--orbit-hang)) 4px 24px;
+    padding: 18px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2)) 4px 24px;
     touch-action: none;
     user-select: none;
     cursor: grab;
@@ -56,20 +56,9 @@
 
   .orbit-dialog[data-page] .orbit-dialog-head {
     grid-template: "title controls" auto "tools tools" auto / minmax(0, 1fr) auto;
-    padding-inline: 20px calc(20px + var(--orbit-hang));
+    padding-inline: 20px max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
     touch-action: auto;
     cursor: default;
-  }
-
-  /* Under a finger Close has its word, and the word ends at the edge. */
-  @media (hover: none) {
-    .orbit-dialog-head {
-      padding-inline-end: 14px;
-    }
-
-    .orbit-dialog[data-page] .orbit-dialog-head {
-      padding-inline-end: 10px;
-    }
   }
 
   .orbit-dialog[data-page] .orbit-dialog-head[data-leads] {
@@ -168,25 +157,24 @@
     max-inline-size: 722px;
   }
 
-  /* In a title that is being written the cursor is enough. */
   :is(.orbit-dialog-title, .orbit-page-title) .orbit-field {
     border-color: transparent !important;
     background: none !important;
     box-shadow: none !important;
   }
 
+  .orbit-dialog-title .orbit-field:focus-within {
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat !important;
+  }
+
+  /* In an empty page only the field in use has an edge. Its words stand in the line of the page all the time. */
   .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {
     border-color: transparent;
     background: none;
   }
 
-  .orbit-dialog-text {
-    display: grid;
-    align-content: start;
-    gap: 14px;
-  }
-
   /* What a module draws itself keeps the rhythm of the page around it. */
+  .orbit-dialog-text,
   .orbit-dialog-text .orbit-root {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -266,14 +254,13 @@
     z-index: 1;
     align-items: center;
     block-size: calc(var(--orbit-target) + 8px);
-    padding: 4px calc(24px + var(--orbit-hang));
+    padding: 4px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
     border-radius: var(--orbit-round) var(--orbit-round) 0 0;
     background: var(--orbit-ground);
   }
 
   .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
-    padding-inline-end: 10px;
-    border-radius: 0;
+    padding-inline-end: max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
   }
 
   .orbit-dialog[data-short] .orbit-dialog-pages,
@@ -352,7 +339,22 @@
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="n"] { inset: -24px 8px auto; block-size: 24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="e"] { inset: 8px -24px 20px auto; inline-size: 24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="w"] { inset: 8px auto 20px -24px; inline-size: 24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { block-size: 44px; inline-size: 44px; bottom: -24px; right: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { block-size: 44px; inline-size: 44px; bottom: -24px; left: -24px; }
+
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"])::after {
+    content: "";
+    position: absolute;
+    inset: 4px auto auto 4px;
+    inline-size: 10px;
+    block-size: 10px;
+    border: solid var(--orbit-soft);
+    border-width: 0 1.5px 1.5px 0;
+    border-bottom-right-radius: 4px;
+  }
+
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"]::after {
+    inset: 4px 4px auto auto;
+    transform: scaleX(-1);
+  }
 }
