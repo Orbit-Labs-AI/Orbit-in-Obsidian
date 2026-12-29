@@ -366,7 +366,7 @@ function makeHost(): { readonly app: App; readonly owner: InstanceType<typeof Co
   return { app, owner };
 }
 
-test("OrbitText.settle saves clean edits, awaits in-flight saves including changed retries, and avoids double-send on onunload", { tags: ["editor.edit-in-place"] }, async () => {
+test("OrbitText.settle saves clean edits, awaits in-flight saves including changed retries, and avoids double-send on onunload", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
   const writings = new Writings(store, clock);

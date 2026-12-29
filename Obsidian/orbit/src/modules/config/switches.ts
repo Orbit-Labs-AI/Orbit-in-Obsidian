@@ -1,7 +1,7 @@
 import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
 import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
 import { Button, component, h, mount, s, SettingIntro, state, Switch, type Host, type Language } from "../../ui/index.ts";
-import { sayName, toWords } from "./sentence.ts";
+import { aliasesOf, sayName, toWords } from "./sentence.ts";
 
 const off: Name = { zh: "笔记和记录都还在。", en: "Its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
 const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
@@ -11,6 +11,12 @@ const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filte
 function first(all: readonly ModuleState[], one: ModuleState): ModuleState {
   const need = all.find(({ id, state }) => state === "off" && one.needs?.includes(id));
   return need ? first(all, need) : one;
+}
+
+export function switchOn(all: readonly ModuleState[], one: ModuleState) {
+  const start = first(all, one);
+  const name = start === one ? { zh: "启用", en: "Switch it on" } : { zh: `先启用“${start.name.zh}”`, en: `Switch on ${start.name.en} first` };
+  return { module: start.id, name };
 }
 
 export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
@@ -29,16 +35,21 @@ const FeatureRow = component({
   ui.life.own(stay.modules(next => { all.value = next; on.value = next.find(one => one.id === id)?.state !== "off"; }));
   const turn = async (next: boolean) => {
     const one = all.peek().find(one => one.id === id)!, from = { event: press() };
-    if (!next && along(all.peek(), one).length) {
-      await stay.invoke?.({ opens: switchOff, input: { module: id } }, from);
-      on.value = true;
-    } else await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
+    try {
+      if (!next && along(all.peek(), one).length) {
+        await stay.invoke?.({ opens: switchOff, input: { module: id } }, from);
+        on.value = true;
+      } else await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
+    } catch (error) {
+      on.value = all.peek().find(item => item.id === id)?.state !== "off";
+      ui.host.report(error, ui.ground);
+    }
   };
   return () => {
     const one = all.value.find(one => one.id === id);
     if (!one) return null;
     const start = first(all.value, one), note = one.state === "failed" ? one.says ?? failed : one.state !== "off" ? one.what : start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` };
-    return h(Switch, { label: toWords(one.name), on, note: toWords(note), onChange: turn });
+    return h(Switch, { label: toWords(one.name), on, note: note.zh && note.en ? toWords(note) : undefined, onChange: turn });
   };
 });
 
@@ -54,7 +65,7 @@ function drawFeature(host: Host, stay: SettingsStay, id: string): TabRow["draw"]
 
 /** A row for each feature, so that Obsidian's own search finds it too. */
 export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, kept: (id: string, make: () => TabRow["draw"]) => TabRow["draw"]): readonly TabRow[] => switchable(all).map(({ id, name, what }) => ({
-  id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: [name.zh, name.en, what.zh, what.en], searchable: true, shown: () => true,
+  id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: aliasesOf({ name, what }), searchable: true, shown: () => true,
   draw: kept(`feature:${id}`, () => drawFeature(host, stay, id)),
 }));
 

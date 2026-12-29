@@ -1322,4 +1322,79 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
     await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
   } },
+  { name: "date field with time or repeat commits a picked day on outside press while Escape still discards it", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), time = orbit.state("09:30"), commits: string[][] = [];
+      Object.assign(window, { df48: { due, time, commits } });
+      orbit.stand("df48", () => orbit.h(orbit.DateField, {
+        label: ["提醒", "Reminder"],
+        value: due,
+        time,
+        today: "2026-10-05",
+        onCommit: (d, t, r) => { commits.push([d, t, r]); },
+      }), "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-14"]'));
+    await screen.rest(30);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits, open: document.querySelectorAll(".orbit-date-field-slip").length };
+    }), { value: "2026-10-14", commits: [["2026-10-14", "09:30", ""]], open: 0 });
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.equal(await screen.run(() => (window as unknown as { df48: { commits: string[][] } }).df48.commits.length), 1, "untouched outside press does not re-commit");
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-20"]'));
+    await screen.rest(30);
+    await screen.key("Escape");
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits.length };
+    }), { value: "2026-10-14", commits: 1 }, "Escape discards the picked day");
+    await screen.run(() => { delete (window as unknown as { df48?: unknown }).df48; });
+  } },
+  { name: "gallery still slips fit at 360 px for DateField and draw real content without empty slips for Picker", async run({ screen }) {
+    await screen.size(360, 760, true);
+    const stills = await screen.run(async () => {
+      const g = orbit.openGallery(orbit.host, orbit.box("gal-stills", "width:320px"), ["date-field", "picker"], true);
+      await new Promise(r => setTimeout(r, 500));
+      const out = [...document.querySelectorAll(".gallery-example")].map(fig => {
+        const still = fig.querySelector<HTMLElement>(".gallery-still");
+        const layer = still?.querySelector<HTMLElement>(".orbit-layer");
+        const lr = layer?.getBoundingClientRect();
+        const applyBtn = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-foot [data-tone=main]");
+        const sunCell = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-row :last-child");
+        return {
+          part: fig.getAttribute("data-part"),
+          hasStill: Boolean(still),
+          hasLayer: Boolean(layer),
+          textLen: layer?.textContent?.trim().length ?? 0,
+          clippedX: layer ? layer.scrollWidth > layer.clientWidth + 1 : false,
+          sunInside: lr && sunCell ? sunCell.getBoundingClientRect().right <= lr.right + 1 : null,
+          applyInside: lr && applyBtn ? applyBtn.getBoundingClientRect().right <= lr.right + 1 && applyBtn.getBoundingClientRect().bottom <= lr.bottom + 1 : null,
+        };
+      });
+      g.end();
+      return out;
+    });
+    const withStills = stills.filter(s => s.hasStill);
+    assert.equal(withStills.length, 4, `expected 4 press stills (2 picker, 2 date-field): ${JSON.stringify(stills)}`);
+    for (const s of withStills) {
+      assert.ok(s.textLen > 10, `still slip must not be empty: ${JSON.stringify(s)}`);
+      assert.equal(s.clippedX, false, `still slip must not clip horizontally: ${JSON.stringify(s)}`);
+      if (s.sunInside !== null) assert.equal(s.sunInside, true, `Sunday must fit inside still: ${JSON.stringify(s)}`);
+      if (s.applyInside !== null) assert.equal(s.applyInside, true, `Apply must fit inside still: ${JSON.stringify(s)}`);
+    }
+  } },
 ];
