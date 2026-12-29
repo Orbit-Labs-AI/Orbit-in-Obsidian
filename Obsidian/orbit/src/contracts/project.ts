@@ -224,7 +224,7 @@ export const makeProject = operation({
 });
 export const listSuggestions = operation({
   id: "project.list-suggestions", feature: "project.suggest", does: "read", agent: "may", uses: [files],
-  name: { zh: "查看推荐的文件夹与仓库", en: "List suggested folders and repositories" },
+  name: { zh: "查看推荐的文件夹与 Git 仓库", en: "List suggested folders and repositories" },
   what: { zh: "列出名称相配、还没有归属的文件夹：配还没有文件夹的项目，或配团队工作空间文件里的 Git 仓库。由人决定是否采用。", en: "Lists folders that belong to nothing yet and whose name fits a project without a folder, or a repository of the workspace file. A person decides whether to take one." },
   input: shape({ project: maybe(which) }),
   output: shape({ suggestions: list(shape({ project: orNull(key("project")), folder, repository: orNull(perRepository), name: projects.fields.name }), 200) }),
