@@ -150,6 +150,9 @@ async function interrupt(host) {
     return staged.promise;
   });
   assert.ok(hidden);
+  const copies = await host.eval(async () => await window.app.plugins.plugins.orbit.running.host.local.keys("recover/"));
+  assert.equal(copies.length, 1);
+  assert.match(copies[0], /^recover\/log\/[^/]+\/[^/]+\.jsonl$/);
   assert.ok(host.pid > 0);
   process.kill(host.pid, "SIGKILL");
 }
@@ -272,13 +275,17 @@ try {
     console.log("Desktop: two windows, transactional rollback, non-exportable signing key, act and reload");
     await interrupt(host);
   });
+  const expectedStored = { ...first.stored, "on.killed": false };
   const moved = { ...device, vault: join(device.dir, "vault-moved") };
   await rename(device.vault, moved.vault);
   await session(moved, async (host, current) => {
-    assert.deepEqual(current, first);
+    assert.deepEqual(
+      [current.form, current.keeps, current.id, current.key, current.person, current.author, current.name],
+      [first.form, first.keeps, first.id, first.key, first.person, first.author, first.name]);
+    assert.deepEqual(current.stored, expectedStored);
     assert.equal(await host.eval(async () => (await window.app.plugins.plugins.orbit.running.host.local.read(["proof/a"])).get("proof/a")), "old");
     await disable(host);
-    console.log("A kill at rename and a moved vault preserve the last complete act, local data and key");
+    console.log("A kill after the recovery copy and at rename, and a moved vault, preserve the last complete act, local data and key");
   });
   const copy = { ...device, vault: join(device.dir, "vault-copy") };
   await cp(moved.vault, copy.vault, { recursive: true });
@@ -286,7 +293,7 @@ try {
     assert.notEqual(current.id, first.id);
     assert.notEqual(current.person, first.person);
     assert.notEqual(current.key, first.key);
-    assert.deepEqual(current.stored, first.stored);
+    assert.deepEqual(current.stored, expectedStored);
     await confirmMove(host, first);
     const recovered = await refused(host, first);
     assert.notEqual(recovered.id, current.id);
