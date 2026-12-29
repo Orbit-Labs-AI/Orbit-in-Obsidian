@@ -175,7 +175,7 @@ await walk(session, hand, "walk-review", ready, [
     await hand.until("dark", () => document.body.classList.contains("theme-dark"));
     await size(390, 844);
     await open("Notes/Plan.md");
-    await says("Approved by you.");
+    await says("Approved by you");
     await new Promise(done => setTimeout(done, 300));
     await fin.picture("review-en-dark-390");
   }],

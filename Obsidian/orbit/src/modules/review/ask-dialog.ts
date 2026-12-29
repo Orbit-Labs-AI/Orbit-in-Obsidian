@@ -8,8 +8,8 @@ import { localDay } from "../../shared/day.ts";
 import { readFrontmatter } from "../../shared/markdown/yaml.ts";
 import { watchPoint } from "../../shared/points.ts";
 import {
-  ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, TextField, toast,
-  type Option, type PickerOption, type Screens, type Words,
+  ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, toast,
+  WritingField, type Option, type PickerOption, type Screens, type Words,
 } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { follow } from "./follow.ts";
@@ -346,7 +346,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
             clearable: true,
           }),
           mode !== "update"
-            ? h(TextField, {
+            ? h(WritingField, {
                 key: "note",
                 label: WORDS.note,
                 value: note,

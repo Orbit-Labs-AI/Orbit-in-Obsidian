@@ -450,6 +450,7 @@ export default class OrbitPlugin extends Plugin {
       if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, current());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         language,
+        writing: shell.host.writing,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
         pasting: shell.pastingExtension,
