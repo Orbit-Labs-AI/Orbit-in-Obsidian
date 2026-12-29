@@ -122,6 +122,8 @@ export class PdfPreview {
       return slot;
     });
     pages.append(...slots);
+    const at = () => place.hasAttribute("data-close") ? place.scrollTop / Math.max(1, place.scrollHeight) : place.scrollLeft / Math.max(1, place.scrollWidth);
+    const before = this.#shown ? at() : 0, start = clamp(Math.floor(before * slots.length), 0, slots.length - 1);
     place.append(pages);
 
     const release = (page: number) => {
@@ -157,8 +159,6 @@ export class PdfPreview {
     const come = (page: number) => { void draw(page).catch(error => { console.error(error); }); };
     life.own(() => { for (const page of [...drawn.keys()]) release(page); pages.remove(); void pdf.destroy(); });
 
-    const at = () => place.hasAttribute("data-close") ? place.scrollTop / Math.max(1, place.scrollHeight) : place.scrollLeft / Math.max(1, place.scrollWidth);
-    const before = this.#shown ? at() : 0, start = clamp(Math.floor(before * slots.length), 0, slots.length - 1);
     const initial = [start + 1, start + 2].filter(page => page <= slots.length);
     for (const page of initial) near.add(page);
     try { await Promise.all(initial.map(draw)); } catch (error) { life.end(); throw error; }

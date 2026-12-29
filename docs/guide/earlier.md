@@ -19,7 +19,7 @@ The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit
 
 When Orbit starts awake on a computer with earlier plugins installed, it reads `hotkeys.json` once and adds translated Orbit shortcuts without overwriting existing Orbit shortcuts or unrelated plugin shortcuts. It also records which earlier settings and draft files exist on disk without editing or deleting them.
 
-PDF export reads your saved layout and format options from `orbit-pdf/data.json` until you save new ones in Orbit; replacing built-in PDF export and extra PDF CSS use Orbit's own settings today. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
+PDF export reads your saved layout and format options from `orbit-pdf/data.json` until you save new ones in Orbit. It also uses your earlier choice of PDF export window and your extra PDF CSS until you change or reset each setting in Orbit. Saving a layout does not change either setting. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
 
 When Orbit is awake in a vault with earlier records, run **Review legacy plugins** to open **Switch Orbit plugins**, press **Check only**, review the counts, and then press **Import records** (or **Stop import** to pause); press **Import old drafts on this device** to recover unsent drafts without overwriting newer ones. Recognized Orbit records in `Orbit/` are also copied once into `Orbit-Ob/` while unrelated notes in `Orbit/` stay untouched, and existing `orbit-decision` and `orbit-choice` blocks keep rendering without rewriting your notes.
 

@@ -21,6 +21,7 @@ declare module "*orbit-testkit/dom.mjs" {
       HTMLCanvasElement: { prototype: { getContext?: () => unknown } };
     };
     readonly document: Document;
+    resize(size: { width: number; height: number }, window?: unknown): void;
     dispose?(): void;
   }
   export function createDom(options?: { clock?: unknown; dark?: boolean; language?: string; platform?: "darwin" | "win32" | "linux" }): VirtualDom;
