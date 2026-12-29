@@ -7,7 +7,7 @@ import {
   listDecisionDrafts, objectToDecision, restoreDecisionDraft, updateDecision, withdraw,
   type DecisionKey,
 } from "../../../src/contracts/decision.ts";
-import { Refusal, type Module } from "../../../src/kernel/index.ts";
+import { Refusal, type Module, type Operation } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device } from "../../kit/world/world.ts";
@@ -144,7 +144,7 @@ test("decision.unsaved keeps typed drafts across restart and account switches, i
   let orbit = await device.open();
   await world.finish(orbit.part("decision").start());
 
-  const call = <I, O>(op: Parameters<typeof orbit.me.call<I, O>>[0], input: I) =>
+  const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>) =>
     world.finish(orbit.me.call(op, input, { press: orbit.press() }));
 
   // 1. Save a draft as ada.

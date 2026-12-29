@@ -136,9 +136,12 @@ export function parseLegacyDraftStorage(
   return out;
 }
 
-export function readLegacyStorageEntries(keep?: Keep): { readonly key: string; readonly raw: string }[] {
+export function readLegacyStorageEntries(
+  keep?: Keep,
+  win?: { readonly localStorage?: { readonly length: number; key(i: number): string | null; getItem(k: string): string | null } },
+): { readonly key: string; readonly raw: string }[] {
   const seen = new Map<string, string>();
-  const storage = (globalThis as { localStorage?: { length: number; key(i: number): string | null; getItem(k: string): string | null } }).localStorage;
+  const storage = win?.localStorage;
   if (storage) {
     try {
       for (let i = 0; i < storage.length; i++) {

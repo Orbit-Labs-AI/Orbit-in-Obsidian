@@ -1,5 +1,4 @@
 import { happened } from "./activity.ts";
-import { comments, threads } from "./comment.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
@@ -672,7 +671,7 @@ const metrics: readonly Metric[] = [
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisionDrafts, decisions, proposals], reads: [comments, tasks, threads],
+  collections: [decisionDrafts, decisions, proposals], reads: [tasks],
   operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, decisionHistory, deleteDecision, discardDecisionDraft, getDecision, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, listDecisions, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [

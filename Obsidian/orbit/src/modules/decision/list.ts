@@ -47,7 +47,7 @@ export const listView: Draw = (screen, stay) => {
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
     const draftsTick = state(0);
     surface.live(decisionDrafts, {}, () => { draftsTick.value++; });
-    const legacy = readLegacyStorageEntries(surface.ground.host.keep);
+    const legacy = readLegacyStorageEntries(surface.ground.host.keep, surface.ground.win.peek());
     if (legacy.length) void Promise.resolve(stay.call(importLegacyDecisionDrafts, { entries: legacy })).catch(() => {});
     const savedDrafts = surface.answer<Of<typeof listDecisionDrafts.output>>(listDecisionDrafts, () => {
       draftsTick.value;

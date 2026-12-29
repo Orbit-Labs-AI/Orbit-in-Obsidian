@@ -1,4 +1,4 @@
-import { comments, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
+import { commentModule, comments, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
 import { decisionFields, decisionModule, decisions, type Decision, type DecisionKey } from "../../contracts/decision.ts";
 import { decisionHistory, decisionHistoryKinds } from "../../contracts/decision-history.ts";
 import type { PartCode } from "../../contracts/detail.ts";
@@ -175,21 +175,23 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
         });
       }
 
-      const threadRows = [...eye.all(threads)].filter(thread => thread.on === decision);
-      if (threadRows.length) {
-        const byThread = Map.groupBy([...eye.all(comments)], comment => comment.thread as ThreadKey);
-        for (const thread of threadRows) {
-          const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
-          for (const comment of visible) {
-            const by = byOf(context, eye, comment.$.made);
-            entries.push({
-              id: `comment:${comment.comment}`,
-              kind: "comment",
-              at: writtenAt(comment.$.made),
-              by,
-              rule: false,
-              summary: cut(comment.said.text.replace(/\s+/g, " ").trim(), 200),
-            });
+      if (context.isOn(commentModule)) {
+        const threadRows = [...eye.all(threads)].filter(thread => thread.on === decision);
+        if (threadRows.length) {
+          const byThread = Map.groupBy([...eye.all(comments)], comment => comment.thread as ThreadKey);
+          for (const thread of threadRows) {
+            const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
+            for (const comment of visible) {
+              const by = byOf(context, eye, comment.$.made);
+              entries.push({
+                id: `comment:${comment.comment}`,
+                kind: "comment",
+                at: writtenAt(comment.$.made),
+                by,
+                rule: false,
+                summary: cut(comment.said.text.replace(/\s+/g, " ").trim(), 200),
+              });
+            }
           }
         }
       }
