@@ -12,7 +12,7 @@ export interface CommitInfo {
   at?: number;
 }
 
-interface Offer { remote: string; branch: string; expected: string; approve(commit: string): Promise<boolean> }
+interface Offer { remote: string; branch: string; expected: string; include?: string; approve(commit: string): Promise<boolean> }
 
 export interface Transfer {
   progress?: (percent: number) => void;
@@ -167,7 +167,9 @@ export abstract class Recorder {
     if (parent !== null) oid(parent, this.objectFormat);
     const header = this.#header(parent, info);
     const pending = snapshot(pages);
-    if (!pending.size) return null;
+    if (offer && offer.expected !== parent) throw new GitError("invalid-input");
+    if (offer?.include) header.prelude += "merge " + oid(offer.include, this.objectFormat) + "\n";
+    if (!pending.size) return offer?.include ? this.#import(header, [], signal, offer) : null;
     const entries = new Map<string, { oid: string; mode: string }>();
     if (parent) {
       for await (const entry of tree(this.#git, parent, signal, [...pending.keys()])) entries.set(entry.path, entry);
@@ -198,8 +200,7 @@ export abstract class Recorder {
           Buffer.from(page.bytes.buffer, page.bytes.byteOffset, page.bytes.length), Buffer.from("\n"));
       }
     }
-    if (!remove.length && !add.length) return null;
-    if (offer && offer.expected !== parent) throw new GitError("invalid-input");
+    if (!remove.length && !add.length && !offer?.include) return null;
     return this.#import(header, [...remove, ...add], signal, offer);
   }
 

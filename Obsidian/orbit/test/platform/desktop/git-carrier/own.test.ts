@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { truncate } from "node:fs/promises";
+import fs, { truncate } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { simpleGuard } from "./simple-guard.ts";
@@ -97,7 +98,8 @@ test("keep stays listed across restart; follow saves the private branch, not one
   assert.equal(await s.there("Private.md"), null);
   assert.equal(await a.carrier.keepBranch(head, t.signal), true);
   assert.equal(a.carrier.state.ownCommits?.kept, true);
-  assert.equal(a.carrier.state.says, null);
+  assert.doesNotMatch(a.carrier.state.says?.en ?? "", /commits of its own/);
+  assert.equal(a.carrier.place("Private.md")?.why, "private");
   await a.stop();
   const again = await s.open("A", { guard });
   assert.deepEqual((await again.now()).ownCommits, { head, reason: "private", kept: true });
@@ -110,6 +112,72 @@ test("keep stays listed across restart; follow saves the private branch, not one
   assert.equal(await again.read("Plan.md"), "unsent");
   assert.equal(await s.there("Plan.md"), "one");
   assert.equal(again.carrier.state.ownCommits, undefined);
+});
+
+test("an interruption after installing the index recovers the reviewed tip and saves the original commit", { tags }, async t => {
+  const s = await shared(t), a = await s.add("A", { guard });
+  await a.now();
+  await a.write("Private.md", "local only");
+  const head = await commit(a, "not for sharing");
+  await a.now();
+  const rename = fs.rename;
+  try {
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (to === join(a.root, ".git/index")) throw new Error("interrupted");
+    };
+    syncBuiltinESMExports();
+    assert.equal(await a.carrier.followAgain(head, t.signal), false);
+  } finally { fs.rename = rename; syncBuiltinESMExports(); }
+  await a.stop();
+  assert.equal(await a.git("rev-parse", "HEAD"), head);
+  assert.equal(await a.git("ls-files"), "Plan.md");
+  const again = await s.open("A", { guard });
+  await again.now();
+  assert.equal(await again.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  assert.equal(await again.git("for-each-ref", "--format=%(objectname)", "refs/heads/orbit-kept-*"), head);
+  assert.equal(await again.read("Private.md"), "local only");
+});
+
+test("a private commit merged away on a side branch is still part of the history to inspect", { tags }, async t => {
+  const s = await shared(t), a = await s.add("A", { guard });
+  await a.now();
+  await a.git("switch", "-qc", "draft");
+  await a.write("Private.md", "not in the merge tree");
+  const privateTip = await commit(a, "side");
+  await a.git("switch", "-q", "main");
+  await a.write("Plan.md", "shared");
+  const first = await commit(a, "main");
+  await a.git("merge", "-q", "--no-edit", "-s", "ours", "draft");
+  const merge = await a.git("rev-parse", "HEAD");
+  assert.equal((await a.now()).ownCommits?.reason, "private");
+  for (const id of [first, privateTip, merge]) await assert.rejects(s.at(s.server, "cat-file", "-e", id));
+  assert.equal(await s.there("Plan.md"), "shared");
+});
+
+test("staging after a proposal is built postpones manual history and preserves the real index", { tags }, async t => {
+  const s = await shared(t);
+  let armed = false;
+  const a = await s.add("A", { passed: async step => {
+    if (armed && step === "built") {
+      armed = false;
+      await a.write("Late.md", "staged");
+      await a.git("add", "Late.md");
+    }
+  } });
+  await a.now();
+  await a.write("Plan.md", "hand");
+  const head = await commit(a, "by hand");
+  armed = true;
+  await a.now();
+  assert.equal(armed, false);
+  assert.equal(await a.git("show", ":Late.md"), "staged");
+  assert.equal(await a.git("rev-parse", "HEAD"), head);
+  await assert.rejects(s.at(s.server, "cat-file", "-e", head));
+  await a.git("reset", "-q");
+  await a.now();
+  assert.equal(await s.at(s.server, "rev-parse", "main^2"), head);
+  assert.equal(await a.git("status", "--short"), "");
 });
 
 test("neither a stale decision nor staged work grants permission to change branch or index", { tags }, async t => {

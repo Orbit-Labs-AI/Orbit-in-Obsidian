@@ -1,5 +1,6 @@
 import { access, link, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
 import { oid, pathOf } from "./format.ts";
@@ -132,22 +133,28 @@ class Repository extends Recorder {
     if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
   }
 
-  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal) {
-    if (from === to || await this.mergeBase(from, to, signal) !== from) return;
+  async staged(commit: string, signal: AbortSignal) {
+    return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });
+  }
+
+  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
+    oid(from, this.objectFormat);
+    oid(to, this.objectFormat);
+    if (from === to || !preserve && await this.mergeBase(from, to, signal) !== from) return;
     const ref = refName("refs/heads/" + branch), index = join(this.folder, "index"), lock = index + ".lock";
     const next = join(this.folder, ".orbit-index"), staged = next + ".new";
     const installed = await twins(next, index);
+    if (preserve === "resume" && !installed) return;
     let moved = false;
     if (!installed) await this.#git.read(["read-tree", to], { env: { GIT_INDEX_FILE: next }, signal });
     await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
     try {
-      const differs = (commit: string) => this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", commit, "--"], { signal });
-      if (await differs(installed ? to : from)) {
-        if (!installed) return;
+      if (await this.staged(installed ? to : from, signal)) {
+        if (!installed || preserve) return;
         const history = await this.#git.text(["rev-list", "--ancestry-path", from + ".." + to], { signal });
         let match;
         for (const candidate of history.split("\n").slice(1)) {
-          if (!await differs(oid(candidate, this.objectFormat))) { match = candidate; break; }
+          if (!await this.staged(candidate, signal)) { match = candidate; break; }
         }
         if (!match) return;
         to = match;
@@ -159,7 +166,9 @@ class Repository extends Recorder {
         await link(next, staged);
         await rename(staged, index);
       }
-      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
+      const keep = preserve ? "create refs/heads/orbit-kept-" + from.slice(0, 12) + "-" + randomUUID() + " " + from + "\n" : "";
+      const input = keep + "update " + ref + " " + to + " " + from + "\n";
+      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", "--stdin"], { signal, input });
       moved = true;
       return to;
     } finally {

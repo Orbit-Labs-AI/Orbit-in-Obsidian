@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CommitInfo, GitRepository } from "../git/index.ts";
+import type { HeldWhy, OwnCommits } from "../../../contracts/sync.ts";
 import { Trouble } from "./trouble.ts";
 import { neverMoves } from "./left-out.ts";
 
@@ -18,6 +19,9 @@ export class WorkingCopy {
   readonly #points: Partial<Points> = {};
   #refs = "";
   #branch = "";
+  #blocked: OwnCommits | undefined;
+  #saving: { from: string; to: string } | undefined;
+  get ownCommits() { return this.#blocked?.head === this.#head ? this.#blocked : undefined; }
   #head = "";
   get head() { return this.#head; }
   get apart() { return !!this.points.shared && this.#head !== this.points.shared; }
@@ -87,7 +91,11 @@ export class WorkingCopy {
     const settings = await this.check(signal);
     const id = await readFile(this.#file, "utf8").then(JSON.parse, error => { if (error.code !== "ENOENT") throw error; return null; });
     if (id && id.refs !== this.#refs && !follow) throw new Trouble("moved");
-    if (id?.refs === this.#refs) this.pending = id.pending;
+    if (id?.refs === this.#refs) {
+      this.pending = id.pending;
+      this.#blocked = id.kept;
+      this.#saving = id.saving;
+    }
     if (id?.refs === this.#refs) for (const [path, version] of id.removed) this.removed.set(path, version);
     for await (const { name, oid } of this.#repo.refs(signal)) if (name.startsWith(this.#refs)) {
       const field = name.slice(this.#refs.length);
@@ -118,19 +126,58 @@ export class WorkingCopy {
     Object.assign(this.#points, next);
   }
 
-  async follow(signal: AbortSignal) {
+  async unpublished(signal: AbortSignal) {
     const { shared, track } = this.points;
-    if (shared === track) return;
+    if (this.ownCommits?.kept) return false;
+    this.#blocked = undefined;
+    if (this.#head === track || this.#head === shared) return false;
+    const base = await this.#repo.mergeBase(this.#head, shared, signal);
+    if (!base) throw new Trouble("separate-history");
+    if (base === this.#head) return false;
+    return !await this.#repo.staged(this.#head, signal);
+  }
+
+  refuse(reason: HeldWhy) {
+    this.#blocked = { head: this.#head, reason, kept: false };
+  }
+
+  async decide(head: string, follow: boolean, signal: AbortSignal) {
+    const blocked = this.ownCommits;
+    if (blocked?.head !== head) return false;
     await this.verify(signal);
-    if (this.#head !== track && await this.#repo.mergeBase(track, this.#head, signal) !== track) return;
+    if (await this.#repo.staged(head, signal)) return false;
+    if (!follow) {
+      this.#blocked = { ...blocked, kept: true };
+      await this.save();
+      return true;
+    }
+    this.#saving = { from: head, to: this.points.shared };
+    await this.save();
+    return this.finishSaving(signal, "save");
+  }
+
+  async finishSaving(signal: AbortSignal, mode: "save" | "resume" = "resume") {
+    if (!this.#saving) return false;
+    const { from, to } = this.#saving;
+    if (this.#head === from && this.points.shared === to) await this.follow(signal, mode);
+    this.#saving = undefined;
+    await this.save();
+    return this.#head === to;
+  }
+
+  async follow(signal: AbortSignal, preserve?: "save" | "resume") {
+    const { shared, track } = this.points;
+    if (!preserve && (shared === track || this.ownCommits)) return;
+    await this.verify(signal);
     if (this.#head === shared) return this.advance({ track: shared }, signal);
     while (this.#head !== shared) {
       const moved = await this.#repo.follow(this.#branch, this.#head, shared, async () => {
         await this.#alone();
         if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
-      }, signal);
+      }, signal, preserve);
       if (!moved) return;
       this.#head = moved;
+      this.#blocked = undefined;
       const mark = await this.#signature();
       if (mark.split("/").slice(0, -2).join("/") === this.#mark.split("/").slice(0, -2).join("/")) this.#mark = mark;
       await this.advance({ track: moved }, signal);
@@ -140,7 +187,8 @@ export class WorkingCopy {
 
   async save() {
     const part = this.#file + ".part";
-    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending }), { mode: 0o600 });
+    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending,
+      kept: this.#blocked?.kept ? this.#blocked : undefined, saving: this.#saving }), { mode: 0o600 });
     await rename(part, this.#file);
   }
 }
