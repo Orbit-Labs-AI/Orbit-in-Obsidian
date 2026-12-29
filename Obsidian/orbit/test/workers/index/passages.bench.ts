@@ -15,17 +15,13 @@ function timings(run: (trial: number) => void) {
 }
 
 function measure(notes: number, documents: number) {
-  const textRows = notes * 4 + documents * 24;
-  const total = textRows + documents * 2;
+  const total = notes * 4 + documents * 26;
   const space = { fingerprint: "synthetic", dimensions: 256, format: "int8" } as const;
   const index = new PassageIndex(space);
   const probes = Array.from({ length: 23 }, (_, i) => (i + 3) * 13_007 % total);
   const queries = new Map<number, PassageVector>();
   let seed = 524_287;
   let row = 0;
-  let textRow = 0;
-  const repeated = ("检查列车到达和发车时间，确认终点是否有人接站。" +
-    " Verify the train schedule and the name of the station before booking the next trip. ").repeat(4);
   const rss = process.memoryUsage.rss();
   const start = performance.now();
   for (let file = 0; file < notes + documents; file++) {
@@ -39,20 +35,13 @@ function measure(notes: number, documents: number) {
       }
       const vector = { fingerprint: space.fingerprint, values };
       if (probes.includes(row)) queries.set(row, vector);
-      let text = "";
-      if (inFile < 24) {
-        const mark = textRow % 100 === 0 ? "退款期限" : textRow % 100 === 1 ? "退款确认，款期不符，期限待核" : "乘车须知";
-        text = "ref" + textRow + " " + mark + " " + repeated + " route" + textRow % 1_883;
-        textRow++;
-      }
-      return { passageId: String(row++), address: sourceId + "/" + inFile, text, vector };
+      return { passageId: String(row++), address: sourceId + "/" + inFile, vector };
     });
     assert.ok(index.replace({ sourceId, sequence: 1, revision: "initial", path: sourceId + (pdf ? ".pdf" : ".md") }, passages));
   }
   const buildMs = performance.now() - start;
   const rssDelta = process.memoryUsage.rss() - rss;
   assert.equal(row, total);
-  assert.equal(textRow, textRows);
 
   function search(query: PassageQuery) {
     let previous = 0;
@@ -66,17 +55,6 @@ function measure(notes: number, documents: number) {
     assert.fail("Incomplete search");
   }
 
-  const literal = (value: string, expected: number) => {
-    const result = search({ literal: value });
-    assert.equal(result.matched, expected);
-    return { checked: result.checked, matched: result.matched, ...timings(() => search({ literal: value })) };
-  };
-  const identifier = timings(i => {
-    const result = search({ literal: "ref" + (i + 3) * 653 % textRows + " " });
-    assert.equal(result.matched, 1);
-  });
-  const phrase = literal("退款期限", Math.ceil(textRows / 100));
-  const common = literal("车", textRows);
   const cosine = timings(i => {
     const origin = probes[i]!;
     const result = search({ vector: queries.get(origin)! });
@@ -86,13 +64,13 @@ function measure(notes: number, documents: number) {
   const edit = timings(i => {
     const source = { sourceId: "0", sequence: i + 2, revision: "edit" + i, path: "0.md" };
     const rows = Array.from({ length: 4 }, (_, j) => ({
-      passageId: String(j), address: "0/" + j, text: repeated + (j === 0 ? " revision" + i : ""),
+      passageId: String(j), address: "0/" + j, vector: queries.get(probes[i]!)!,
     }));
     assert.ok(index.replace(source, rows));
-    assert.equal(search({ literal: "revision" + i }).matched, 1);
+    assert.equal(search({ vector: queries.get(probes[i]!)!, include: id => id === "0" }).matched, 4);
   });
-  console.log(JSON.stringify({ node: process.version, cpu: cpus()[0]?.model, total, textRows, buildMs, rssDelta,
-    vectorBytes: total * space.dimensions, identifier, phrase, common, cosine, edit }));
+  console.log(JSON.stringify({ node: process.version, cpu: cpus()[0]?.model, total, buildMs, rssDelta,
+    vectorBytes: total * space.dimensions, cosine, edit }));
 }
 
 if (isMainThread) {
