@@ -96,6 +96,17 @@ export interface KernelErase {
   onUndo(hear: (undoneAct: ActId) => void, signal: AbortSignal): void;
 }
 export const kernelErase = freeze(service<KernelErase>("kernelErase", { en: "Permanent erasure is unavailable here.", zh: "此处无法执行彻底抹除。" }, ["store"]));
+export type ProofAnswer = "yes" | "no" | "device" | "wait";
+export type ActProver = (key: string, act: Act) => ProofAnswer;
+export interface Unconfirmed { readonly act: Act; readonly reason: "signature" | "device"; readonly signer: string | null }
+export interface KernelProof {
+  /** The identity module answers whether a truly signed act counts; the returned function judges waiting acts again. */
+  share(judge: ActProver, signal: AbortSignal): (force?: boolean) => void;
+  /** Acts on the proven collections that have no effect, each with why. */
+  unconfirmed(): readonly Unconfirmed[];
+  watch(hear: () => void, signal: AbortSignal): () => void;
+}
+export const kernelProof = freeze(service<KernelProof>("kernelProof", { en: "Checking whether an act counts is unavailable here.", zh: "此处无法核对操作是否有效。" }, ["identity"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
@@ -519,7 +530,7 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    const builtin = service === agentEntry || service === kernelErase;
+    const builtin = service === agentEntry || service === kernelErase || service === kernelProof;
     if (!builtin && !this.#services.has(service)) return false;
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (!builtin && service.only !== "named") return true;
@@ -1068,6 +1079,11 @@ export class Orbit {
         const speaker = from && "call" in from ? from : undefined;
         if (inspection?.own || speaker && this.#voices.of(speaker)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
+        if (service === kernelProof) return slot(services, service, (): KernelProof => ({
+          share: (judge, stop) => this.store.shareProof(judge, stop),
+          unconfirmed: () => this.store.unconfirmed(),
+          watch: (hear, stop) => this.store.watchProof(hear, stop),
+        })) as T;
         if (service === kernelErase) return slot(services, service, (): KernelErase => ({
           device: this.store.device,
           share: (rights, stop) => this.store.shareErase(rights, stop),

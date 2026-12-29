@@ -145,6 +145,8 @@ export class Log {
   readonly signers = new WeakMap<Act, string>();
   readonly justWritten = new WeakSet<Act>();
   checkWriter?: (act: Act) => boolean;
+  /** Ranks copies of one act that share an ID: an admitted copy never loses to a refused one. */
+  admit?: (act: Act) => boolean;
   readonly #view: (act: Act, mine: boolean) => Act | undefined;
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
     this.#view = view;
@@ -465,19 +467,33 @@ export class Log {
 
   async find(id: ActId): Promise<Act | undefined> { return (await this.findAll(new Set([id]))).get(id); }
 
-  async findAll(ids: ReadonlySet<ActId>): Promise<Map<ActId, Act>> {
-    const found = new Map<ActId, Act>(), partial = new Set<ActId>();
+  async findAll(ids: ReadonlySet<ActId>, prefer?: (act: Act) => boolean): Promise<Map<ActId, Act>> {
+    const found = new Map<ActId, Act>(), rank = new Map<ActId, boolean>(), partial = new Set<ActId>(), admit = prefer ?? this.admit;
+    const need = (id: ActId) => !found.has(id) || partial.has(id) || (admit !== undefined && !rank.get(id));
     for (const [name, file] of [...this.files]) {
-      if (found.size === ids.size && !partial.size) break;
-      if (![...ids].some(id => (!found.has(id) || partial.has(id)) && file.holds.has(id))) continue;
+      if (![...ids].some(need)) break;
+      if (![...ids].some(id => need(id) && file.holds.has(id))) continue;
       const content = await this.#read(name);
       if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
         const seen = this.#view(act, this.#writer(name) === this.personal);
         if (!seen) continue;
-        const prev = found.get(act.act);
-        if (!prev || seen.do.length > prev.do.length) found.set(act.act, seen);
+        const prev = found.get(act.act), ok = admit ? admit(seen) : true, prevOk = rank.get(act.act) ?? false;
+        if (!prev || ok && !prevOk || ok === prevOk && seen.do.length > prev.do.length) { found.set(act.act, seen); rank.set(act.act, ok); }
         if (seen.do.length < act.do.length) { if (!prev || prev.do.length < act.do.length) partial.add(act.act); }
         else partial.delete(act.act);
+      }
+    }
+    return found;
+  }
+
+  async findEvery(ids: ReadonlySet<ActId>): Promise<Act[]> {
+    const found: Act[] = [];
+    for (const [name, file] of [...this.files]) {
+      if (![...ids].some(id => file.holds.has(id))) continue;
+      const content = await this.#read(name);
+      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
+        const seen = this.#view(act, this.#writer(name) === this.personal);
+        if (seen) found.push(seen);
       }
     }
     return found;

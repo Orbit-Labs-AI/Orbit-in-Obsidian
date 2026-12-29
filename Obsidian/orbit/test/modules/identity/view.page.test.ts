@@ -231,8 +231,8 @@ describe("the page Identity and devices in a window, on real kernels with real s
 });
 
 const M = {
-  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", more: "更多", add: "添加名字", act: "添加", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
-  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", more: "More", add: "Add a name", act: "Add", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
+  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
+  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
 } as const;
 
 describe("the list of members in a team", { concurrency: 2 }, () => {
@@ -270,12 +270,30 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
       await identity.press("iPad", "join", { name: "Lin" });
       await identity.meet();
     });
+    await page.until("the unconfirmed line", (title: string, joined: string, note: string) => {
+      const text = document.querySelector<HTMLElement>("#view")!.innerText;
+      return text.includes(title) && text.includes(joined) && text.includes(note);
+    }, w.unconfirmed, w.joined, w.unknownDevice);
     await enter(page, w.show);
-    await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 5);
+    await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 4);
+    await page.settled();
+    const held = await rowsOf(page), heldOf = (name: string) => held.find(row => row.includes(name)) ?? "";
+    assert.ok(heldOf("Ada").includes(w.you) && !held.some(row => row.includes(w.unchecked)), held.join(" | "));
+    assert.equal(heldOf("Lin").includes(w.unchecked), false, "an unconfirmed join is not among the members");
+    assert.ok(!held.some(row => row.includes("Lin")), held.join(" | "));
+    await screen.run(async () => {
+      await identity.press("Mac", "trust", {}, "iPad");
+      await identity.meet();
+    });
+    await page.until("Lin among the members", (unchecked: string, note: string) => {
+      const rows = [...document.querySelectorAll<HTMLElement>("#view [role=row]")].map(row => row.innerText);
+      return rows.length >= 5 && rows.some(row => row.includes("Lin") && row.includes(unchecked)) && !rows.some(row => row.includes(note));
+    }, w.unchecked, w.unknownDevice);
     await page.settled();
     const rows = await rowsOf(page), of = (name: string) => rows.find(row => row.includes(name)) ?? "";
     assert.ok(of("Ada").includes(w.you) && of("Bob Miller").includes("@bob") && of("Bob Miller").includes(w.waits) && of("Lin").includes(w.unchecked), rows.join(" | "));
     assert.ok(!of("Ada").includes(w.unchecked) && rows.at(-1)!.includes("Gus"), rows.join(" | "));
+    assert.ok(!rows.some(row => row.includes(w.unknownDevice)), "the unconfirmed line is gone once it counts");
     const seen = await screen.run(() => {
       const all = [...document.querySelectorAll<HTMLElement>("#view button")].filter(one => one.getClientRects().length > 0 && !one.closest("[role=row]"));
       const hues = [...document.querySelectorAll<HTMLElement>("#view .orbit-person-mark-seal[data-hue]")].map(one => getComputedStyle(one).backgroundColor);
@@ -315,6 +333,7 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
 
     await screen.run(async () => {
       await identity.bring("iPad");
+      await identity.pair("Mac", "iPad");
       await identity.press("Mac", "change", { person: "gh-bob", name: "Robert" });
       await identity.press("iPad", "change", { person: "gh-bob", name: "Bobby" });
       await identity.meet();

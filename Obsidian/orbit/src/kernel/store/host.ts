@@ -81,7 +81,7 @@ export function within(disk: Disk, prefix: string): Disk {
 export interface Host {
   readonly profile?: Profile;
   readonly person?: { readonly id: string; readonly name: string };
-  readonly device?: { readonly id: string; renew?(why: "copied"): Promise<void> };
+  readonly device?: { readonly id: string; readonly key?: string | null; renew?(why: "copied"): Promise<void> };
   readonly disk: Disk;
   readonly local: Disk;
   readonly clock: Clock;
