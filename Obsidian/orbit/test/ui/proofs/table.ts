@@ -24,7 +24,7 @@ export const table: readonly Proof[] = [
   { name: "the hard workspace with eight columns that a person has made wide: the title stays in sight and readable, every row has one height, more is shown to be there, and no task or fact is lost", async run({ screen }) {
     await screen.size(1500, 900);
     const wrong = await screen.run(async () => {
-      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 40) => new Promise(done => setTimeout(done, ms)), given = orbit.uglyEntries("hard"), facts = [...given.facts, { id: "number", name: ["编号", "Number"] as const, width: 90, draw: (task: Task) => task.id }];
+      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 40) => new Promise(done => setTimeout(() => requestAnimationFrame(() => setTimeout(done)), ms)), given = orbit.uglyEntries("hard"), facts = [...given.facts, { id: "number", name: ["编号", "Number"] as const, width: 90, draw: (task: Task) => task.id }];
       orbit.host.keep.write("table:hard", { widths: Object.fromEntries(facts.map(fact => [fact.id, 260])), order: [] });
       orbit.stand("table", () => orbit.table<Task>({ ...given, facts, done: undefined }), "height:800px;width:1440px;overflow:auto");
       const box = document.querySelector<HTMLElement>("#table")!;
@@ -75,7 +75,7 @@ export const table: readonly Proof[] = [
       for (const language of ["zh", "en"] as const) for (const width of [1440, 1100, 760]) {
         orbit.speak(language);
         document.querySelector<HTMLElement>("#table")!.style.width = `${width}px`;
-        await new Promise(done => setTimeout(done, 120));
+        await new Promise(done => setTimeout(() => requestAnimationFrame(() => setTimeout(done)), 120));
         const view = document.querySelector(".orbit-table-view")!, title = document.querySelector('[data-kind="row"] .orbit-table-title')!.getBoundingClientRect().width;
         if (view.scrollWidth > view.clientWidth) wrong.push(`${language} ${width}: scrolls by ${view.scrollWidth - view.clientWidth}`);
         if (title < 254) wrong.push(`${language} ${width}: the title has ${title}`);
