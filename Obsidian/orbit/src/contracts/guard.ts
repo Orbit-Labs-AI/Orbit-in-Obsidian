@@ -64,7 +64,7 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
   what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. Defaults to none while 私有, 私人, private and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
   says: {
@@ -146,7 +146,7 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
-  at: "sync/method", order: 30, level: "advanced",
+  at: "sync/method", order: 30, level: "advanced", agent: "asks",
   name: { zh: "删除限额", en: "Deletion limit" },
   what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
