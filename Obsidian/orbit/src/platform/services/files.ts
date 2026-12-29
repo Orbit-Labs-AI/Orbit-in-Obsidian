@@ -23,6 +23,13 @@ function validPath(path: string): string {
   return clean;
 }
 
+export async function readVaultBytes(vault: App["vault"], source: string | TFile) {
+  const path = typeof source === "string" ? source : source.path;
+  if (validPath(path) !== path) throw new Refusal("invalid", { en: "Use a path within the vault.", zh: "请使用仓库内的路径。" });
+  const bytes = typeof source === "string" ? await vault.adapter.readBinary(path) : await vault.readBinary(source);
+  return new Uint8Array(bytes);
+}
+
 function writableFile(path: string): string {
   const clean = validPath(path);
   if (/\.(?:md|markdown)[. ]*$/i.test(clean)) {
@@ -482,10 +489,7 @@ export function createObsidianFiles(options: {
     async bytes(path) {
       const clean = validPath(path);
       const found = app.vault.getAbstractFileByPath(clean);
-      const buffer = isVaultFile(found)
-        ? await app.vault.readBinary(found)
-        : await app.vault.adapter.readBinary(clean);
-      return new Uint8Array(buffer);
+      return readVaultBytes(app.vault, isVaultFile(found) ? found : clean);
     },
     async write(clean, seen, text, writer) {
       const existing = app.vault.getAbstractFileByPath(clean);
