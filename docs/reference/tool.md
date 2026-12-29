@@ -232,7 +232,7 @@ No output.
 
 ### Clear an old change record (`tool.forget-plan`)
 
-Orbit alone removes finished records beyond the retention limit.
+Orbit alone removes finished records beyond the retention limit or plans for erased requests.
 
 | Property | Value |
 | --- | --- |

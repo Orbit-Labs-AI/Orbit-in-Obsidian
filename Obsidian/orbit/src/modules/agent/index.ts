@@ -1,4 +1,4 @@
-import { agentModule, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeAsk, resumePlace, resumeRequest, stopRequest, targetOf, type Permit, type RequestsShown, type Terms, type VerifiedPlace } from "../../contracts/agent.ts";
+import { agentModule, askBacks, cannot, createRequest, isActive, isResumable, permission, proposals, requests, requestsOn, resumeAsk, resumePlace, resumeRequest, stopRequest, targetOf, type Permit, type RequestsShown, type Terms, type VerifiedPlace } from "../../contracts/agent.ts";
 import { limits } from "../../contracts/alphaino.ts";
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
@@ -201,6 +201,14 @@ export default implement(agentModule, async context => {
         }
         if (forgotten.length) answers.forget(forgotten);
         return { removed };
+      },
+      purgeAskBack(tx, { askBack }) {
+        if (tx.via !== "module" || tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        tx.delete(askBacks, askBack);
+      },
+      purgeProposal(tx, { proposal }) {
+        if (tx.via !== "module" || tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        tx.delete(proposals, proposal);
       },
       purgeRequests(tx, input) {
         if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
