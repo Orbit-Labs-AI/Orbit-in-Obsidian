@@ -15,7 +15,8 @@ import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { mount } from "../../../src/ui/mount.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { Bench } from "../agent/bench.ts";
+import { Bench, TASK } from "../agent/bench.ts";
+import { labels } from "../agent/desk.ts";
 
 const NOTE = "file:k7m2q9xd4p" as Key;
 
@@ -26,6 +27,7 @@ class Window extends Bench {
   get terms(): TermsShown { return new Map([[termsKey({ person: this.orbit.me.me, agent: BUILT_IN }, noWish), runsOf(this.program.current)]]); }
   constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"]) {
     super({ programs, more: [
+      labels(() => false),
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
@@ -86,7 +88,7 @@ test("Send with an agent that was picked writes the comment and asks once; about
 });
 
 test("a reply on a task asks about its thread and the task too, so that what is read is known before the reply stands there", { tags: ["mention.ask"] }, async () => {
-  const bench = await new Window().open(), task = "task:labels" as Key;
+  const bench = await new Window().open(), task = TASK;
   await bench.soon(startOn(bench.orbit.me, task, thread => { bench.thread = thread; }, bench.asks).send("Which first?", { key: "t", picks: [], lapsed: [], base: undefined, action: "send", question: "none" }));
   assert.equal(bench.program.runs.length, 0);
   assert.equal(bench.orbit.me.get(threads, bench.thread!)?.on, task);
