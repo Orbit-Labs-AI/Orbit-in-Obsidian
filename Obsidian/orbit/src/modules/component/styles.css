@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-block {
     --orbit-kb: 0px;
+    --orbit-submit-space: 7rem;
     container-type: inline-size;
     margin-block: 0 1.25rem;
   }
@@ -58,7 +59,7 @@
 
   [data-orbit-form] :is(.orbit-root > *, .orbit-plain-field-input, .orbit-writing-field),
   .orbit-root[data-orbit-form] > * {
-    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
+    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + var(--orbit-submit-space));
   }
 
   .orbit.orbit-action-row:is([data-orbit-button], [data-orbit-form-submit]),
@@ -68,7 +69,7 @@
 
   [data-orbit-form-submit][data-kb-open] {
     position: sticky;
-    inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
+    inset-block-end: 0px;
     z-index: 2;
     padding-block: 8px;
     background: var(--orbit-ground);

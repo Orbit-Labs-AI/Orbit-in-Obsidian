@@ -70,6 +70,7 @@ async function cloneVault(folder: string, home: string, remote: string, vault: s
     ["user.name", order.login],
     ["user.email", noreply(order.login)],
     ["commit.gpgsign", "false"],
+    ["core.autocrlf", "false"],
     ["core.hooksPath", ".git/hooks"],
   ] as const) {
     await git(vault, ["config", key, value], home);
