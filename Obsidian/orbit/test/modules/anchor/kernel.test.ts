@@ -18,7 +18,7 @@ import {
   type Shown,
   type VersionsNeed,
 } from "../../../src/contracts/anchor.ts";
-import { documentModule, ensureFile, updateRegister } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, registeredFiles, updateRegister } from "../../../src/contracts/document.ts";
 import {
   collection,
   contract,
@@ -1310,12 +1310,14 @@ test("gone passage reports last.text as the passage as it last stood rather than
 
 test("anchor.create, anchor.move, and anchor.set-step refuse with private before any write unless the note is shared (talk-16)", async () => {
   const world = new World(53);
+  let evidence: Awaited<ReturnType<Anchors["read"]>>["read"];
   const soloNode = await startNode(world, "gh-ann", { workspace: { kind: "solo", name: "" } });
   try {
     const { out: { file } } = await soloNode.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
     const since = soloNode.anchors.versionOf(INITIAL_TEXT);
     const from = INITIAL_TEXT.indexOf("40 crowns");
     const read1 = await soloNode.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    evidence = read1.read;
     const { out: { anchor } } = await soloNode.call<any, { anchor: AnchorKey }>(createAnchor, read1);
 
     const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
@@ -1352,10 +1354,21 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
   const teamWorld = new World(59);
   const teamNode = await startNode(teamWorld, "gh-ann", { workspace: { kind: "team", name: "Harbour" } });
   try {
-    const { out: { file } } = await teamNode.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
-    const since = teamNode.anchors.versionOf(INITIAL_TEXT);
-    const from = INITIAL_TEXT.indexOf("40 crowns");
-    const read1 = await teamNode.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    await assert.rejects(teamNode.call(ensureFile, { path: NOTE_PATH }), refused("private"));
+    const file = "file:privatechk" as FileKey;
+    await teamWorld.finish(teamNode.orbit.store.commit({
+      by: { person: "gh-ann" },
+      via: "test",
+      op: "document.ensure-file",
+      do: [{
+        in: registeredFiles.id,
+        id: file,
+        made: true,
+        seen: [],
+        set: { path: NOTE_PATH, gone: false, sameAs: null },
+      }],
+    }, teamNode.orbit.me.signal));
+    await teamWorld.run();
     const seededAnchor = "anchor:privatecheck1" as AnchorKey;
     await teamWorld.finish(teamNode.orbit.store.commit({
       by: { person: "gh-ann" },
@@ -1366,7 +1379,7 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
         id: seededAnchor,
         made: true,
         seen: [],
-        set: { file, read: read1.read, old: null, chosen: null, step: null },
+        set: { file, read: evidence, old: null, chosen: null, step: null },
       }],
     }, teamNode.orbit.me.signal));
     await teamWorld.run();
@@ -1378,7 +1391,7 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
     teamNode.anchors.see(file, editedText, [shift]);
 
     await assert.rejects(
-      teamNode.call(createAnchor, read1),
+      teamNode.call(createAnchor, { file, read: evidence }),
       refused("private"),
     );
     const pumpFrom = editedText.indexOf("pump team");
