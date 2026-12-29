@@ -1,14 +1,17 @@
-import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
+import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
-  type CommentPassages, type Said, type Thread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  type CommentPassages, type ItemRule, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
-import type { FileKey } from "../../contracts/document.ts";
+import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
-import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type By, type Draw, type Eye, type Item, type Key, type Of, type Point, type Stamp, type Tx, type Words } from "../../kernel/index.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
+import { readOneThread } from "./read/get.ts";
+import type { ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
 import { allowDelete, destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
@@ -36,6 +39,8 @@ export interface CommentOptions {
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
   readonly nameOf?: NameOfTarget;
+  readonly register?: () => FileRegister | undefined | Promise<FileRegister | undefined>;
+  readonly agentName?: (stamp: Stamp) => string | null;
 }
 
 interface About extends Destination { readonly reads: readonly Evidence[] }
@@ -68,6 +73,39 @@ export function createCommentModule(options: CommentOptions = {}) {
   const same = options.same ?? ((one: Key, other: Key) => one === other);
 
   return implement(commentModule, context => {
+    const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
+      let current: readonly Item<Data, Code>[] = [];
+      const stop = context.items(point, items => { current = items; });
+      context.defer(stop);
+      return {
+        all: () => current,
+        first: async (): Promise<Code | undefined> => {
+          const item = current[0];
+          if (!item) return undefined;
+          return item.code ?? item.load().catch(() => undefined);
+        },
+      };
+    };
+    const rulesPoint = watchPoint(itemRules);
+    const identityPoint = watchPoint(identityReads);
+    const registerPoint = watchPoint(fileRegister);
+    const anchorFallback = watchPoint(anchorsPoint);
+    const readEnv: ReadEnv = {
+      context,
+      privacy: options.privacy,
+      same,
+      myIds: options.myIds,
+      identityOption: options.identity,
+      identity: () => identityPoint.first(),
+      register: async () => (options.register ? await options.register() : await registerPoint.first()),
+      anchors: async () => (options.anchors ? await options.anchors() : await anchorFallback.first()),
+      itemRule: async (kind: string): Promise<ItemRule | undefined> => {
+        const found = rulesPoint.all().find(one => one.data.kind === kind);
+        if (!found) return undefined;
+        return found.code ?? found.load().catch(() => undefined);
+      },
+      agentName: options.agentName,
+    };
     const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
     const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
@@ -282,6 +320,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         const row = tx.get(selections, selection);
         if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
+      getThread: (input, eye) => readOneThread(input, eye, readEnv),
       resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: true });
       }),
