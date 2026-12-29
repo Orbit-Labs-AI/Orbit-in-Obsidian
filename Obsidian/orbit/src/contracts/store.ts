@@ -18,6 +18,7 @@ import {
   type Of,
   type Words,
 } from "../kernel/index.ts";
+import { eraseCopies, eraseDependents } from "./erase.ts";
 import { stateSources } from "./logs.ts";
 
 export interface StoreLogStats {
@@ -261,6 +262,7 @@ export const storeStatePart = settingsPart({
 
 export const storeModule = contract({
   id: "store",
+  points: [eraseCopies, eraseDependents],
   name: storeTitle,
   what: {
     zh: "查看存储健康、容量、布局与记录集目录，并维护存储说明笔记。",
