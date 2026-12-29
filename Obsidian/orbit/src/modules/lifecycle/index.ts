@@ -29,11 +29,16 @@ function target(vault: Files, path: string, action: Away, archive: string) {
 
 export default implement(lifecycleModule, async context => {
   const register = await new Promise<FileRegister>((resolve, reject) => {
-    const stop = context.items(fileRegister, items => {
-      stop();
+    let stop: (() => void) | undefined;
+    let done = false;
+    stop = context.items(fileRegister, items => {
+      if (done) return;
+      done = true;
+      stop?.();
       if (items[0]) resolve(items[0].load());
       else reject(new Refusal("off", fileRegister.name!));
     });
+    if (done) stop();
   });
   let sources: readonly Item<Record<never, never>, References>[] = [];
   await new Promise<void>(ready => context.items(reference, items => { sources = items; ready(); }));
