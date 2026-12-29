@@ -85,6 +85,8 @@ import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "../../src/ui/parts/popover/popover.ts";
 import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "../../src/ui/parts/property-list/property-list.ts";
+import { examples as schedule } from "./parts/schedule/examples.ts";
+import { Schedule } from "../../src/ui/parts/schedule/schedule.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "../../src/ui/parts/segmented/segmented.ts";
 import { examples as windowSample } from "./parts/window-sample/examples.ts";
@@ -182,6 +184,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
+  { group: "lists", declaration: Schedule.declaration, examples: schedule },
   { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Margin.declaration, examples: margin },
