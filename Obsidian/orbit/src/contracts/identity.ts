@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  collection, command, contract, dialog, each, flag, give, key as recordKey, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Of, Stamp } from "../kernel/index.ts";
+import type { By, Eye, Of, Press, Stamp, Words } from "../kernel/index.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
@@ -442,6 +442,277 @@ export interface Candidate {
   readonly also: readonly string[];
   readonly cannot: null | "not-here";
 }
+
+export const teamLimits = { people: 1_000, name: 60, names: 100, ids: 100, groups: 200, inGroup: 500 } as const;
+
+const team = { workspace: "team" } as const;
+const personName = text(teamLimits.name, { zh: "显示的名字", en: "The name that is shown" });
+const who = text<PersonId>(80, { zh: "成员的编号", en: "The ID of a member" });
+const groupKey = recordKey("group", { zh: "哪个小组", en: "Which group" });
+
+/** Who the people behind the names are. It only names them: whom a device lets in stands in `known`, and nothing leads from here to there. */
+export const people = collection({
+  id: "identity.people",
+  feature: "identity.members",
+  name: { zh: "成员名单", en: "List of members" },
+  key: { person: who },
+  shownAs: "name",
+  fields: {
+    name: personName,
+    was: each(text(teamLimits.name), teamLimits.names),
+    /** Person IDs that say "this is me". One counts only if he wrote it himself. */
+    ids: each(text<PersonId>(80), teamLimits.ids),
+    hue: maybe(whole(0, 359)),
+    left: maybe(moment()),
+  },
+});
+
+export const groups = collection({
+  id: "identity.groups",
+  feature: "identity.groups",
+  name: { zh: "小组", en: "Member groups" },
+  key: { group: groupKey },
+  shownAs: "name",
+  fields: { name: personName, members: each(text<PersonId>(80), teamLimits.inGroup) },
+});
+
+/** The ID of somebody who hasn't joined carries his name, so every device makes the same one, and it can be read when his entry is gone. */
+export const idOfUsername = (username: string): PersonId => `gh-${username.trim().replace(/^@/, "").toLowerCase()}`;
+export const idOfName = (name: string): PersonId => `name:${name.trim().normalize("NFKC").toLowerCase()}`;
+
+/** What stands behind a name: a device that I confirmed; his own word; several devices that say it while I confirmed only another one; nobody yet; only a line in a note. */
+export type Standing = "confirmed" | "says-so" | "disputed" | "nobody" | "in-a-note";
+
+export interface Member {
+  readonly key: PersonId;
+  readonly name: string;
+  /** Earlier names and the GitHub username: they find him, nothing is written with them. */
+  readonly also: readonly string[];
+  /** Every ID under which he has written or been named, the key among them. */
+  readonly ids: readonly PersonId[];
+  readonly hue: number;
+  readonly me: boolean;
+  readonly left: boolean;
+  readonly stands: Standing;
+}
+export interface MemberGroup {
+  readonly key: GroupId;
+  readonly name: string;
+  readonly members: readonly PersonId[];
+}
+export interface Members {
+  /** Everybody one can choose, by name; who has left stands at the end. Alone it is empty. */
+  list(): readonly Member[];
+  of(id: PersonId): Member | null;
+  groups(): readonly MemberGroup[];
+  folder(id: PersonId, which: "own" | "weekly"): string | null;
+}
+/** Whom one can choose, mention or give something to. `identityChanged` says when to ask again. */
+export const members = point<Record<string, never>, Members>({
+  id: "identity.members",
+  feature: "identity.members",
+  name: { zh: "成员", en: "Members" },
+  eager: true,
+});
+
+export const memberRefusals = {
+  shape: {
+    zh: "名字用 1 到 60 个字，以字母、汉字或数字开头；中间可以有空格、点、下划线和连字符，不以空格或点结尾。",
+    en: "A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end.",
+  },
+  everyone: { zh: "这个名字用来提及所有人，请换一个。", en: "This name is for mentioning everyone. Choose another one." },
+  taken: { zh: "另一位成员现在或以前用这个名字，请换一个。", en: "Another member has this name now or had it before. Choose another one." },
+  "his-own": { zh: "他已经自己加入，名字由他自己修改。", en: "He has joined himself, so only he changes his name." },
+  maintainer: { zh: "只有本人或维护者可以这样做。", en: "Only he himself or a maintainer can do this." },
+  joined: { zh: "已经有人以这个名字加入，不能从名单中删除。", en: "Somebody has joined under this name, so it can’t be deleted from the list." },
+  "not-there": { zh: "名单里没有这个人，或者记录还没有到。", en: "Nobody of that ID is in the list, or the record hasn’t arrived." },
+  "no-group": { zh: "没有这个小组，或者记录还没有到。", en: "There is no such group, or its record hasn’t arrived." },
+} as const;
+
+export const join = operation({
+  id: "identity.join",
+  feature: "identity.join",
+  does: "write",
+  agent: "never",
+  when: team,
+  name: { zh: "用这个名字加入", en: "Join under this name" },
+  what: {
+    zh: "说明我在这个团队里是谁。只改变显示的名字，不会信任任何设备。再次使用就是改名，以前的名字仍然能找到我。",
+    en: "Says who I am in this team. It changes the name that is shown and trusts no device. Used again it renames me, and my earlier names still find me.",
+  },
+  input: shape({
+    name: personName,
+    as: maybe(who, { zh: "名单里已有的我，例如旧版里的名字；不写就新加一位", en: "Myself as the list has me already, such as a name from the earlier version; without it I am added" }),
+  }),
+  output: shape({ person: who }),
+  writes: [writes(people, { create: true, fields: ["name", "was", "ids", "hue", "left"] })],
+  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken, "not-there": memberRefusals["not-there"] },
+  says: ({ name }, language) => language === "zh" ? `以“${name}”加入` : `Join as "${name}"`,
+  example: { input: { name: "Mei" } },
+});
+
+export const createMember = operation({
+  id: "identity.create-member",
+  feature: "identity.members",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "把名字加入名单", en: "Add names to the list" },
+  what: {
+    zh: "加入还没有自己加入的人。只用来显示和选择，不给任何权限；已经在名单里的保持不变。",
+    en: "Adds people who haven’t joined themselves. It is for showing and choosing only and gives no right. Who is in the list already stays as he is.",
+  },
+  input: shape({
+    members: list(shape({
+      name: personName,
+      username: maybe(text(39, { zh: "GitHub 用户名", en: "GitHub username" })),
+      was: maybe(list(text(teamLimits.name), teamLimits.names, { zh: "以前的名字", en: "Earlier names" })),
+    }), teamLimits.people, { zh: "要加入的人", en: "Whom to add" }),
+  }),
+  output: shape({ added: list(who, teamLimits.people) }),
+  writes: [writes(people, { create: true, fields: ["name", "was", "hue"] })],
+  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
+  says: ({ members }, language) => {
+    const [first] = members;
+    if (members.length === 1 && first) return language === "zh" ? `把“${first.name}”加入名单` : `Add "${first.name}" to the list`;
+    return language === "zh" ? `把 ${members.length} 个名字加入名单` : `Add ${members.length} names to the list`;
+  },
+  example: { input: { members: [{ name: "Bob", username: "bob" }] } },
+});
+
+export const updateMember = operation({
+  id: "identity.update-member",
+  feature: "identity.members",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "修改名单里的人", en: "Change somebody in the list" },
+  what: {
+    zh: "修改还没有自己加入的人的名字，或说明某人已经离开、又回来了。只改变显示；要停止他的设备，请移除设备。",
+    en: "Changes the name of somebody who hasn’t joined himself, or says that somebody has left or is back. It changes what is shown only. To stop his devices, remove them.",
+  },
+  input: shape({ person: who, name: maybe(personName), left: maybe(flag({ zh: "已经离开", en: "Whether he has left" })) }),
+  writes: [writes(people, { fields: ["name", "was", "left"] })],
+  refuses: {
+    shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken,
+    "his-own": memberRefusals["his-own"], maintainer: memberRefusals.maintainer, "not-there": memberRefusals["not-there"],
+  },
+  says: ({ person, name, left }, language, nameOf) => name
+    ? language === "zh" ? `把“${nameOf(person)}”改名为“${name}”` : `Rename "${nameOf(person)}" to "${name}"`
+    : language === "zh" ? `说明“${nameOf(person)}”${left ? "已离开" : "又回来了"}` : `Say that "${nameOf(person)}" ${left ? "has left" : "is back"}`,
+});
+
+export const deleteMember = operation({
+  id: "identity.delete-member",
+  feature: "identity.members",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "从名单中删除名字", en: "Delete a name from the list" },
+  what: { zh: "删除没有人以它加入的名字，例如写错的。他写过和负责的内容不变。", en: "Deletes a name that nobody has joined under, such as a mistyped one. What he wrote and what he was given stays." },
+  input: shape({ person: who }),
+  writes: [writes(people, { delete: true })],
+  refuses: { joined: memberRefusals.joined, "not-there": memberRefusals["not-there"] },
+  says: ({ person }, language, nameOf) => language === "zh" ? `从名单中删除“${nameOf(person)}”` : `Delete "${nameOf(person)}" from the list`,
+});
+
+const some = (zh: string, en: string) => maybe(list(who, teamLimits.inGroup, { zh, en }));
+export const createGroup = operation({
+  id: "identity.create-group",
+  feature: "identity.groups",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "新建小组", en: "New group" },
+  what: { zh: "把几位成员放在一个名字下，用一个 @ 提及他们。", en: "Puts several members under one name, so that one @ mentions them." },
+  input: shape({ name: personName, members: list(who, teamLimits.inGroup, { zh: "谁在小组里", en: "Who is in it" }) }),
+  output: shape({ group: groupKey }),
+  writes: [writes(groups, { create: true, fields: ["name", "members"] })],
+  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
+  says: ({ name }, language) => language === "zh" ? `新建小组“${name}”` : `Create the group "${name}"`,
+  example: { input: { name: "Design", members: ["gh-bob"] } },
+});
+
+export const updateGroup = operation({
+  id: "identity.update-group",
+  feature: "identity.groups",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "修改小组", en: "Change a group" },
+  what: { zh: "修改小组的名字，加入或移出成员。已经发出的提及不变。", en: "Changes the name of a group, or who is in it. Mentions that were sent stay as they were." },
+  input: shape({ group: groupKey, name: maybe(personName), add: some("加入谁", "Whom to add"), remove: some("移出谁", "Whom to take out") }),
+  writes: [writes(groups, { fields: ["name", "members"] })],
+  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken, "no-group": memberRefusals["no-group"] },
+  says: ({ group }, language, nameOf) => language === "zh" ? `修改小组“${nameOf(group)}”` : `Change the group "${nameOf(group)}"`,
+});
+
+export const deleteGroup = operation({
+  id: "identity.delete-group",
+  feature: "identity.groups",
+  does: "write",
+  agent: "may",
+  when: team,
+  name: { zh: "删除小组", en: "Delete a group" },
+  what: { zh: "小组不再出现在 @ 列表里。成员和已经发出的提及不变。", en: "The group no longer stands in the @ list. Its members and the mentions that were sent stay." },
+  input: shape({ group: groupKey }),
+  writes: [writes(groups, { delete: true })],
+  refuses: { "no-group": memberRefusals["no-group"] },
+  says: ({ group }, language, nameOf) => language === "zh" ? `删除小组“${nameOf(group)}”` : `Delete the group "${nameOf(group)}"`,
+});
+
+/** Whose card opens. With `device` and `at` it is the name on one record, and the card can say why it stands there. */
+const cardOf = {
+  person: who,
+  agent: maybe(agentId, { zh: "他的哪个 Agent；不写就是他本人", en: "Which agent of his; without it he himself" }),
+  model: maybe(text(200)),
+  device: maybe(deviceId, { zh: "写下这条记录的设备", en: "The device that wrote the record" }),
+  at: maybe(moment()),
+  old: maybe(text(200), { zh: "旧版记录的来源", en: "Where a record of an earlier version came from" }),
+};
+export const cardInput = shape(cardOf);
+export type CardOf = Of<typeof cardInput>;
+
+export const openCard = operation({
+  id: "identity.open-card",
+  feature: "identity.member-card",
+  does: "read",
+  agent: "may",
+  name: { zh: "打开名片", en: "Open a card" },
+  what: { zh: "打开一位成员或一个 Agent 的名片，看他是谁、手上有什么。", en: "Opens the card of a member or an agent: who that is and what is in his hands." },
+  input: cardInput,
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+});
+
+export const explainName = operation({
+  id: "identity.explain",
+  feature: "identity.explain",
+  does: "read",
+  agent: "may",
+  name: { zh: "为什么是这个名字", en: "Why this name" },
+  what: { zh: "哪台设备写的，谁在这里说过那是谁的。", en: "Which device wrote it, and who said here whose that is." },
+  input: cardInput,
+  output: shape({ name: text(200), because: list(text(400), 10) }),
+});
+
+export const cardDialog = dialog({
+  id: "identity.card",
+  feature: "identity.member-card",
+  name: { zh: "名片", en: "Card" },
+  icon: "contact-round",
+  size: "small",
+  input: cardInput,
+});
+
+/** One line on a card from the module that owns the matter: its number in words, and the way there. Null where there is nothing. */
+export interface CardLine {
+  line(of: { readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly opens: Press } | null>;
+}
+export const cardLines = point<Record<never, never>, CardLine>({
+  id: "identity.card-lines",
+  feature: "identity.member-card",
+  name: { zh: "名片上的一行", en: "A line on a card" },
+});
 
 export const page = view({
   id: "identity.page",
