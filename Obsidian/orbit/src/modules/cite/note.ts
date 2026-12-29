@@ -3,7 +3,7 @@ import type { ManagedNotes, ManagedReceipt, NoteChange } from "../../contracts/d
 import { Refusal, type Context, type Look } from "../../kernel/index.ts";
 import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
-import { adopt, append, bibliography, entry, made, read, styleAt, type Note, type Work } from "./text.ts";
+import { adopt, append, bibliography, entry, made, read, styles, styleAt, type Note, type Work } from "./text.ts";
 import { byLabel, live, status, type Library, type Ops } from "./records.ts";
 
 export function citations<T extends Work>(note:Note,index:ReadonlyMap<string,T>) {
@@ -61,7 +61,14 @@ const receipt=({path,version,saved,back}:ManagedReceipt)=>({path,version,saved,b
 export function writing(context:Context,lib:Library) {
   let held:ManagedNotes|undefined;
   const notes=()=>held??refuse("busy");
-  const style=(path:string)=>styleAt(path,context.setting(styleSetting),context.setting(folderStyles));
+  function style(path:string) {
+    const overrides:Record<string,CiteStyle>={};
+    for (const rule of context.setting(folderStyles)) {
+      const at=rule.lastIndexOf("="), value=styles.find(s=>s===rule.slice(at+1).trim().toLowerCase());
+      if(at>0 && value) overrides[rule.slice(0,at).trim()]=value;
+    }
+    return styleAt(path,context.setting(styleSetting),overrides);
+  }
   const heading=()=>context.setting(headingSetting);
   function works(path:string,eye:Look) {
     return byLabel(live(eye,lib.privacy(path,eye)!=="private"));

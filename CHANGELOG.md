@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
+
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - Migrating the remaining earlier functions into `Obsidian/orbit/` (as of 2026-12-29 at commit `aba504d3e`, 645 of 1,270 earlier functions are declared in the package, 577 are named by tests, 261 were tried in real Obsidian, 35 are proposed for removal, and 590 remain open).

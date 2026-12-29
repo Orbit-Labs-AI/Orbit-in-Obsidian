@@ -2,7 +2,7 @@ import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import { noteMarks, triggers } from "./editor.ts";
 import { exportNotes } from "./export.ts";
 import { lintRules } from "./lint.ts";
-import { net, web } from "./services.ts";
+import { clipboard, net, web } from "./services.ts";
 import {
   collection, command, contract, day, dialog, either, event, files, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, patch, setting,
   settingsPart, shape, text, view, whole, writes,
@@ -117,12 +117,13 @@ export const references = collection({
   quiet: ["confirmed", "made", "notice", "noticeLink", "origin", "published", "register", "unreachable", "zotero"],
 });
 
-const state = one({
+export const states = {
   confirmed: { zh: "已核实", en: "Confirmed" },
   unconfirmed: { zh: "待核实", en: "Not confirmed" },
   ...notices,
   unreachable: { zh: "网址打不开", en: "Address doesn't answer" },
-}, { zh: "核实到什么程度", en: "How far it is confirmed" });
+} as const;
+const state = one(states, { zh: "核实到什么程度", en: "How far it is confirmed" });
 const noteAt = text(1_100, { zh: "哪篇笔记：在仓库中的路径或持久编号（file:…）", en: "The note: its path in the vault or its lasting key (file:…)" });
 const version = (says: Words = { zh: "读到的笔记版本", en: "The version of the note that was read" }) => text(40, says);
 const style = one(citeStyles, { zh: "引用样式", en: "Style of the entries" });
@@ -390,6 +391,15 @@ export const exportReferences = operation({
   example: { input: { path: "References.bib" } },
 });
 
+export const copyReference = operation({
+  id: "cite.copy-reference", feature: "cite.on-screen", does: "reach", agent: "never", uses: [clipboard],
+  name: { zh: "复制条目", en: "Copy entry" },
+  what: { zh: "按指定样式将条目复制到剪贴板。", en: "Copies the formatted reference to the clipboard." },
+  input: shape({ reference: reference(), style: maybe(style) }),
+  says: (_, language) => language === "zh" ? "复制文献条目" : "Copy a reference",
+  example: { input: { reference: "reference:9c1d4e7a" } },
+});
+
 export const checkZotero = operation({
   id: "cite.check-zotero", feature: "cite.zotero", does: "reach", agent: "never", uses: [net], when: { device: "computer" },
   name: { zh: "检查 Zotero 连接", en: "Check the connection to Zotero" },
@@ -421,7 +431,7 @@ export const openCite = operation({
   name: { zh: "插入文献引用…", en: "Cite…" },
   what: { zh: "打开弹窗，选择要在光标处引用的文献；可以粘贴编号或网址查询。此时还没有写入任何内容。", en: "Opens the dialog in which somebody chooses what to cite at the cursor; a number or an address can be pasted to look it up. Nothing is written yet." },
   input: shape({
-    path: maybe(noteAt),
+    path: maybe(noteAt), from: maybe(whole(0, 5_000_000, { zh: "粘贴的位置", en: "Paste position" })),
     text: maybe(text(limits.link, { zh: "先查这段文字", en: "What to look for at first" })),
     instead: maybe(text(5_000, { zh: "引用写在哪段文字的位置，例如刚粘贴的网址", en: "The words in whose place the citation goes, such as an address that was pasted" })),
     footnote: maybe(footnote),
@@ -451,53 +461,55 @@ export const referenceCreated = event({ id: "cite.reference-created", feature: "
 export const referenceWarned = event({ id: "cite.reference-warned", feature: "cite.check-online", name: { zh: "文献有撤稿、关注或更正", en: "A reference was retracted, doubted or corrected" }, of: references, is: "changed", fields: ["notice"] });
 
 export const styleSetting = setting({
-  id: "cite.style", feature: "cite.styles", type: one(citeStyles), normal: "plain", for: "team", level: "main", at: "writing/everyday", order: 60,
-  name: { zh: "文献引用样式", en: "Style of citations" },
-  what: { zh: "笔记末尾的参考文献按哪种样式书写。换样式不会改动已有的笔记，整理参考文献时才重写。", en: "How entries in the bibliography of a note are written. Notes that exist change only when their bibliography is tidied." },
-  words: [{ zh: "参考文献 引用格式 国标 GB/T 7714 APA IEEE 脚注", en: "bibliography citation format footnotes references apa ieee gb/t" }],
-  says: {
-    plain: { zh: "参考文献按 {Orbit 简明} 样式书写。", en: "Bibliographies are written in {Orbit plain}." },
-    gbt: { zh: "参考文献按 {GB/T 7714—2025} 书写。", en: "Bibliographies are written after {GB/T 7714—2025}." },
-    apa: { zh: "参考文献按 {APA 第 7 版} 书写。", en: "Bibliographies are written in {APA, 7th edition}." },
-    ieee: { zh: "参考文献按 {IEEE} 样式书写。", en: "Bibliographies are written in {IEEE}." },
-  },
+  id: "cite.style", feature: "cite.styles", type: one(citeStyles), normal: "plain", for: "team", level: "main", agent: "may", at: "writing/everyday", order: 60,
+  name: {"zh":"文献引用样式","en":"Citation style"},
+  what: {"zh":"设置新增条目的样式，已有条目仅在整理参考文献时更新。","en":"Choose a style for new entries and for existing entries when you tidy a bibliography."},
+  words: [{"zh":"参考文献 引文 国标 脚注","en":"footnotes bibliography APA IEEE GB/T"}],
+  says: {"plain":{"zh":"文献引用使用{Orbit 简明}。","en":"Citations use {Orbit plain}."},"gbt":{"zh":"文献引用使用{GB/T 7714—2025 顺序编码制}。","en":"Citations use {GB/T 7714—2025, numbered}."},"apa":{"zh":"文献引用使用{APA 第 7 版}。","en":"Citations use {APA, 7th edition}."},"ieee":{"zh":"文献引用使用{IEEE}。","en":"Citations use {IEEE}."}},
 });
+
 export const folderStyles = setting({
-  id: "cite.folder-styles", feature: "cite.styles", type: named(one(citeStyles), 100, text(1_000)), normal: {}, for: "team", level: "advanced", at: "writing/citations", order: 10,
-  name: { zh: "按文件夹指定样式", en: "Styles of folders" },
-  what: { zh: "这些文件夹里的笔记用另一种引用样式，例如对外报告用国标。", en: "Notes in these folders use another style, such as the national standard for reports that go out." },
-  words: [{ zh: "对外报告 国标 文件夹 引用样式", en: "folder citation style reports" }],
+  id: "cite.folder-styles", feature: "cite.styles", type: list(text(1050), 100), normal: [], for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 10,
+  name: {"zh":"文件夹样式","en":"Folder styles"},
+  what: {"zh":"每行填写文件夹和样式，例如 Reports = gbt，可选 plain、gbt、apa 或 ieee，优先使用最近一级的设置。","en":"Enter one folder and style per row (Reports = gbt), using plain, gbt, apa or ieee; the nearest folder takes precedence."},
+  words: [{"zh":"报告 文件夹 样式","en":"reports folder style override"}],
+  says: {"none":{"zh":"所有文件夹{沿用默认样式}。","en":"Folders {use the default style}."},"one":{"zh":"一个文件夹使用指定样式：{<first>}。","en":"One folder has its own style: {<first>}."},"some":{"zh":"已为 {<n> 个文件夹}指定样式。","en":"Specific styles apply to {<n> folders}."}},
 });
+
 export const headingSetting = setting({
-  id: "cite.heading", feature: "cite.bibliography", type: { ...text(100), placeholder: { zh: "参考文献", en: "References" } }, normal: "", for: "team", level: "advanced", at: "writing/citations", order: 20,
-  name: { zh: "参考文献的小标题", en: "Heading of the bibliography" },
-  what: { zh: "写在参考文献上方。不填时，中文笔记用“参考文献”，其他语言用“References”。", en: "Stands above the bibliography. Without one, notes in Chinese get “参考文献” and all others “References”." },
-  words: [{ zh: "参考文献 标题 引文列表", en: "bibliography heading references title" }],
-  says: { none: { zh: "参考文献的小标题{随笔记的语言}。", en: "The heading of a bibliography {follows the language of the note}." }, some: { zh: "参考文献用{自己写的小标题}。", en: "Bibliographies have {the heading you wrote}." } },
+  id: "cite.heading", feature: "cite.bibliography", type: { ...text(100), placeholder: {"zh":"参考文献","en":"References"} }, normal: "", for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 20,
+  name: {"zh":"参考文献标题","en":"Bibliography heading"},
+  what: {"zh":"留空时，中文笔记使用“参考文献”，其他笔记使用“References”。","en":"Leave blank to use “参考文献” for a Chinese note or “References” otherwise."},
+  words: [{"zh":"文献 标题 书目","en":"references title heading"}],
+  says: {"none":{"zh":"标题{随笔记语言变化}。","en":"The heading {follows the note language}."},"some":{"zh":"参考文献标题为{<text>}。","en":"The bibliography heading is {<text>}."}},
 });
+
 export const askRegisters = setting({
-  id: "cite.ask-registers", feature: "cite.look-up", type: flag(), normal: false, for: "device", level: "main", at: "writing/everyday", order: 61,
-  name: { zh: "联网查询文献", en: "Look references up on the web" },
-  what: { zh: "在此设备上手动查询时，向 Crossref、DataCite、Europe PMC 和 Open Library 发送编号或标题，不发送笔记内容。", en: "When you request a lookup on this device, its number or title goes to Crossref, DataCite, Europe PMC or Open Library, never the text of a note." },
-  words: [{ zh: "DOI arXiv Crossref 联网 文献 隐私", en: "doi arxiv crossref online lookup privacy" }],
-  says: { on: { zh: "查询文献时{可以联网}。", en: "Looking a reference up {may use the web}." }, off: { zh: "查询文献时{不联网}。", en: "Looking a reference up {stays off the web}." } },
+  id: "cite.ask-registers", feature: "cite.look-up", type: flag(), normal: false, for: "device", level: "main", agent: "asks", at: "writing/everyday", order: 61,
+  name: {"zh":"联网查询文献","en":"Online reference lookup"},
+  what: {"zh":"开启后，仅在手动查询时向 Crossref、DataCite、Europe PMC 或 Open Library 发送文献编号或标题。","en":"When you request a lookup, this device sends only an identifier or title to Crossref, DataCite, Europe PMC or Open Library."},
+  words: [{"zh":"文献核对 联网 隐私","en":"DOI ISBN look up privacy"}],
+  says: {"on":{"zh":"这台设备{允许联网查询文献}。","en":"This device {allows online reference lookup}."},"off":{"zh":"这台设备{仅离线查找文献}。","en":"This device {keeps reference lookup offline}."}},
 });
+
 export const referenceFiles = setting({
-  id: "cite.files", feature: "cite.files", type: list(text(1_000), 20), normal: [], for: "person", level: "main", at: "writing/everyday", order: 62,
-  name: { zh: "仓库里的文献文件", en: "Reference files in the vault" },
-  what: { zh: "一起查找这些 .bib 或 CSL JSON 文件，例如 Zotero 自动导出的文件。手机上也能用。引用到的才会收录。", en: "These .bib or CSL JSON files are searched too, such as one that Zotero keeps up to date. It works on phones as well. Only what you cite is kept." },
-  words: [{ zh: "bib bibtex zotero 导出 手机 文献", en: "bib bibtex zotero export phone library" }],
+  id: "cite.files", feature: "cite.files", type: list(text(1000), 20), normal: [], for: "person", level: "main", agent: "may", at: "writing/everyday", order: 62,
+  name: {"zh":"仓库里的文献文件","en":"Reference files in the vault"},
+  what: {"zh":"指定要检索的 BibTeX 或 CSL JSON 文件，包括 Zotero 导出的文件，手机也可查找。","en":"List BibTeX or CSL JSON files to search on any device, including exports from Zotero."},
+  words: [{"zh":"导入 文献 文件 手机","en":"bibtex import JSON Zotero"}],
+  says: {"none":{"zh":"查找时{不检索文献文件}。","en":"Search {skips reference files}."},"one":{"zh":"查找时也检索{<first>}。","en":"Search includes {<first>}."},"some":{"zh":"查找时也检索 {<n> 个文献文件}。","en":"Search includes {<n> reference files}."}},
 });
+
 export const zoteroSetting = setting({
-  id: "cite.zotero", feature: "cite.zotero", type: flag(), normal: false, for: "device", level: "main", at: "writing/everyday", order: 63, when: { device: "computer" },
-  name: { zh: "在 Zotero 里查找", en: "Search in Zotero" },
-  what: { zh: "插入引用时也查找这台电脑上的 Zotero。只在本机读取，不改动 Zotero。", en: "When you cite, Zotero on this computer is searched too. It is only read, and only on this computer." },
-  words: [{ zh: "Zotero 文献管理 连接", en: "zotero reference manager connect" }],
-  says: { on: { zh: "插入引用时{也查找 Zotero}。", en: "Citing {searches Zotero too}." }, off: { zh: "插入引用时{不查找 Zotero}。", en: "Citing {doesn't search Zotero}." } },
+  id: "cite.zotero", feature: "cite.zotero", type: flag(), normal: false, for: "device", level: "main", agent: "asks", at: "writing/everyday", order: 63, when: { device: "computer" },
+  name: {"zh":"在 Zotero 里查找","en":"Search in Zotero"},
+  what: {"zh":"手动查询时检索这台电脑上的 Zotero，不修改其中的文献。","en":"Look up references in Zotero on this computer without changing its library."},
+  words: [{"zh":"Zotero 本机 连接","en":"local Zotero library connection"}],
+  says: {"on":{"zh":"这台设备{也查找 Zotero}。","en":"This device {searches Zotero}."},"off":{"zh":"这台设备{不查找 Zotero}。","en":"This device {skips Zotero}."}},
 });
 
 export const referencesView = view({ id: "cite.references", feature: "cite.library", name: { zh: "文献", en: "References" }, icon: "library", place: "main", input: openReferences.input, type: "orbit-references" });
-export const referenceDialog = dialog({ id: "cite.reference", feature: "cite.correct", name: { zh: "文献", en: "Reference" }, icon: "book-marked", size: "medium", input: shape({ reference: maybe(reference()) }), main: updateReference });
+export const referenceDialog = dialog({ id: "cite.reference", feature: "cite.correct", name: { zh: "文献", en: "Reference" }, icon: "book-marked", size: "medium", input: shape({ reference: maybe(reference()), title: maybe(referenceFacts.title), path: maybe(noteAt) }), main: updateReference });
 export const citeDialog = dialog({ id: "cite.cite", feature: "cite.find", name: { zh: "插入文献引用", en: "Cite" }, icon: "quote", size: "small", input: openCite.input, main: addCitation });
 export const zoteroState = settingsPart({ id: "cite.zotero-state", feature: "cite.zotero", name: { zh: "Zotero 连接", en: "Connection to Zotero" }, icon: "plug", at: "writing/citations", order: 25, when: { device: "computer" } });
 export const citeTyping = give(triggers, { id: "cite.typing", feature: "cite.find", data: { opens: "[^", where: ["note"], blanks: true, order: 50 } });
@@ -513,7 +525,7 @@ export const citeModule = contract({
   what: { zh: "文献只收录一次，输入几个字就能引用，笔记末尾自动写好参考文献，离开 Orbit 也能阅读。", en: "References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit." },
   collections: [references],
   operations: {
-    addCitation, checkReferences, checkZotero, createReference, deleteReference, exportReferences, getReference,
+    addCitation, checkReferences, checkZotero, copyReference, createReference, deleteReference, exportReferences, getReference,
     listCandidates, listCitations, listReferences, mergeReferences, openReferences, openCite, updateBibliography, updateCitation, updateReference,
   },
   events: [referenceCreated, referenceWarned],
