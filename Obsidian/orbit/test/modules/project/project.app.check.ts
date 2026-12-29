@@ -56,10 +56,7 @@ await walk(session, hand, "project", ready, [
     for (let n = 1; n < 8; n++) await make(`${say("核对图版", "Check plate")} ${n}`);
     await call("task.finish", { tasks: [done] }, (await call("task.get", { task: done })).revision);
     await call("decision.create", { question: say("用哪种纸？", "Which paper?"), options: [{ words: "A" }, { words: "B" }], waiting: [print] });
-    await hand.run(async project => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      await orbit.store.commit({ by: { person: orbit.me.me }, via: "window", op: "project.connect", do: [orbit.store.table({ id: "project.projects" }).change(project, { "folders/f0": "Guides/Harbour" })] });
-    }, project);
+    await call("project.connect", { project, folders: { add: ["Guides/Harbour"] } });
   }],
   ["a task names its project, and one press opens it", async () => {
     await call("detail.open", { item: task });

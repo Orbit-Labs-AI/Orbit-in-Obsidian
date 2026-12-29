@@ -263,7 +263,6 @@ export const projectItem = on.item({
   },
 });
 export const toBuild = {
-  folders: { operations: { connectProject, getHome, moveFolder } },
   menu: {
     operations: { listSuggestions, makeProject, openProject },
     gives: [way("menu", openProject, { id: "project.open-here", at: "file", group: "open", icon: "folder" }), way("menu", makeProject, { id: "project.make-here", at: "file", group: "change", icon: "folder-plus" })],
@@ -275,7 +274,7 @@ export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   needs: [detailModule], collections: [projects],
   operations: {
-    archiveProject, createProject, deleteProject, getProject, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
+    archiveProject, connectProject, createProject, deleteProject, getHome, getProject, moveFolder, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
     listProjects, restoreProject, setPeople, updateProject,
   },
   events: [created, deleted, restored, updated],

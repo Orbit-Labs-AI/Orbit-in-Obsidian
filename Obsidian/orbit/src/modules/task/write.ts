@@ -1,6 +1,9 @@
 import {
   cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
+import { fileRegister } from "../../contracts/document.ts";
+import { Homes } from "../../shared/home.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
@@ -46,7 +49,7 @@ function checkEdges(index: TaskIndex<Task>, kind: "parent" | "blocks", affected:
 
 export function writes(work: Work): Writes {
   const { context } = work, who = identities(context.workspace.kind, context.me, context.device);
-  const solo = context.workspace.kind === "solo";
+  const solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
 
   function check(tx: Tx, row: Task, action: TaskAction) {
     const { may, refusal } = rights(context, tx, tx.by, row, action === "restore");
@@ -178,6 +181,14 @@ export function writes(work: Work): Writes {
     createTask(tx, { parent, subtasks = [], ...draft }) {
       if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
         throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
+      }
+      const file = draft.home?.file ?? draft.files?.[0];
+      if (file && !parent && !draft.project && register.now) {
+        const note = register.now.about(file, tx.visible);
+        if (note.is === "here" && register.now.privacy(note.path, tx.visible) === "shared") {
+          const home = new Homes(tx.visible.all(projects)).of(note.path, register.now.keysOf(file, tx.visible)).home;
+          if (home) draft.project = home;
+        }
       }
       const key = make(tx, draft, parent ? destination(tx, parent) : undefined);
       const made = need(tx, key);

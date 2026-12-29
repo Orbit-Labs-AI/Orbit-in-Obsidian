@@ -1,6 +1,7 @@
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
+import { bindings } from "./folders.ts";
 import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
@@ -37,7 +38,7 @@ function checkName(tx: Tx, name: string, own?: ProjectKey, again = false) {
 const missing = () => new Refusal("missing", noProject);
 
 export default implement(projectModule, context => {
-  const solo = context.workspace.kind === "solo";
+  const solo = context.workspace.kind === "solo", folders = bindings(context);
   const who = identities(context.workspace.kind, context.me, context.device), asked = { solo, who };
   const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
 
@@ -52,9 +53,15 @@ export default implement(projectModule, context => {
 
   return { gives: { "project.item": page(context, asked), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    createProject(tx, { name, again, about, note, files }) {
+    connectProject(tx, { project, folders: patch }) {
+      folders.connect(tx, check(tx, project, "connect"), patch ?? {});
+      return { project };
+    },
+    getHome: ({ path }, eye) => folders.home(path, eye),
+    moveFolder: folders.move,
+    createProject(tx, { name, again, about, note, files, folders: paths }) {
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
+      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], folders: folders.additions(tx, paths ?? [], {}), archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
