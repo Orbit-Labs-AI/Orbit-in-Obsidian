@@ -58,7 +58,7 @@ export const rotate = operation({
 });
 export const keepCopies = operation({
   id: "forge.keep-copies", feature: "forge.snapshots", does: "write", silent: true, agent: "may",
-  name: { zh: "保存 GitHub 本机副本", en: "Save GitHub device copies" },
+  name: { zh: "保存 GitHub 设备副本", en: "Save GitHub device copies" },
   what: { zh: "只在这台设备上保存当前连接读到的内容。", en: "Keep this connection’s readings on this device only." },
   input: shape({ revision: number }), writes: [writes(connection, { fields: ["copies"] })],
 });

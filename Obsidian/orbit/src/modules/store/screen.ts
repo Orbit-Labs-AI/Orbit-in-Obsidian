@@ -21,6 +21,25 @@ import { formatBytes } from "./status.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 
+const OWNER_STATES: Readonly<Record<string, Name>> = {
+  running: { zh: "运行中", en: "Running" },
+  idle: { zh: "已就绪", en: "Ready" },
+  off: { zh: "已停用", en: "Disabled" },
+  starting: { zh: "正在启动", en: "Starting" },
+  stopping: { zh: "正在停止", en: "Stopping" },
+  failed: { zh: "启动失败", en: "Failed" },
+};
+
+const PLACES: Readonly<Record<"space" | "device", Name>> = {
+  space: { zh: "工作空间", en: "Workspace" },
+  device: { zh: "这台设备", en: "This device" },
+};
+
+function ownerStateLabel(state: string, stay: Stay): string {
+  const known = OWNER_STATES[state];
+  return known ? stay.say(known) : stay.say({ zh: "状态未知", en: "Unknown status" });
+}
+
 interface IssueRow {
   readonly id: string;
   readonly name: string;
@@ -61,15 +80,17 @@ function collectIssues(report: StoreStatusReport, stay: Stay): IssueRow[] {
     });
   }
   for (const col of report.unopenedCollections) {
+    const colName = stay.say(col.name);
+    const stateLabel = ownerStateLabel(col.ownerState, stay);
     rows.push({
       id: `unopened-${col.id}`,
       name: stay.say({
-        zh: `记录集 ${col.id} 未就绪（${col.ownerState}）`,
-        en: `Collection ${col.id} is not ready (${col.ownerState})`,
+        zh: `${colName}未就绪（${stateLabel}）`,
+        en: `${colName} is not ready (${stateLabel})`,
       }),
       more: col.ownerFailure ?? stay.say({
-        zh: `由模块 ${col.owner} 管理。`,
-        en: `Managed by module ${col.owner}.`,
+        zh: "对应模块尚未启用或未完成启动，请在“功能”设置中检查。",
+        en: "Its module is disabled or has not started yet. Check it in Features settings.",
       }),
     });
   }
@@ -128,8 +149,8 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
       });
 
       const layoutFacts: Words = [
-        `目录：${currentLayout.folder}（${currentLayout.layout}）· ${currentLayout.readiness.ready}/${currentLayout.readiness.total} 个记录集就绪`,
-        `Folder: ${currentLayout.folder} (${currentLayout.layout}) · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} collections ready`,
+        `目录：${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} 个记录集已就绪`,
+        `Folder: ${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} collections ready`,
       ];
 
       return [
@@ -169,7 +190,7 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
                 rows: currentLayout.catalog,
                 id: item => item.id,
                 name: item => stay.say(item.name),
-                more: item => `${item.id} · ${item.owner} · ${item.place} · ${item.ownerState}`,
+                more: item => `${stay.say(PLACES[item.place])} · ${ownerStateLabel(item.ownerState, stay)}`,
                 facts: [],
                 empty: ["尚未声明记录集。", "No collections declared."],
               }),

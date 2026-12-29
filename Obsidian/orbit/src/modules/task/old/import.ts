@@ -13,7 +13,7 @@ import { noteSteps, personalNote } from "./note.ts";
 import { prepareRecords, sourceOf, taskKey } from "./record.ts";
 
 const pages = /^(?:collaboration|agent\/collaboration)\/(?:(?:records\/)?tasks\/|(?:records\/)?tasks-db\/)/i;
-const more = { en: "Review these other words from the old task.", zh: "请核对旧任务中的另一份内容。" };
+const more = { en: "Check this other content from the old task.", zh: "请核对旧任务中的另一份内容。" };
 const unread = { en: "This task record is incomplete or unreadable. Its original words remain here.", zh: "这条任务记录不完整或无法读取，已保留原文。" };
 
 function *journalTasks(files: OldFile[], remarks: Remark[]): Generator<void, OldTask[]> {
