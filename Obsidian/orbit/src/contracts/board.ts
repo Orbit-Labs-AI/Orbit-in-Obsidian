@@ -3,7 +3,7 @@ import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } f
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
-import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
+import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskFields, taskModule, tasks, updateTask } from "./task.ts"
 
 export interface Name {
   readonly zh: string
@@ -164,7 +164,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read
@@ -251,7 +251,7 @@ export const taskKind = {
     acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
     parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "order", "filter"], width: 180 },
     start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 136, rare: true },
-    estimate: { name: said("预计工作日", "Estimate (working days)"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
+    estimate: { name: taskFields.estimate, none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
     askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "order", "filter"], width: 124, rare: true },
     created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 136, rare: true },
     changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 136, rare: true },
@@ -260,6 +260,7 @@ export const taskKind = {
     ready: { name: said("可开始", "Ready"), can: ["filter"] },
     overdue: { name: said("逾期", "Overdue"), can: ["filter"] },
     when: { name: said("何时截止", "Due"), can: ["filter"] },
+    repeat: { name: said("重复", "Repeats"), can: ["filter"] },
     concerns: { name: said("与谁有关", "Concerns"), for: "team", can: ["filter"] },
     today: { name: said("今天的位置", "Place on Today"), can: ["filter"] },
   },
@@ -268,6 +269,7 @@ export const taskKind = {
     accept: { name: said("待我验收", "Mine to accept"), filters: { status: ["in-review"], acceptor: [{ ref: "me" }] }, for: "team" },
     waiting: { name: said("在等待", "Waiting"), tone: "warn", filters: { waits: [true] } },
     ready: { name: said("可开始", "Ready"), filters: { ready: [true] } },
+    repeat: { name: said("重复", "Repeats"), filters: { repeat: [true] } },
     agents: { name: said("交给了 Agent", "With my agents"), tone: "ai", filters: { assignees: [{ ref: "my-agents" }] } },
     loose: { name: said("没有项目", "No project"), filters: { project: [null] } },
   },

@@ -311,7 +311,7 @@ test("a saved view that has only a filter opens alike on the board and in board.
   const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
   deepStrictEqual([board.layout.value, board.shown.value!.count, out.count], ["list", 1, 1])
   strictEqual(startOf(me, { workspace: "solo", me: "ada", device: "x" }, { view: { layout: "today" } })!.start, "today")
-  await rejects(world.finish(me.call(listBoard, { start: key, after: "item:0:task:gone" })), code("no-place"))
+  await rejects(world.finish(me.call(listBoard, { start: key, after: "task:gone" })), code("no-place"))
   await close()
 })
 
