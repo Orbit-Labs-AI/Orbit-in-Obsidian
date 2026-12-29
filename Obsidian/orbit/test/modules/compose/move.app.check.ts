@@ -124,7 +124,7 @@ await walk(session, hand, "moving blocks", ready, [
     await pastFirstPage(hand);
     await looks("zh");
     await proves("zh");
-    await hand.run(() => { localStorage.removeItem("language"); });
+    await hand.run(() => { localStorage.setItem("language", "en"); });
     await session.keepStored("language");
     await session.relaunch({ enableOrbit: true });
     await ready();
