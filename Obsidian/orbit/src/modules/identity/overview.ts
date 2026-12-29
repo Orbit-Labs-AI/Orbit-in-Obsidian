@@ -22,7 +22,7 @@ export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
         {
           kind: "row",
           id: "identity.open-page",
-          name: named(W.manageDevices),
+          name: { zh: "名称与核对", en: "Names and device checks" },
           what: { zh: "修改名称，核对或移除设备，设置各个 Agent 是否接受其他设备的请求。", en: "Changes names, checks or removes devices, and sets whether each agent answers other devices." },
           control: { words: { zh: "管理", en: "Manage" }, act: { opens: page, name: named(W.openPage) } },
         },
