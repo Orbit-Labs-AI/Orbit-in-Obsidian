@@ -2,7 +2,7 @@ import type { Words } from "../../../ui/index.ts";
 
 export const W = {
   oldNamed: ["这条记录来自旧版 Orbit，那里写的名字是“{name}”。", "This record comes from an earlier Orbit, where the name was “{name}”."],
-  oldPersonal: ["这条记录来自早先的 Personal 版，那里没有写名字。", "This record comes from the earlier Personal version, which wrote no name."],
+  oldPersonal: ["这条记录来自早先的个人版，那里没有写名字。", "This record comes from the earlier Personal version, which wrote no name."],
   oldMine: ["你在这台设备上说过，那是你写的。", "You said on this device that you wrote it."],
   here: ["这是在这台设备上写的。", "It was written on this device."],
   hereBefore: ["这是在这台设备上写的，那时使用它的是另一个身份。", "It was written on this device, under another identity than today’s."],

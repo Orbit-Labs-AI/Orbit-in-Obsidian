@@ -234,7 +234,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
         key: "list", title: all ? words.everywhere : open.value ? asWritten(nameOfNote()) : words.title, news: trouble(),
         ...some && { find: { label: words.search, value: filter.typed }, more: filter.lines }, ...(open.value || all) && { views: filter.views },
         ...!all && open.value && some && { act: { label: words.write, icon: "message-square-plus", onPress: start } },
-        ...narrowed && { narrowed },
+        ...narrowed && { counts: narrowed },
         ...all && here && rows.value.length < here.all && { foot: h(FootLine, {}, [sentence(fill(words.some, { n: rows.value.length, all: here.all }), {}), h(Button, { label: words.more, onPress: () => { most.value += PAGE; } })]) },
       }, all ? everywhere() : notePage());
     };

@@ -74,7 +74,7 @@ export const sightRule = <const C extends AnyCollection, const R extends AnyColl
 const MOST = 100;
 const person = text(80, { zh: "成员编号", en: "ID of a person" });
 const place = text(1_100, {
-  zh: "文件夹或笔记：仓库中的路径，如 Finance 或 Finance/Budget.md，或笔记的持久编号（file:…）",
+  zh: "文件夹或笔记：仓库中的路径，如 `Finance` 或 `Finance/Budget.md`，或笔记的持久编号（file:…）",
   en: "A folder or note: its path in the vault, such as Finance or Finance/Budget.md, or the lasting key of a note (file:…)",
 });
 export const priorities = {

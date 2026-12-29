@@ -1,8 +1,8 @@
 import { commentModule, listThreads, threadStates, type ThreadFilter } from "../../../contracts/comment.ts";
 import type { Json, Name, Stay } from "../../../kernel/index.ts";
 import {
-  asWritten, derived, EmptyState, fill, h, Picker, popover, state, together,
-  type Child, type EmptyExit, type Life, type Line, type Live, type Narrowed, type Option, type PickerOption, type State, type Words,
+  asWritten, derived, EmptyState, fill, FilterChip, h, Picker, popover, state, together,
+  type Child, type EmptyExit, type Life, type Line, type Live, type Option, type PickerOption, type State, type Words,
 } from "../../../ui/index.ts";
 
 const { labels } = commentModule, both = ({ zh, en }: Name): Words => [zh, en];
@@ -35,7 +35,7 @@ export interface Filter {
   /** What one can choose, for the menu of the page. */
   lines(): readonly Line[];
   /** What is in effect, in one sentence with the way out of it. */
-  narrowed(): Narrowed | null;
+  narrowed(): Child;
   /** Nothing fits: which of the conditions hides something, and how much. */
   nothing(): Child;
 }
@@ -97,7 +97,7 @@ export function filterOf({ stay, life, look, keep, on, empty, report, people }: 
   });
 
   const said = derived((): Words | null => {
-    const all = [...show.value === "open" ? [] : [both(threadStates[show.value])], ...who.value === "anyone" ? [] : [whoWords[who.value]], ...person.value ? [somebody()] : [], ...lost.value ? [words.lost] : [], ...typed.value.trim() ? [fill(words.typed, { words: typed.value.trim() })] : []];
+    const all = [...show.value === "open" ? [] : [both(threadStates[show.value])], ...who.value === "anyone" ? [] : [whoWords[who.value]], ...person.value ? [somebody()] : [], ...lost.value ? [words.lost] : []];
     return all.length ? [all.map(one => one[0]).join("，"), all.map(one => one[1]).join(", ")] : null;
   });
   const choose = (id: string, label: Words, order: number, checked: boolean, onPress: () => void): Line => ({ id: `comment.${id}`, section: "change", label, order, checked, onPress });
@@ -114,7 +114,7 @@ export function filterOf({ stay, life, look, keep, on, empty, report, people }: 
       ...team ? [{ id: "comment.member", section: "change" as const, order: 3, label: words.member, checked: person.value !== "", onPress: pick }] : [],
       choose("lost", words.lost, 4, lost.value, () => { lost.value = !lost.peek(); }),
     ],
-    narrowed: () => said.value && { text: said.value, clear: { label: words.clear, onPress: clear } },
+    narrowed: () => said.value && h(FilterChip, { label: said.value, onRemove: clear }),
     nothing() {
       const found = hiding.value, exits: EmptyExit[] = conditions.value.flatMap(({ id, lift, hides }) => { const n = found.get(id); return n ? [{ label: hides(n), onPress: lift }] : []; });
       return h(EmptyState, { key: "no-fit", kind: "filtered", reason: words.noFit, primary: { label: words.clear, onPress: clear }, exits });

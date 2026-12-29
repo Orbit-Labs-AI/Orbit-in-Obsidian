@@ -42,7 +42,7 @@ export function due(at: string, nowMs: number, closed: boolean): Said {
 export function left(at: string, nowMs: number): Said {
   const date = dateOf(at);
   if (!date) return { text: asWritten(at), tone: "ink" };
-  const days = daysTo(date, nowMs), text = day(date, new Date(nowMs), days);
+  const days = daysTo(date, nowMs), text = day(date, nowMs);
   if (days < 0) return { text: [`逾期 ${-days} 天`, `${-days} ${days === -1 ? "day" : "days"} overdue`], tone: "crit" };
   if (days < 2) return { text: ([["今天截止", "due today"], ["明天截止", "due tomorrow"]] as const)[days]!, tone: "near" };
   return { text: [`${text[0]}截止`, `due ${text[1]}`], tone: "ink" };

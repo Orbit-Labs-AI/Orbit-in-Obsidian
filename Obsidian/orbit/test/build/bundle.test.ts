@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
-import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
+import { buildPlugin, buildWorkers, checkSize, compileBundle, workerShims, writePlugin } from "../../scripts/build.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
