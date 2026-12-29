@@ -1,0 +1,182 @@
+export const ASK_RULES = [
+  "final-acts",
+  "irreversible",
+  "money",
+  "rights",
+  "private-to-shared",
+  "outside-link",
+  "only-person-knows",
+] as const;
+
+export type AskRule = (typeof ASK_RULES)[number];
+
+export const ASK_ZONES = [
+  "core",
+  "work",
+  "talk",
+  "ui",
+  "agent",
+  "content",
+  "quality",
+] as const;
+
+export type AskZone = (typeof ASK_ZONES)[number];
+export type AskKind = "operation" | "confirm";
+export type OperationGate = "never" | "asks" | "shown";
+
+export type StaysAsk =
+  | {
+      readonly kind: "operation";
+      readonly id: string;
+      readonly gate: OperationGate;
+      readonly zone: AskZone;
+      readonly rule: AskRule;
+      readonly why: string;
+    }
+  | {
+      readonly kind: "confirm";
+      readonly id: string;
+      readonly zone: AskZone;
+      readonly rule: AskRule;
+      readonly why: string;
+    };
+
+export type GoesAsk =
+  | {
+      readonly kind: "operation";
+      readonly id: string;
+      readonly gate: OperationGate;
+      readonly zone: AskZone;
+      readonly instead: string;
+    }
+  | {
+      readonly kind: "confirm";
+      readonly id: string;
+      readonly zone: AskZone;
+      readonly instead: string;
+    };
+
+export interface AskList {
+  readonly stays: readonly StaysAsk[];
+  readonly goes: readonly GoesAsk[];
+}
+
+export const stays = [
+  { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
+  { kind: "operation", id: "auth.delete-account", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently deletes the API key from the system keychain." },
+  { kind: "operation", id: "auth.update-account", gate: "never", zone: "talk", rule: "irreversible", why: "Replacing a key permanently overwrites the active key in the system keychain." },
+  { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
+  { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
+  { kind: "operation", id: "editor.delete-draft", gate: "asks", zone: "content", rule: "irreversible", why: "Device draft deletion has no Undo receipt and permanently erases unsent words." },
+  { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
+  { kind: "operation", id: "identity.confirm-device", gate: "never", zone: "talk", rule: "rights", why: "Clears a security pause after the person confirms the device is theirs." },
+  { kind: "operation", id: "identity.remove-device", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently revokes a device signing key across trusted devices." },
+  { kind: "operation", id: "identity.renew-device", gate: "never", zone: "talk", rule: "irreversible", why: "Replaces this device signing key and resets device trust." },
+  { kind: "operation", id: "identity.trust-device", gate: "never", zone: "talk", rule: "rights", why: "Grants another device trust to wake local agents and sign authorship." },
+  { kind: "operation", id: "identity.update-agent", gate: "never", zone: "talk", rule: "rights", why: "Enables remote waking of an agent on this device." },
+  { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },
+  { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
+  { kind: "operation", id: "obsidian-sync.enable-other-types", gate: "never", zone: "core", rule: "irreversible", why: "Turns on uploading non-Markdown vault files to Obsidian Sync remote storage." },
+  { kind: "operation", id: "ops.agree", gate: "never", zone: "core", rule: "rights", why: "Kernel approval primitive for allowed gated plans; an agent never approves its own ask." },
+  { kind: "operation", id: "ops.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses between competing concurrent versions when automatic merge cannot reconcile them." },
+  { kind: "operation", id: "project.import-projects", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
+  { kind: "operation", id: "project.import-projects-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
+  { kind: "operation", id: "review.approve", gate: "never", zone: "work", rule: "final-acts", why: "Approves a note version; one press by a person." },
+  { kind: "operation", id: "review.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens an approved review; opening a final act again stays with a person." },
+  { kind: "operation", id: "review.send-back", gate: "never", zone: "work", rule: "final-acts", why: "Sends a note version back with a reason; done only by a person." },
+  { kind: "operation", id: "store.stop-waiting", gate: "asks", zone: "core", rule: "irreversible", why: "Permanently stops waiting for missing changes on all devices when only the person knows a device is lost." },
+  { kind: "operation", id: "task.finish", gate: "never", zone: "work", rule: "final-acts", why: "Accepts finished work; one press by a person." },
+  { kind: "operation", id: "task.import-tasks", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
+  { kind: "operation", id: "task.import-tasks-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
+  { kind: "operation", id: "task.reopen", gate: "asks", zone: "work", rule: "final-acts", why: "Reopens accepted finished work; opening a final act again stays with a person with Undo and no question." },
+  { kind: "operation", id: "task.set-acceptor", gate: "never", zone: "work", rule: "rights", why: "Transfers final-act acceptance authority on a task to another member." },
+  { kind: "operation", id: "task.set-permission", gate: "asks", zone: "work", rule: "rights", why: "Widens who may edit a task." },
+  { kind: "operation", id: "transfer.handback", gate: "never", zone: "core", rule: "irreversible", why: "Disables Orbit, restores the legacy plugin list outside the undoable store, and reloads Obsidian." },
+  { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
+  { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
+  { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
+  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRemove", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
+  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRenew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
+] as const satisfies readonly StaysAsk[];
+
+export const goes = [
+  { kind: "operation", id: "board.copy-link", gate: "never", zone: "work", instead: "Change to agent may; copying a link is not on the person-only list." },
+  { kind: "operation", id: "board.delete-own-view", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "board.delete-view", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "board.move-card", gate: "never", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "board.update-view", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "decision.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "decision.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; moves to trash." },
+  { kind: "operation", id: "decision.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "detail.copy-link", gate: "never", zone: "work", instead: "Change to agent may; copying a link is not on the person-only list." },
+  { kind: "operation", id: "metrics.update-days", gate: "asks", zone: "work", instead: "Change to agent may; routine numeric counts." },
+  { kind: "operation", id: "project.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "project.connect", gate: "asks", zone: "work", instead: "Change to agent may with Undo; metadata only, does not publish." },
+  { kind: "operation", id: "project.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; trashable for 30 days." },
+  { kind: "operation", id: "project.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "project.set-people", gate: "asks", zone: "work", instead: "Change to agent may with Undo; grants no rights." },
+  { kind: "operation", id: "review.give-back", gate: "never", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "review.keep-seen", gate: "never", zone: "work", instead: "Keep as internal device bookkeeping instead of a public person-only operation." },
+  { kind: "operation", id: "review.update", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "review.withdraw", gate: "never", zone: "work", instead: "Change to agent may with Undo; cancels a pending review request." },
+  { kind: "operation", id: "task.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "task.cancel", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "task.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; moves to trash." },
+  { kind: "operation", id: "task.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "task.set-repeat", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "confirm", id: "src/modules/board/view/change.ts#deleting", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
+  { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
+  { kind: "confirm", id: "src/modules/detail/view.ts#PageView.destroying", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
+
+  { kind: "operation", id: "anchor.move", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
+  { kind: "operation", id: "comment.delete", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
+  { kind: "operation", id: "comment.delete-thread", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
+  { kind: "operation", id: "comment.list-wordings", gate: "asks", zone: "talk", instead: "Change to agent may; read operation." },
+  { kind: "operation", id: "comment.react", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "comment.restore", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "comment.restore-thread", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
+  { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
+  { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
+  { kind: "operation", id: "mention.settle-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device cleanup." },
+  { kind: "operation", id: "mention.store-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device bookkeeping." },
+  { kind: "confirm", id: "src/modules/comment/window/index.ts#windowOf.threadPage.endActions", zone: "talk", instead: "Delete thread at once with Toast and Undo." },
+
+  { kind: "operation", id: "config.begin-start", gate: "asks", zone: "core", instead: "Change to agent may; internal device bookkeeping." },
+  { kind: "operation", id: "config.finish-start", gate: "asks", zone: "core", instead: "Change to agent may; internal first-start dismissal." },
+  { kind: "operation", id: "config.update", gate: "asks", zone: "core", instead: "Change to agent may with Undo; guard only rights, money, or privacy-lowering settings individually." },
+  { kind: "operation", id: "pages.both-versions", gate: "never", zone: "core", instead: "Change to agent may; read operation." },
+  { kind: "operation", id: "runtime.switch-module", gate: "never", zone: "core", instead: "Change to agent may with Undo; guard only disabling guard or access." },
+  { kind: "operation", id: "transfer.stop", gate: "asks", zone: "core", instead: "Change to agent may with Undo; takeover is resumable without loss." },
+  { kind: "operation", id: "transfer.update-remark", gate: "asks", zone: "core", instead: "Change to agent may with Undo; reversible device-local remark status." },
+
+  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
+  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
+  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.mounted.actions", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
+
+  { kind: "operation", id: "model.choose", gate: "never", zone: "agent", instead: "Change to agent may with Undo; model.create-consent gates outbound text." },
+  { kind: "operation", id: "model.delete-consent", gate: "never", zone: "agent", instead: "Change to agent may with Undo; revoking consent is reversible." },
+] as const satisfies readonly GoesAsk[];
+
+export function countByZone(rows: readonly { readonly zone: AskZone }[]): Record<AskZone, number> {
+  const counts: Record<AskZone, number> = {
+    core: 0,
+    work: 0,
+    talk: 0,
+    ui: 0,
+    agent: 0,
+    content: 0,
+    quality: 0,
+  };
+  for (const row of rows) counts[row.zone]++;
+  return counts;
+}
+
+export const staysByZone: Readonly<Record<AskZone, number>> = countByZone(stays);
+export const goesByZone: Readonly<Record<AskZone, number>> = countByZone(goes);
