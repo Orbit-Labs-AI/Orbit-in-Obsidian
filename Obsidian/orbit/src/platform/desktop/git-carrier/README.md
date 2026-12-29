@@ -42,7 +42,7 @@ A file is read once, between two equal looks at its size and times. Those bytes 
 
 Git can't tell a device that somebody has pushed, so the carrier asks when a person is there: when something waits to go out (records after 0.4 seconds, other files 3 seconds after the last change and 15 at most), when the window comes to the front, when the network or the device is back, on `sync.now`, and while somebody uses the keys or the pointer. Those last questions begin 10 seconds apart; each one without news doubles the pause, up to 5 minutes. Something that waits is tried again after 30 seconds, then ever more rarely, up to 10 minutes.
 
-Measured on 29 December 2026 on a Mac with a repository on the same disk, so without a network: a quiet hour starts no Git program; 20 minutes of work without news ask 7 times and start 14. A question starts 2 programs, a changed page going out 5, a new record going out 6, and either coming in 6.
+Measured on 2026-12-29 on a Mac with a repository on the same disk, so without a network: a quiet hour starts no Git program; 20 minutes of work without news ask 7 times and start 14. A question starts 2 programs, a changed page going out 5, a new record going out 6, and either coming in 6.
 
 ## What stays here
 
