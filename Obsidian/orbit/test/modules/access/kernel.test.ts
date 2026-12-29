@@ -406,10 +406,11 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs",
-    "agent.requests", "alphaino.nexts", "alphaino.readings", "anchor.passages", "anchor.seen", "auth.accounts",
-    "board.looks", "board.own-views", "board.views", "calendar.announced", "calendar.read-reminders", "cite.references",
-    "component.device", "config.appearance-state", "config.device-settings", "config.start", "decision.drafts", "decision.placements",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.ask-backs", "agent.parts",
+    "agent.programs", "agent.proposals", "agent.requests", "alphaino.nexts", "alphaino.readings", "anchor.passages",
+    "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "calendar.announced",
+    "calendar.read-reminders", "card.cache", "card.failures", "cite.references", "component.device", "compose.device",
+    "compose.moves", "config.appearance-state", "config.device-settings", "config.start", "decision.drafts", "decision.placements",
     "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents",
     "document.files", "document.snapshot", "editor.drafts", "export.memory", "flow.automations", "flow.runs",
     "forge.attempts", "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests",
@@ -419,10 +420,10 @@ test("only access guards, and each shared collection is accounted for by its own
     "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents",
     "logs.runs", "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts",
     "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here",
-    "notify.told", "ops.questions", "review.seen", "search.recent", "search.saved", "store.pending-erases",
-    "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "system.device-log", "system.guide-progress", "template.runs", "tool.approvals",
-    "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
+    "notify.told", "ops.questions", "property.runs", "review.seen", "search.recent", "search.saved",
+    "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "system.device-log",
+    "system.guide-progress", "template.runs", "tool.accesses", "tool.approvals", "tool.plans", "transfer.devices",
+    "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });
 
