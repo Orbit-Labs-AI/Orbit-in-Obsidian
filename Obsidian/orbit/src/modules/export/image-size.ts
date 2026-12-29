@@ -26,7 +26,7 @@ export function detectImageKind(target: string, bytes: Uint8Array): StillRasterK
   return null;
 }
 
-export function readImageDimensions(kind: StillRasterKind | "svg", bytes: Uint8Array): { width: number; height: number } {
+export function readImageDimensions(kind: StillRasterKind | "svg" | "webp", bytes: Uint8Array): { width: number; height: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (kind === "png" && bytes.length >= 24) {
     const w = view.getUint32(16, false);
@@ -72,6 +72,13 @@ export function readImageDimensions(kind: StillRasterKind | "svg", bytes: Uint8A
       if (segLen < 2) break;
       i += segLen;
     }
+  }
+  if (kind === "webp" && bytes.length >= 30) {
+    const form = String.fromCharCode(...bytes.subarray(12, 16)), packed = view.getUint32(21, true);
+    const [w, h] = form === "VP8X" ? [(view.getUint32(24, true) & 0xffffff) + 1, (view.getUint32(26, true) >>> 8) + 1]
+      : form === "VP8L" ? [(packed & 0x3fff) + 1, ((packed >>> 14) & 0x3fff) + 1]
+      : [view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff];
+    if (w > 0 && h > 0) return { width: w, height: h };
   }
   if (kind === "svg") {
     const text = new TextDecoder("utf-8").decode(bytes);
