@@ -1,6 +1,6 @@
 import {
   collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
-  operation, orNull, property, service, setting, settingsPart, shape, signal, text, way, whole, writes,
+  operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Of } from "../kernel/index.ts";
 
@@ -231,7 +231,7 @@ export const splitChangedSignal = signal<{ readonly reason: "panes" | "rules" | 
 const emptyInput = shape({});
 
 export const restoreStep = operation({
-  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks",
+  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "继续恢复分区快照", en: "Resume restoring a split snapshot" },
   what: { zh: "每次恢复一个存储位置，最后清除本机恢复标记。", en: "Restore one store at a time and clear the device marker last." },
   input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
@@ -477,7 +477,7 @@ export const undoDeviceChange = operation({
 });
 
 export const updatePane = operation({
-  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "asks",
+  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "管理分栏名称与顺序", en: "Manage split view panes" },
   what: {
     zh: "可视化创建、重命名、排序、分配文件夹、指定兜底栏、隐藏或删除分栏；读取时始终保证恰好一个可见人工栏接收其余所有文件，并发发布的布局作为冲突呈现。",
@@ -499,7 +499,7 @@ export const updatePane = operation({
 });
 
 export const followPaths = operation({
-  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "跟随文件改名", en: "Follow renamed files" },
   what: { zh: "改名时保留分区、标记和分栏文件夹。", en: "Keep sections, marks and pane folders when files move." },
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
@@ -515,7 +515,7 @@ export const followPaths = operation({
 });
 
 export const importRules = operation({
-  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
   what: { zh: "只更新旧版文件中的规则。", en: "Replace only the rules read from .split-explorer." },
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
@@ -525,7 +525,7 @@ export const importRules = operation({
 });
 
 export const updateRules = operation({
-  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "保存分区通配符规则", en: "Save file section glob rules" },
   what: { zh: "保存仓库或本机的通配符规则与精确路径归属（不支持正则表达式）。", en: "Saves vault or device glob rules and optional exact path places (regular expressions rejected)." },
   input: shape({

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deviceRules, deviceState, vaultRules, restoreStep, createInPane, createSnapshot, inspectPath,
+  deviceRules, deviceState, vaultRules, restoreStep, importRules, followPaths, createInPane, createSnapshot, inspectPath,
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
   type SplitHostAdapter,
 } from "../../../src/contracts/split.ts";
-import { contract, files, filesChanged, implement, offer, Orbit, undo, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, filesChanged, implement, offer, Orbit, undo, updateSettings, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
 import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -68,6 +68,7 @@ async function openSplit(options: {
   workspace?: { kind: "solo" } | { kind: "team"; name: string };
   world?: World;
   device?: Device;
+  teamSettings?: (person: string) => boolean;
   person?: string;
 } = {}) {
   const world = options.device?.world ?? options.world ?? new World(10);
@@ -88,6 +89,20 @@ async function openSplit(options: {
     load: async () => ({ default: implement(emitterContract, ctx => { emitterCtx = ctx; return {}; }) }),
   };
   const mods = [splitMod, emitterMod];
+  if (options.teamSettings) {
+    const rights = contract({ id: "test-team-permissions", guards: true });
+    mods.push({ of: rights, load: async () => ({ default: implement(rights, () => ({
+      guard: {
+        may({ by, operation, input }) {
+          if (operation === updateSettings && (input as { for?: string })?.for === "team" && !options.teamSettings!(by.person)) {
+            return { yes: false, code: "forbidden", says: { zh: "无权修改团队设置。", en: "Cannot change team settings." } };
+          }
+          return { yes: true };
+        },
+        sees() { return true; },
+      },
+    })) }) });
+  }
   const dev = options.device ?? new Device(world, mods, options.person ?? "alice");
   const orbit = await world.finish(Orbit.open(dev.host(), mods, {
     ...dev.setup(),
@@ -769,5 +784,83 @@ test("restoring a pre-rename snapshot keeps current paths in both stores and in 
   assert.deepEqual(state.reveals, ["record:upper:Papers/sub"]);
   assert.deepEqual(orbit.me.get(vaultRules, "default")!.hiddenExceptions, ["/Papers/.cache"]);
   assert.deepEqual([...orbit.me.all(deviceRules)][0]!.hiddenExceptions, ["/Papers/.cache"]);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+});
+
+test("team changes check the caller's right to change team settings, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" }, teamSettings: person => person === "alice" });
+  const bob = orbit.as({ person: "bob" }, "window");
+  const { snapshot } = (await world.finish(orbit.me.call(createSnapshot, { name: "initial" }))).out;
+  const shared = { scope: "vault" as const, patterns: [{ pattern: "/Shared", target: "agent" as const, negated: false, foldersOnly: false }] };
+  const change = { action: "update" as const, pane: "upper" as const, folders: [{ path: "Shared", icon: "folder" }] };
+  for (const run of [
+    () => bob.call(updatePane, change),
+    () => bob.call(updatePane, { ...change, scope: "device" }),
+    () => bob.call(updateRules, shared),
+    () => bob.call(importRules, shared),
+    () => bob.call(followPaths, { scope: "vault", moves: [{ from: "Notes", to: "Other" }] }),
+    () => bob.call(restoreSnapshot, { snapshot }),
+    () => bob.call(moveDeviceRulesToVault, {}),
+  ]) {
+    await assert.rejects(world.finish(Promise.resolve(run())), (err: unknown) => err instanceof Error && /maintainer/i.test(err.message));
+  }
+  assert.equal(orbit.me.get(panes, "default"), undefined);
+  assert.equal(orbit.me.get(vaultRules, "default"), undefined);
+  assert.ok(![...orbit.me.all(deviceState)][0]?.pending);
+  await world.finish(bob.call(updatePane, { action: "hide", pane: "upper", scope: "device" }));
+  await world.finish(bob.call(updateRules, { ...shared, scope: "device" }));
+  assert.equal((await world.finish(bob.call(inspectPath, { path: "Shared/x" }))).out.section, "agent");
+  assert.ok(!(await world.finish(bob.call(listPanes, {}))).out.panes.some(p => p.pane.id === "upper"));
+  await world.finish(orbit.me.call(updatePane, change));
+  await world.finish(orbit.me.call(updateRules, shared));
+  assert.equal(orbit.me.get(panes, "default")?.panes[0]?.folders[0]?.path, "Shared");
+  assert.equal(orbit.me.get(vaultRules, "default")?.patterns[0]?.pattern, "/Shared");
+});
+
+test("a member keeps local decisions and does not publish the old file or see a startup refusal", { tags: ["split.section-rules"] }, async () => {
+  const files = { ".split-explorer": "/Drafts\nrecord: /Logs" };
+  const world = new World(45), hub = new Hub(world), workspace = { kind: "team" as const, name: "T" };
+  const teamSettings = (person: string) => person === "ann";
+  const b = await openSplit({ files, world, workspace, teamSettings, person: "ben" });
+  const inspect = async (path: string) => (await world.finish(b.orbit.me.call(inspectPath, { path }))).out;
+  assert.deepEqual(b.orbit.problems.map(p => String(p.error)), []);
+  assert.equal(b.orbit.me.get(vaultRules, "default"), undefined);
+  assert.equal((await inspect("Drafts/f.md")).section, "agent");
+  await world.finish(b.orbit.me.call(switchSection, { paths: ["Drafts/f.md"], section: "human", scope: "device" }));
+  await assert.rejects(world.finish(b.orbit.me.call(updatePane, { action: "hide", pane: "middle" })), (err: unknown) => err instanceof Error && /maintainer/i.test(err.message));
+  const a = await openSplit({ files, world, workspace, teamSettings, person: "ann" });
+  for (const d of [a.dev, b.dev, a.dev, b.dev]) await world.finish(hub.meet(d, "git"));
+  assert.equal(b.orbit.me.get(vaultRules, "default")?.$.made.by?.person, "ann");
+  assert.equal((await inspect("Drafts/f.md")).section, "human");
+  assert.equal((await inspect("Logs/x.md")).kind, "record");
+  assert.deepEqual(b.orbit.problems.map(p => String(p.error)), []);
+});
+
+test("solo setup never asks for team rights, even for shared rules, pane edits and restore", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  let asked = 0;
+  const { orbit, world } = await openSplit({ files: { ".split-explorer": "/Drafts" }, teamSettings: () => { asked++; return false; } });
+  await world.finish(orbit.me.call(updatePane, { action: "create", name: { zh: "资料", en: "Reference" } }));
+  const snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "solo" }))).out.snapshot;
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [] }));
+  await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/f.md" }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.length, 4);
+  assert.equal(asked, 0);
+});
+
+test("granting team settings rights publishes the local legacy file once", { tags: ["split.section-rules"] }, async () => {
+  let allowed = false;
+  const { orbit, world } = await openSplit({
+    files: { ".split-explorer": "/Notes" }, workspace: { kind: "team", name: "T" }, teamSettings: () => allowed,
+  });
+  assert.equal(orbit.me.get(vaultRules, "default"), undefined);
+  allowed = true;
+  orbit.rightsChanged();
+  await world.run(world.now + 300);
+  const first = orbit.me.get(vaultRules, "default")!;
+  assert.equal(first.legacy?.patterns[0]?.pattern, "/Notes");
+  orbit.rightsChanged();
+  await world.run(world.now + 300);
+  assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, first.$.last.act);
   assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
 });
