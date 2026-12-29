@@ -195,7 +195,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
     "task.write-page", "task.list-checkboxes", "task.checkboxes", "task.update-checkbox", "task.write-line",
     "task.open-source", "task.from-selection", "task.check-line", "task.take-line", "task.make-note", "task.promote-checkbox",
     "project.list", "project.get", "project.get-home",
-    "board.open", "board.list", "board.list-views", "board.copy-link", "board.create-member-note",
+    "board.open", "board.list", "board.list-views", "board.copy-link", "board.create-member-note", "board.refresh",
     "detail.open", "detail.open-new", "detail.copy-link", "detail.open-note", "detail.list-changes",
   ]);
   for (const mod of [taskModule, projectModule, boardModule, detailModule]) {
