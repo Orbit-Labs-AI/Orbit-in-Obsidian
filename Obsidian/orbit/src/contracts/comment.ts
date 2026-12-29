@@ -4,6 +4,7 @@ import {
 import type { Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
+import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
@@ -859,6 +860,7 @@ export const commentModule = contract({
   },
   points: [commentPassages],
   events: [created, deleted, reopened, resolved, restored, updated],
+  settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     command(openNew, {
@@ -874,6 +876,7 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
@@ -909,6 +912,8 @@ export const commentModule = contract({
     copy: { zh: "复制 Markdown", en: "Copy as Markdown" },
     task: { zh: "转为任务", en: "Make a task of it" },
     "whole-note": { zh: "整篇笔记", en: "Whole note" },
+    perhaps: { zh: "原文可能在这里", en: "The passage may be here" },
+    "several-here": { zh: "这里有几段讨论", en: "Several threads here" },
     "beside-lost": { zh: "未找到原文 {n} 段", en: "{n|passage|passages} not found" },
     "other-place": { zh: "正在别处写这条评论", en: "You are writing this in another place" },
     change: { zh: "修改", en: "Edit" },
