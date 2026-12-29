@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src/contracts/docmodel.ts";
-import { chooseSteps, createApproval, declineSteps, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
+import { approvals, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { accept, add, drive, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
@@ -37,12 +37,21 @@ test("a result is data, not another instruction; inherited, absent and oversized
   assert.throws(() => take([ref(1), ref(1)], { task: "字".repeat(Math.ceil(limits.input / 5)) }), invalid);
 });
 
-async function desk() {
+async function desk(team = false) {
   const part = modules.find(({ of }) => of === toolModule);
   assert.ok(part, "the installed tool module owns the change path");
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
   let context!: Context;
-  const { world, orbit, me, device, make } = await start([part, drive(host, ctx => { context = ctx; return {}; })]);
+  const { world, device } = await start([part, drive(host, ctx => { context = ctx; return {}; })]);
+  if (team) {
+    await device.close();
+    const setup = device.setup.bind(device);
+    device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Workshop" } });
+    await device.open();
+    await world.finish(device.orbit.part("desk").start());
+  }
+  const { orbit } = device, { me } = orbit;
+  const make = async () => (await world.finish(me.call(add, { title: "first" }))).out.id;
   const load = async () => {
     const here = device.orbit;
     await world.finish(here.part("agent").start());
@@ -66,7 +75,14 @@ async function desk() {
     const { out } = await world.finish(me.call(agree, { questions: ids }, { press: orbit.press() }));
     assert.ok(out.answers.every(one => one.status === "approved"));
   };
-  return { device, world, orbit, me, make, load, run, actor, propose, pass, allow, rows, stop };
+  const readPrivate = async () => {
+    const id = await make(), row = me.get(notes, id)!;
+    orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+    const entry = context.use(agentEntry);
+    entry.get(run, notes, id);
+    assert.equal(entry.drew(run), true);
+  };
+  return { device, world, orbit, me, make, load, run, actor, propose, pass, allow, rows, stop, readPrivate };
 }
 
 const create = (title: string) => ({ operation: add.id, input: { title } });
@@ -263,4 +279,43 @@ test("a note is checked before anything is made; the real version, text and inve
   assert.ok(out.back.length);
   await one.patch({ file: DELTA, since: out.version, edits: out.back });
   assert.equal(one.pages.files.get(DELTA), TEXT);
+});
+
+test("the private question belongs to one team conversation and agent, and its withdrawal applies to the next change", { tags: ["agent.approval", "tool.without-asking"] }, async () => {
+  const at = await desk(true);
+  await at.readPrivate();
+  const conversation = "chat:one";
+  const first = at.propose([create("team")], { conversation });
+  await at.pass();
+  assert.deepEqual(at.rows()[0]?.steps[0]?.because, ["private"]);
+  assert.equal([...at.me.all(approvals)].length, 0);
+  await at.allow();
+  assert.equal((await at.world.finish(first)).state, "done");
+  const [grant] = [...at.me.all(approvals)];
+  assert.deepEqual(grant?.decision.rule.kind, "private");
+  assert.equal((await at.world.finish(at.propose([create("same")], { key: "second", conversation }))).state, "done");
+  await at.world.finish(at.me.call(deleteApproval, { approval: grant!.approval }, { press: at.orbit.press(), expect: grant!.$.revision }));
+  const later = at.propose([create("withdrawn")], { key: "third", conversation });
+  await at.pass();
+  assert.equal(at.rows().find(row => row.state === "waits")?.steps[0]?.because[0], "private");
+  at.stop.abort();
+  assert.equal((await at.world.finish(later)).state, "over");
+});
+
+test("alone a private read does not ask for permission to share with oneself", { tags: ["agent.approval"] }, async () => {
+  const at = await desk();
+  await at.readPrivate();
+  const result = await at.world.finish(at.propose([create("mine")], { conversation: "chat:one" }));
+  assert.equal(result.state, "done");
+  assert.deepEqual([...at.me.all(approvals)], []);
+});
+
+test("the gate accepts all fifty protected steps in a single decision", { tags: ["agent.approval"] }, async () => {
+  const at = await desk(), changes: Change[] = [];
+  for (let index = 0; index < limits.steps; index++) changes.push({ operation: stamp.id, input: { id: await at.make() } });
+  const running = at.propose(changes);
+  await at.world.run(at.world.now + 5_000);
+  await at.allow();
+  const result = await at.world.finish(running);
+  assert.equal(result.steps.filter(one => one.state === "done").length, limits.steps);
 });

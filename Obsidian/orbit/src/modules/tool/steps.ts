@@ -251,18 +251,16 @@ export class Changes implements Steps {
     const chosen = choice(steps);
     let row = await this.#save(work, "waits", { chosen, asked: [], question: null });
     const over = () => signal.aborted || this.#context.now() >= Date.parse(work.until);
+    let resting = true;
+    const resume = () => { if (resting) { resting = false; proposal.rests?.(false); } };
     proposal.rests?.(true);
     try {
       while (!over() && row.state === "waits") {
         const selected = row.chosen;
         const scope = new AbortController();
-        const input = { plan: work.plan, steps: selected, of: digest(JSON.stringify([steps.map(step => step.shown), selected])) };
-        const done = this.#book.asking(input);
+        let done: (() => void) | undefined;
         try {
           work.actor = await this.#actor(proposal, AbortSignal.any([signal, scope.signal]));
-          const key = `${work.plan}/allow/${input.of}`;
-          const preview = selected.length ? (await work.actor.call(allowSteps, input, { key, dry: true })).plan : undefined;
-          const question = preview ? await this.#ask(work.actor, allowSteps, input, { key, plan: preview.seal }) : null;
           for (const [n, step] of steps.entries()) {
             if (step.state !== "next") continue;
             steps[n] = { ...step, question: null };
@@ -272,16 +270,26 @@ export class Changes implements Steps {
             const { operation, input: value, options } = work.actions.get(n)!;
             if (operation.agent === "asks") steps[n] = { ...steps[n]!, question: await this.#ask(work.actor, operation, value, options) };
           }
+          const remember = selected.some(i => steps[i - 1]!.because.includes("private")) ? proposal.conversation : undefined;
+          const visible = selected.map(i => [i, steps[i - 1]!.shown, steps[i - 1]!.because]);
+          const input = { plan: work.plan, steps: selected, of: digest(JSON.stringify([visible, remember])) };
+          const key = `${work.plan}/allow/${input.of}`;
+          done = this.#book.asking(input, remember);
+          const full = steps.filter(one => one.question).length === limits.steps;
+          const preview = !full && selected.length ? (await work.actor.call(allowSteps, input, { key, dry: true })).plan : undefined;
+          const question = full ? steps[0]!.question : preview ? await this.#ask(work.actor, allowSteps, input, { key, plan: preview.seal }) : null;
+          if (full) steps[0] = { ...steps[0]!, question: null };
           row = await this.#save(work, "waits", { chosen: selected, asked: selected, question }, row.$.revision);
           row = await this.#watch(work, row);
           if (row.state !== "waits") return row;
           if (over()) break;
           if (!same(row.chosen, selected)) continue;
-          if (!preview) throw changed();
-          await work.actor.call(allowSteps, input, { key, plan: preview.seal });
+          if (preview) await work.actor.call(allowSteps, input, { key, plan: preview.seal });
+          else if (!full) throw changed();
           if (over()) break;
           const claimed = await this.#save(work, "working", undefined, row.$.revision);
           if (claimed.state !== "working") return claimed;
+          resume();
           return await this.#perform(work, selected) ?? this.#save(work, "stopped");
         } catch (error) {
           const latest = this.#book.get(work.plan);
@@ -294,11 +302,11 @@ export class Changes implements Steps {
           return this.#save(work, "stopped");
         } finally {
           scope.abort();
-          done();
+          done?.();
         }
       }
       return this.#save(work, "over");
-    } finally { proposal.rests?.(false); }
+    } finally { resume(); }
   }
 
   async #recover(row: Plan): Promise<void> {

@@ -61,7 +61,7 @@ export const asksBecause = {
   kind: { zh: "这类修改要先问你", en: "This kind of change needs your permission" },
   deletes: { zh: "会永久删除，不能恢复", en: "It deletes something permanently" },
   leaves: { zh: "会发到 Orbit 之外，不能撤回", en: "It leaves Orbit and can’t be taken back" },
-  private: { zh: "Agent 读过私密内容，写入后别人可能看到", en: "The agent has read something private, and others may be able to read what it writes" },
+  private: { zh: "Agent 读过私密内容，写入后别人可能看到。同意只在本次对话中有效。", en: "This agent read private information that others may see in its changes. Permission applies only to this conversation." },
   rights: { zh: "会扩大权限", en: "It grants more rights" },
   limits: { zh: "会改变 Agent 可以做什么或花多少钱", en: "It changes what the agent can do or spend" },
   link: { zh: "这项修改来自外部链接", en: "An external link requests this change" },
@@ -165,7 +165,7 @@ export const allowSteps = operation({
   name: { zh: "允许修改", en: "Allow the changes" },
   what: { zh: "只由 Orbit 自己调用：请本人允许选中的几项修改。", en: "Called only by Orbit itself, to ask the person for the changes that are ticked." },
   input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps), of: text(100) }),
-  writes: [writes(plans, { fields: ["state"] })],
+  writes: [writes(approvals, { create: true })],
   refuses: { over: refusals.over, changed: refusals.changed, empty: refusals.empty, "not-allowed": onlyOrbit },
   says: ({ steps }, language) => language === "zh" ? `允许 ${steps.length} 项修改` : `Allow ${steps.length} ${steps.length === 1 ? "change" : "changes"}`,
 });

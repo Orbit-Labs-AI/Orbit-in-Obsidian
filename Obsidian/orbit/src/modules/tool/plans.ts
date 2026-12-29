@@ -2,6 +2,7 @@ import {
   allowSteps, chooseSteps, declineSteps, forgetPlan, getSteps, keepPlan, limits, plans,
   type Became, type Change, type FromStep, type Plan, type Step,
 } from "../../contracts/tool.ts";
+import { approvalOperations } from "./approvals.ts";
 import { Refusal, type Context, type Eye, type Json, type Of, type Revision, type Tx } from "../../kernel/index.ts";
 
 type Earlier = Pick<Step, "state" | "out">;
@@ -59,7 +60,7 @@ export class Plans {
   readonly session = crypto.randomUUID();
   readonly #context: Context;
   readonly #writing = new Map<PlanKey, Saved | null>();
-  readonly #asking = new Map<PlanKey, Allow>();
+  readonly #asking = new Map<PlanKey, { readonly input: Allow; readonly conversation?: string | undefined }>();
 
   constructor(context: Context) {
     this.#context = context;
@@ -88,8 +89,8 @@ export class Plans {
     }
   }
 
-  asking(input: Allow): () => void {
-    this.#asking.set(input.plan, input);
+  asking(input: Allow, conversation: string | undefined): () => void {
+    this.#asking.set(input.plan, { input, conversation });
     return () => { this.#asking.delete(input.plan); };
   }
 
@@ -124,10 +125,14 @@ export class Plans {
     },
     allowSteps: (tx: Tx, input: Allow) => {
       const wanted = this.#asking.get(input.plan);
-      if (!wanted || wanted.of !== input.of) throw new Refusal("not-allowed", allowSteps.refuses["not-allowed"]);
+      if (!wanted || wanted.input.of !== input.of) throw new Refusal("not-allowed", allowSteps.refuses["not-allowed"]);
       const row = this.#waiting(tx, input.plan);
-      if (!input.steps.length || input.steps.join() !== wanted.steps.join() || input.steps.join() !== row.chosen.join()) {
+      if (!tx.by.agent || tx.by.agent.id !== row.agent.id || (tx.by.agent.session ?? null) !== row.agent.session) throw new Refusal("not-allowed", allowSteps.refuses["not-allowed"]);
+      if (!input.steps.length || input.steps.join() !== wanted.input.steps.join() || input.steps.join() !== row.chosen.join()) {
         throw new Refusal("changed", allowSteps.refuses.changed);
+      }
+      if (wanted.conversation) {
+        approvalOperations.createApproval(tx, { agent: row.agent.id, rule: { kind: "private", conversation: wanted.conversation } });
       }
     },
     chooseSteps: (tx: Tx, { plan, steps }: Of<typeof chooseSteps.input>) => {
