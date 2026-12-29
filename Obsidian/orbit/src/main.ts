@@ -206,6 +206,7 @@ export default class OrbitPlugin extends Plugin {
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
+        pasting: shell.pastingExtension,
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },

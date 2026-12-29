@@ -431,6 +431,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     createRenderLifetime: () => new LifetimeBridge(),
 
     async renderMarkdown(markdown, container, sourcePath, lifetime) {
+      container.dataset.orbitPaper = "";
       const comp = lifetime instanceof LifetimeBridge ? lifetime.component : new Component();
       await MarkdownRenderer.render(app, markdown, container, sourcePath, comp);
     },

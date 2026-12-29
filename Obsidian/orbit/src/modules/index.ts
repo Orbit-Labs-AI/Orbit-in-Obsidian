@@ -5,6 +5,7 @@ import { alphainoModule } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
+import { cardModule } from "../contracts/card.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
@@ -52,6 +53,7 @@ export const modules: readonly Module[] = [
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
+  { of: cardModule, load: () => import("./card/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },

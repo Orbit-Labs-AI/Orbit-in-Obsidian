@@ -44,6 +44,7 @@ export interface EditorServiceOptions {
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly registerEditorExtension?: (extension: NoteExtension) => void;
   readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
+  readonly pasting?: NoteExtension;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -173,6 +174,7 @@ export function createEditorServices(
         triggers: triggerSuggest.all,
         writings,
         clock: runtime.clock,
+        ...(options.pasting ? { pasting: options.pasting } : {}),
         ...(options.merge ? { merge: options.merge } : {}),
         ...(options.banner ? { banner: options.banner } : {}),
         ...(options.button ? { button: options.button } : {}),

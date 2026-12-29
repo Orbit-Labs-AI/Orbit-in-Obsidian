@@ -13,6 +13,7 @@ export interface CoreOptions {
   readonly enterSends: boolean;
   readonly sends: boolean;
   readonly clock?: FieldClock;
+  readonly pasting?: Extension;
   note(): string;
   onChange(typed: boolean, update: ViewUpdate): void;
   onSubmit(): boolean;

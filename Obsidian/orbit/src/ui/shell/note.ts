@@ -4,7 +4,7 @@ import { state, type Child, type Ground, type Live, type State } from "../compon
 import type { Host, Notes, OpenNote, Picked } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
-import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
+import { caretOf, nextCaretStamp, setCaretIn } from "../note-layer/caret.ts";
 import type { Sections } from "./reading.ts";
 
 const inSource = (view: FileView | null | undefined): boolean => view instanceof MarkdownView && view.getMode() === "source";
@@ -118,6 +118,8 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       if (inSource(view)) {
         const from = view.editor.offsetToPos(span.from), to = view.editor.offsetToPos(span.to);
         view.editor.setSelection(from, to);
+        const cm = (view.editor as unknown as { readonly cm?: unknown } | undefined)?.cm;
+        if (cm) setCaretIn(cm, span.to);
         view.editor.scrollIntoView({ from, to }, true);
       } else view.setEphemeralState({ line: new FileText(view.getViewData()).text.slice(0, span.from).split("\n").length - 1 });
     },

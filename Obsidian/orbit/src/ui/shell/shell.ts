@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
@@ -16,9 +16,15 @@ import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
+import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
+import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
+import { createStandInsExtension } from "../note-layer/stand-ins.ts";
+import { readingStandIns } from "./stand-ins.ts";
+import { StandInRegistry } from "../stand-ins.ts";
 import { noteTop, openNote } from "./note.ts";
+import { openPasteStrip } from "./paste-strip.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
 import { guardBlock, Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -47,8 +53,8 @@ export class Shell extends Component {
   readonly #contracts: ReadonlyMap<string, Contract>;
   readonly #fences = new Map<Declared, () => void>();
   readonly #offers = computed((): Offers | null => {
-    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
-    return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value, shell = this;
+    return orbit && { orbit, note: this.#note().value?.path ?? null, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
@@ -64,6 +70,9 @@ export class Shell extends Component {
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
   readonly #margins: Margins;
+  readonly #standIns: StandInRegistry;
+  readonly #pasting: PastingRegistry;
+  readonly #pastingExtension: ReturnType<typeof createPastingExtension>;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -83,6 +92,17 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
+    this.#standIns = new StandInRegistry(error => this.host.report(error));
+    this.#pasting = new PastingRegistry(error => this.host.report(error));
+    this.#pastingExtension = createPastingExtension({
+      host: this.host,
+      registry: this.#pasting,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? null : null;
+      },
+      openStrip: (_view, place, session, onClosed) => openPasteStrip(this.host, place, session, onClosed),
+    });
     this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
@@ -123,8 +143,12 @@ export class Shell extends Component {
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => noteTop(this.#plugin.app, this.host, this.host.life, setup),
       noteMargin: setup => this.#margins.keep(setup),
+      standIns: given => this.#standIns.register(given),
+      pasting: given => this.#pasting.register(given),
     });
   }
+
+  get pastingExtension() { return this.#pastingExtension; }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };
 
@@ -154,9 +178,25 @@ export class Shell extends Component {
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
     this.#plugin.registerEditorExtension([caretSource(editorInfoField), this.#margins.extension]);
-    this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
-    this.#plugin.registerMarkdownPostProcessor((root, context) => {
-      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    this.#plugin.registerEditorExtension(this.#pastingExtension);
+    this.#plugin.registerEditorExtension(createStandInsExtension({
+      host: this.host,
+      registry: this.#standIns,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? "" : "";
+      },
+      isLivePreview: state => Boolean(state.field(editorLivePreviewField as never, false)),
+    }));
+    const read = readingStandIns(this.host, this.#standIns, (el, end) => {
+      const child = new MarkdownRenderChild(el);
+      child.onunload = end;
+      return child;
+    });
+    this.#plugin.registerMarkdownPostProcessor((el, context) => {
+      this.#sections.hear(el, context);
+      if (context.getSectionInfo(el)) renderedMarks(app, el, true);
+      read(el, context);
     });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
@@ -175,7 +215,11 @@ export class Shell extends Component {
     });
     this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
+      if (!file) return;
+      const line = this.#linkLineOf(editor);
+      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.#language, this.#choose);
+    }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
 
@@ -282,6 +326,20 @@ export class Shell extends Component {
       if (orbit) orbit.report(declared.what.id, error);
       else this.refused(error);
     }));
+  }
+
+  #linkLineOf(editor: Editor): number | null {
+    const lineIndex = editor.getCursor().line;
+    const text = editor.getLine(lineIndex);
+    if (!parseLinkLine(text)) return null;
+    return insideBlock(editor.getValue(), lineIndex) ? null : lineIndex + 1;
+  }
+
+  #linkAtCursor() {
+    const view = this.#plugin.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view?.file || view.getMode() !== "source") return null;
+    const line = this.#linkLineOf(view.editor);
+    return line ? { path: view.file.path, line } : null;
   }
 
   #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {

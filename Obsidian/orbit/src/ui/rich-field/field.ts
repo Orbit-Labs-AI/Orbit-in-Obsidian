@@ -1,4 +1,5 @@
 import type { App } from "obsidian";
+import type { Extension } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { setLocked, type Core, type CoreOptions } from "./core.ts";
 import { picksChangeReason, picksEqual, picksOf } from "./picks.ts";
@@ -21,6 +22,7 @@ export interface Inner {
   readonly triggers?: Iterable<Trigger>;
   readonly sends?: boolean;
   readonly clock?: FieldClock;
+  readonly pasting?: Extension;
   onUpdate?(typed: boolean, update: ViewUpdate): void;
 }
 
@@ -54,6 +56,7 @@ export class OrbitField extends Component implements Field {
       enterSends: shape === "line" || options.enter === "send",
       sends: inner.sends ?? false,
       ...(inner.clock ? { clock: inner.clock } : {}),
+      ...(inner.pasting ? { pasting: inner.pasting } : {}),
       note: this.#note,
       onChange: (typed, update) => {
         inner.onUpdate?.(typed, update);
@@ -199,8 +202,12 @@ export function createField(
   parent: HTMLElement,
   options: FieldOptions,
   triggers?: Iterable<Trigger>,
+  pasting?: Extension,
 ): Field {
   return host.owner.addChild(
-    new OrbitField(host, parent, options, { triggers: triggers ?? registeredTriggers(host.app) }),
+    new OrbitField(host, parent, options, {
+      triggers: triggers ?? registeredTriggers(host.app),
+      ...(pasting ? { pasting } : {}),
+    }),
   );
 }
