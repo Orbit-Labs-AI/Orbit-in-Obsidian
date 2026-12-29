@@ -289,7 +289,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
     "mention.links", "mention.put-away", "mention.sendings",
-    "message.acknowledgements", "message.co-senders", "message.drafts", "message.messages", "message.reply-waits",
+    "message.drafts",
     "model.choices", "model.consents", "model.exchanges", "model.payers",
     "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);

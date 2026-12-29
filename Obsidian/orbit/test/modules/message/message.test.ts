@@ -68,7 +68,9 @@ const only = (code: string) => (error: unknown) => {
 };
 
 test("message module is registered in src/modules/index.ts", () => {
-  assert.ok(appModules.some(one => one.of === messageModule));
+  const entry = appModules.find(one => one.of.id === messageModule.id);
+  assert.ok(entry);
+  assert.ok(entry.of.gives?.some(g => g.id === messages.id));
 });
 
 test("contract rules from talk-message-cut proof hold for concernOf, mayWithdraw, messageOf, standsUntil, itemsOf and examples", { tags: ["message.board", "message.for-agents", "message.shown-until"] }, () => {

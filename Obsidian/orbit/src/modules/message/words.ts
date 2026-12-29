@@ -1,6 +1,6 @@
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { limits, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
-import type { Name } from "../../kernel/index.ts";
+import { concernOf, limits, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
+import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import type { Language, Words } from "../../ui/index.ts";
 
@@ -127,6 +127,19 @@ export interface NamingContext {
 export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
   if (workspace === "solo") return () => true;
   return (person, written) => person === me || identity?.who(person, { device: written.device, old: written.old }) === me;
+}
+
+export function messageConcern(
+  row: Pick<Message, "message" | "to" | "automatic" | "coSenders" | "askReply" | "$">,
+  by: By,
+  mine: Mine,
+  look: Pick<Eye, "get">,
+  alone: boolean,
+): Concern | null {
+  const base = concernOf(row, by, mine);
+  if (base !== null) return base;
+  if (!alone && !by.agent && look.get(replyWaits, waitOf(row.message, by.person)) !== undefined) return "to-me";
+  return null;
 }
 
 export function clip(raw: string, most: number): string {

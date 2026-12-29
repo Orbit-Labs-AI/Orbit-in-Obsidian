@@ -5,7 +5,7 @@ import type { Context } from "../../kernel/index.ts";
 export function activeRequestsFor(rows: Iterable<RequestRow>, message: MessageKey): readonly RequestRow[] {
   const out: RequestRow[] = [];
   for (const req of rows) {
-    if ((req.state === "queued" || req.state === "working") && req.on.includes(message)) {
+    if (req.state === "working" && req.on.includes(message)) {
       out.push(req);
     }
   }

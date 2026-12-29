@@ -400,11 +400,11 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
             selected: selectedIds,
             multiple: true,
             kind: "people",
-            workspace: "personal",
+            workspace: alone ? "personal" : "team",
             place: "dialog",
             searchable: true,
             placeholder: words.toPlaceholder,
-            note: hasAgents ? undefined : words.toNoAgentsNote,
+            note: alone && !hasAgents ? words.toNoAgentsNote : undefined,
             nameOf: id => describeSavedRecipient(id, savedById, naming),
           }),
           titleOpen.value

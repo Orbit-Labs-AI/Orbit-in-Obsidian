@@ -12,9 +12,11 @@ import {
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import type { Actor } from "../../../src/contracts/access.ts";
 import { readOps } from "../../../src/modules/message/read.ts";
 import { boardUpdateEntries } from "../../../src/modules/message/board.ts";
 import { discoverSoloRecipients, discoverTeamRecipients } from "../../../src/modules/message/recipients.ts";
+import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
@@ -146,7 +148,7 @@ test("message.ask-people & message.waiting: ask people to reply, filter waiting 
   const team = new WorkspaceDevice(world, "team", "gh-alice");
   await team.open();
   t.after(() => team.close());
-  const { person } = callers(team, world);
+  const { person, agent } = callers(team, world);
   const alice = person("gh-alice"), bob = person("gh-bob"), carol = person("gh-carol");
 
   const { out: { message: m1 } } = await alice(createMessage, {
@@ -194,9 +196,33 @@ test("message.ask-people & message.waiting: ask people to reply, filter waiting 
   const waitingReAsked = (await alice(listMessages, { waiting: true })).out;
   assert.deepEqual(waitingReAsked.messages.map(m => m.message), [m2]);
 
+  const dave = person("gh-dave");
+  const strangerBot = agent("gh-bob", "scout");
+  const bobBot = agent("gh-bob", "pi");
+  await assert.rejects(() => strangerBot(confirmCoSender, { message: m1 }), only("missing"));
+  await assert.rejects(() => strangerBot(askPeople, { message: m1, people: ["gh-dave"] }), only("missing"));
+  await assert.rejects(() => strangerBot(endWaiting, { message: m1, person: "gh-bob" }), only("missing"));
+
+  await alice(askPeople, { message: m2, people: ["gh-dave"] });
+  const daveList = (await dave(listMessages, {})).out;
+  assert.equal(daveList.messages.some(m => m.message === m2), true, "person asked later via askPeople can list the message");
+  const daveDetail = (await dave(getMessage, { message: m2 })).out;
+  assert.equal(daveDetail.message.message, m2);
+  const daveInbox = (await dave(listWaiting, {})).out;
+  assert.equal(daveInbox.entries.some(e => e.entry === markedAs(m2).entry), true, "person asked later sees the message in Inbox");
+  assert.equal((await dave(acknowledgeMessage, { message: m2 })).out.was, "noted");
+
+  const { out: { message: m3 } } = await alice(createMessage, {
+    to: [{ to: "person", person: "gh-bob" }, { to: "agent", person: "gh-bob", agent: "pi" }],
+    title: "Shared with Bob and Pi",
+    text: "Bob please reply.",
+    askReply: ["gh-bob"],
+  });
+  await assert.rejects(() => bobBot(endWaiting, { message: m3, person: "gh-bob" }), only("not-yours"));
+  await assert.rejects(() => bobBot(endWaiting, { message: m3 }), only("not-yours"));
+
   const withdrawnEvents: string[] = [];
-  const stopSignal = team.orbit.me.on(messageWithdrawn, payload => { withdrawnEvents.push(payload.message); });
-  t.after(stopSignal);
+  team.orbit.me.on(messageWithdrawn, payload => { withdrawnEvents.push(payload.message); });
   const m2Row = team.orbit.me.get(messages, m2)!;
   await alice(withdrawMessage, { message: m2 }, { expect: m2Row.$.revision });
   await Promise.resolve();
@@ -289,7 +315,6 @@ test("message.recipients (team) and board.notices-tab (release updates share Inb
   };
   const releaseSource: WaitingSource = {
     read: () => ({ entries: [releaseEntry] }),
-    opens: () => null,
   };
   const releaseContract = contract({
     id: "test-releases",
@@ -325,4 +350,40 @@ test("message.recipients (team) and board.notices-tab (release updates share Inb
   assert.equal(afterBoard[0]!.read, true, "marking read on board/inbox shares one mark");
   const afterInbox = (await me(listWaiting, {})).out.entries.find(e => e.entry === releaseEntry.entry);
   assert.equal(afterInbox?.read, true, "Inbox Updates sees the exact same read state");
+});
+
+test("message access record rules enforce immutability, author withdrawal, and self-only team actions", { tags: ["message.withdraw", "message.co-senders", "message.got-it", "message.ask-people"] }, () => {
+  const actor = (person: string, extra: Partial<Actor> = {}): Actor => ({
+    person, device: "d1", maintains: false, solo: false, now: 1_000, restores: false, ...extra,
+  });
+  const alice = actor("gh-alice"), bob = actor("gh-bob"), bobAgent = actor("gh-bob", { agent: { id: "pi" } });
+  const msgRow = {
+    message: "message:m1",
+    to: [{ to: "person", person: "gh-bob" }],
+    title: "Notice",
+    said: { text: "Body", names: [] },
+    about: [],
+    automatic: false,
+    coSenders: [{ to: "person", person: "gh-bob" }],
+    $: { revision: "r1", open: [], made: { act: "a1", n: 1, device: "d1", at: "2026-12-29T10:00:00.000Z", by: { person: "gh-alice" } } },
+  } as unknown as Message;
+  const knownMsg = { before: msgRow, wrote: () => null };
+  const other = (_of: unknown, key: string) => key === "message:m1" ? knownMsg : null;
+
+  assert.equal(mayChangeMessage({ is: "change", key: msgRow.message, before: msgRow, wrote: () => null, field: "title", old: "Notice", new: "Edited", other: other as never }, alice).yes, false);
+  assert.equal(mayChangeMessage({ is: "delete", key: msgRow.message, before: msgRow, wrote: () => null, other: other as never }, alice).yes, true);
+  assert.equal(mayChangeMessage({ is: "delete", key: msgRow.message, before: msgRow, wrote: () => null, other: other as never }, bob).yes, false);
+
+  assert.equal(mayChangeCoSenderConfirm({ is: "create", key: "message:m1/person:gh-bob", set: { message: msgRow.message, sender: { to: "person", person: "gh-bob" }, confirmed: true, at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bob).yes, true);
+  assert.equal(mayChangeCoSenderConfirm({ is: "create", key: "message:m1/person:gh-bob", set: { message: msgRow.message, sender: { to: "person", person: "gh-bob" }, confirmed: true, at: "2026-12-29T10:01:00.000Z" }, other: other as never }, alice).yes, false);
+
+  assert.equal(mayChangeAcknowledgement({ is: "create", key: "message:m1/gh-bob", set: { message: msgRow.message, person: "gh-bob", at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bob).yes, true);
+  assert.equal(mayChangeAcknowledgement({ is: "create", key: "message:m1/gh-bob", set: { message: msgRow.message, person: "gh-bob", at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bobAgent).yes, false);
+  assert.equal(mayChangeAcknowledgement({ is: "create", key: "message:m1/gh-bob", set: { message: msgRow.message, person: "gh-bob", at: "2026-12-29T10:01:00.000Z" }, other: other as never }, alice).yes, false);
+
+  const waitRow = { wait: "message:m1/gh-bob", message: msgRow.message, person: "gh-bob", status: "waiting" as const, endedBy: null, at: "2026-12-29T10:00:00.000Z", $: msgRow.$ };
+  assert.equal(mayChangeReplyWait({ is: "create", key: waitRow.wait, set: { message: msgRow.message, person: "gh-bob", status: "waiting", at: "2026-12-29T10:00:00.000Z" }, other: other as never }, alice).yes, true);
+  assert.equal(mayChangeReplyWait({ is: "create", key: waitRow.wait, set: { message: msgRow.message, person: "gh-bob", status: "waiting", at: "2026-12-29T10:00:00.000Z" }, other: other as never }, bob).yes, false);
+  assert.equal(mayChangeReplyWait({ is: "change", key: waitRow.wait, before: waitRow, wrote: () => null, field: "status", old: "waiting", new: "replied", other: other as never }, bob).yes, true);
+  assert.equal(mayChangeReplyWait({ is: "change", key: waitRow.wait, before: waitRow, wrote: () => null, field: "status", old: "waiting", new: "replied", other: other as never }, bobAgent).yes, false);
 });

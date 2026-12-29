@@ -57,7 +57,7 @@ test("messages block hides recipients in solo mode, parses Chinese and English l
     act: () => null,
     acts: () => [],
   });
-  assert.equal(parsedSolo.findings.filter(f => f.severity === "error").length, 0, JSON.stringify(parsedSolo.findings));
+  assert.equal(parsedSolo.findings.filter(f => f.level === "wrong").length, 0, JSON.stringify(parsedSolo.findings));
   assert.equal(parsedSolo.title, "Unread about this note");
 
   const parsedSoloWithTo = readBlock("messages: Team field\nto: Bob", {

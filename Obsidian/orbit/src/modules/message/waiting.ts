@@ -3,12 +3,12 @@ import { act, openItem } from "../../contracts/detail.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { limits as inboxLimits, readMarkState, type Found, type WaitingSource } from "../../contracts/inbox.ts";
-import { coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, itemsOf, markedAs, messages, replyWaits, waitOf } from "../../contracts/message.ts";
+import { coSenderConfirmOf, coSenderConfirms, coSenderKey, itemsOf, markedAs, messages, replyWaits, waitOf } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { bodyStart, clip, mineOf, noteTitle } from "./words.ts";
+import { bodyStart, clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface WaitingDeps {
   readonly context: Context;
@@ -53,7 +53,7 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
-        if (concernOf(row, look.by, mine) !== "to-me") continue;
+        if (messageConcern(row, look.by, mine, look, alone) !== "to-me") continue;
         if (row.$.made.old && !row.asWritten?.late) continue;
         if (row.asWritten && !row.asWritten.sure) continue;
         const { entry, round } = markedAs(row.message);

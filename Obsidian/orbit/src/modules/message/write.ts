@@ -3,14 +3,14 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { ensureFile, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, confirmCoSender, createFromOrbit, createMessage, drafts, endWaiting, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, messageWithdrawn, replyWaits, setDraft, waitOf, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, createFromOrbit, createMessage, drafts, endWaiting, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, messageWithdrawn, replyWaits, setDraft, waitOf, withdrawMessage,
   type CoSender, type Message, type MessageKey, type Recipient,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx } from "../../kernel/index.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
 import { dedupeRecipients, recipientKey } from "./recipients.ts";
-import { deriveTitle, mineOf } from "./words.ts";
+import { deriveTitle, messageConcern, mineOf } from "./words.ts";
 
 export interface WriteDeps {
   readonly context: Context;
@@ -285,7 +285,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       }
       const candidate = { by: tx.by, to, title, text: input.text, names, about, days, coSenders, askReply };
       for (const existing of tx.all(messages)) {
-        if (existing.$.made.old) continue;
+        if (existing.$.made.old || existing.$.private) continue;
         if (firstDifference(existing, candidate, alone) === null) {
           return { message: existing.message, was: "already" as const };
         }
@@ -313,8 +313,9 @@ export function writeOps({ context, register, identity }: WriteDeps) {
     withdrawMessage(tx: Tx, { message }: Of<typeof withdrawMessage.input>) {
       const row = tx.get(messages, message);
       if (!row) throw new Refusal("missing", { zh: "找不到这条消息", en: "This message can’t be found" });
+      const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (tx.by.agent && concernOf(row, tx.by, mine) === null) {
+      if (tx.by.agent && messageConcern(row, tx.by, mine, tx, alone) === null) {
         throw new Refusal("missing", { zh: "找不到这条消息", en: "This message can’t be found" });
       }
       if (!mayWithdraw(row, tx.by, mine)) {
@@ -333,6 +334,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
       const invited = (row.coSenders ?? []).find(one => {
         if (tx.by.agent) return one.to === "agent" && mine(one.person, row.$.made) && one.agent === tx.by.agent.id;
         return one.to === "person" && mine(one.person, row.$.made);
@@ -354,7 +356,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
       const row = tx.get(messages, input.message);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (!row || concernOf(row, tx.by, mine) === null) throw new Refusal("missing", messageRefusals.missing);
+      if (!row || messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
       const ackKey = ackOf(row.message, tx.by.person);
       if (tx.get(acknowledgements, ackKey)) return { message: row.message, was: "already" as const };
       tx.create(acknowledgements, { message: row.message, person: tx.by.person, at: new Date(context.now()).toISOString() }, { key: ackKey });
@@ -366,6 +368,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
       if (!mayWithdraw(row, tx.by, mine)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
       const people = validateAskReply(input.people, false);
       if (!people?.length) throw new Refusal("nobody", messageRefusals.nobody);
@@ -391,11 +394,12 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
       const isAuthor = mayWithdraw(row, tx.by, mine);
       const at = new Date(context.now()).toISOString();
       const targets: By["person"][] = [];
       if (input.person !== undefined) {
-        if (!isAuthor && !mine(input.person, row.$.made)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
+        if (!isAuthor && (tx.by.agent !== undefined || !mine(input.person, row.$.made))) throw new Refusal("not-yours", messageRefusals["not-yours"]);
         const waitKey = waitOf(row.message, input.person);
         const existing = tx.get(replyWaits, waitKey);
         if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
@@ -406,12 +410,13 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         }
         if (!targets.length) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
       } else {
+        if (tx.by.agent !== undefined) throw new Refusal("not-yours", messageRefusals["not-yours"]);
         const selfKey = waitOf(row.message, tx.by.person);
         const existing = tx.get(replyWaits, selfKey);
         if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
         targets.push(tx.by.person);
       }
-      const nextStatus = input.as ?? (isAuthor && !(targets.length === 1 && mine(targets[0]!, row.$.made)) ? "ended" : "replied");
+      const nextStatus = input.as ?? (isAuthor && !(targets.length === 1 && !tx.by.agent && mine(targets[0]!, row.$.made)) ? "ended" : "replied");
       for (const target of targets) {
         const waitKey = waitOf(row.message, target);
         tx.change(replyWaits, waitKey, { status: nextStatus, endedBy: tx.by.person, at });

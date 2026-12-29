@@ -8,7 +8,8 @@
 | --- | --- |
 | `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.get`、`message.list`、`message.withdraw`、`message.open`、`message.set-draft`、`message.confirm-co-sender`、`message.got-it`、`message.ask-people`、`message.end-waiting`）、消息板（`message.board`）、写消息弹窗（`message.new`）、笔记块（`message.block`）、详情条目（`message.item`）和收件箱供给（`message.waiting`） |
 | `answers.ts` | 在 `comment.items` 注册 `message.answers`，确保只有有权查看的读者可讨论消息，无权 Agent 一律返回 `missing` |
-| `asking.ts` | 监听 `message.withdrawn` 并在本机停止该撤回消息上仍在排队或运行中的 Agent 请求 |
+| `asking.ts` | 监听 `message.withdrawn` 并在本机停止该撤回消息上仍在运行中的 Agent 请求 |
+| `rules.ts` | 为消息、共同发送者确认、“知道了”和等待回复向 `access` 提供同步记录权限规则 |
 | `blocks.ts` | 注册 `messages` 笔记块（`message.block`），每位读者仅看到自己的匹配消息，点击后在详情弹窗打开 |
 | `read.ts` | 按 `concernOf` 严格过滤的分页列表与详情读取（`message.list`、`message.get`），实时解析关联项、等待筛选、共同发送者与“知道了”，并拒绝失效游标 |
 | `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息、待回复邀请与待确认共同发送者，处理后即移出收件箱 |

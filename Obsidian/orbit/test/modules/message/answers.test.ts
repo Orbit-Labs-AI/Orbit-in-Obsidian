@@ -89,7 +89,7 @@ test("message.answers: concernOf governs item discussions; unauthorized agents a
   assert.deepEqual(rule.of(m1, scoutStay), { is: "missing" });
 });
 
-test("message.asking: activeRequestsFor selects only queued and working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
+test("message.asking: activeRequestsFor selects only working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
   const mk = (id: string, state: RequestRow["state"], on: readonly string[]): RequestRow => ({
     request: `request:${id}`,
     state,
@@ -101,11 +101,11 @@ test("message.asking: activeRequestsFor selects only queued and working requests
   } as unknown as RequestRow);
   const target = "message:m1" as MessageKey;
   const picked = activeRequestsFor([
-    mk("r1", "queued", [target]),
-    mk("r2", "working", [target]),
-    mk("r3", "publishing", [target]),
-    mk("r4", "answered", [target]),
+    mk("r1", "working", [target]),
+    mk("r2", "publishing", [target]),
+    mk("r3", "answered", [target]),
+    mk("r4", "stopped", [target]),
     mk("r5", "working", ["message:other"]),
   ], target);
-  assert.deepEqual(picked.map(r => r.request), ["request:r1", "request:r2"]);
+  assert.deepEqual(picked.map(r => r.request), ["request:r1"]);
 });

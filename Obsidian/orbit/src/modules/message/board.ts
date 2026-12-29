@@ -2,19 +2,19 @@ import { isActive, requests, type RequestRow } from "../../contracts/agent.ts";
 import { amongOf, openItem, type Act } from "../../contracts/detail.ts";
 import { registerChanged, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { limits as inboxLimits, marks, readMarkState, updateEntries, waiting as waitingPoint, type Found, type MarkRecord, type WaitingSource } from "../../contracts/inbox.ts";
+import { limits as inboxLimits, marks, readMarkState, updateEntries, waiting as waitingPoint, type Found, type Listed, type MarkRecord, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
 import {
-  concernOf, itemsOf, markedAs, mayWithdraw, messages, newMessage, replyWaits, standsUntil, withdrawMessage,
+  itemsOf, markedAs, mayWithdraw, messages, newMessage, replyWaits, standsUntil, withdrawMessage,
   type Concern, type Message, type MessageKey, type ReplyWait,
 } from "../../contracts/message.ts";
 import { Refusal, undo, type ActId, type Context, type Draw, type Eye } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, Button, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
-  type Child, type Fact, type Group, type ToolbarAction, type Words,
+  AlertBar, asWritten, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
+  type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import {
-  bodyStart, dayBucket, dayBucketName, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
+  bodyStart, dayBucket, dayBucketName, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 type Audience = "all" | Concern;
@@ -41,7 +41,9 @@ export function boardUpdateEntries(
   const out: BoardUpdateEntry[] = [];
   const seen = new Set<string>();
   for (const source of sources) {
-    const found: readonly Found[] = source.read(look).entries;
+    const raw = source.read(look);
+    if (!raw || typeof (raw as PromiseLike<unknown>).then === "function") continue;
+    const found: readonly Found[] = (raw as Waiting).entries;
     for (const item of found) {
       if (item.kind !== "update") continue;
       const key = `${item.entry}@${item.round}`;
@@ -49,6 +51,7 @@ export function boardUpdateEntries(
       seen.add(key);
       const mark = readMarkState(look, item.entry, item.round, look.by, alone, Boolean(item.private));
       const atMs = item.since ? Date.parse(item.since) : Number.NaN;
+      const listed: Listed = { ...item, source: "updates", read: mark.read, until: mark.until };
       out.push({
         is: "update",
         id: `update:${item.entry}`,
@@ -60,7 +63,7 @@ export function boardUpdateEntries(
         away: mark.away,
         atMs,
         since: item.since,
-        openAct: source.opens(item),
+        openAct: source.opens ? source.opens(listed) : null,
       });
     }
   }
@@ -137,14 +140,17 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         if (item.code) { identityNow.value = item.code; return; }
         void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
       }));
+      let waitingGen = 0;
       life.own(stay.items(waitingPoint, items => {
-        const ready: WaitingSource[] = [];
+        const gen = ++waitingGen;
+        const loaded = new Map<string, WaitingSource>();
+        const publish = () => { if (!life.ended && gen === waitingGen) waitingSources.value = [...loaded.values()]; };
         for (const item of items) {
           if (item.id === "message.waiting") continue;
-          if (item.code) { ready.push(item.code); continue; }
-          void item.load().then(code => { if (!life.ended) waitingSources.value = [...waitingSources.peek(), code]; }, () => {});
+          if (item.code) { loaded.set(item.id, item.code); continue; }
+          void item.load().then(code => { loaded.set(item.id, code); publish(); }, () => {});
         }
-        waitingSources.value = ready;
+        publish();
       }));
     }
     if (typeof stay.on === "function") {
@@ -208,7 +214,10 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
 
     const openEntry = async (entry: BoardEntry) => {
       if (entry.is === "update") {
-        if (entry.openAct) await guarded(() => stay.call(entry.openAct!.operation as never, entry.openAct!.input as never));
+        if (entry.openAct) {
+          const { by, input, expect } = entry.openAct;
+          await guarded(() => stay.call(by, input, expect.length ? { expect } : {}));
+        }
         if (!entry.read) await setEntryMarks([{ entry: entry.entry, round: entry.round }], { read: true });
         return;
       }
@@ -292,7 +301,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
 
       const waitingKeys = new Set<MessageKey>();
       for (const req of liveRequests.value) {
-        if (req.state !== "queued" && !isActive(req.state)) continue;
+        if (!isActive(req.state)) continue;
         for (const target of req.on) if (target.startsWith("message:")) waitingKeys.add(target as MessageKey);
       }
       if (!alone) {
@@ -301,7 +310,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
 
       const allEntries: BoardEntry[] = [];
       for (const row of liveMessages.value) {
-        const concern = concernOf(row, meBy, mine);
+        const concern = messageConcern(row, meBy, mine, stay, alone);
         if (concern === null) continue;
         const { entry, round } = markedAs(row.message);
         const mark = readMarkState(stay, entry, round, meBy, alone);
@@ -436,27 +445,17 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         activeChips.push(h(FilterChip, { key: "waiting", label: words.waitingOnly, onRemove: () => { waitingOnly.value = false; } }));
       }
 
-      const tools: Child[] = [
-        h(Button, {
-          key: "write",
-          icon: "pen-line",
-          tone: "main",
-          label: words.write,
-          onPress: () => {
-            if (context.has(screens)) void context.use(screens).open(newMessage);
-          },
-        }),
-      ];
+      const tools: Tool[] = [];
       if (allEntries.length > 0 || hasFilter) {
-        tools.push(h(Button, { key: "filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover }));
+        tools.push({ id: "filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover });
       }
       if (readToPutAway.length > 0) {
-        tools.push(h(Button, {
-          key: "archive-read",
+        tools.push({
+          id: "archive-read",
           icon: "archive",
           label: fill(words.putAwayAllRead, { n: readToPutAway.length }),
           onPress: () => setEntryMarks(readToPutAway.map(entryMarkKey), { away: true }, fill(words.putAwayDone, { n: readToPutAway.length })),
-        }));
+        });
       }
 
       const empty: Child = hasFilter
@@ -484,12 +483,20 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         Page,
         {
           title: words.title,
+          act: {
+            label: words.write,
+            icon: "pen-line",
+            tone: "main",
+            onPress: () => {
+              if (context.has(screens)) void context.use(screens).open(newMessage);
+            },
+          },
           find: allEntries.length > 0 || hasFilter ? { label: words.search, value: search } : undefined,
           tools: tools.length ? tools : undefined,
-          says: activeChips.length ? activeChips : undefined,
+          counts: activeChips.length ? activeChips : undefined,
+          news: problem.value ? h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }) : undefined,
           foot,
         },
-        problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
         filtered.length === 0
           ? empty
           : list<BoardEntry>({

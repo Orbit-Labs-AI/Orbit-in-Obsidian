@@ -5,7 +5,7 @@ import { registerChanged, registeredFiles, type FileKey, type FileRegister } fro
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, confirmCoSender, endWaiting, itemsOf, markedAs, mayWithdraw, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, mayWithdraw, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
   type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
@@ -13,7 +13,7 @@ import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { h, ItemLink, mount, screens, sentence, state, StateMark } from "../../ui/index.ts";
 import {
-  formatMoment, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  formatMoment, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -90,20 +90,25 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
         const lines = keys.map(key => {
           if (key.startsWith("file:")) {
             const fileKey = key as FileKey;
+            const fileRow = stay.get(registeredFiles, fileKey);
+            if (fileRow?.$.private) {
+              return sentence(["{link}", "{link}"], {
+                link: h(ItemLink, { key, to: "note", title: key, hang: true, missing: words.itemMissing, onOpen: () => {} }),
+              });
+            }
             const info = reg?.about(fileKey, stay);
-            if (info?.is === "here") {
+            if (info?.is === "here" && !info.private) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "note", title: noteTitle(info.path), hang: true, onOpen: () => { void ui?.notes.show(info.path); } }),
               });
             }
-            const fileRow = stay.get(registeredFiles, fileKey);
             if (fileRow && !fileRow.gone && !info) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "note", title: noteTitle(fileRow.path), hang: true, onOpen: () => { void ui?.notes.show(fileRow.path); } }),
               });
             }
-            const label = info && "path" in info && info.path ? noteTitle(info.path) : fileRow ? noteTitle(fileRow.path) : key;
-            const missing = info?.is === "on-its-way" ? words.itemAway : info?.is === "deleted" || fileRow?.gone ? words.itemDeleted : words.itemMissing;
+            const label = info && !("private" in info && info.private) && "path" in info && info.path ? noteTitle(info.path) : fileRow ? noteTitle(fileRow.path) : key;
+            const missing = info?.is === "on-its-way" && !info.private ? words.itemAway : info?.is === "deleted" || fileRow?.gone ? words.itemDeleted : words.itemMissing;
             return sentence(["{link}", "{link}"], {
               link: h(ItemLink, { key, to: "note", title: label, hang: true, missing, onOpen: () => {} }),
             });
@@ -136,7 +141,7 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
           }
           if (key.startsWith("message:")) {
             const other = stay.get(messages, key as MessageKey);
-            if (other && concernOf(other, { person: stay.me }, mine) !== null) {
+            if (other && messageConcern(other, { person: stay.me }, mine, stay, stay.workspace.kind === "solo") !== null) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "message", title: other.title, hang: true, onOpen: () => open(key) }),
               });
@@ -172,16 +177,16 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           show({ fate: fate === "on-its-way" ? fate : "unknown" });
           return;
         }
+        const alone = stay.workspace.kind === "solo";
         const mine = mineOf(stay.workspace.kind, stay.me, identity());
         const meBy = { person: stay.me };
-        const concern = concernOf(row, meBy, mine);
+        const concern = messageConcern(row, meBy, mine, stay, alone);
         if (concern === null) {
           show({ fate: "unknown" });
           return;
         }
-        const alone = stay.workspace.kind === "solo";
         const { entry, round } = markedAs(key);
-        const mark = readMarkState(stay, entry, round, meBy, alone);
+        const mark = readMarkState(stay, entry, round, meBy, alone, Boolean(row.$.private));
         const untilMs = standsUntil(row);
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
@@ -224,7 +229,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         if (row.asWritten && !row.asWritten.sure) {
           lines.push({ tone: "warn", words: nameOfWords(words.oldUnsureLine) });
         }
-        const activeAgents = [...stay.all(requests)].filter(req => req.on.includes(key) && (req.state === "queued" || isActive(req.state)));
+        const activeAgents = [...stay.all(requests)].filter(req => req.on.includes(key) && isActive(req.state));
         if (activeAgents.length > 0) {
           lines.push({ words: nameOfWords([words.waitingAgentsLine[0].replace("{n}", String(activeAgents.length)), words.waitingAgentsLine[1].replace("{n}", String(activeAgents.length))]) });
         }
@@ -242,15 +247,15 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting").map(w => w.person)
           : [];
         if (pendingPeople.length > 0) {
-          const who = pendingPeople.map(p => stay.nameOf(p)).join(", ");
-          lines.push({ words: nameOfWords([words.waitingOnPeople[0].replace("{who}", who), words.waitingOnPeople[1].replace("{who}", who)]) });
+          const names = pendingPeople.map(p => stay.nameOf(p));
+          lines.push({ words: nameOfWords([words.waitingOnPeople[0].replace("{who}", names.join("、")), words.waitingOnPeople[1].replace("{who}", names.join(", "))]) });
         }
         const acks = !alone
           ? [...stay.all(acknowledgements)].filter(a => a.message === key)
           : [];
         if (acks.length > 0) {
-          const who = acks.map(a => stay.nameOf(a.person)).join(", ");
-          lines.push({ words: nameOfWords([words.gotItBy[0].replace("{who}", who), words.gotItBy[1].replace("{who}", who)]) });
+          const names = acks.map(a => stay.nameOf(a.person));
+          lines.push({ words: nameOfWords([words.gotItBy[0].replace("{who}", names.join("、")), words.gotItBy[1].replace("{who}", names.join(", "))]) });
         }
         const steps: Step[] = [];
         if (mark.away) {

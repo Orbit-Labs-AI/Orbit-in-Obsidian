@@ -206,7 +206,7 @@ export function discoverTeamRecipients({
     addAgent(me, local.id, local.name || local.id, { status: local.answers ? "ready" : "off" });
   }
   for (const remote of identity?.places() ?? []) {
-    addPerson(remote.person, remote.called);
+    addPerson(remote.person);
     addAgent(remote.person, remote.agent, remote.name || remote.agent, { on: remote.on });
   }
   for (const row of history) {

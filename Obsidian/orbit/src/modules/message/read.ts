@@ -4,14 +4,14 @@ import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from ".
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { marks, readMarkState } from "../../contracts/inbox.ts";
 import {
-  acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, getMessage, itemsOf, limits, listMessages, markedAs, messageRefusals, messages, replyWaits, standsUntil,
+  acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, getMessage, itemsOf, limits, listMessages, markedAs, messageRefusals, messages, replyWaits, standsUntil,
   type Line, type Message, type MessageKey, type Mine,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { clip, mineOf, noteTitle } from "./words.ts";
+import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface ReadDeps {
   readonly context: Context;
@@ -100,7 +100,7 @@ function resolveAboutEntry(
   }
   if (item.startsWith("message:")) {
     const row = eye.get(messages, item as MessageKey);
-    if (row && concernOf(row, eye.by, mine) !== null) {
+    if (row && messageConcern(row, eye.by, mine, eye, context.workspace.kind === "solo") !== null) {
       return { item, title: row.title, path: null, is: "here" };
     }
     return { item, title: null, path: null, is: "unknown" };
@@ -147,7 +147,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       if (input.waiting) {
         const set = new Set<MessageKey>();
         for (const req of eye.all(requests)) {
-          if (req.state !== "queued" && !isActive(req.state)) continue;
+          if (!isActive(req.state)) continue;
           for (const target of req.on) {
             if (target.startsWith("message:")) set.add(target as MessageKey);
           }
@@ -164,7 +164,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       let unreadCount = 0;
 
       for (const row of eye.all(messages)) {
-        const concern = concernOf(row, eye.by, mine);
+        const concern = messageConcern(row, eye.by, mine, eye, alone);
         if (concern === null) continue;
         if (input.of && concern !== input.of) continue;
         if (!input.past && standsUntil(row) <= now) continue;
@@ -211,11 +211,11 @@ export function readOps({ context, register, identity }: ReadDeps) {
 
     getMessage(input: Of<typeof getMessage.input>, eye: Eye): Of<typeof getMessage.output> {
       const row = eye.get(messages, input.message);
+      const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, eye.by.person, identity());
-      if (!row || concernOf(row, eye.by, mine) === null) {
+      if (!row || messageConcern(row, eye.by, mine, eye, alone) === null) {
         throw new Refusal("missing", messageRefusals.missing);
       }
-      const alone = context.workspace.kind === "solo";
       const { entry, round } = markedAs(row.message);
       const { read } = readMarkState(eye, entry, round, eye.by, alone, Boolean(row.$.private));
       const reg = register();

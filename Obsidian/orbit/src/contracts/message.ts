@@ -47,12 +47,12 @@ export const messages = collection({
 });
 export type Message = Rec<typeof messages>;
 
-const whichKey = key("message");
+const messageRef = text<MessageKey>(200);
 export const coSenderConfirmOf = (message: MessageKey, sender: string): string => `${message}/${sender}`;
 export const coSenderConfirms = collection({
   id: "message.co-senders", feature: "message.co-senders", name: { zh: "共同发送者确认", en: "Co-sender confirmations" },
   key: { confirm: text(300) },
-  fields: { message: whichKey, sender: coSender, confirmed: flag(), at: moment() },
+  fields: { message: messageRef, sender: maybe(coSender), confirmed: flag(), at: text(40) },
 });
 export type CoSenderConfirm = Rec<typeof coSenderConfirms>;
 
@@ -60,7 +60,7 @@ export const ackOf = (message: MessageKey, who: string): string => `${message}/$
 export const acknowledgements = collection({
   id: "message.acknowledgements", feature: "message.got-it", name: { zh: "知道了确认", en: "Got it acknowledgements" },
   key: { ack: text(300) },
-  fields: { message: whichKey, person, at: moment() },
+  fields: { message: messageRef, person, at: text(40) },
 });
 export type Acknowledgement = Rec<typeof acknowledgements>;
 
@@ -68,7 +68,7 @@ export const waitOf = (message: MessageKey, who: string): string => `${message}/
 export const replyWaits = collection({
   id: "message.reply-waits", feature: "message.ask-people", name: { zh: "等待回复", en: "Waiting for replies" },
   key: { wait: text(300) },
-  fields: { message: whichKey, person, status: one(["waiting", "replied", "ended"]), endedBy: maybe(person), at: moment() },
+  fields: { message: messageRef, person, status: one(["waiting", "replied", "ended"]), endedBy: maybe(person), at: text(40) },
 });
 export type ReplyWait = Rec<typeof replyWaits>;
 
