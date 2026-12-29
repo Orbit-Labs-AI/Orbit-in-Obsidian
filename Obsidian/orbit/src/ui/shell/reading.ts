@@ -8,6 +8,15 @@ import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-container, mjx-assistive-mml, .mod-header, .mod-footer";
 const WORDLESS = "img, video, audio, iframe, canvas, svg, .internal-embed, hr";
 
+export function guardBlock<A extends unknown[]>(draw: (...args: A) => void | Promise<void>, report: (error: unknown) => void) {
+  return (...args: A) => {
+    try {
+      const work = draw(...args);
+      if (work) return work.catch(report);
+    } catch (error) { report(error); }
+  };
+}
+
 /** Obsidian tells which lines a drawn section shows only while it draws, so the way to ask again is kept with each. */
 export class Sections {
   readonly #asked = new WeakMap<Element, MarkdownPostProcessorContext>();

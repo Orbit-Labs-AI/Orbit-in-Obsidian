@@ -13,6 +13,8 @@ export type Proven =
 export type Where = "before" | "after" | "end"
 /** Text is written as if the block stood alone: `> `, indents and item numbers are added here. */
 export type Edit =
+  | { readonly do: "pin"; readonly at: Place; readonly text: string }
+  | { readonly do: "unpin"; readonly at: Place; readonly text: string }
   | { readonly do: "replace"; readonly at: Place; readonly text: string }
   | { readonly do: "remove"; readonly at: Place }
   | { readonly do: "words"; readonly at: Place; readonly find: string; readonly text: string }
@@ -27,6 +29,7 @@ export type Yes = {
   readonly ok: true
   readonly version: Version
   readonly changes: readonly Change[]
+  readonly rawBack?: readonly Change[]
   readonly back: readonly Edit[]
   /** false: it stands in the open note, and the file follows with the next save. */
   readonly saved: boolean
@@ -52,6 +55,7 @@ export interface Intent {
   /** What the text was, and what it is to become. */
   readonly was: string
   readonly version: string
+  readonly rawBack?: string
   readonly back: readonly Edit[]
   readonly state: "meant" | "pending" | "saved"
 }
@@ -88,6 +92,7 @@ export interface PatchRequest {
   ask?(): void
 }
 export interface WriteRequest {
+  readonly rawBack?: readonly Change[] | undefined
   readonly check?: CheckNote | undefined
   readonly path: string
   readonly by: By
