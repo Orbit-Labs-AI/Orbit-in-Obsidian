@@ -14,7 +14,7 @@ import type { Back } from "./opened.ts"
 const NAME = 100, KEY = "board.view"
 const words = {
   views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], onlyMeShort: ["仅自己", "Only for me"], shared: ["团队共享", "Shared"], sharedShort: ["已共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
-  keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
+  keepShort: ["保存修改", "Save changes"], resetShort: ["放弃修改", "Discard changes"],
   saveAs: ["另存为…", "Save as…"], saveCopy: ["另存视图…", "Save view as…"], saveView: ["保存视图…", "Save view…"], copyLink: ["复制视图链接", "Copy link to view"], rename: ["重命名视图…", "Rename view…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
   name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请输入视图名称", "Enter a view name"], long: ["最多 {n} 个字", "At most {n} characters"],

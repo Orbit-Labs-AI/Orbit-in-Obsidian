@@ -35,7 +35,7 @@ Save a named view when you want the same layout, grouping, sort, field order, de
 1. Open **More** at the top of the board and choose **Save view…** (or **Save view as…** inside an existing saved view).
 2. Type a name and press **Save view** (or Enter).
 
-When you change a saved view, the line below the heading offers **Keep** and **Go back**, or **Save as…** and **Go back** in a view that belongs to somebody else. **More** has **Rename view…** and **Delete view**; deleting a view removes only the arrangement and keeps every task. If you edit the same field on two devices, Orbit asks whether to use the saved version or keep your edit.
+When you change a saved view, the line below the heading offers **Save changes** and **Discard changes**, or **Save as…** and **Discard changes** in a view that belongs to somebody else. **More** has **Rename view…** and **Delete view**; deleting a view removes only the arrangement and keeps every task. If you edit the same field on two devices, Orbit asks whether to use the saved version or keep your edit.
 
 **Copy link to view** in **More** leaves out private notes and folders, even when a filter excludes them. Orbit tells you if it left anything out. The filters on your own board stay as they were.
 

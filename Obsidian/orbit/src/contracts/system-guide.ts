@@ -139,8 +139,8 @@ export const moduleGuides = setting({
   order: 30,
   type: flag(),
   normal: true,
-  name: { zh: "首次进入时引导操作", en: "Guide on first entry" },
-  what: { zh: "第一次打开每个模块时，用浮动卡片逐步指出主要按钮和操作。看过的模块记在这台设备上，可随时在指南里重看或重置。", en: "The first time a module opens, a floating card points at its main buttons and controls step by step. What you have seen stays on this device; replay or reset it from the guide at any time." },
+  name: { zh: "首次进入模块时的操作引导", en: "Module guides on first entry" },
+  what: { zh: "第一次打开每个模块时，浮动卡片逐步指出主要按钮及其操作。已查看引导的模块记录在这台设备上；可随时在指南中重看单个模块的引导，或重置全部模块引导记录。", en: "The first time each module opens, a floating card points step by step to its main buttons and controls. The modules already seen are recorded on this device; you can replay a module guide from the guide at any time, or reset the records for all module guides." },
   says: {
     on: { zh: "在这台设备上第一次打开模块时，{自动显示操作引导}。", en: "On this device, the first time a module opens, {show its guide automatically}." },
     off: { zh: "在这台设备上打开模块时，{不自动显示操作引导}。", en: "On this device, opening a module {does not show its guide automatically}." },
