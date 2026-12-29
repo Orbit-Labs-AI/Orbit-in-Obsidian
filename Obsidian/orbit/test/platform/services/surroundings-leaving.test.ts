@@ -49,15 +49,20 @@ test("surroundings tracks all fields through one source and emits only on real c
 
 test("Obsidian Sync carries a vault only when it is connected to one, not because it is switched on", { tags: ["sync.method-choice"] }, () => {
   const { clock } = new Device(new World(11), []), stop = new AbortController();
-  const carrier = (instance?: object) => {
+  const surroundings = (form: "computer" | "phone", instance?: object) => {
     const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
-    return createObsidianSurroundings({ app, clock, form: "computer", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
+    return createObsidianSurroundings({
+      app, clock, form, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal,
+      apiVersion: "1.16.2",
+      platform: { isIosApp: form === "phone", isAndroidApp: false, isMacOS: form === "computer", isWin: false, isLinux: false },
+      ...(form === "computer" ? { detectGit: () => true } : {}),
+    }).service;
   };
+  const carrier = (instance?: object) => surroundings("computer", instance).carrier;
   const instance = { initialized: true, vaultId: "remote" as string | null, getRemoteVaultId(): string | null { return this.vaultId; } };
   assert.deepEqual([undefined, { ...instance, initialized: false }, instance, { ...instance, getRemoteVaultId: () => "other" }, { ...instance, vaultId: null }].map(carrier),
     ["git", "git", "obsidian-sync", "git", "git"]);
-  const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
-  const { service } = createObsidianSurroundings({ app, clock, form: "phone", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
+  const service = surroundings("phone", instance);
   assert.equal(service.carrier, "obsidian-sync");
   instance.vaultId = null;
   assert.equal(service.carrier, null, "Obsidian says nothing on disconnect; whoever asks gets what holds now");
