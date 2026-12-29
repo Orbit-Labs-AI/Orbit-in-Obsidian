@@ -4,7 +4,7 @@ import {
   clearIncidents, clearRuns, incidentDays, logLimits, logsModule, recordIncident, recordRun, runs,
 } from "../../../src/contracts/logs.ts";
 import {
-  collection, contract, implement, key, operation, Refusal, shape, text, writes, type Context, type Module,
+  collection, contract, implement, key, operation, Refusal, shape, text, writes, type Context, type Module, type Orbit,
 } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { clip, normalizeAddress, stripSecrets } from "../../../src/modules/logs/sanitize.ts";
@@ -52,6 +52,12 @@ const demo: Module = {
   }),
 };
 
+async function openWithLog(world: World, device: Device): Promise<Orbit> {
+  const orbit = await device.open();
+  await world.finish(orbit.part("logs").start());
+  return orbit;
+}
+
 const makeDayIso = (offsetDays: number): string => {
   const ms = Date.UTC(2026, 11, 10, 9, 0, 0) + offsetDays * 86_400_000;
   return new Date(ms).toISOString();
@@ -64,7 +70,7 @@ test("logs module is registered in src/modules/index.ts", { tags: ["logs.inciden
 test("only the module itself writes the log: the window, an agent, the command line, another module and another person are refused, and other modules are left alone", { tags: ["logs.incidents", "logs.runs"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs, demo], "ada");
-  const orbit = await device.open();
+  const orbit = await openWithLog(world, device);
   await world.finish(orbit.part("demo").start());
 
   const offered = orbit.offered({ person: "ada", agent: { id: "alphaino" } }, "agent");
@@ -150,7 +156,7 @@ test("secret stripping, Windows path normalization and surrogate-safe clipping c
 test("error storm trims oldest entries deterministically and increments dropped without too-many", { tags: ["logs.incidents"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs], "ada");
-  const orbit = await device.open();
+  const orbit = await openWithLog(world, device);
   await world.run();
 
   const total = logLimits.incidentsPerDay + 15;
@@ -189,7 +195,7 @@ test("error storm trims oldest entries deterministically and increments dropped 
 test("device collection evicts days beyond 14 and survives abrupt kill/reopen on local disk", { tags: ["logs.incidents"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs], "ada");
-  let orbit = await device.open();
+  let orbit = await openWithLog(world, device);
   await world.run();
 
   for (let d = 0; d < logLimits.incidentDays + 4; d++) {
@@ -210,7 +216,7 @@ test("device collection evicts days beyond 14 and survives abrupt kill/reopen on
   ok(orbit.me.get(incidentDays, "day:2026-12-27"));
 
   device.cut("killed");
-  orbit = await device.open();
+  orbit = await openWithLog(world, device);
   await world.run();
   strictEqual([...orbit.me.all(incidentDays)].length, logLimits.incidentDays);
   ok(orbit.me.get(incidentDays, "day:2026-12-27"));
@@ -219,7 +225,7 @@ test("device collection evicts days beyond 14 and survives abrupt kill/reopen on
 test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs and Windows path normalization", { tags: ["logs.runs"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs], "ada");
-  const orbit = await device.open();
+  const orbit = await openWithLog(world, device);
   await world.run();
 
   const tooManyReads = Array.from({ length: logLimits.readRefs + 1 }, (_, i) => ({
@@ -290,7 +296,7 @@ test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs a
 test("clearIncidents and clearRuns require human press and revisions, isolate each local store and leave workspace records intact", { tags: ["logs.incidents", "logs.runs"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs, demo], "ada");
-  const orbit = await device.open();
+  const orbit = await openWithLog(world, device);
   await world.run();
   const auto = orbit.as({ person: "ada" }, "automatic");
 
