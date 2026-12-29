@@ -1,6 +1,5 @@
 import { boardLimits, kinds, layouts, listBoard, taskKind, type BoardAnswer, type BoardView, type Chip, type Field, type Filter, type FilterContext, type Head, type ItemRow, type KindCode, type KindData, type KindRow, type Layout, type Name, type RowSource, type Value } from "../../contracts/board.ts"
 import { items as itemPages, openItem, openNew, type ItemData } from "../../contracts/detail.ts"
-import { countWaiting as inboxCountWaiting, openInbox } from "../../contracts/inbox.ts"
 import { Refusal, type Item as Contributed, type Json, type Look, type Screen, type Stay } from "../../kernel/index.ts"
 import { localDay } from "../../shared/day.ts"
 import { asWritten, columns, component, derived, EmptyState, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Life, type Line, type Screens, type Sort, type Surface, type Words } from "../../ui/index.ts"
@@ -17,7 +16,6 @@ const pair = (name: Name): Words => [name.zh, name.en]
 const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 const words = {
   tasks: ["任务", "Tasks"],
-  inbox: ["收件箱", "Inbox"],
   search: ["搜索", "Search"],
   layout: ["布局", "Layout"],
   empty: ["这里还没有条目", "Nothing here yet"],
@@ -170,21 +168,17 @@ function formatValue(value: Value | readonly Value[] | undefined, labels?: Reado
 export function kindSwitchLines(
   current: string,
   registered: readonly { readonly data: KindData; readonly openCount?: number | undefined }[],
-  inboxCount: number,
   onSelectKind: (of: string) => void,
-  onOpenInbox?: (() => void) | undefined,
 ): Line[] {
   const out: Line[] = []
-  const add = (id: string, label: Words, icon: string, note: Words | undefined, onPress: () => void) => {
-    out.push({ id, label, icon, section: "open", order: out.length + 1, ...(note ? { note } : {}), onPress })
+  const add = (of: string, name: Words, icon: string, note: Words | undefined) => {
+    out.push({ id: "board.kind." + of, label: name, icon, current: current === of, section: "change", order: out.length + 1, ...(note ? { note } : {}), onPress: () => onSelectKind(of) })
   }
-  if (current !== "task") add("board.kind.task", words.tasks, "square-kanban", undefined, () => onSelectKind("task"))
+  if (current !== "task") add("task", words.tasks, "square-kanban", undefined)
   for (const { data, openCount } of registered) {
+    if (data.page && data.of !== current) continue
     const note: Words | undefined = openCount !== undefined && openCount > 0 ? [String(openCount), String(openCount)] : undefined
-    add("board.kind." + data.of, pair(data.name), current === data.of ? "check" : data.icon, note, () => onSelectKind(data.of))
-  }
-  if (onOpenInbox && inboxCount > 0) {
-    add("board.kind.inbox", words.inbox, "inbox", [String(inboxCount), String(inboxCount)], onOpenInbox)
+    add(data.of, pair(data.name), data.icon, note)
   }
   return out
 }
@@ -231,7 +225,6 @@ export const KindBoard = component({
   const doneOverride = state<BoardView["done"] | undefined>(undefined)
   const archivedOverride = state<boolean | undefined>(undefined)
   const quickTitle = state("")
-  const inboxCount = state(0)
   let stopWatch: (() => void) | undefined
   let initializedFor: string | null = null
 
@@ -251,8 +244,6 @@ export const KindBoard = component({
   life.own(stay.items(itemPages, all => {
     itemInfo.value = new Map(all.map(one => [one.data.kind, one.data]))
   }))
-  const stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => { inboxCount.value = count }, () => { inboxCount.value = 0 })
-  life.own(stopInbox)
 
   const active = derived(() => loaded.value.find(one => one.data.of === ui.props.value.of) ?? null)
   life.effect(() => {
@@ -316,9 +307,7 @@ export const KindBoard = component({
     const turns = () => kindSwitchLines(
       data.of,
       allKinds.map(one => ({ data: one.data, openCount: one.code.rows(stay, today).length })),
-      inboxCount.value,
       switchTo,
-      () => { void stay.call(openInbox, {}) },
     )
     if (missingView.value) {
       const firstLayout = Object.keys(data.views)[0] ?? "list"

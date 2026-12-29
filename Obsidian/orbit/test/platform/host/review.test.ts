@@ -1182,3 +1182,136 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
 });
+
+test("recordHealth.watch supports multiple concurrent aside observers without clobbering", async t => {
+  profile(t);
+  const files = new Map<string, string>();
+  const adapter = obsidian(files, new Set());
+  const { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const { recordHealth } = await import("../../../src/contracts/system.ts");
+  const { contract, implement } = await import("../../../src/kernel/index.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock });
+  t.after(() => sync.dispose());
+  let health: { readonly version: string; watch(show: (aside: number, newer?: boolean) => void): () => void } | undefined;
+  const probeContract = contract({ id: "system", name: { en: "Probe", zh: "探针" }, uses: [recordHealth] });
+  const probeMod = { of: probeContract, load: async () => ({ default: implement(probeContract, ctx => { health = ctx.use(recordHealth); return {}; }) }) };
+  const session = start(app, [probeMod], {}, () => {}, {
+    version: "0.1.0-dev.24", language: () => "en", sync, clock,
+    device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
+    restart: () => {},
+  });
+  try {
+    const running = await session.ready;
+    await running.orbit.part("system").start();
+    assert.ok(health);
+    const seenA: [number, boolean][] = [], seenB: [number, boolean][] = [];
+    const stopA = health.watch((count, newer) => seenA.push([count, Boolean(newer)]));
+    const stopB = health.watch((count, newer) => seenB.push([count, Boolean(newer)]));
+    const futureLine = JSON.stringify({ v: 99, act: "futuredev001.1", n: 1, at: "2026-12-30T00:00:00.000Z", by: { person: "me" }, device: "futuredev", via: "window", op: "test", do: [] }) + "\n";
+    const futureSum = (await hash(futureLine)).slice(0, 20);
+    const futureLog = futureLine + JSON.stringify({ seal: "", of: 1, sum: futureSum }) + "\n";
+    const futurePath = "Orbit-Ob/log/futuredev/futuredev001-1-1." + (await hash(futureLog)).slice(0, 20) + ".jsonl";
+    await adapter.mkdir("Orbit-Ob");
+    await adapter.mkdir("Orbit-Ob/log");
+    await adapter.mkdir("Orbit-Ob/log/futuredev");
+    await adapter.write(futurePath, futureLog);
+    await running.orbit.reread();
+    await running.orbit.still();
+    assert.ok(seenA.some(([c, n]) => c >= 1 && n));
+    assert.ok(seenB.some(([c, n]) => c >= 1 && n));
+    const countABefore = seenA.length, countBBefore = seenB.length;
+    stopA();
+    const futureLine2 = JSON.stringify({ v: 99, act: "futuredev001.2", n: 2, at: "2026-12-30T00:01:00.000Z", by: { person: "me" }, device: "futuredev", via: "window", op: "test", do: [] }) + "\n";
+    const futureSum2 = (await hash(futureLine2)).slice(0, 20);
+    const futureLog2 = futureLine2 + JSON.stringify({ seal: "", of: 1, sum: futureSum2 }) + "\n";
+    const futurePath2 = "Orbit-Ob/log/futuredev/futuredev001-2-2." + (await hash(futureLog2)).slice(0, 20) + ".jsonl";
+    await adapter.write(futurePath2, futureLog2);
+    await running.orbit.reread();
+    await running.orbit.still();
+    assert.equal(seenA.length, countABefore);
+    assert.ok(seenB.length > countBBefore);
+  } finally {
+    await session.close();
+  }
+});
+
+test("start() serializes a restart behind an in-flight close even after the 5s close limit elapses", async t => {
+  profile(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const adapter = obsidian(new Map(), new Set());
+  const { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const { contract, implement } = await import("../../../src/kernel/index.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock });
+  t.after(() => sync.dispose());
+  let secondStarted = false;
+  const secondContract = contract({ id: "secondrun", name: { en: "Second", zh: "第二" } });
+  const secondMod = { of: secondContract, load: async () => ({ default: implement(secondContract, () => { secondStarted = true; return {}; }) }) };
+  const opts = {
+    version: "0.1.0-dev.24", language: () => "en" as const, sync, clock,
+    device: { platform: "phone" as const, form: "phone" as const, system: "ios" as const, macKeys: true },
+    restart: () => {},
+  };
+  const first = start(app, [], {}, () => {}, opts);
+  const running1 = await first.ready;
+  const closeEntered = Promise.withResolvers<void>();
+  const releaseClose = Promise.withResolvers<void>();
+  const realClose = running1.close;
+  (running1 as { close: () => Promise<void> }).close = async () => {
+    closeEntered.resolve();
+    await releaseClose.promise;
+    return realClose();
+  };
+  const closing1 = first.close();
+  await closeEntered.promise;
+  t.mock.timers.tick(5_500);
+  await clock.advance(5_500);
+  await closing1;
+
+  let secondRunEntered = false;
+  const origStat = adapter.stat.bind(adapter);
+  adapter.stat = async path => {
+    secondRunEntered = true;
+    return origStat(path);
+  };
+  const second = start(app, [secondMod], {}, () => {}, opts);
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(secondRunEntered, false);
+  assert.equal(secondStarted, false);
+  releaseClose.resolve();
+  const running2 = await second.ready;
+  await running2.orbit.part("secondrun").start();
+  assert.equal(secondRunEntered, true);
+  assert.equal(secondStarted, true);
+  await second.close();
+});
+
+test("OrbitPlugin restarts and person switches do not accumulate active.register language listeners", async t => {
+  profile(t);
+  const adapter = obsidian();
+  const { orbit: instance } = await plugin(t, adapter);
+  const pluginProto = Object.getPrototypeOf(Object.getPrototypeOf(instance)) as { register: (cb: () => void) => void };
+  const origRegister = pluginProto.register;
+  let registrationsAfterBoot = 0;
+  let counting = false;
+  pluginProto.register = function (cb: () => void) {
+    if (counting) registrationsAfterBoot++;
+    return origRegister.call(this, cb);
+  };
+  try {
+    await instance.onload();
+    await instance.ready;
+    counting = true;
+    await instance.changePerson({ kind: "signIn", name: "alice" });
+    await instance.changePerson({ kind: "signIn", name: "bob" });
+    assert.equal(registrationsAfterBoot, 0);
+  } finally {
+    pluginProto.register = origRegister;
+    await instance.close();
+  }
+});

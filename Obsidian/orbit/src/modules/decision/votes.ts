@@ -2,7 +2,7 @@ import { correctWording, decisionFields, decisions, decisionRefusals, reword, tu
 import { sends } from "../../contracts/detail.ts";
 import { digest, type Context, type Draw, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, Segmented, sentence, state, UnfoldingAction, WritingField, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
@@ -62,11 +62,11 @@ export const votes = (context: Context, people: People, who?: Who): Draw => (scr
       });
       return [
         stale && h(AlertBar, { tone: "warn", text: pair(decisionRefusals.reworded), exits: [{ label: ["从现在的措辞重新改", "Begin again from the new words"], onPress: () => { begin(row); } }] }),
-        h(PlainField, { key: "question", kind: "words", label: pair(decisionFields.question), value: question, keep: keep("question"), first: true }),
-        h(Native, { key: "begin", mount: (_: HTMLElement, life: Life) => { life.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus()); } }),
+        h(WritingField, { key: "question", lines: "one", label: pair(decisionFields.question), value: question, keep: keep("question"), first: true }),
+        h(Native, { key: "begin", mount: (_: HTMLElement, life: Life) => { life.frame(() => screen.el.querySelector<HTMLElement>("[data-first]")?.focus()); } }),
         ...options.filter(one => !gone.includes(one.id)).map(({ id, words }) => h(ActionRow, { key: id, label: pair(decisionFields.options), end: options.length - gone.length + (more ? 1 : 0) > 2 && h(UnfoldingAction, { label: ["移除", "Remove"], icon: "minus", onPress: () => { removed.value = [...gone, id]; } }) },
-          h(PlainField, { kind: "words", label: pair(decisionFields.options), value: words, keep: keep(id) }))),
-        h(PlainField, { key: "added", kind: "words", label: ["再加一个选项", "One more option"], value: added, keep: keep("added") }),
+          h(WritingField, { lines: "one", label: pair(decisionFields.options), value: words, keep: keep(id) }))),
+        h(WritingField, { key: "added", lines: "one", label: ["再加一个选项", "One more option"], value: added, keep: keep("added") }),
         count > 0 && touched && h(Segmented, { label: ["这次修改", "This change"], along: "column", value: kind, options: [
           { id: "slip", label: ["只是更正", "Only a correction"], note: [`意思不变，${count} 张选票继续有效。`, count === 1 ? "It means the same; the vote that was cast goes on counting." : `It means the same; the ${count} votes that were cast go on counting.`], ...other && { blocked: ["选项有增减，只能重新投票", "Options were added or removed, so people have to vote again"] as const } },
           { id: "anew", label: ["换个问题重新投", "A new question"], note: [`${count} 人要重新投票，原来的选票留在历史里。`, count === 1 ? "One person has to vote again; the old vote stays in the history." : `${count} people have to vote again; the old votes stay in the history.`] },

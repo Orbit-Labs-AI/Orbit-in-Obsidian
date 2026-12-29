@@ -26,6 +26,8 @@ export const UnfoldingAction = component({
     blocked: s.optional(s.words()),
     /** One stop of a group that is walked through with the arrow keys. */
     stop: s.preset(s.flag(), true),
+    /** The name the action is known by in the page, as `data-orbit-action`. */
+    action: s.optional(s.text()),
   },
   words: {},
   role: "button",
@@ -54,14 +56,15 @@ export const UnfoldingAction = component({
     if (told || !button.current) return;
     told = true;
     hint(ui.ground, ui.life, button.current, {
-      turn,
+      turn, soon: true,
       text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || words === "icon" || side.peek() === "none" ? ui.say(label) : null; },
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });
   });
-  return ({ icon, label, words, toward, tone, pressed, blocked, stop }) =>
+  return ({ icon, label, words, toward, tone, pressed, blocked, stop, action }) =>
     createElement("button", {
       ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked), named: turn.value === "mine" }),
+      ...(action ? { "data-orbit-action": action } : {}),
       type: "button", ref: button, onClick: press, ...reach, tabIndex: stop ? undefined : -1,
       "aria-pressed": pressed, ...popup(words === "column" || words === "slip"),
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,

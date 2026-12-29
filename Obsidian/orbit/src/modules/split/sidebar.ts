@@ -162,6 +162,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
       const layout = engine.readDeviceState(context), mode = context.setting(settingLayout);
       const signature = JSON.stringify([layout.localHidden, layout.reveals]);
       if (layout.unified || mode === "single") {
+        ui.noticeSurface?.("split", "split.explorer", false);
         active?.close();
         active = lists = masks = undefined;
         return;
@@ -223,7 +224,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
       await draw();
     };
     refresh(true);
-    return () => { ended = true; refresh = undefined; flushDraw = undefined; active?.close(); active = undefined; };
+    return () => { ended = true; refresh = undefined; flushDraw = undefined; ui.noticeSurface?.("split", "split.explorer", false); active?.close(); active = undefined; };
   }, unavailable));
   return {
     async flush() {
