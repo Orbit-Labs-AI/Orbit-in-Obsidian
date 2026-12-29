@@ -525,7 +525,7 @@ export const Thread = component({
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
     const shown = expandable && expanded ? full! : text;
-    const note = says ?? (lost ? words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", part("passage-text", { expanded }), shown)];
+    const note = says ?? (lost ? words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", part("passage-text", { expanded, expandable }), shown)];
     return createElement("li", { ...part("passage", { lost }), key },
       createElement("div", part("passage-line"),
         onJump
