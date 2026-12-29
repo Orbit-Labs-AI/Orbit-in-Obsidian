@@ -21,7 +21,7 @@ Run the note check to find missing or unused entries and entries that need updat
 
 ## Keep your references
 
-Run **Open the references**. Search by author, Pinyin, title, year or identifier. Open a row to correct it or go to a note that cites it. Use **Possible duplicates** to compare similar records. Merge only when they describe the same work. The old labels still work. You can undo the merge.
+Run **Open the references**. Search by author, Pinyin, title, year or identifier. Open a row to correct it or go to a note that cites it. Use **Possible duplicates** to compare similar records. Merge only when they describe the same work. Citations written as `[^label]` before a rename or merge still work with their original labels. You can undo the merge.
 
 ## Use Zotero and reference files
 
@@ -31,7 +31,7 @@ On any device, add the vault path of a BibTeX or CSL JSON file to **Reference fi
 
 ## Choose a style and tidy the list
 
-Choose Orbit plain, GB/T 7714—2025, APA or IEEE in **Citation style**. To override the choice for a folder, add a row such as `Reports = gbt` under **Folder styles**. The closest matching folder wins.
+Under **Citation style**, choose **Orbit plain**, **GB/T 7714—2025, numbered**, **APA, 7th edition** or **IEEE**. To override the choice for a folder, add a row such as `Reports = gbt` under **Folder styles**. The closest matching folder wins.
 
 Run **Tidy the bibliography of this note**. Orbit keeps remarks after generated entries and leaves rewritten entries alone. Markdown keeps the footnotes. PDF and Word show numbered references separately from other footnotes.
 

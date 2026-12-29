@@ -46,6 +46,12 @@ class Page {
     }, words);
     await this.screen.click(await this.screen.at("[data-aim]"));
   }
+  async chooseFailures() {
+    await this.press("Failed or refused");
+    await this.until("only failures", () => !document.body.innerText.includes("Renamed: Tide table"));
+    await this.screen.key("Escape");
+    await this.until("filter menu closed", () => ![...document.querySelectorAll('[role="menu"]')].some(menu => menu.getClientRects().length));
+  }
   async focus(words: string) {
     await this.until("the row " + words, words => {
       const row = [...document.querySelectorAll<HTMLElement>("#view [data-id]")].find(one => one.innerText.includes(words));
@@ -121,11 +127,13 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.shows("From other devices and sync");
     assert.doesNotMatch(await page.text(), /others/);
     await page.picture("more");
-    await page.press("Failed or refused");
-    await page.until("only the failure", () => !document.body.innerText.includes("Renamed: Tide table"));
+    await page.chooseFailures();
     assert.equal((await page.rows()).length, 1);
-    await page.press("Clear all");
+    const chip = "#view .orbit-page-counts .orbit-filter-chip";
+    assert.equal(await screen.run(selector => document.querySelector(selector + " .orbit-filter-chip-words")?.textContent, chip), "Failed or refused");
+    await screen.click(await screen.at(chip));
     await page.shows("Renamed: Tide table");
+    assert.equal(await screen.run(selector => document.querySelector(selector) === null, chip), true);
     await page.day("Today", "yesterday");
     await page.shows("Created an entry: Tide table");
     await page.day("Yesterday", "2026-01-05");
@@ -134,6 +142,39 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.shows("Nothing was logged on this day");
     await page.press("See Today");
     await page.shows("Renamed: Harbour guide");
+    await page.clean();
+  });
+
+  test("a long keyboard query has one shared search control; clearing it by touch keeps the kind filter", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
+    const page = await Page.open(t), { screen } = page;
+    await page.shows("Did not sync");
+    await page.press("More");
+    await page.chooseFailures();
+    await page.focus("Did not sync");
+    await screen.key("/");
+    await page.until("search focus", () => document.activeElement?.matches(".orbit-page-find input"));
+    const query = "A very long journal search that should never fit in one compact field";
+    await screen.type(query);
+    await page.shows("No entry fits");
+    await screen.key("Tab");
+    await screen.key("Tab");
+    await page.until("focus outside search", () => !document.activeElement?.closest(".orbit-page-find"));
+    const visibleChips = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip-words")]
+      .filter(one => one.getClientRects().length).map(one => one.textContent));
+    assert.deepEqual(await visibleChips(), ["Failed or refused"]);
+    assert.equal(await screen.run(() => {
+      const input = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+      return input.getClientRects().length ? input.value : null;
+    }), query);
+    await screen.size(360, 800, true);
+    const chip = ".orbit-page-searched .orbit-filter-chip";
+    await page.until("collapsed query", selector => document.querySelector(selector)?.getClientRects().length, chip);
+    assert.deepEqual(await visibleChips(), [query, "Failed or refused"]);
+    await screen.touch("touchStart", await screen.at(".orbit-page-searched"));
+    await screen.touch("touchEnd");
+    await page.shows("Did not sync");
+    assert.deepEqual(await visibleChips(), ["Failed or refused"]);
+    assert.doesNotMatch(await page.text(), /Renamed: Tide table/);
     await page.clean();
   });
 
@@ -204,6 +245,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
   test("until the log can be read, the page is the state alone and offers nothing that would fail", { timeout: 40_000, tags: ["logs.state"] }, async t => {
     const page = await Page.open(t, "en", "&early=1"), { screen } = page;
     await page.shows("Sorting the labels");
+    assert.doesNotMatch(await page.text(), /Did not sync|Renamed: Tide table/);
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>("#view [role=radio], #view [role=tab]")].map(one => one.innerText)), []);
     await page.clean();
   });

@@ -24,6 +24,7 @@ type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type Guest = Contributed<LayoutData, Draw>
 export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay"> & { readonly notes?: Pick<Screens["notes"], "show"> }
+export type BoardInput = { readonly start?: string; readonly view?: BoardView; readonly person?: string }
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
@@ -72,6 +73,7 @@ export class Board {
   readonly counts: Live<Tally>
   /** On a phone the acts of a row open with the row, and the rest waits under More. */
   readonly phone: Live<boolean>
+  readonly slim: Live<boolean>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -98,17 +100,27 @@ export class Board {
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) {
+  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache, input?: BoardInput | null) {
     this.surface = surface
     this.#device = device
     this.ui = ui
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
+    const initialInput = input === null ? undefined : (input ?? (screen.input as BoardInput | undefined))
+    const opened = this.opened = new Opened(stay, life, this.#call, device, initialInput, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.phone = derived(() => host.hands.value.form === "phone")
+    const narrow = state(false)
+    if (typeof life.size === "function" && screen.el && typeof (screen.el as Element).nodeType === "number") {
+      life.size(screen.el, ({ width }) => {
+        if (width <= 0) return
+        const size = parseFloat(ground.win.peek().getComputedStyle(screen.el).fontSize) || 14
+        narrow.value = Math.floor(width / size * 10) / 10 < 34
+      })
+    }
+    this.slim = derived(() => this.phone.value || narrow.value)
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {
@@ -194,6 +206,7 @@ export class Board {
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => {
+        if (life.ended) return
         this.#identityTick.value += 1
         if (this.chosen.peek().size > 0) this.chosen.value = new Set()
       })
@@ -284,6 +297,7 @@ export class Board {
     })
 
     stay.on(showing, ({ item, open }) => {
+      if (life.ended) return
       const row = !open && this.shown.peek()?.rows.find(row => row.kind === "item" && !row.context && row.id === item)
       if (row) screen.el.querySelector<HTMLElement>(`[data-id="${ground.win.peek().CSS.escape(row.key)}"]`)?.focus({ preventScroll: true })
     })

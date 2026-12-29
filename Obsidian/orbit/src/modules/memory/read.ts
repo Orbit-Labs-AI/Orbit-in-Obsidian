@@ -2,7 +2,7 @@ import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
   dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listFitting, type listSubjects, type Memory, type MemoryKey, type Subject,
 } from "../../contracts/memory.ts";
-import { Refusal, type Context, type Day, type Eye, type Language, type Look, type Name, type Of } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Day, type Eye, type Language, type Look, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { formatDay, formatMonthTitle } from "../../ui/index.ts";
@@ -10,6 +10,7 @@ import { begins, bringing, fold, monthOf, spanOf, Subjects } from "./about.ts";
 import { ranking } from "./along.ts";
 import { missing } from "./entries.ts";
 import { needsLook, type Checked, type CheckSources } from "./looks.ts";
+import type { teamEntries } from "./team.ts";
 
 type Shown = EntryShown["about"][number];
 type Counted = Of<typeof listSubjects.output>["subjects"][number];
@@ -43,13 +44,23 @@ function placeAfter(more: string): Place {
   throw new Refusal("invalid", { zh: "请从头再读一遍", en: "Read from the beginning again" });
 }
 
-export function entryReads(context: Context, check: CheckSources) {
+export function entryReads(context: Context, check: CheckSources, publicSources: ReturnType<typeof teamEntries>["publicSources"]) {
   let identity: IdentityReads | undefined;
   context.defer(context.items(identityReads, ([first]) => {
     identity = first?.code;
     if (first && !first.code) void first.load().then(code => { if (!context.signal.aborted) identity = code; }, () => {});
   }));
-  const rank = ranking();
+  const emptyDetails = { long: true, length: 0, digest: digest("") } as const;
+  const visible = (eye: Look, row: Memory): Memory => {
+    if (row.$.private) return eye.readPrivate() ? row : {
+      ...row, details: emptyDetails, about: [], sources: [], replaces: [], merged: [],
+    };
+    if (!eye.by.agent || !row.sources.length) return row;
+    const sources = publicSources(eye, row.sources);
+    return sources.length === row.sources.length ? row : { ...row, sources };
+  };
+  const rowsFor = (eye: Look) => Array.from(eye.all(entries), row => visible(eye, row));
+  const rank = ranking(visible);
   const today = () => localDay(context.now()) as Day;
   const parsed = new Map<string, Subject>();
   const parse = (about: string): Subject => { let one = parsed.get(about); if (!one) parsed.set(about, one = subjectOf(about)); return one; };
@@ -80,7 +91,7 @@ export function entryReads(context: Context, check: CheckSources) {
     const gone = keys.filter(key => !look.get(entries, key));
     if (!gone.length) return [...keys];
     const now = new Map<MemoryKey, MemoryKey>();
-    for (const row of look.all(entries)) for (const key of keysOf(row)) now.set(key, row.key);
+    for (const row of rowsFor(look)) for (const key of keysOf(row)) now.set(key, row.key);
     return [...new Set(keys.map(key => now.get(key) ?? key))];
   };
 
@@ -103,8 +114,8 @@ export function entryReads(context: Context, check: CheckSources) {
       return { entries: page.map(row => show(row, eye, day, checked)), left };
     },
 
-    async listEntries({ search, about, on = today(), only: which = "holds", limit = 50, after }: Of<typeof listEntries.input>, eye: Eye): Promise<Of<typeof listEntries.output>> {
-      let rows = [...eye.all(entries)].filter(row => only[which](row, on));
+    async listEntries({ search, about, scope, on = today(), only: which = "holds", limit = 50, after }: Of<typeof listEntries.input>, eye: Eye): Promise<Of<typeof listEntries.output>> {
+      let rows = rowsFor(eye).filter(row => (!scope || row.$.private === (scope === "mine")) && only[which](row, on));
       if (about !== undefined) {
         const subject = new Subjects(eye, context.me).find(about);
         rows = subject === null ? [] : rows.filter(bringing(subject, parse, beginsOn));
@@ -126,7 +137,7 @@ export function entryReads(context: Context, check: CheckSources) {
 
     async listSubjects({ on = today() }: Of<typeof listSubjects.input>, eye: Eye): Promise<Of<typeof listSubjects.output>> {
       const counts = new Map<string, { holds: number; ended: number; coming: number }>(), total = { holds: 0, ended: 0, coming: 0, look: 0 };
-      const rows = [...eye.all(entries)], checked = await check(eye, rows);
+      const rows = rowsFor(eye), checked = await check(eye, rows);
       for (const row of rows) {
         const is = only.ended(row, on) ? "ended" : only.coming(row, on) ? "coming" : "holds", subjects = new Set<string>();
         for (const about of row.about) { subjects.add(about); subjects.add(parse(about).in); }
@@ -143,10 +154,11 @@ export function entryReads(context: Context, check: CheckSources) {
     },
 
     async getEntry({ entry, on = today() }: Of<typeof getEntry.input>, eye: Eye): Promise<Of<typeof getEntry.output>> {
-      const row = eye.get(entries, entry);
-      if (!row) throw missing();
-      const { text: details } = await eye.text(entries, entry, "details"), own = new Set(keysOf(row)), all = [...eye.all(entries)];
-      const before = standsFor(eye, row.replaces).flatMap(key => { const old = eye.get(entries, key); return old && key !== entry ? [old] : []; });
+      const found = eye.get(entries, entry);
+      if (!found) throw missing();
+      const row = visible(eye, found), own = new Set(keysOf(row)), all = rowsFor(eye);
+      const details = row.details.length ? (await eye.text(entries, entry, "details")).text : "";
+      const before = standsFor(eye, row.replaces).flatMap(key => { const old = eye.get(entries, key); return old && key !== entry ? [visible(eye, old)] : []; });
       const checked = await check(eye, [row, ...before], "page");
       return {
         ...show(row, eye, on, checked), details, detailsDigest: row.details.digest,
