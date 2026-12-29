@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { App, TAbstractFile } from "obsidian";
-import { listHost, revealFile, scopePane, settingMemberFolders, settingNewestFirst, splitHost, togglePane, updatePane, type ListHost } from "../../../src/contracts/split.ts";
+import { listHost, revealFile, scopePane, settingMemberFolders, settingNewestFirst, splitHost, togglePane, updatePane, type ListHost, type PaneId } from "../../../src/contracts/split.ts";
 import { files, offer, Orbit } from "../../../src/kernel/index.ts";
 import { newestFirst } from "../../../src/modules/split/newest.ts";
 import { discoverMemberFolders, memberLoginFromFolderName } from "../../../src/modules/split/find.ts";
