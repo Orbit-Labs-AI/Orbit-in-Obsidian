@@ -28,8 +28,8 @@ class EmbedDevice extends Device {
   ]);
 
   constructor(world: World) {
-    const linked = (kind: string, zh: string, en: string, icon: string) => give(linkedKinds, {
-      id: `fakeembed.${kind}`,
+    const linked = <K extends string>(kind: K, zh: string, en: string, icon: string) => give(linkedKinds, {
+      id: `fakeembed.${kind}` as const,
       feature: "embed.link",
       data: { kind, name: { zh, en }, icon, opens: item => act(openHere, { path: item }, []) },
     });
