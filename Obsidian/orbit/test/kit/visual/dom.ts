@@ -1,4 +1,6 @@
-export type Axis = "x" | "y";
+import type { Axis, Clip, ElementRule } from "./reach.ts";
+
+export type { Axis, ElementRule };
 
 export interface RectBox {
   readonly left: number;
@@ -27,21 +29,21 @@ export type OverflowRule =
   | string
   | ((element: Element, axis: Axis) => boolean);
 
-export type RevealRule =
-  | string
-  | ((element: Element, container: Element) => boolean);
-
 export interface InspectContext {
   readonly doc: Document;
   readonly view: Window;
   readonly rootEl: Element;
   readonly scrollRoot: Element;
   readonly isDocRoot: boolean;
+  readonly pannable: ((el: Element) => boolean) | null;
   readonly styles: Map<Element, CSSStyleDeclaration>;
+  readonly rects: Map<Element, Bounds>;
   readonly hiddenCache: Map<Element, boolean>;
   readonly srHiddenCache: Map<Element, boolean>;
-  readonly clipCache: Map<Element, Bounds | null>;
+  readonly clipCache: Map<Element, Clip | null>;
   readonly boxCache: Map<Element, Element | null>;
+  windowPlayClip: Clip | undefined;
+  windowFixedClip: Clip | undefined;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -52,96 +54,31 @@ const BACKDROP_SELECTOR = ".modal-bg,.orbit-dialog-cover,[data-modal-backdrop]";
 const SAFE_ORBIT_TOKEN = /^orbit-[a-z0-9][a-z0-9-]{0,31}$/;
 
 const KNOWN_ARIA_ROLES: ReadonlySet<string> = new Set([
-  "alert",
-  "alertdialog",
-  "application",
-  "article",
-  "banner",
-  "blockquote",
-  "button",
-  "caption",
-  "cell",
-  "checkbox",
-  "code",
-  "columnheader",
-  "combobox",
-  "complementary",
-  "contentinfo",
-  "definition",
-  "deletion",
-  "dialog",
-  "directory",
-  "docu" + "ment",
-  "emphasis",
-  "feed",
-  "figure",
-  "form",
-  "generic",
-  "grid",
-  "gridcell",
-  "group",
-  "heading",
-  "img",
-  "insertion",
-  "link",
-  "list",
-  "listbox",
-  "listitem",
-  "log",
-  "main",
-  "mark",
-  "marquee",
-  "math",
-  "menu",
-  "menubar",
-  "menuitem",
-  "menuitemcheckbox",
-  "menuitemradio",
-  "meter",
-  "navigation",
-  "none",
-  "note",
-  "option",
-  "paragraph",
-  "presentation",
-  "progressbar",
-  "radio",
-  "radiogroup",
-  "region",
-  "row",
-  "rowgroup",
-  "rowheader",
-  "scrollbar",
-  "search",
-  "searchbox",
-  "separator",
-  "slider",
-  "spinbutton",
-  "status",
-  "strong",
-  "subscript",
-  "superscript",
-  "switch",
-  "tab",
-  "table",
-  "tablist",
-  "tabpanel",
-  "term",
-  "textbox",
-  "time",
-  "timer",
-  "toolbar",
-  "tooltip",
-  "tree",
-  "treegrid",
-  "treeitem",
+  "alert", "alertdialog", "application", "article", "banner", "blockquote", "button",
+  "caption", "cell", "checkbox", "code", "columnheader", "combobox", "complementary",
+  "contentinfo", "definition", "deletion", "dialog", "directory", "docu" + "ment",
+  "emphasis", "feed", "figure", "form", "generic", "grid", "gridcell", "group",
+  "heading", "img", "insertion", "link", "list", "listbox", "listitem", "log", "main",
+  "mark", "marquee", "math", "menu", "menubar", "menuitem", "menuitemcheckbox",
+  "menuitemradio", "meter", "navigation", "none", "note", "option", "paragraph",
+  "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup",
+  "rowheader", "scrollbar", "search", "searchbox", "separator", "slider", "spinbutton",
+  "status", "strong", "subscript", "superscript", "switch", "tab", "table", "tablist",
+  "tabpanel", "term", "textbox", "time", "timer", "toolbar", "tooltip", "tree",
+  "treegrid", "treeitem",
 ]);
+
+export function makeElementRule(rule: ElementRule | undefined): ((el: Element) => boolean) | null {
+  if (rule === undefined) return null;
+  if (typeof rule === "function") return rule;
+  return el => safeMatches(el, rule);
+}
 
 export function isDocumentNode(value: Element | Document): value is Document {
   return value.nodeType === 9;
 }
 
-export function createContext(root: Element | Document): InspectContext | null {
+export function createContext(root: Element | Document, pannable?: ElementRule): InspectContext | null {
   const isDoc = isDocumentNode(root);
   const doc = isDoc ? root : root.ownerDocument;
   if (!doc) return null;
@@ -157,11 +94,15 @@ export function createContext(root: Element | Document): InspectContext | null {
     rootEl,
     scrollRoot,
     isDocRoot: isDoc,
+    pannable: makeElementRule(pannable),
     styles: new Map(),
+    rects: new Map(),
     hiddenCache: new Map(),
     srHiddenCache: new Map(),
     clipCache: new Map(),
     boxCache: new Map(),
+    windowPlayClip: undefined,
+    windowFixedClip: undefined,
   };
 }
 
@@ -181,9 +122,11 @@ export function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-export function rectOf(el: Element): Bounds {
+export function rectOf(el: Element, ctx?: InspectContext): Bounds {
+  const cached = ctx?.rects.get(el);
+  if (cached) return cached;
   const r = el.getBoundingClientRect();
-  return {
+  const bounds: Bounds = {
     left: r.left,
     top: r.top,
     right: r.right,
@@ -191,18 +134,26 @@ export function rectOf(el: Element): Bounds {
     width: r.width,
     height: r.height,
   };
+  ctx?.rects.set(el, bounds);
+  return bounds;
 }
 
-export function innerRectOf(el: Element, cs: CSSStyleDeclaration): Bounds {
-  const b = rectOf(el);
-  if (isSvg(el) || cs.display === "inline") return b;
+export function scaleOf(el: Element, bounds: Bounds): readonly [number, number] {
   const sized = el as Element & { readonly offsetWidth?: number; readonly offsetHeight?: number };
   const offsetW = sized.offsetWidth ?? 0;
   const offsetH = sized.offsetHeight ?? 0;
-  const rawScaleX = offsetW > 0 ? b.width / offsetW : 1;
-  const rawScaleY = offsetH > 0 ? b.height / offsetH : 1;
-  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0 ? rawScaleX : 1;
-  const scaleY = Number.isFinite(rawScaleY) && rawScaleY > 0 ? rawScaleY : 1;
+  const rawX = offsetW > 0 ? bounds.width / offsetW : 1;
+  const rawY = offsetH > 0 ? bounds.height / offsetH : 1;
+  return [
+    Number.isFinite(rawX) && rawX > 0 ? rawX : 1,
+    Number.isFinite(rawY) && rawY > 0 ? rawY : 1,
+  ];
+}
+
+export function innerRectOf(el: Element, cs: CSSStyleDeclaration, ctx?: InspectContext): Bounds {
+  const b = rectOf(el, ctx);
+  if (isSvg(el) || cs.display === "inline") return b;
+  const [scaleX, scaleY] = scaleOf(el, b);
   const left = b.left + (el.clientLeft || 0) * scaleX;
   const top = b.top + (el.clientTop || 0) * scaleY;
   const borderX = ((Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0)) * scaleX;
@@ -211,14 +162,7 @@ export function innerRectOf(el: Element, cs: CSSStyleDeclaration): Bounds {
   const scaledClientH = el.clientHeight * scaleY;
   const width = el.clientWidth > 0 || borderX >= b.width - 0.5 ? scaledClientW : Math.max(0, b.width - borderX);
   const height = el.clientHeight > 0 || borderY >= b.height - 0.5 ? scaledClientH : Math.max(0, b.height - borderY);
-  return {
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-  };
+  return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
 export function intersectBounds(a: Bounds, b: Bounds): Bounds | null {
@@ -253,11 +197,6 @@ export function isSrHidden(el: Element, ctx: InspectContext): boolean {
   if (cached !== undefined) return cached;
   let hidden = false;
   for (let cur: Element | null = el; cur && cur.nodeType === 1 && cur !== ctx.doc.body && cur !== ctx.doc.documentElement; cur = cur.parentElement) {
-    const tag = cur.localName || cur.tagName.toLowerCase();
-    if (tag === "mjx-assistive-mml") {
-      hidden = true;
-      break;
-    }
     const cs = styleOf(cur, ctx);
     const positioned = cs.position === "absolute" || cs.position === "fixed";
     if (positioned && cs.clip && cs.clip !== "auto" && cs.clip !== "none") {
@@ -267,13 +206,6 @@ export function isSrHidden(el: Element, ctx: InspectContext): boolean {
     if (cs.clipPath && /inset\(\s*(?:50|100)%/.test(cs.clipPath)) {
       hidden = true;
       break;
-    }
-    if (positioned && cs.overflowX === "hidden" && cs.overflowY === "hidden") {
-      const r = rectOf(cur);
-      if (r.width <= 1.5 && r.height <= 1.5) {
-        hidden = true;
-        break;
-      }
     }
   }
   ctx.srHiddenCache.set(el, hidden);
@@ -292,10 +224,8 @@ export function isHidden(el: Element, ctx: InspectContext): boolean {
       hidden = true;
     } else if (ownStyle.display !== "contents") {
       const checkVis = (el as Element & { checkVisibility?: (opts?: Record<string, boolean>) => boolean }).checkVisibility;
-      if (typeof checkVis === "function") {
-        if (!checkVis.call(el, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
-          hidden = true;
-        }
+      if (typeof checkVis === "function" && !checkVis.call(el, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
+        hidden = true;
       }
     }
     if (!hidden) {
@@ -318,73 +248,14 @@ export function isHidden(el: Element, ctx: InspectContext): boolean {
         }
       }
     }
-    if (!hidden && isSrHidden(el, ctx)) {
-      hidden = true;
-    }
+    if (!hidden && isSrHidden(el, ctx)) hidden = true;
     if (!hidden && ownStyle.display !== "contents") {
-      const r = rectOf(el);
+      const r = rectOf(el, ctx);
       if (r.width < 0.5 || r.height < 0.5) hidden = true;
     }
   }
   ctx.hiddenCache.set(el, hidden);
   return hidden;
-}
-
-export function visibleBoundsOf(el: Element, ctx: InspectContext): Bounds | null {
-  const cached = ctx.clipCache.get(el);
-  if (cached !== undefined) return cached;
-  let box: Bounds | null = rectOf(el);
-  for (let cur = el.parentElement; cur && box; cur = cur.parentElement) {
-    if (cur === ctx.doc.documentElement) break;
-    if (isSvg(cur) && cur.parentElement && isSvg(cur.parentElement)) {
-      if (cur === ctx.rootEl) break;
-      continue;
-    }
-    const cs = styleOf(cur, ctx);
-    const clipX = cs.overflowX !== "visible";
-    const clipY = cs.overflowY !== "visible";
-    if (clipX || clipY) {
-      const inner = innerRectOf(cur, cs);
-      const mask: Bounds = {
-        left: clipX ? inner.left : box.left,
-        right: clipX ? inner.right : box.right,
-        top: clipY ? inner.top : box.top,
-        bottom: clipY ? inner.bottom : box.bottom,
-        width: 0,
-        height: 0,
-      };
-      box = intersectBounds(box, {
-        ...mask,
-        width: Math.max(0, mask.right - mask.left),
-        height: Math.max(0, mask.bottom - mask.top),
-      });
-    }
-    if (cur === ctx.rootEl) break;
-  }
-  ctx.clipCache.set(el, box);
-  return box;
-}
-
-export function clipRectToAncestors(rect: Bounds, owner: Element, ctx: InspectContext): Bounds | null {
-  let box: Bounds | null = rect;
-  for (let cur: Element | null = owner; cur && box; cur = cur.parentElement) {
-    if (cur === ctx.doc.documentElement) break;
-    const cs = styleOf(cur, ctx);
-    const clipX = cs.overflowX !== "visible";
-    const clipY = cs.overflowY !== "visible";
-    if (clipX || clipY) {
-      const inner = innerRectOf(cur, cs);
-      const curBox: Bounds = box;
-      const left = clipX ? Math.max(curBox.left, inner.left) : curBox.left;
-      const right = clipX ? Math.min(curBox.right, inner.right) : curBox.right;
-      const top = clipY ? Math.max(curBox.top, inner.top) : curBox.top;
-      const bottom = clipY ? Math.min(curBox.bottom, inner.bottom) : curBox.bottom;
-      if (right <= left || bottom <= top) return null;
-      box = { left, top, right, bottom, width: right - left, height: bottom - top };
-    }
-    if (cur === ctx.rootEl) break;
-  }
-  return box;
 }
 
 export function paintsBox(cs: CSSStyleDeclaration): boolean {
@@ -438,9 +309,7 @@ export function overlayLayerOf(el: Element, ctx: InspectContext): Element | null
     if (safeMatches(cur, MODAL_SELECTOR)) return cur;
     if (safeMatches(cur, OVERLAY_ROLE_SELECTOR)) {
       const cs = styleOf(cur, ctx);
-      if ((cs.position === "absolute" || cs.position === "fixed") && paintsOpaqueBackground(cs)) {
-        return cur;
-      }
+      if ((cs.position === "absolute" || cs.position === "fixed") && paintsOpaqueBackground(cs)) return cur;
     }
     if (cur === ctx.rootEl) break;
   }
@@ -450,13 +319,10 @@ export function overlayLayerOf(el: Element, ctx: InspectContext): Element | null
 export function scrolledStickyOf(el: Element, ctx: InspectContext): Element | null {
   let sticky: Element | null = null;
   for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    const cs = styleOf(cur, ctx);
     if (!sticky) {
-      const cs = styleOf(cur, ctx);
-      if (cs.position === "sticky" && paintsOpaqueBackground(cs)) {
-        sticky = cur;
-      }
+      if (cs.position === "sticky" && paintsOpaqueBackground(cs)) sticky = cur;
     } else {
-      const cs = styleOf(cur, ctx);
       const scrollsY = (cs.overflowY === "auto" || cs.overflowY === "scroll") && cur.scrollTop > 0;
       const scrollsX = (cs.overflowX === "auto" || cs.overflowX === "scroll") && cur.scrollLeft > 0;
       if (scrollsY || scrollsX) return sticky;
@@ -523,14 +389,12 @@ export function isAllowedExpectedOverflow(el: Element, axis: Axis, ctx: InspectC
 
 export function safeOrbitToken(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!SAFE_ORBIT_TOKEN.test(trimmed)) return null;
-  return trimmed;
+  return SAFE_ORBIT_TOKEN.test(trimmed) ? trimmed : null;
 }
 
 export function safeAriaRole(raw: string): string | null {
   const lowered = raw.trim().toLowerCase();
-  if (!KNOWN_ARIA_ROLES.has(lowered)) return null;
-  return lowered;
+  return KNOWN_ARIA_ROLES.has(lowered) ? lowered : null;
 }
 
 function nthOfType(el: Element): number {
@@ -576,8 +440,8 @@ export function selectorOf(el: Element, rootEl: Element): string {
   return joined.length > 96 ? joined.slice(joined.length - 96) : joined;
 }
 
-export function nodeRefOf(el: Element, rootEl: Element): NodeRef {
-  const r = rectOf(el);
+export function nodeRefOf(el: Element, rootEl: Element, ctx?: InspectContext): NodeRef {
+  const r = rectOf(el, ctx);
   const role = el.getAttribute("role");
   const safeRole = role ? safeAriaRole(role) : null;
   const base: NodeRef = {

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { inspect, type Finding, type InspectOptions } from "./inspect.ts";
+import { reach, type Box, type Clip } from "./reach.ts";
 
 interface FakeRect {
   left: number;
@@ -107,6 +108,7 @@ class FakeElement {
   readonly classListSet = new Set<string>();
   parentElement: FakeElement | null = null;
   rect: FakeRect;
+  rectCalls = 0;
   clientWidth: number;
   clientHeight: number;
   clientLeft: number;
@@ -200,6 +202,14 @@ class FakeElement {
     return this.attrs.has("hidden");
   }
 
+  get offsetParent(): FakeElement | null {
+    if (this === this.ownerDocument.body || this === this.ownerDocument.documentElement || this.styleData.position === "fixed") return null;
+    for (let cur = this.parentElement; cur && cur !== this.ownerDocument.documentElement; cur = cur.parentElement) {
+      if (cur.styleData.position !== "static") return cur;
+    }
+    return this.ownerDocument.body;
+  }
+
   get isConnected(): boolean {
     let cur: FakeElement | null = this;
     while (cur) {
@@ -256,6 +266,7 @@ class FakeElement {
   }
 
   getBoundingClientRect(): DOMRect {
+    this.rectCalls += 1;
     return toDomRect(this.rect);
   }
 
@@ -456,7 +467,7 @@ function runInspect(root: FakeElement | FakeDocument, options?: InspectOptions):
 
 test("pure DOM visual probe files have no Node, Obsidian or bare global dependencies", () => {
   const dir = import.meta.dirname;
-  for (const file of ["inspect.ts", "dom.ts"]) {
+  for (const file of ["inspect.ts", "dom.ts", "reach.ts", "clips.ts", "cases.ts"]) {
     const src = readFileSync(resolve(dir, file), "utf8");
     assert.doesNotMatch(src, /from\s+["'](?:node:|obsidian\b)/);
     assert.doesNotMatch(src, /(?<!\.)\b(?:window|document|getComputedStyle|matchMedia|NodeFilter|HTMLElement|SVGElement)\b(?!\s*:)/);
@@ -842,16 +853,16 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
 
   const findings = runInspect(root, {
     checks: ["unreachable-clipping"],
-    canRevealText: ".tree-cell",
+    fullTextOf: el => el.matches(".tree-cell") ? el.textContent : null,
   });
 
   assert.ok(findings.some(f => f.code === "text-clipped" && f.target.selector.includes("hard-clip")));
   assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("no-reveal")));
   assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("empty-title")));
+  assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("with-described")));
   assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("dangling-described")));
   assert.ok(findings.some(f => f.code === "element-clipped" && f.target.selector.includes("cut-action")));
   assert.equal(findings.some(f => f.target.selector.includes("with-title")), false);
-  assert.equal(findings.some(f => f.target.selector.includes("with-described")), false);
   assert.equal(findings.some(f => f.target.selector.includes("tree-cell")), false);
   assert.equal(findings.some(f => f.target.selector.includes("v-scroll")), false);
 });
@@ -977,7 +988,6 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   });
   const clampedWithReveal = doc.el({
     classes: ["orbit-clamp-good"],
-    attrs: { "data-orbit-reveal": "dialog" },
     text: "Multi-line clamped text",
     textRects: [
       { left: 16, top: 110, width: 116, height: 18 },
@@ -1020,7 +1030,10 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   root.append(touchA, touchB, clampedNoReveal, clampedWithReveal, healthyInput, crushedInput, ignoredTiny);
   doc.body.append(root);
 
-  const findings = runInspect(root, { ignore: ".ignored-btn" });
+  const findings = runInspect(root, {
+    ignore: ".ignored-btn",
+    fullTextOf: el => el.matches(".orbit-clamp-good") ? el.textContent : null,
+  });
   assert.equal(findings.some(f => f.code === "control-overlap"), false);
   assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("clamp-bad")));
   assert.equal(findings.some(f => f.target.selector.includes("clamp-good")), false);
@@ -1164,7 +1177,7 @@ test("rejects incidental description, tooltip or aria-expanded while honoring an
   assert.equal(selectors.some(s => s.includes("bad-tooltip")), true);
   assert.equal(selectors.some(s => s.includes("bad-expanded")), true);
   assert.equal(selectors.some(s => s.includes("ancestor-div-title")), false);
-  assert.equal(selectors.some(s => s.includes("ancestor-btn-desc")), false);
+  assert.equal(selectors.some(s => s.includes("ancestor-btn-desc")), true);
   assert.equal(selectors.some(s => s.includes("sr-child-title")), false);
 });
 
@@ -1370,4 +1383,173 @@ test("a full title further out does not count when a nearer title replaces it", 
   doc.body.append(root);
 
   assert.deepEqual(runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.code), ["truncated-without-reveal"]);
+});
+
+test("reach arithmetic matches brute-force scroll search across 3000 seeded random clip chains", () => {
+  let seed = 0x51a7c0de;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+
+  for (let trial = 0; trial < 3000; trial += 1) {
+    const depth = int(1, 3);
+    const clips: { from: number; to: number; neg: number; pos: number }[] = [];
+    for (let d = 0; d < depth; d += 1) {
+      const from = int(-40, 40);
+      const to = from + int(10, 80);
+      const neg = rand() < 0.5 ? 0 : -int(1, 60);
+      const pos = rand() < 0.5 ? 0 : int(1, 60);
+      clips.push({ from, to, neg, pos });
+    }
+    let chain: Clip | null = null;
+    for (let d = depth - 1; d >= 0; d -= 1) {
+      const c = clips[d]!;
+      chain = { by: null, x: { from: c.from, to: c.to, play: [c.neg, c.pos] }, y: null, outer: chain, closed: false };
+    }
+    const left = int(-60, 120);
+    const right = left + int(1, 90);
+    const box: Box = { left, top: 0, right, bottom: 20 };
+
+    const canBringPoint = (p: number): boolean => {
+      const step = (idx: number, pos: number): boolean => {
+        if (idx === clips.length) return true;
+        const c = clips[idx]!;
+        const lo = Math.max(pos + c.neg, c.from);
+        const hi = Math.min(pos + c.pos, c.to);
+        if (lo > hi) return false;
+        if (idx === clips.length - 1) return true;
+        for (let v = lo; v <= hi; v += 1) {
+          if (step(idx + 1, v)) return true;
+        }
+        return false;
+      };
+      return step(0, p);
+    };
+
+    const inViewNow = (p: number) => clips.every(c => p >= c.from && p <= c.to);
+    const res = reach(box, chain, () => false, 0);
+
+    if (inViewNow(left) && inViewNow(right)) {
+      assert.equal(res.cut, null, `trial ${trial}: fully visible box was reported`);
+    }
+    const bruteReachable = canBringPoint(left) && canBringPoint(right);
+    assert.equal(res.cut === null, bruteReachable, `trial ${trial}: reach disagreed with exhaustive search`);
+  }
+});
+
+test("inspect honors Section 5 call budgets and propagates callback errors", () => {
+  const doc = new FakeDocument(480, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 480, height: 320 } });
+  const allEls: FakeElement[] = [doc.documentElement, doc.body, root];
+  for (let i = 0; i < 6; i += 1) {
+    const row = doc.el({
+      classes: [`orbit-row-${i}`],
+      rect: { left: 16, top: 16 + i * 44, width: 120, height: 28 },
+      clientWidth: 120,
+      clientHeight: 28,
+      scrollWidth: 240,
+      scrollHeight: 28,
+      style: { overflowX: "hidden", textOverflow: "ellipsis" },
+      text: `Long row title ${i}`,
+      textRects: [{ left: 16, top: 20 + i * 44, width: 220, height: 18 }],
+    });
+    const btn = doc.el({
+      tag: "button",
+      classes: [`orbit-btn-${i}`],
+      rect: { left: 160, top: 16 + i * 44, width: 70, height: 28 },
+      text: "Open",
+      textRects: [{ left: 170, top: 20 + i * 44, width: 40, height: 18 }],
+    });
+    root.append(row, btn);
+    allEls.push(row, btn);
+  }
+  doc.body.append(root);
+
+  let fullTextCalls = 0;
+  const findings = runInspect(root, {
+    fullTextOf: el => {
+      fullTextCalls += 1;
+      return el.textContent;
+    },
+  });
+  assert.deepEqual(findings, []);
+  assert.equal(doc.defaultView.styleCalls <= allEls.length, true, `expected <= ${allEls.length} getComputedStyle calls, got ${doc.defaultView.styleCalls}`);
+  for (const el of allEls) {
+    assert.equal(el.rectCalls <= 3, true, `expected <= 3 getBoundingClientRect calls per element, got ${el.rectCalls}`);
+  }
+  assert.equal(fullTextCalls, 6, "at most one fullTextOf call per cut text node with a sign");
+
+  assert.throws(
+    () => runInspect(root, { fullTextOf: () => { throw new Error("callback boom"); } }),
+    /callback boom/,
+  );
+});
+
+test("three planted faults turn red at the right elements while a healthy page stays silent", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const healthy = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  healthy.append(doc.el({
+    tag: "button",
+    classes: ["orbit-save"],
+    text: "Save",
+    textRects: [{ left: 24, top: 20, width: 40, height: 18 }],
+    rect: { left: 16, top: 16, width: 72, height: 28 },
+  }));
+  doc.body.append(healthy);
+  assert.deepEqual(runInspect(healthy), []);
+
+  const faulty = doc.el({ rect: { left: 0, top: 220, width: 420, height: 300 } });
+  const coveredBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-covered-btn"],
+    text: "Submit",
+    textRects: [{ left: 24, top: 236, width: 48, height: 18 }],
+    rect: { left: 16, top: 232, width: 84, height: 28 },
+  });
+  const blocker = doc.el({
+    classes: ["orbit-blocker"],
+    rect: { left: 12, top: 228, width: 100, height: 36 },
+    style: { position: "absolute", backgroundColor: "rgb(200, 200, 200)" },
+  });
+  const cutText = doc.el({
+    classes: ["orbit-cut-label"],
+    text: "Unreadable shortened heading",
+    textRects: [{ left: 16, top: 280, width: 220, height: 18 }],
+    rect: { left: 16, top: 276, width: 90, height: 24 },
+    style: { overflowX: "hidden", textOverflow: "ellipsis" },
+  });
+  const outerPane = doc.el({
+    classes: ["orbit-outer-pane"],
+    rect: { left: 16, top: 320, width: 140, height: 60 },
+    clientWidth: 140,
+    clientHeight: 60,
+    style: { overflowY: "hidden" },
+  });
+  const trappedList = doc.el({
+    classes: ["orbit-list-scroller"],
+    rect: { left: 16, top: 320, width: 140, height: 140 },
+    clientWidth: 140,
+    clientHeight: 140,
+    scrollWidth: 140,
+    scrollHeight: 160,
+    style: { overflowY: "auto" },
+  });
+  const lastRow = doc.el({
+    classes: ["orbit-last-row"],
+    text: "Last item in list",
+    textRects: [{ left: 20, top: 440, width: 110, height: 18 }],
+    rect: { left: 16, top: 436, width: 132, height: 24 },
+  });
+  trappedList.append(lastRow);
+  outerPane.append(trappedList);
+  faulty.append(coveredBtn, blocker, cutText, outerPane);
+  doc.body.append(faulty);
+  doc.hitTest = (x, y) => (x >= 12 && x <= 112 && y >= 228 && y <= 264 ? blocker : null);
+
+  const findings = runInspect(faulty);
+  assert.ok(findings.some(f => f.code === "control-occluded" && f.target.selector.includes("orbit-covered-btn")));
+  assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("orbit-cut-label")));
+  assert.ok(findings.some(f => f.code === "text-clipped" && f.target.selector.includes("orbit-last-row")));
 });

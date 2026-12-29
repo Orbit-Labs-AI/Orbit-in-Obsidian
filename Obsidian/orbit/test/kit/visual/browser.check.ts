@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
+import { CASE_CSS, CASES } from "./cases.ts";
 import type { Finding } from "./inspect.ts";
 
 interface CdpMessage {
@@ -34,6 +35,8 @@ const CHROME_FLAGS = [
   "--mute-audio",
   "--disable-popup-blocking",
 ];
+
+const SERVED_MODULES = new Set(["/inspect.ts", "/dom.ts", "/reach.ts", "/clips.ts", "/cases.ts"]);
 
 function findChrome(): string | null {
   if (process.env.ORBIT_CHROME_PATH !== undefined) {
@@ -119,10 +122,7 @@ const FIXTURE_HTML = `<!doctype html>
       <div class="trunc" title="Complete task title shown in native tooltip">Complete task title shown in native tooltip</div>
       <button class="btn" style="width:120px" type="button" title="Complete task title revealed by parent button"><span class="trunc-inner">Complete task title revealed by parent button</span></button>
       <div title="Complete task title revealed by parent container"><div class="trunc">Complete task title revealed by parent container</div></div>
-      <div class="trunc" aria-describedby="tip-full">Complete task title with aria description</div>
-      <span id="tip-full" hidden>Complete task title with aria description</span>
       <div class="trunc tree-cell">Complete task title revealed by host hint</div>
-      <div class="trunc" data-orbit-reveal="dialog">Complete task title with explicit reveal</div>
       <input type="text" style="width:120px;height:28px" value="Editable input value that scrolls with cursor keys">
     </div>
     <div class="glow-card"><span>Fits well</span><i aria-hidden="true" class="glow-shape"></i></div>
@@ -203,17 +203,33 @@ const FIXTURE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-function startFixtureServer(): Promise<{ readonly server: Server; readonly url: string }> {
+const CASES_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>${CASE_CSS}</style>
+</head>
+<body>
+<main id="stage"></main>
+</body>
+</html>`;
+
+function startFixtureServer(): Promise<{ readonly server: Server; readonly baseUrl: string }> {
   const dir = import.meta.dirname;
   return new Promise((done, fail) => {
     const server = createServer((req, res) => {
-      const path = (req.url ?? "/").split("?")[0];
+      const path = (req.url ?? "/").split("?")[0] ?? "/";
       if (path === "/fixture.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(FIXTURE_HTML);
         return;
       }
-      if (path === "/inspect.ts" || path === "/dom.ts") {
+      if (path === "/cases.html") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(CASES_HTML);
+        return;
+      }
+      if (SERVED_MODULES.has(path)) {
         const raw = readFileSync(resolve(dir, path.slice(1)), "utf8");
         const js = stripTypeScriptTypes(raw, { mode: "strip" });
         res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
@@ -227,7 +243,7 @@ function startFixtureServer(): Promise<{ readonly server: Server; readonly url: 
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address();
       if (!addr || typeof addr === "string") return fail(new Error("failed to bind fixture server"));
-      done({ server, url: `http://127.0.0.1:${addr.port}/fixture.html` });
+      done({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
     });
   });
 }
@@ -277,7 +293,10 @@ async function runBrowserCheck(): Promise<void> {
     return;
   }
 
-  const { server, url } = await startFixtureServer();
+  const shotDir = process.argv[2];
+  if (shotDir) mkdirSync(shotDir, { recursive: true });
+
+  const { server, baseUrl } = await startFixtureServer();
   const profile = mkdtempSync(join(tmpdir(), "orbit-visual-geom-"));
   const chrome = spawn(chromePath, [...CHROME_FLAGS, `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
@@ -296,20 +315,17 @@ async function runBrowserCheck(): Promise<void> {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await send(sessionId, "Page.navigate", { url });
+    await send(sessionId, "Page.navigate", { url: `${baseUrl}/fixture.html` });
 
-    const waitReady = async () => {
+    const waitReady = async (expr: string) => {
       for (let i = 0; i < 40; i += 1) {
-        const res = await send(sessionId, "Runtime.evaluate", {
-          expression: "document.readyState === 'complete' && Boolean(document.getElementById('healthy'))",
-          returnByValue: true,
-        }) as { result?: { value?: boolean } };
+        const res = await send(sessionId, "Runtime.evaluate", { expression: expr, returnByValue: true }) as { result?: { value?: boolean } };
         if (res.result?.value) return;
         await new Promise(r => setTimeout(r, 50));
       }
       throw new Error("fixture page did not become ready");
     };
-    await waitReady();
+    await waitReady("document.readyState === 'complete' && Boolean(document.getElementById('healthy'))");
 
     const evalRes = await send(sessionId, "Runtime.evaluate", {
       awaitPromise: true,
@@ -320,15 +336,10 @@ async function runBrowserCheck(): Promise<void> {
         if (scroller) scroller.scrollTop = 40;
         const healthy = inspect(document.getElementById("healthy"), {
           mode: "desktop",
-          canRevealText: ".tree-cell",
+          fullTextOf: el => el.matches(".tree-cell") ? el.textContent : null,
         });
-        const failing = inspect(document.getElementById("failing"), {
-          mode: "desktop",
-        });
-        const touchHealthy = inspect(document.getElementById("healthy"), {
-          mode: "touch",
-          checks: ["small-target"],
-        });
+        const failing = inspect(document.getElementById("failing"), { mode: "desktop" });
+        const touchHealthy = inspect(document.getElementById("healthy"), { mode: "touch", checks: ["small-target"] });
 
         const frame = document.createElement("iframe");
         frame.style.cssText = "width:300px;height:200px;border:0";
@@ -372,12 +383,7 @@ async function runBrowserCheck(): Promise<void> {
           failing: Finding[];
           touchHealthy: Finding[];
           absDocFindings: Finding[];
-          popoutResult: {
-            distinctDoc: boolean;
-            okFindings: Finding[];
-            badFindings: Finding[];
-            docFindings: Finding[];
-          } | null;
+          popoutResult: { distinctDoc: boolean; okFindings: Finding[]; badFindings: Finding[]; docFindings: Finding[] } | null;
         };
       };
       exceptionDetails?: { text?: string; exception?: { description?: string } };
@@ -388,25 +394,19 @@ async function runBrowserCheck(): Promise<void> {
     }
     const data = evalRes.result?.value;
     assert.ok(data, "expected browser evaluation payload");
-
     assert.deepEqual(data.healthy, []);
 
     const failCodes = new Set(data.failing.map(f => f.code));
-    assert.ok(failCodes.has("control-overlap"));
-    assert.ok(failCodes.has("text-overlap"));
-    assert.ok(failCodes.has("control-occluded"));
-    assert.ok(failCodes.has("root-horizontal-spill"));
-    assert.ok(failCodes.has("element-horizontal-spill"));
-    assert.ok(failCodes.has("container-horizontal-spill"));
-    assert.ok(failCodes.has("text-clipped"));
-    assert.ok(failCodes.has("element-clipped"));
-    assert.ok(failCodes.has("truncated-without-reveal"));
-    assert.ok(failCodes.has("placeholder-clipped"));
-    assert.ok(failCodes.has("target-too-small"));
+    for (const code of [
+      "control-overlap", "text-overlap", "control-occluded",
+      "root-horizontal-spill", "element-horizontal-spill", "container-horizontal-spill",
+      "text-clipped", "element-clipped", "truncated-without-reveal", "placeholder-clipped", "target-too-small",
+    ] as const) {
+      assert.ok(failCodes.has(code), `expected failing fixture to include ${code}`);
+    }
 
     const hasFailure = (code: Finding["code"], token: string) =>
       data.failing.some(f => f.code === code && f.target.selector.includes(token));
-
     assert.equal(hasFailure("container-horizontal-spill", "orbit-blocked-scroll"), true);
     assert.equal(hasFailure("text-clipped", "orbit-glow-cut"), true);
     assert.equal(hasFailure("truncated-without-reveal", "orbit-no-reveal"), true);
@@ -417,31 +417,71 @@ async function runBrowserCheck(): Promise<void> {
     assert.equal(hasFailure("element-horizontal-spill", "orbit-card-burst"), true);
 
     const serialized = JSON.stringify(data.failing);
-    assert.equal(serialized.includes("PrivateVaultNote2027"), false);
-    assert.equal(serialized.includes("/Users/alice"), false);
-    assert.equal(serialized.includes("Private.md"), false);
-    assert.equal(serialized.includes("Salary"), false);
-    assert.equal(serialized.includes("Alice"), false);
-    assert.equal(serialized.includes("alice"), false);
-    assert.equal(serialized.includes("Smith"), false);
-    assert.equal(serialized.includes("diary"), false);
-    assert.equal(serialized.includes("Secret"), false);
+    for (const secret of ["PrivateVaultNote2027", "/Users/alice", "Private.md", "Salary", "Alice", "alice", "Smith", "diary", "Secret"]) {
+      assert.equal(serialized.includes(secret), false, `leaked ${secret}`);
+    }
 
-    assert.ok(data.touchHealthy.length > 0);
-    assert.ok(data.touchHealthy.every(f => f.code === "target-too-small"));
-
+    assert.ok(data.touchHealthy.length > 0 && data.touchHealthy.every(f => f.code === "target-too-small"));
     assert.ok(data.absDocFindings.some(f => f.code === "root-horizontal-spill"));
     assert.ok(data.absDocFindings.some(f => f.code === "element-horizontal-spill" && f.target.selector.includes("orbit-abs-spill")));
-
-    assert.ok(data.popoutResult, "expected detached popout window in Chromium");
-    assert.equal(data.popoutResult.distinctDoc, true);
+    assert.ok(data.popoutResult && data.popoutResult.distinctDoc);
     assert.deepEqual(data.popoutResult.okFindings, []);
     const popCodes = new Set(data.popoutResult.badFindings.map(f => f.code));
     assert.ok(popCodes.has("target-too-small"));
     assert.ok(popCodes.has("root-horizontal-spill") || popCodes.has("element-horizontal-spill"));
     assert.ok(data.popoutResult.docFindings.some(f => f.code === "target-too-small"));
 
-    console.log(`visual geometry browser check passed: healthy=0, failing=${data.failing.length} (${failCodes.size} codes), absDoc=${data.absDocFindings.length}, popout=ok`);
+    await send(sessionId, "Emulation.setDeviceMetricsOverride", {
+      width: 800,
+      height: 1600,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await send(sessionId, "Page.navigate", { url: `${baseUrl}/cases.html` });
+    await waitReady("document.readyState === 'complete' && Boolean(document.getElementById('stage'))");
+
+    const mismatches: string[] = [];
+    for (let i = 0; i < CASES.length; i += 1) {
+      const entry = CASES[i]!;
+      const caseRes = await send(sessionId, "Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `(async () => {
+          const { inspect } = await import("/inspect.ts");
+          const { CASES } = await import("/cases.ts");
+          const entry = CASES[${i}];
+          const stage = document.getElementById("stage");
+          stage.innerHTML = "";
+          const section = document.createElement("section");
+          section.innerHTML = entry.html;
+          stage.append(section);
+          const findings = inspect(section, {
+            checks: ["unreachable-clipping"],
+            mode: "desktop",
+            ...(entry.options ?? {}),
+          });
+          return findings.map(f => f.code).sort();
+        })()`,
+      }) as { result?: { value?: string[] }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+      if (caseRes.exceptionDetails) {
+        throw new Error(`case ${entry.name}: ${caseRes.exceptionDetails.exception?.description ?? caseRes.exceptionDetails.text}`);
+      }
+      const got = caseRes.result?.value ?? [];
+      const expected = [...entry.expect].sort();
+      if (JSON.stringify(got) !== JSON.stringify(expected)) {
+        mismatches.push(`${entry.name} (${entry.basis}): expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
+      }
+      if (shotDir && entry.basis === "css") {
+        const snap = await send(sessionId, "Page.captureScreenshot", {
+          format: "png",
+          clip: { x: 0, y: 0, width: 440, height: 140, scale: 1 },
+        }) as { data?: string };
+        if (snap.data) writeFileSync(join(shotDir, `${String(i).padStart(2, "0")}-${entry.name}.png`), Buffer.from(snap.data, "base64"));
+      }
+    }
+    assert.deepEqual(mismatches, [], `reach case mismatches:\n${mismatches.join("\n")}`);
+
+    console.log(`visual geometry browser check passed: healthy=0, failing=${data.failing.length} (${failCodes.size} codes), cases=${CASES.length}/${CASES.length}, absDoc=${data.absDocFindings.length}, popout=ok`);
   } finally {
     if (pid) {
       try {

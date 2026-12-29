@@ -1,5 +1,5 @@
+import { clipOf, outerClipOf, paintedNow, showsCut } from "./clips.ts";
 import {
-  clipRectToAncestors,
   collectElements,
   createContext,
   flowNested,
@@ -9,27 +9,28 @@ import {
   isHidden,
   isModalBackdrop,
   isSvg,
+  makeElementRule,
   nearestPaintedBox,
-  overlayLayerOf,
-  scrolledStickyOf,
   nodeRefOf,
   normalizeRules,
+  overlayLayerOf,
   rectOf,
   round1,
   safeClosest,
   safeMatches,
+  scrolledStickyOf,
   styleOf,
-  visibleBoundsOf,
   type Axis,
   type Bounds,
+  type ElementRule,
   type InspectContext,
   type NodeRef,
   type OverflowRule,
   type RectBox,
-  type RevealRule,
 } from "./dom.ts";
+import { reach, type Box, type Cut } from "./reach.ts";
 
-export type { Axis, NodeRef, OverflowRule, RectBox, RevealRule };
+export type { Axis, ElementRule, NodeRef, OverflowRule, RectBox };
 
 export type Severity = "error" | "warn";
 
@@ -73,15 +74,16 @@ export interface InspectOptions {
   readonly maxPerCode?: number;
   readonly maxElements?: number;
   readonly allowOverflow?: OverflowRule | readonly OverflowRule[];
-  readonly canRevealText?: RevealRule | readonly RevealRule[];
-  readonly ignore?: string | ((element: Element) => boolean);
+  readonly fullTextOf?: (element: Element) => string | null;
+  readonly pannable?: ElementRule;
+  readonly ignore?: ElementRule;
   readonly checkOcclusion?: boolean;
 }
 
 interface TextRun {
   readonly owner: Element;
+  readonly text: string;
   readonly rects: readonly Bounds[];
-  readonly fontSize: number;
 }
 
 interface IndexedBox {
@@ -97,63 +99,30 @@ const ALL_CHECKS: readonly GeometryKind[] = [
 ];
 
 const CONTROL_SELECTOR = [
-  "a[href]",
-  "button",
-  "input:not([type='hidden'])",
-  "select",
-  "textarea",
-  "summary",
-  "[role='button']",
-  "[role='tab']",
-  "[role='switch']",
-  "[role='checkbox']",
-  "[role='radio']",
-  "[role='menuitem']",
-  "[role='option']",
-  "[role='combobox']",
-  "[role='slider']",
-  "[role='spinbutton']",
-  "[tabindex]:not([tabindex='-1'])",
+  "a[href]", "button", "input:not([type='hidden'])", "select", "textarea", "summary",
+  "[role='button']", "[role='tab']", "[role='switch']", "[role='checkbox']", "[role='radio']",
+  "[role='menuitem']", "[role='option']", "[role='combobox']", "[role='slider']",
+  "[role='spinbutton']", "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
 const CONTAINER_ROLES = new Set([
-  "dialog",
-  "treegrid",
-  "grid",
-  "listbox",
-  "menu",
-  "tablist",
-  "toolbar",
-  "region",
-  "row",
+  "dialog", "treegrid", "grid", "listbox", "menu", "tablist", "toolbar", "region", "row",
 ]);
 
 const TEXT_INPUT_EXCLUDED = new Set([
-  "hidden",
-  "checkbox",
-  "radio",
-  "range",
-  "color",
-  "button",
-  "submit",
-  "reset",
-  "image",
-  "file",
+  "hidden", "checkbox", "radio", "range", "color", "button", "submit", "reset", "image", "file",
 ]);
 
 const FORMULA_SELECTOR = ".katex,mjx-container";
 
-function makeIgnore(ignore: InspectOptions["ignore"]): ((el: Element) => boolean) | null {
-  if (ignore === undefined) return null;
-  if (typeof ignore === "function") return ignore;
-  return el => safeMatches(el, ignore);
+function normalizeText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function isControlElement(el: Element): boolean {
   if (!safeMatches(el, CONTROL_SELECTOR)) return false;
   const role = el.getAttribute("role");
-  if (role && CONTAINER_ROLES.has(role.toLowerCase())) return false;
-  return true;
+  return !role || !CONTAINER_ROLES.has(role.toLowerCase());
 }
 
 function isTouchViewport(ctx: InspectContext): boolean {
@@ -164,6 +133,15 @@ function isTouchViewport(ctx: InspectContext): boolean {
   } catch {
     return false;
   }
+}
+
+function isIgnoredTree(el: Element, rootEl: Element, ignore: ((el: Element) => boolean) | null): boolean {
+  if (!ignore) return false;
+  for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    if (ignore(cur)) return true;
+    if (cur === rootEl) break;
+  }
+  return false;
 }
 
 function collectTextRuns(
@@ -178,51 +156,42 @@ function collectTextRuns(
   const seenSvgText = new Set<Element>();
 
   for (let node = walker.nextNode(); node && runs.length < maxElements; node = walker.nextNode()) {
-    const text = node.nodeValue;
-    if (!text || !text.trim()) continue;
+    const rawText = node.nodeValue;
+    if (!rawText) continue;
+    const text = normalizeText(rawText);
+    if (!text) continue;
     const parent = node.parentElement;
-    if (!parent || (ignore && ignore(parent)) || isHidden(parent, ctx)) continue;
-
-    const cs = styleOf(parent, ctx);
-    const fontSize = Number.parseFloat(cs.fontSize) || 14;
+    if (!parent || isIgnoredTree(parent, ctx.rootEl, ignore) || isHidden(parent, ctx)) continue;
 
     if (isSvg(parent)) {
       const textEl = safeClosest(parent, "text");
       if (!textEl || seenSvgText.has(textEl) || isHidden(textEl, ctx)) continue;
       seenSvgText.add(textEl);
-      const r = rectOf(textEl);
+      const r = rectOf(textEl, ctx);
       if (r.width >= 1 && r.height >= 1) {
-        runs.push({ owner: textEl, rects: [r], fontSize });
+        runs.push({ owner: textEl, text: normalizeText(textEl.textContent ?? text), rects: [r] });
       }
       continue;
     }
 
+    if (!range) continue;
     let rects: Bounds[] = [];
-    if (range) {
-      try {
-        range.selectNodeContents(node);
-        const raw = Array.from(range.getClientRects());
-        rects = raw
-          .filter(r => r.width >= 1 && r.height >= 1)
-          .map(r => ({
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-            width: r.width,
-            height: r.height,
-          }));
-      } catch {
-        rects = [];
-      }
+    try {
+      range.selectNodeContents(node);
+      rects = Array.from(range.getClientRects())
+        .filter(r => r.width >= 1 && r.height >= 1)
+        .map(r => ({
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        }));
+    } catch {
+      rects = [];
     }
-    if (rects.length === 0) {
-      const pr = rectOf(parent);
-      if (pr.width >= 1 && pr.height >= 1) rects = [pr];
-    }
-    if (rects.length > 0) {
-      runs.push({ owner: parent, rects, fontSize });
-    }
+    if (rects.length > 0) runs.push({ owner: parent, text, rects });
   }
   return runs;
 }
@@ -244,8 +213,7 @@ function createCollector(maxFindings: number, maxPerCode: number): Collector {
     findings.length >= maxFindings || (counts.get(code) ?? 0) >= maxPerCode;
   const add = (finding: Finding): boolean => {
     if (isCapped(finding.code)) return false;
-    const count = counts.get(finding.code) ?? 0;
-    counts.set(finding.code, count + 1);
+    counts.set(finding.code, (counts.get(finding.code) ?? 0) + 1);
     findings.push(finding);
     return true;
   };
@@ -267,10 +235,8 @@ function checkOverlap(
   for (let i = 0; i < controls.length; i += 1) {
     const el = controls[i]!;
     controlIndex.set(el, i);
-    const vis = visibleBoundsOf(el, ctx);
-    if (vis && vis.width >= 1 && vis.height >= 1) {
-      controlBoxes.push({ index: i, box: vis });
-    }
+    const vis = paintedNow(rectOf(el, ctx), outerClipOf(el, ctx), ctx);
+    if (vis && vis.width >= 1 && vis.height >= 1) controlBoxes.push({ index: i, box: vis });
   }
 
   controlBoxes.sort((a, b) => a.box.left - b.box.left || a.box.top - b.box.top);
@@ -298,19 +264,15 @@ function checkOverlap(
       const key = pairKey(a.index, b.index);
       if (overlappingControls.has(key)) continue;
       overlappingControls.add(key);
-      const refA = nodeRefOf(elA, ctx.rootEl);
-      const refB = nodeRefOf(elB, ctx.rootEl);
+      const refA = nodeRefOf(elA, ctx.rootEl, ctx);
+      const refB = nodeRefOf(elB, ctx.rootEl, ctx);
       add({
         kind: "overlap",
         severity: "error",
         code: "control-overlap",
         target: refA,
         related: refB,
-        metrics: {
-          overlapWidth: round1(hit.width),
-          overlapHeight: round1(hit.height),
-          overlapArea: round1(area),
-        },
+        metrics: { overlapWidth: round1(hit.width), overlapHeight: round1(hit.height), overlapArea: round1(area) },
         message: `Controls overlap by ${round1(hit.width)}x${round1(hit.height)} px (${refA.selector} and ${refB.selector})`,
       });
     }
@@ -320,6 +282,8 @@ function checkOverlap(
     const textBoxes: IndexedBox[] = [];
     for (let i = 0; i < textRuns.length; i += 1) {
       const run = textRuns[i]!;
+      const ownerClip = clipOf(run.owner, ctx);
+      if (ownerClip?.closed) continue;
       for (const r of run.rects) {
         const padY = r.height * 0.12;
         const trimmed: Bounds = {
@@ -331,7 +295,7 @@ function checkOverlap(
           height: r.height - padY * 2,
         };
         if (trimmed.width <= 0 || trimmed.height <= 0) continue;
-        const clipped = clipRectToAncestors(trimmed, run.owner, ctx);
+        const clipped = paintedNow(trimmed, ownerClip, ctx);
         if (clipped) textBoxes.push({ index: i, box: clipped });
       }
     }
@@ -368,19 +332,15 @@ function checkOverlap(
         const key = pairKey(a.index, b.index);
         if (textPairs.has(key)) continue;
         textPairs.add(key);
-        const refA = nodeRefOf(runA.owner, ctx.rootEl);
-        const refB = nodeRefOf(runB.owner, ctx.rootEl);
+        const refA = nodeRefOf(runA.owner, ctx.rootEl, ctx);
+        const refB = nodeRefOf(runB.owner, ctx.rootEl, ctx);
         add({
           kind: "overlap",
           severity: "error",
           code: "text-overlap",
           target: refA,
           related: refB,
-          metrics: {
-            overlapWidth: round1(hit.width),
-            overlapHeight: round1(hit.height),
-            overlapArea: round1(area),
-          },
+          metrics: { overlapWidth: round1(hit.width), overlapHeight: round1(hit.height), overlapArea: round1(area) },
           message: `Text boxes overlap by ${round1(hit.width)}x${round1(hit.height)} px (${refA.selector} and ${refB.selector})`,
         });
       }
@@ -399,7 +359,7 @@ function checkOverlap(
     if (cs.pointerEvents === "none") continue;
     if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true" || safeClosest(el, "[inert]")) continue;
     const layer = overlayLayerOf(el, ctx);
-    const vis = visibleBoundsOf(el, ctx);
+    const vis = paintedNow(rectOf(el, ctx), outerClipOf(el, ctx), ctx);
     if (!vis || vis.width < 2 || vis.height < 2) continue;
     const cx = vis.left + vis.width / 2;
     const cy = vis.top + vis.height / 2;
@@ -414,18 +374,15 @@ function checkOverlap(
     if (stickyHit !== null && stickyHit !== scrolledStickyOf(el, ctx)) continue;
     const hitCtrl = controlIndex.get(hit);
     if (hitCtrl !== undefined && overlappingControls.has(pairKey(i, hitCtrl))) continue;
-    const refTarget = nodeRefOf(el, ctx.rootEl);
-    const refHit = nodeRefOf(hit, ctx.rootEl);
+    const refTarget = nodeRefOf(el, ctx.rootEl, ctx);
+    const refHit = nodeRefOf(hit, ctx.rootEl, ctx);
     add({
       kind: "overlap",
       severity: "error",
       code: "control-occluded",
       target: refTarget,
       related: refHit,
-      metrics: {
-        hitX: round1(cx),
-        hitY: round1(cy),
-      },
+      metrics: { hitX: round1(cx), hitY: round1(cy) },
       message: `Control center is occluded by ${refHit.selector} (${refTarget.selector})`,
     });
   }
@@ -433,8 +390,7 @@ function checkOverlap(
 
 function hasHorizontalBoundaryBetween(el: Element, boundary: Element, ctx: InspectContext): boolean {
   for (let cur = el.parentElement; cur && cur !== boundary; cur = cur.parentElement) {
-    const cs = styleOf(cur, ctx);
-    if (cs.overflowX !== "visible") return true;
+    if (styleOf(cur, ctx).overflowX !== "visible") return true;
   }
   return false;
 }
@@ -448,8 +404,7 @@ function checkHorizontalSpill(
 ): void {
   const { add, isCapped } = collector;
   const scrollRoot = ctx.scrollRoot;
-  const rootCs = styleOf(scrollRoot, ctx);
-  const rootInner = innerRectOf(scrollRoot, rootCs);
+  const rootInner = innerRectOf(scrollRoot, styleOf(scrollRoot, ctx), ctx);
   const rootAllowsX =
     isAllowedExpectedOverflow(ctx.rootEl, "x", ctx, overflowRules) ||
     (scrollRoot !== ctx.rootEl && isAllowedExpectedOverflow(scrollRoot, "x", ctx, overflowRules));
@@ -460,27 +415,23 @@ function checkHorizontalSpill(
     for (const el of elements) {
       if (el === ctx.rootEl || isHidden(el, ctx)) continue;
       if (hasHorizontalBoundaryBetween(el, ctx.rootEl, ctx)) continue;
-      const r = rectOf(el);
+      const r = rectOf(el, ctx);
       if (r.right > maxRight) {
         maxRight = r.right;
         culprit = el;
       }
     }
-    const refRoot = nodeRefOf(scrollRoot, ctx.rootEl);
+    const refRoot = nodeRefOf(scrollRoot, ctx.rootEl, ctx);
     const overflowPx = round1(scrollRoot.scrollWidth - scrollRoot.clientWidth);
     const base: Finding = {
       kind: "horizontal-spill",
       severity: "error",
       code: "root-horizontal-spill",
       target: refRoot,
-      metrics: {
-        overflowPx,
-        scrollWidth: round1(scrollRoot.scrollWidth),
-        clientWidth: round1(scrollRoot.clientWidth),
-      },
+      metrics: { overflowPx, scrollWidth: round1(scrollRoot.scrollWidth), clientWidth: round1(scrollRoot.clientWidth) },
       message: `Root overflows horizontally by ${overflowPx} px (${refRoot.selector})`,
     };
-    add(culprit ? { ...base, related: nodeRefOf(culprit, ctx.rootEl) } : base);
+    add(culprit ? { ...base, related: nodeRefOf(culprit, ctx.rootEl, ctx) } : base);
   }
 
   for (const el of elements) {
@@ -491,18 +442,14 @@ function checkHorizontalSpill(
     const cs = styleOf(el, ctx);
     if ((cs.overflowX === "auto" || cs.overflowX === "scroll") && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + tolerancePx) {
       if (isAllowedExpectedOverflow(el, "x", ctx, overflowRules)) continue;
-      const ref = nodeRefOf(el, ctx.rootEl);
+      const ref = nodeRefOf(el, ctx.rootEl, ctx);
       const overflowPx = round1(el.scrollWidth - el.clientWidth);
       add({
         kind: "horizontal-spill",
         severity: "error",
         code: "container-horizontal-spill",
         target: ref,
-        metrics: {
-          overflowPx,
-          scrollWidth: round1(el.scrollWidth),
-          clientWidth: round1(el.clientWidth),
-        },
+        metrics: { overflowPx, scrollWidth: round1(el.scrollWidth), clientWidth: round1(el.clientWidth) },
         message: `Container triggers unexpected horizontal scroll of ${overflowPx} px (${ref.selector})`,
       });
     }
@@ -514,31 +461,23 @@ function checkHorizontalSpill(
   for (const el of elements) {
     if (el === ctx.rootEl || isHidden(el, ctx)) continue;
     if (isSvg(el) && el.parentElement && isSvg(el.parentElement)) continue;
-    const cs = styleOf(el, ctx);
-    if (cs.display === "contents") continue;
-    const r = rectOf(el);
+    if (styleOf(el, ctx).display === "contents") continue;
+    const r = rectOf(el, ctx);
     if (r.width < 1 || r.height < 1) continue;
 
     const painted = nearestPaintedBox(el, ctx);
-    if (painted && !hasHorizontalBoundaryBetween(el, painted, ctx)) {
-      const pcs = styleOf(painted, ctx);
-      if (pcs.overflowX === "visible") {
-        const pb = rectOf(painted);
-        const overRight = r.right - pb.right;
-        const overLeft = r.right > pb.left ? pb.left - r.left : 0;
-        const over = Math.max(overRight, overLeft);
-        if (over > tolerancePx) {
-          spilling.add(el);
-          spillAmount.set(el, { box: painted, overflowPx: over, r, b: pb });
-          continue;
-        }
+    if (painted && !hasHorizontalBoundaryBetween(el, painted, ctx) && styleOf(painted, ctx).overflowX === "visible") {
+      const pb = rectOf(painted, ctx);
+      const over = Math.max(r.right - pb.right, r.right > pb.left ? pb.left - r.left : 0);
+      if (over > tolerancePx) {
+        spilling.add(el);
+        spillAmount.set(el, { box: painted, overflowPx: over, r, b: pb });
+        continue;
       }
     }
 
     if (!rootAllowsX && !hasHorizontalBoundaryBetween(el, ctx.rootEl, ctx)) {
-      const overRight = r.right - rootInner.right;
-      const overLeft = r.right > rootInner.left ? rootInner.left - r.left : 0;
-      const over = Math.max(overRight, overLeft);
+      const over = Math.max(r.right - rootInner.right, r.right > rootInner.left ? rootInner.left - r.left : 0);
       if (over > tolerancePx) {
         spilling.add(el);
         spillAmount.set(el, { box: ctx.rootEl, overflowPx: over, r, b: rootInner });
@@ -558,8 +497,8 @@ function checkHorizontalSpill(
       }
     }
     if (shadowedByChild) continue;
-    const refEl = nodeRefOf(el, ctx.rootEl);
-    const refBox = nodeRefOf(info.box, ctx.rootEl);
+    const refEl = nodeRefOf(el, ctx.rootEl, ctx);
+    const refBox = nodeRefOf(info.box, ctx.rootEl, ctx);
     const overflowPx = round1(info.overflowPx);
     add({
       kind: "horizontal-spill",
@@ -567,119 +506,10 @@ function checkHorizontalSpill(
       code: "element-horizontal-spill",
       target: refEl,
       related: refBox,
-      metrics: {
-        overflowPx,
-        elementRight: round1(info.r.right),
-        containerRight: round1(info.b.right),
-      },
+      metrics: { overflowPx, elementRight: round1(info.r.right), containerRight: round1(info.b.right) },
       message: `Element spills ${overflowPx} px beyond ${refBox.selector} (${refEl.selector})`,
     });
   }
-}
-
-function isTruncated(el: Element, clippedX: boolean, clippedY: boolean, ctx: InspectContext): boolean {
-  const cs = styleOf(el, ctx);
-  const hasEllipsis = cs.textOverflow === "ellipsis";
-  const clampProp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp
-    ?? (typeof cs.getPropertyValue === "function" ? cs.getPropertyValue("-webkit-line-clamp") : "");
-  const clampNum = Number.parseInt(clampProp, 10);
-  const hasClamp = Number.isFinite(clampNum) && clampNum > 0;
-  if (clippedX && !clippedY) return hasEllipsis || hasClamp;
-  if (clippedY && !clippedX) return hasClamp;
-  if (clippedX && clippedY) return hasClamp && hasEllipsis;
-  return false;
-}
-
-function normalizeText(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-function collectVisibleText(node: Node, ctx: InspectContext, parts: string[]): void {
-  if (node.nodeType === 3) {
-    const text = node.nodeValue;
-    if (text) parts.push(text);
-    return;
-  }
-  if (node.nodeType !== 1) return;
-  const el = node as Element;
-  if (isHidden(el, ctx)) return;
-  for (const child of Array.from(el.childNodes)) {
-    collectVisibleText(child, ctx, parts);
-  }
-}
-
-function visibleTextOf(el: Element, ctx: InspectContext): string {
-  const parts: string[] = [];
-  collectVisibleText(el, ctx, parts);
-  return normalizeText(parts.join(""));
-}
-
-function containsFullText(candidate: string | null | undefined, cutText: string): boolean {
-  if (!candidate || !cutText) return false;
-  return normalizeText(candidate).includes(cutText);
-}
-
-function referencedTextReveals(doc: Document, idsAttr: string | null, cutText: string): boolean {
-  if (!idsAttr || !cutText) return false;
-  const parts: string[] = [];
-  for (const id of idsAttr.trim().split(/\s+/)) {
-    if (!id) continue;
-    const target = doc.getElementById(id);
-    if (!target) continue;
-    const text = normalizeText(target.textContent ?? "");
-    if (!text) continue;
-    if (text.includes(cutText)) return true;
-    parts.push(text);
-  }
-  return parts.length > 1 && parts.join(" ").includes(cutText);
-}
-
-function hasFullTextReveal(
-  el: Element,
-  clipper: Element,
-  cutText: string,
-  ctx: InspectContext,
-  revealRules: readonly RevealRule[],
-): boolean {
-  for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
-    if (containsFullText(cur.getAttribute("title"), cutText)) return true;
-    if (containsFullText(cur.getAttribute("data-tooltip"), cutText)) return true;
-    if (containsFullText(cur.getAttribute("data-orbit-full-text"), cutText)) return true;
-    if (referencedTextReveals(ctx.doc, cur.getAttribute("aria-describedby"), cutText)) return true;
-    if (referencedTextReveals(ctx.doc, cur.getAttribute("aria-details"), cutText)) return true;
-    const explicitReveal = cur.getAttribute("data-orbit-reveal");
-    if (explicitReveal && explicitReveal.trim().length > 0) return true;
-    for (const rule of revealRules) {
-      if (typeof rule === "string") {
-        if (safeMatches(cur, rule)) return true;
-      } else if (rule(cur, clipper)) {
-        return true;
-      }
-    }
-    if (cur === ctx.rootEl) break;
-  }
-  return false;
-}
-
-function nearestAxisClip(el: Element, ctx: InspectContext): { readonly x: Element | null; readonly y: Element | null } {
-  let x: Element | null = null;
-  let y: Element | null = null;
-  let xStopped = false;
-  let yStopped = false;
-  for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
-    const cs = styleOf(cur, ctx);
-    if (!xStopped && cs.overflowX !== "visible") {
-      xStopped = true;
-      if (cs.overflowX === "hidden" || cs.overflowX === "clip") x = cur;
-    }
-    if (!yStopped && cs.overflowY !== "visible") {
-      yStopped = true;
-      if (cs.overflowY === "hidden" || cs.overflowY === "clip") y = cur;
-    }
-    if (xStopped && yStopped) break;
-    if (cur === ctx.rootEl) break;
-  }
-  return { x, y };
 }
 
 function measureTextWidth(ctx: InspectContext, font: string, text: string): number | null {
@@ -696,61 +526,111 @@ function measureTextWidth(ctx: InspectContext, font: string, text: string): numb
   }
 }
 
+function textBoxOf(rects: readonly Bounds[]): Box {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const r of rects) {
+    const padY = r.height * 0.12;
+    if (r.left < left) left = r.left;
+    if (r.right > right) right = r.right;
+    if (r.top + padY < top) top = r.top + padY;
+    if (r.bottom - padY > bottom) bottom = r.bottom - padY;
+  }
+  return { left, top, right, bottom };
+}
+
+function wordsAt(
+  owner: Element,
+  cutText: string,
+  isTouch: boolean,
+  fullTextOf: ((element: Element) => string | null) | undefined,
+  tolerancePx: number,
+  ctx: InspectContext,
+): boolean {
+  let place: Element | null = null;
+  for (let cur: Element | null = owner; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    if (styleOf(cur, ctx).pointerEvents === "none") continue;
+    const seen = reach(rectOf(cur, ctx), outerClipOf(cur, ctx), () => true, tolerancePx);
+    if (seen.gone) continue;
+    place = cur;
+    break;
+  }
+  if (!place) return false;
+  if (fullTextOf) {
+    const supplied = fullTextOf(place);
+    if (supplied && normalizeText(supplied).includes(cutText)) return true;
+  }
+  if (!isTouch) {
+    const titled = safeClosest(place, "[title]");
+    const raw = titled?.getAttribute("title");
+    if (raw && normalizeText(raw).includes(cutText)) return true;
+  }
+  return false;
+}
+
+function reportCut(
+  code: "text-clipped" | "truncated-without-reveal" | "element-clipped",
+  target: Element,
+  cut: Cut,
+  ctx: InspectContext,
+  collector: Collector,
+): void {
+  if (collector.isCapped(code)) return;
+  const refTarget = nodeRefOf(target, ctx.rootEl, ctx);
+  const clipBy = cut.clip.by;
+  const related = clipBy && clipBy !== target ? nodeRefOf(clipBy, ctx.rootEl, ctx) : undefined;
+  const metrics = {
+    overflowX: cut.axis === "x" ? round1(cut.px) : 0,
+    overflowY: cut.axis === "y" ? round1(cut.px) : 0,
+  };
+  const byLabel = related ? ` by ${related.selector}` : "";
+  const message =
+    code === "element-clipped"
+      ? `Control is clipped${byLabel} without scroll (${refTarget.selector})`
+      : code === "truncated-without-reveal"
+        ? `Text is truncated${byLabel} without a full-text reveal (${refTarget.selector})`
+        : `Text is clipped${byLabel} without scroll (${refTarget.selector})`;
+  collector.add(
+    related
+      ? { kind: "unreachable-clipping", severity: "error", code, target: refTarget, related, metrics, message }
+      : { kind: "unreachable-clipping", severity: "error", code, target: refTarget, metrics, message },
+  );
+}
+
 function checkUnreachableClipping(
   ctx: InspectContext,
   elements: readonly Element[],
   controls: readonly Element[],
   textRuns: readonly TextRun[],
   tolerancePx: number,
-  revealRules: readonly RevealRule[],
+  isTouch: boolean,
+  fullTextOf: ((element: Element) => string | null) | undefined,
   collector: Collector,
 ): void {
   const { add, isCapped } = collector;
   const clippedControls = new Set<Element>();
 
   for (const ctrl of controls) {
-    const parent = ctrl.parentElement;
-    if (!parent) continue;
-    const clip = nearestAxisClip(parent, ctx);
-    if (!clip.x && !clip.y) continue;
-    const r = rectOf(ctrl);
-    let clipper: Element | null = null;
-    let overX = 0;
-    let overY = 0;
-    if (clip.x) {
-      const inner = innerRectOf(clip.x, styleOf(clip.x, ctx));
-      overX = Math.max(inner.left - r.left, r.right - inner.right);
-      if (overX > tolerancePx) clipper = clip.x;
-    }
-    if (!clipper && clip.y) {
-      const inner = innerRectOf(clip.y, styleOf(clip.y, ctx));
-      overY = Math.max(inner.top - r.top, r.bottom - inner.bottom);
-      if (overY > tolerancePx) clipper = clip.y;
-    }
-    if (clipper) {
-      clippedControls.add(ctrl);
-      if (!isCapped("element-clipped")) {
-        const refCtrl = nodeRefOf(ctrl, ctx.rootEl);
-        const refClip = nodeRefOf(clipper, ctx.rootEl);
-        add({
-          kind: "unreachable-clipping",
-          severity: "error",
-          code: "element-clipped",
-          target: refCtrl,
-          related: refClip,
-          metrics: {
-            overflowX: round1(Math.max(0, overX)),
-            overflowY: round1(Math.max(0, overY)),
-          },
-          message: `Control is clipped by ${refClip.selector} without scroll (${refCtrl.selector})`,
-        });
-      }
-    }
+    const startClip = outerClipOf(ctrl, ctx);
+    if (startClip?.closed) continue;
+    const inlineLink = (ctrl.localName || ctrl.tagName.toLowerCase()) === "a" && styleOf(ctrl, ctx).display === "inline";
+    const result = reach(
+      rectOf(ctrl, ctx),
+      startClip,
+      (clip, axis) => inlineLink && showsCut(ctrl, clip, axis, ctx),
+      tolerancePx,
+    );
+    if (!result.cut) continue;
+    if (inlineLink && result.cut.signed && !result.gone) continue;
+    clippedControls.add(ctrl);
+    reportCut("element-clipped", ctrl, result.cut, ctx, collector);
   }
 
   for (const el of elements) {
     if (isCapped("element-clipped") && isCapped("placeholder-clipped")) break;
-    if (isHidden(el, ctx)) continue;
+    if (isHidden(el, ctx) || outerClipOf(el, ctx)?.closed) continue;
     const tag = el.localName || el.tagName.toLowerCase();
     if (tag !== "input") continue;
     const input = el as HTMLInputElement;
@@ -759,16 +639,13 @@ function checkUnreachableClipping(
     const fs = Number.parseFloat(cs.fontSize) || 14;
     if (el.clientHeight > 0 && el.clientHeight < fs * 0.9) {
       if (!isCapped("element-clipped")) {
-        const ref = nodeRefOf(el, ctx.rootEl);
+        const ref = nodeRefOf(el, ctx.rootEl, ctx);
         add({
           kind: "unreachable-clipping",
           severity: "error",
           code: "element-clipped",
           target: ref,
-          metrics: {
-            clientHeight: round1(el.clientHeight),
-            fontSize: round1(fs),
-          },
+          metrics: { clientHeight: round1(el.clientHeight), fontSize: round1(fs) },
           message: `Input height ${round1(el.clientHeight)} px clips ${round1(fs)} px text (${ref.selector})`,
         });
       }
@@ -779,16 +656,13 @@ function checkUnreachableClipping(
       const padX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
       const avail = el.clientWidth - padX;
       if (measured !== null && avail > 0 && measured > avail + tolerancePx) {
-        const ref = nodeRefOf(el, ctx.rootEl);
+        const ref = nodeRefOf(el, ctx.rootEl, ctx);
         add({
           kind: "unreachable-clipping",
           severity: "error",
           code: "placeholder-clipped",
           target: ref,
-          metrics: {
-            overflowX: round1(measured - avail),
-            availableWidth: round1(avail),
-          },
+          metrics: { overflowX: round1(measured - avail), availableWidth: round1(avail) },
           message: `Input placeholder overflows available width by ${round1(measured - avail)} px (${ref.selector})`,
         });
       }
@@ -802,70 +676,24 @@ function checkUnreachableClipping(
     return false;
   };
   const reportedOwners = new Set<Element>();
+
   for (const run of textRuns) {
     if (isCapped("text-clipped") && isCapped("truncated-without-reveal")) break;
     if (reportedOwners.has(run.owner) || insideClippedControl(run.owner)) continue;
     const tag = run.owner.localName || run.owner.tagName.toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") continue;
-    const clip = nearestAxisClip(run.owner, ctx);
-    if (!clip.x && !clip.y) continue;
-    const tolY = Math.max(tolerancePx, Math.round(run.fontSize * 0.15));
-    const innerX = clip.x ? innerRectOf(clip.x, styleOf(clip.x, ctx)) : null;
-    const innerY = clip.y ? innerRectOf(clip.y, styleOf(clip.y, ctx)) : null;
-    let maxOverX = 0;
-    let maxOverY = 0;
-    for (const r of run.rects) {
-      if (innerX) {
-        const ox = Math.max(innerX.left - r.left, r.right - innerX.right);
-        if (ox > maxOverX) maxOverX = ox;
-      }
-      if (innerY) {
-        const oy = Math.max(innerY.top - r.top, r.bottom - innerY.bottom);
-        if (oy > maxOverY) maxOverY = oy;
-      }
-    }
-    const clippedX = innerX !== null && maxOverX > tolerancePx;
-    const clippedY = innerY !== null && maxOverY > tolY;
-    if (!clippedX && !clippedY) continue;
-    const clipper = clippedX ? clip.x! : clip.y!;
+    const startClip = clipOf(run.owner, ctx);
+    if (startClip?.closed) continue;
+    const result = reach(
+      textBoxOf(run.rects),
+      startClip,
+      (clip, axis) => showsCut(run.owner, clip, axis, ctx),
+      tolerancePx,
+    );
+    if (!result.cut) continue;
+    if (result.cut.signed && wordsAt(run.owner, run.text, isTouch, fullTextOf, tolerancePx, ctx)) continue;
     reportedOwners.add(run.owner);
-    const truncated = isTruncated(clipper, clippedX, clippedY, ctx) || isTruncated(run.owner, clippedX, clippedY, ctx);
-    const cutText = visibleTextOf(run.owner, ctx);
-    if (truncated && hasFullTextReveal(run.owner, clipper, cutText, ctx, revealRules)) continue;
-    const code: FindingCode = truncated ? "truncated-without-reveal" : "text-clipped";
-    if (isCapped(code)) continue;
-    const refOwner = nodeRefOf(run.owner, ctx.rootEl);
-    if (run.owner === clipper) {
-      add({
-        kind: "unreachable-clipping",
-        severity: "error",
-        code,
-        target: refOwner,
-        metrics: {
-          overflowX: round1(Math.max(0, maxOverX)),
-          overflowY: round1(Math.max(0, maxOverY)),
-        },
-        message: truncated
-          ? `Text is truncated without an available way to view full text (${refOwner.selector})`
-          : `Text is clipped without scroll or truncation reveal (${refOwner.selector})`,
-      });
-    } else {
-      const refClip = nodeRefOf(clipper, ctx.rootEl);
-      add({
-        kind: "unreachable-clipping",
-        severity: "error",
-        code,
-        target: refOwner,
-        related: refClip,
-        metrics: {
-          overflowX: round1(Math.max(0, maxOverX)),
-          overflowY: round1(Math.max(0, maxOverY)),
-        },
-        message: truncated
-          ? `Text is truncated by ${refClip.selector} without a full-text reveal (${refOwner.selector})`
-          : `Text is clipped by ${refClip.selector} without scroll (${refOwner.selector})`,
-      });
-    }
+    reportCut(result.cut.signed ? "truncated-without-reveal" : "text-clipped", run.owner, result.cut, ctx, collector);
   }
 }
 
@@ -889,6 +717,7 @@ function checkSmallTargets(
   const floor = minSize - 0.5;
   for (const el of controls) {
     if (isCapped("target-too-small")) break;
+    if (outerClipOf(el, ctx)?.closed) continue;
     const cs = styleOf(el, ctx);
     if (cs.pointerEvents === "none") continue;
     const tag = el.localName || el.tagName.toLowerCase();
@@ -898,36 +727,30 @@ function checkSmallTargets(
       if (type === "checkbox" || type === "radio") {
         const label = associatedLabel(el, ctx);
         if (label && !isHidden(label, ctx)) {
-          const lr = rectOf(label);
+          const lr = rectOf(label, ctx);
           if (lr.width >= floor && lr.height >= floor) continue;
         }
       }
     }
-    const r = rectOf(el);
+    const r = rectOf(el, ctx);
     if (r.width >= floor && r.height >= floor) continue;
-    const ref = nodeRefOf(el, ctx.rootEl);
+    const ref = nodeRefOf(el, ctx.rootEl, ctx);
     add({
       kind: "small-target",
       severity: "error",
       code: "target-too-small",
       target: ref,
-      metrics: {
-        width: round1(r.width),
-        height: round1(r.height),
-        minSize,
-      },
+      metrics: { width: round1(r.width), height: round1(r.height), minSize },
       message: `Interactive target ${round1(r.width)}x${round1(r.height)} px is smaller than ${minSize} px (${ref.selector})`,
     });
   }
 }
 
 export function inspect(root: Element | Document, options: InspectOptions = {}): Finding[] {
-  const ctx = createContext(root);
+  const ctx = createContext(root, options.pannable);
   if (!ctx) return [];
   if (ctx.isDocRoot) {
-    const rootStyle = styleOf(ctx.rootEl, ctx);
-    const scrollStyle = styleOf(ctx.scrollRoot, ctx);
-    if (rootStyle.display === "none" || scrollStyle.display === "none") return [];
+    if (styleOf(ctx.rootEl, ctx).display === "none" || styleOf(ctx.scrollRoot, ctx).display === "none") return [];
   } else if (isHidden(ctx.rootEl, ctx)) {
     return [];
   }
@@ -940,10 +763,10 @@ export function inspect(root: Element | Document, options: InspectOptions = {}):
   const maxPerCode = options.maxPerCode ?? 20;
   const maxElements = options.maxElements ?? 4000;
   const mode = options.mode ?? "auto";
-  const minTargetPx = options.minTargetPx ?? (mode === "touch" ? 44 : mode === "desktop" ? 24 : isTouchViewport(ctx) ? 44 : 24);
+  const isTouch = mode === "touch" ? true : mode === "desktop" ? false : isTouchViewport(ctx);
+  const minTargetPx = options.minTargetPx ?? (isTouch ? 44 : 24);
   const overflowRules = normalizeRules(options.allowOverflow);
-  const revealRules = normalizeRules(options.canRevealText);
-  const ignore = makeIgnore(options.ignore);
+  const ignore = makeElementRule(options.ignore);
   const checkOcclusion = options.checkOcclusion ?? true;
 
   const elements = collectElements(ctx.rootEl, maxElements, ignore);
@@ -960,7 +783,7 @@ export function inspect(root: Element | Document, options: InspectOptions = {}):
     checkHorizontalSpill(ctx, elements, tolerancePx, overflowRules, collector);
   }
   if (activeChecks.has("unreachable-clipping")) {
-    checkUnreachableClipping(ctx, elements, controls, textRuns, tolerancePx, revealRules, collector);
+    checkUnreachableClipping(ctx, elements, controls, textRuns, tolerancePx, isTouch, options.fullTextOf, collector);
   }
   if (activeChecks.has("small-target")) {
     checkSmallTargets(ctx, controls, minTargetPx, collector);
