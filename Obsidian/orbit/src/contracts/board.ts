@@ -478,7 +478,6 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
 export const toBuild = {
-  "board-links": { operations: { copyViewLink } },
   "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
@@ -509,7 +508,7 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     boardLink,
     boardMain,

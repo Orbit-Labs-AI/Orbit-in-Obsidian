@@ -4,7 +4,7 @@ import {
 } from "../../contracts/board.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { identities } from "../../shared/held.ts"
-import { forWorkspace } from "./looks.ts"
+import { forWorkspace, stripSearch } from "./looks.ts"
 
 export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
 export type Saved = SavedView | OwnSavedView
@@ -93,6 +93,33 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
   }
 }
 export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
+
+export function viewLinkInput(
+  look: Look,
+  context: ViewContext,
+  input: { readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined },
+): { readonly of?: string; readonly start?: string; readonly view?: BoardView } {
+  ofTasks(input.of)
+  const of = input.of !== undefined ? { of: input.of } : {}
+  const clean = input.view ? stripSearch(forWorkspace(input.view, context.workspace)) : null
+  if (clean?.layout === "today") return { ...of, start: "today" }
+  if (input.start !== undefined) {
+    if (!clean) return { ...of, start: input.start }
+    const saved = savedView(look, context, input.start)
+    if (saved) {
+      const savedClean = stripSearch(viewOf(saved)) ?? LIST
+      if (changedBetween(savedClean, clean).size === 0) return { ...of, start: input.start }
+      return { ...of, view: stripSearch(forWorkspace({ ...savedClean, ...clean }, context.workspace)) ?? clean }
+    }
+    const built = builtins(context.workspace).find(one => one.start === input.start)
+    if (built) {
+      if (changedBetween(built.view, clean).size === 0) return { ...of, start: input.start }
+      return { ...of, view: stripSearch(forWorkspace({ ...built.view, ...clean }, context.workspace)) ?? clean }
+    }
+    return { ...of, start: input.start, view: clean }
+  }
+  return clean ? { ...of, view: clean } : { ...of, start: "all" }
+}
 
 export function listViewsOf(look: Look, context: ViewContext, say: (name: Name) => string) {
   const { own, shared } = savedViews(look, context), of = "task"

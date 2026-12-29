@@ -2,7 +2,7 @@ import { createView, deleteOwnView, deleteView, looks, ownViews, updateLook, upd
 import { act, type Send } from "../../../contracts/detail.ts"
 import type { ActId, By, Revision, Stamp, Stay, Json } from "../../../kernel/index.ts"
 import { derived, state, type Life, type Live, type State } from "../../../ui/index.ts"
-import { lookOf } from "../looks.ts"
+import { lookOf, stripSearch } from "../looks.ts"
 import { changedBetween, mayChange, patchBetween, rebase, savedView, savedViews, startOf, taking, viewOf, type Saved, type ViewContext } from "../views.ts"
 
 const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
@@ -13,11 +13,6 @@ export type Back = ({ readonly act: ActId } | { readonly run: (event: Event) => 
 export interface TabLook { readonly start: string; readonly changed: BoardView | null; readonly base: BoardView | null }
 export interface TabKeep { readonly look?: unknown; keep?(look: Json): void }
 
-function stripSearch(view: BoardView | null | undefined): BoardView | null {
-  if (!view) return null
-  const { search: _, ...rest } = view
-  return Object.keys(rest).length ? rest : null
-}
 function readTabLook(raw: unknown): TabLook | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   const { start, changed, base } = raw as Record<string, unknown>

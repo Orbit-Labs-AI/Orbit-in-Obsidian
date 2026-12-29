@@ -1,16 +1,17 @@
-import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
-import { mount, toast, type Words } from "../../ui/index.ts"
+import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
-import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
+import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
-const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
+const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
@@ -30,6 +31,14 @@ export default implement(boardModule, context => {
   }
   return {
     operations: {
+      copyViewLink: {
+        async run(input, turn) {
+          const payload = viewLinkInput(turn, info(), input)
+          const address = linkAddress(boardLink, payload, context.workspace.name)
+          await context.use(clipboard).write({ text: address })
+          if (context.has(screens)) toast(context.use(screens).here, { key: "board.copy-link", text: words.copied })
+        },
+      },
       async openBoard(input, { by }) {
         ofTasks(input.of)
         const { person, ...rest } = input
