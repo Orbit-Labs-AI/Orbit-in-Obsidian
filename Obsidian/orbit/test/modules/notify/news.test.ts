@@ -82,7 +82,7 @@ test("notify.news: each of two people hears the other once, never their own acts
     await device.close();
   }
   const solo = new World(315);
-  const mine = new class extends Computer { override setup(): Setup { return { ...super.setup(), workspace: { kind: "solo" } }; } }(solo, [...taskModules, activity], "ann");
+  const mine = new class extends Computer { override setup(): Setup { return { ...super.setup(), workspace: { kind: "solo", name: "Harbour" } }; } }(solo, [...taskModules, activity], "ann");
   await mine.open();
   await solo.finish(mine.orbit.me.call(createTask, { title: "Own" }));
   await solo.finish(mine.orbit.as({ person: mine.person, agent: { id: "alpha" } }, "agent").call(createTask, { title: "Agent done" }));
