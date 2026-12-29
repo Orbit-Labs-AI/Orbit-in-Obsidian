@@ -36,7 +36,6 @@ import { logsModule } from "../contracts/logs.ts";
 import { mentionLinks, mentionModule } from "../contracts/mention.ts";
 import { messageModule } from "../contracts/message.ts";
 import { entries, memoryModule } from "../contracts/memory.ts";
-import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
@@ -101,7 +100,6 @@ export const modules: readonly Module[] = [
   { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
   { of: messageModule, load: () => import("./message/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry)), load: () => import("./memory/index.ts") },
-  { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
