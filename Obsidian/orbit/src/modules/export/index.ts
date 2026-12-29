@@ -1,6 +1,7 @@
 import { getBlock } from "../../contracts/component.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { fromNote } from "./note.ts";
+import { protectExports } from "./prepare-word.ts";
 import { fields } from "../../contracts/editor.ts";
 import { exportHost, exportMemory, exportModule, noNotes, rememberExport } from "../../contracts/export.ts";
 import { implement, Refusal, type Json } from "../../kernel/index.ts";
@@ -19,7 +20,8 @@ const words = { offered: ["有笔记可以导出", "Something is ready to be exp
 
 export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
-  const { adapter, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
+  const { adapter: raw, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
+  const adapter = protectExports(context, me, raw);
   const markdown = markdownFor(context, {
     ...adapter,
     language: () => ui.host.language.peek(),

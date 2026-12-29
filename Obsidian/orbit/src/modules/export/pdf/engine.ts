@@ -1,34 +1,18 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type {
-  ElectronPrintOptions,
-  ExportNoteRef,
-  ExportRenderLifetime,
-  MobilePdfBackend,
-  PdfDesktopBackend,
-  PdfRenderHost,
-  PdfPrintOptions,
-  PdfSettings,
-  PrintSurfaceHandle,
-  PrintWindowHandle,
+  ElectronPrintOptions, ExportNoteRef, ExportRenderLifetime, MobilePdfBackend, PdfDesktopBackend,
+  PdfRenderHost, PdfPrintOptions, PdfSettings, PrintSurfaceHandle, PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { ExportSources } from "../prepare-word.ts";
 import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
-  BASE_CSS,
-  MATH_SEL,
-  PENDING,
-  PX,
-  SCAFFOLD,
-  computeGeometry,
-  loadLinkedStyles,
-  num,
-  parsePageRange,
-  sheetCss,
-  type PageGeometry,
+  BASE_CSS, MATH_SEL, PENDING, PX, SCAFFOLD, computeGeometry, loadLinkedStyles,
+  num, parsePageRange, sheetCss, type PageGeometry,
 } from "./layout.ts";
 import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { applyPageLinks, checkEmbeds, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -73,6 +57,8 @@ const rp = (node: HTMLElement, prop: string): void => {
 
 export class PrintDocument {
   readonly host: PdfEngineHost;
+  readonly #sources: ExportSources;
+  readonly checkSources: () => void;
   readonly files: readonly ExportNoteRef[];
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
@@ -109,6 +95,8 @@ export class PrintDocument {
     title: string,
   ) {
     this.host = host;
+    this.#sources = new ExportSources(host);
+    this.checkSources = this.#sources.check;
     if (source.length > 0 && "html" in source[0]!) {
       this.pages = source as readonly RenderedPageInput[];
       this.files = this.pages.map((p, idx) => ({
@@ -351,7 +339,8 @@ export class PrintDocument {
   }
 
   private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = await this.host.readNoteMarkdown(file);
+    const md = await this.#sources.read(file);
+    await checkEmbeds(md, file.path, this.host, this.#sources);
     if (this.dead()) return;
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
@@ -486,7 +475,7 @@ export class PrintDocument {
       return;
     }
     if (this.embeddedEl || !this.doc || !this.root) return;
-    const built = await renderEmbeddedLinkPreviews(this.doc, this.vaultLinkPaths(false), this.host, this.lifetime, () => this.dead());
+    const built = await renderEmbeddedLinkPreviews(this.doc, this.vaultLinkPaths(false), this.host, this.lifetime, this.#sources, () => this.dead());
     if (!built || this.dead()) return;
     this.root.appendChild(built.element);
     this.embeddedEl = built.element;
@@ -550,7 +539,9 @@ export class PrintDocument {
     }
 
     this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
+    if (settings.internalLinks !== "plain") for (const path of this.vaultLinkPaths(false)) this.#sources.include(path);
     await this.syncEmbeddedLinks(settings.internalLinks === "embed");
+    this.checkSources();
     if (this.dead()) return;
     applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName(), this.embeddedTargets);
 
@@ -629,12 +620,16 @@ export class PrintDocument {
   async prepareNativeRequest(options: PdfPrintOptions): Promise<NativePdfRequest> {
     const page = this.preparedPage();
     if (!this.mobile) throw new Error("The print window could not be opened.");
-    return this.mobile.prepareRequest(page, options);
+    this.checkSources();
+    const request = await this.mobile.prepareRequest(page, options);
+    this.checkSources();
+    return request;
   }
 
   async printToNative(options: PdfPrintOptions, signal?: AbortSignal): Promise<NativePdfRequest> {
     const request = await this.prepareNativeRequest(options);
     if (this.destroyed || !this.mobile) throw new Error("The print window could not be opened.");
+    this.checkSources();
     await this.mobile.printToPdf(request, signal);
     return request;
   }
@@ -663,7 +658,9 @@ export class PrintDocument {
           .map(node => (node.textContent || "").replace(/\s+/g, " ").trim())
           .filter(Boolean)
       : [];
+    this.checkSources();
     const rawBytes = await this.handle.printToBytes(electronOpts);
+    this.checkSources();
     if (this.destroyed) {
       throw new Error("The print window could not be opened.");
     }

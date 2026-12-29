@@ -16,7 +16,7 @@ import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx" | "md";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo; readonly native?: NativePdfRequest };
+type Printed = { readonly check: () => void; readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo; readonly native?: NativePdfRequest };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -276,6 +276,7 @@ export class ExportSession {
       const kept = this.printed.peek();
       if (this.#life.ended || !preview || (this.isMobilePdf && this.files.length > 1) || kept?.key === key && this.#filled === preview) return;
       if (kept?.key === key) {
+        kept.check?.();
         const shown = kept.native ? preview.showHtml(kept.native.html, kept.info) : await preview.show(kept.bytes);
         if (shown) this.#filled = preview;
         continue;
@@ -294,14 +295,14 @@ export class ExportSession {
           const info = preview.showHtml(native.html, { pages: 1, widthMm: geometry.width, heightMm: geometry.pageHeight });
           if (this.#life.ended) return;
           this.vaultLinks.value = print.vaultLinks(false);
-          if (info) { this.#filled = preview; this.printed.value = { key, bytes: new Uint8Array(0), info, native }; }
+          if (info) { this.#filled = preview; this.printed.value = { key, check: print.checkSources, bytes: new Uint8Array(0), info, native }; }
           continue;
         }
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
         this.vaultLinks.value = print.vaultLinks(this.separate);
         this.vaultLinkPaths.value = print.vaultLinkPaths?.(this.separate) ?? [];
-        if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
+        if (info) { this.#filled = preview; this.printed.value = { key, check: print.checkSources, bytes, info }; }
       } catch (error) {
         this.#drop();
         if (this.#life.ended || isCurrent()) throw error;
@@ -348,6 +349,7 @@ export class ExportSession {
       const now = this.options.now.peek(), printed = this.printed.peek(), mobile = await this.#module.adapter.mobilePdf?.();
       if (!mobile || !printed?.native || printed.key !== settingsKey(now)) throw new Error("The print window could not be opened.");
       await this.#module.pdf.rememberSettings(now);
+      printed.check?.();
       await mobile.printToPdf(printed.native, this.#life.signal);
       if (this.#life.ended) return true;
       this.#module.say(words.sentToPdf);
@@ -370,6 +372,7 @@ export class ExportSession {
     let { bytes } = printed;
     if (range.text) await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     if (this.#life.ended) return true;
+    printed.check?.();
     await desktop.writeFile(path, bytes);
     this.#told(1, path);
     if (now.openAfterExport) desktop.openPath(path);

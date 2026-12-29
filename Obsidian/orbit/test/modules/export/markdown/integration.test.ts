@@ -550,7 +550,7 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
     { read: () => null, write: async () => {} },
     { bundle, place: mobilePlace },
   );
-  const batch = new ExportSession(native, mobileLife, [noteRef("Guide/Harbour.md"), noteRef("Guide/Pier.md")], "Guide", "md");
+  const batch = new ExportSession(native, mobileLife, [noteRef("Guide/Harbour.md"), noteRef("Guide/Tides.md")], "Guide", "md");
   assert.equal(batch.refuse(), null);
   batch.format.value = "pdf";
   assert.match(batch.refuse()?.[1] ?? "", /one note at a time/);

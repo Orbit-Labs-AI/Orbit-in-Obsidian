@@ -168,6 +168,7 @@ export interface PdfJsLib {
 export type Formula = (latex: string, block: boolean) => HTMLElement;
 
 export interface PdfRenderHost {
+  shared?(path: string): boolean;
   readonly isMacOS: boolean;
   desktop(): Promise<PdfDesktopBackend | null>;
   mobilePdf?(): Promise<MobilePdfBackend | null>;

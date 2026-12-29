@@ -10,6 +10,8 @@ Take PDF when the layout must stay fixed for reading or printing, Word when some
 
 On a computer, open the note and run **Export this note**, **Export this note to Word** or **Export this note to Markdown** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the ribbon and switch between PDF, Word and Markdown at the top of the window. To paste a selection or a whole note straight into a mail or chat without private content, run **Copy as Markdown** from the command palette, the editor menu or the file menu. Before saving Word or Markdown, check the preview for what was left out or goes along. Mermaid diagrams and heatmaps go into the file as pictures on white paper, whatever the look of the app. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
 
+Word and PDF exports stop if a note or attachment they need is private or Orbit cannot verify that it is shared. Orbit checks again before saving. Copying as Markdown leaves embedded notes out. To include their text, use the Markdown file preview and check which notes go along.
+
 For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Switch between **Preview** and **Source** above the text, and review **Going along** and **Stays in the vault** beside it. If words from embedded notes are included, a banner above the preview names them with **Leave them out**.
 
 On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. You can save Word files and Markdown archives. On Obsidian 1.16 or later, if the device supports native printing, choose **PDF** to export one note at a time. For several notes in one PDF, use a computer.
@@ -48,7 +50,7 @@ On a phone or tablet, there is no system save window. Orbit writes the `.docx` f
 
 When your layout is already settled, skip the preview window; when notes belong together, export a folder or selection in one run.
 
-On a computer, run **Export this note as last time** to go straight to the save window using your last PDF choices and folder. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
+On a computer, **Export this note as last time** reuses your last PDF choices and folder. If those choices would send internal links outside the vault, Orbit opens the export window so you can review them before saving. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
 
 On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device.
 
