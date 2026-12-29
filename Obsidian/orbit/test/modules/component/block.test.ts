@@ -4,7 +4,7 @@ import { signal as preactSignal } from "@preact/signals";
 import { createDom } from "../../../../orbit-testkit/dom.mjs";
 import {
   acts, componentModule, kinds, orbitFence,
-  type KindCode, type KindData, type NotePlace, type NotePress, type PressOutcome, type Shown,
+  type KindCode, type KindData, type NotePlace, type NotePress, type PressAct, type PressOutcome, type Shown,
 } from "../../../src/contracts/component.ts";
 import {
   contract, filesChanged, give, implement, operation, shape, signal, text,
@@ -17,8 +17,9 @@ import type { Ground } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Questions, type AskResult } from "../../../src/modules/component/ask.ts";
-import { mountBlock, type WatchNear } from "../../../src/modules/component/block.ts";
+import { mountBlock, type BlockMountOptions, type WatchNear } from "../../../src/modules/component/block.ts";
 import { archivedPath } from "../../../src/contracts/document.ts";
+import { genuiModule } from "../../../src/contracts/genui.ts";
 import {
   blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
 } from "../../../src/modules/component/world.ts";
@@ -362,6 +363,9 @@ function createHarnessModules() {
   };
 }
 
+/** For blocks without a form; nobody presses in them unless the test says what happens then. */
+const presses = (press: PressAct = async () => { throw new Error("nobody pressed"); }): BlockMountOptions["presses"] => ({ press, drafts: { at() { throw new Error("no form here"); }, heard: () => () => {} } as never });
+
 test("mountBlock gates asks offscreen, holds last height, ignores prose edits on filesChanged, and redraws when its table changes", { tags: ["component.block"] }, async () => {
   const env = domHost();
   const harness = createHarnessModules();
@@ -418,6 +422,7 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
       context: harness.context,
       registry,
       questions: liveQuestions,
+      presses: presses(),
       watchNear: liveWatch,
       onDraw: () => { liveDraws += 1; },
     });
@@ -449,8 +454,9 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
     const echoEl = env.dom.document.createElement("div");
     env.dom.document.body.append(echoEl);
     const echoStop = new AbortController();
+    let notePath = "Field.md";
     const stands: NotePlace = {
-      path: "Field.md",
+      get path() { return notePath; },
       around: () => ({ text: noteText, from: 6, to: 8 }),
       archived: () => false,
       pressed: () => undefined,
@@ -472,6 +478,7 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
       context: harness.context,
       registry,
       questions: liveQuestions,
+      presses: presses(),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
       onDraw: () => { echoDraws += 1; },
     });
@@ -494,6 +501,13 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
     env.flushFrames();
     assert.equal(echoDraws, 2, "editing the table above triggers redraw");
     assert.match(echoEl.textContent ?? "", /Table value: 29/);
+
+    notePath = "Log/Field.md";
+    harness.emitFiles({ files: [], moved: [{ from: "Field.md", to: "Log/Field.md", folder: false, origin: { is: "typed" } }] });
+    await one.world.run();
+    await flushMicrotasks();
+    env.flushFrames();
+    assert.equal(echoDraws, 3, "a moved note is another place: what is pressed next goes there");
 
     liveStop.abort();
     echoStop.abort();
@@ -546,7 +560,7 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
       context: harness.context,
       registry,
       questions,
-      pressAct: async () => { pressActCalls += 1; return { done: true, says: "Done" }; },
+      presses: presses(async () => { pressActCalls += 1; return { done: true, says: "Done" }; }),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
     });
     await flushMicrotasks();
@@ -579,6 +593,7 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
         context: harness.context,
         registry,
         questions,
+        presses: presses(),
         watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
       });
     }
@@ -615,10 +630,10 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
       context: harness.context,
       registry,
       questions,
-      pressAct: async (act, _pressed, _draft, hands) => {
+      presses: presses(async (act, _pressed, _form, hands) => {
         canvasStandsResult = await hands.stands(act.on);
         return { done: true, says: "Canvas ok" };
-      },
+      }),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
     });
     await flushMicrotasks();
@@ -631,6 +646,51 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
     assert.equal(canvasStandsResult, true, "canvas card (around() === null) checks block text instead of rejecting as stale");
     canvasStop.abort();
 
+    stop.abort();
+  } finally {
+    env.dispose();
+    await one.close();
+  }
+});
+
+test("a press aims at its table as the note stands now: prose elsewhere doesn't stop it, other heads do, and then the next press works", { tags: ["component.add-row"] }, async () => {
+  const FORM = "```orbit\nform: Seen\n```\n", part = (name: string, bird: string) => `## ${name}\n\n| Species | Count |\n| --- | --- |\n| ${bird} | 1 |\n\n${FORM}`;
+  const env = domHost(), harness = createHarnessModules(), PAGE = "Birds.md";
+  const one = await desk({ [PAGE]: `# Birds\n\n${part("Red", "Godwit")}\n${part("Blue", "Knot")}\nEnd.\n` }, true, [...harness.modules, { of: genuiModule, load: () => import("../../../src/modules/genui/index.ts") }]);
+  try {
+    for (const id of ["component", "genui", "demo-harness"]) await one.world.finish(one.orbit.part(id).start());
+    let draw!: (text: string, screen: Screen & { readonly host: Host }, stay: ReturnType<typeof one.orbit.stay>) => void;
+    one.orbit.me.items(orbitFence.to, items => { const code = items.find(({ id }) => id === "component.orbit")?.code; if (code) draw = code as unknown as typeof draw; });
+    await one.world.run();
+    const text = () => one.pages.files.get(PAGE)!, stop = new AbortController();
+    const settle = async () => { for (let turn = 0; turn < 4; turn += 1) { await one.world.run(one.world.now + 100); await flushMicrotasks(); env.flushFrames(); } };
+    const forms = [0, 1].map(nth => {
+      const el = env.dom.document.createElement("div");
+      env.dom.document.body.append(el);
+      const stands: NotePlace = {
+        path: PAGE, archived: () => false, pressed: () => ({ by: one.orbit.as({ person: "ada" }, "note"), press: one.orbit.press() }),
+        around: () => { const lines = text().split("\n"), from = lines.flatMap((line, at) => line === "```orbit" ? [at] : [])[nth]!; return { text: text(), from, to: from + 2 }; },
+      };
+      draw("form: Seen", { el, signal: stop.signal, input: undefined, host: env.host, stands, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stop.signal));
+      return el;
+    });
+    await settle();
+    const send = async (nth: number, bird: string) => {
+      const [species, count] = forms[nth]!.querySelectorAll<HTMLInputElement>("input");
+      for (const [field, value] of [[species!, bird], [count!, "2"]] as const) { field.value = value; field.dispatchEvent(new (env.win as any).Event("input", { bubbles: true })); }
+      await settle();
+      forms[nth]!.querySelector<HTMLButtonElement>("[data-orbit-form-submit] .orbit-button")!.click();
+      await settle();
+    };
+    one.pages.files.set(PAGE, text().replace("# Birds", "# Birds\n\nA paragraph about the tide.\n\nAnd one more.").replace("End.", "The end."));
+    await send(1, "Dunlin");
+    assert.match(text(), /\| Knot \| 1 \|\n\| Dunlin \| 2 \|\n/);
+    assert.equal(text().split("Dunlin").length - 1, 1, "and no other table got it");
+    one.pages.files.set(PAGE, text().replace("| Species | Count |", "| Species | Number |"));
+    await send(0, "Curlew");
+    assert.ok(!text().includes("Curlew"), "the heads of the first table are others now");
+    await send(0, "Curlew");
+    assert.match(text(), /\| Godwit \| 1 \|\n\| Curlew \| 2 \|\n/);
     stop.abort();
   } finally {
     env.dispose();

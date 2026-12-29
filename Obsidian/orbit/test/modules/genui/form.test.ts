@@ -85,7 +85,7 @@ function makeWorld(opts: {
   };
 }
 
-test("genui.button binds operation inputs, refuses missing required fields, and flags agent acts", { tags: ["genui.button"] }, () => {
+test("genui.button binds operation inputs, refuses missing required fields, and flags acts of somebody else's agent", { tags: ["genui.button"] }, () => {
   const hereTeam = makeHere({ workspace: "team" });
   const world = makeWorld({
     names: {
@@ -107,7 +107,7 @@ test("genui.button binds operation inputs, refuses missing required fields, and 
   assert.deepEqual(okPlaced.findings.filter(f => f.level === "wrong"), []);
   assert.ok(okPlaced.bound);
   assert.equal(okPlaced.bound.act.does, "task.create");
-  assert.equal(okPlaced.bound.act.agent, true);
+  assert.equal(okPlaced.bound.act.agent, undefined, "one's own agent is no reason to ask first");
   const shown = buttonKindFull.shows(okPlaced.values, { answer: undefined, table: null, bound: okPlaced.bound }, hereTeam, okPlaced.title);
   assert.equal(shown.parts[0]?.part, "button");
   const btnPart = shown.parts[0] as ButtonPart;
@@ -233,9 +233,8 @@ test("genuiModule registers button and form kinds with componentModule in the ke
     id: "demo-acts",
     name: words("Demo acts", "示例操作"),
     what: words("Provides demo acts.", "提供示例操作。"),
-    operations: { addRow, makeTaskOp },
+    operations: { makeTaskOp },
     gives: [
-      give(acts, { id: "demo-acts.add-row", feature: "component.add-row", data: addRowAct.data }),
       give(acts, { id: "demo-acts.task-create", feature: "task.create", data: taskCreateAct }),
     ],
   });
@@ -244,11 +243,9 @@ test("genuiModule registers button and form kinds with componentModule in the ke
     load: async () => ({
       default: implement(actProvider, () => ({
         operations: {
-          addRow: { run: async () => ({ path: "Notes/A.md", since: "v2", back: [] }) },
           makeTaskOp: () => ({ id: "t1" }),
         },
         gives: {
-          "demo-acts.add-row": undefined as never,
           "demo-acts.task-create": undefined as never,
         },
       })),

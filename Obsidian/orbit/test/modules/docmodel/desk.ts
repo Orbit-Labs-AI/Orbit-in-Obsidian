@@ -29,10 +29,11 @@ export class Desk extends Device {
     this.hasPages = hasPages
     this.#bridge = bridge
   }
-  /** As the host tells it after every save. */
-  async fileChanged(path: string) {
+  /** As the host tells it after every save, and with `from` after a move. */
+  async fileChanged(path: string, from?: string) {
     await this.world.finish(this.orbit.part(this.#bridge.module.of.id).start())
-    this.#bridge.emit(filesChanged, { files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] })
+    const origin = { is: "other" } as const
+    this.#bridge.emit(filesChanged, from === undefined ? { files: [{ path, is: "changed", origin }], moved: [] } : { files: [], moved: [{ from, to: path, folder: false, origin }] })
     await this.world.run()
   }
   override setup(): Setup {

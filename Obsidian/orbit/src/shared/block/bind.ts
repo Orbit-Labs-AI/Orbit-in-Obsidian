@@ -95,7 +95,8 @@ export function tableFaults({ act, asks, table, target, inputs }: Binding, kind:
   return asks && columns.every(one => Object.hasOwn(inputs, one)) ? [nothingToAsk(kind)] : [];
 }
 
-const isAgent = ({ names }: Input, value: unknown): boolean => names === "person" && [value].flat().some(one => String(one).includes("/"));
+/** Somebody else's agent may begin to work, so that is asked first; one's own needs no question. */
+const wakesOthers = ({ names }: Input, value: unknown, { me }: Here): boolean => names === "person" && [value].flat().some(one => { const [person, agent] = String(one).split("/"); return agent !== undefined && person !== me; });
 /** A name as the operation takes it. */
 const made = (input: Input, value: unknown): unknown => !input.as ? value : Array.isArray(value) ? value.map(one => input.as!(one)) : input.as(String(value));
 const settled = (value: unknown, today: string): unknown => value !== null && typeof value === "object" && !Array.isArray(value) ? span(value as Exclude<Period, null>, today).from : value;
@@ -130,7 +131,7 @@ export function bind(binding: Binding, here: Here): Bound {
   } else if (rest) for (const blank of asked.filter(id => !isInput(id))) fields.push({ name: blank, label: blank, as: "text", needed: false, most: limits.typed });
   const input = { ...given, ...(rest && { [rest.into]: further }), ...(act.table && target && { [act.table]: target.table }) };
   const nameOf = (key: string): string => target && key === target.table.at ? target.called : here.nameOf(key);
-  const agent = Object.entries(inputs).some(([id, value]) => isInput(id) && isAgent(act.inputs[id]!, value));
+  const agent = Object.entries(inputs).some(([id, value]) => isInput(id) && wakesOthers(act.inputs[id]!, value, here));
   return {
     act: { does: operation.id, with: input, ...(agent && { agent }) },
     name: operation.name, asked: fields, open, says: "says" in operation ? operation.says!({ ...input, ...holes }, here.language, nameOf) : operation.name[here.language],
@@ -159,7 +160,7 @@ export function fill(act: NoteAct, { act: bound, asked }: Bound, typed: Readonly
     if ("wrong" in got) return got;
     if (line) {
       input[field.name] = made(act.inputs[field.name]!, got.value);
-      agent ||= isAgent(act.inputs[field.name]!, got.value);
+      agent ||= wakesOthers(act.inputs[field.name]!, got.value, here);
     } else further[field.name] = String(got.value);
   }
   if (act.rest) input[act.rest.into] = { ...(input[act.rest.into] as Values | undefined), ...further };
