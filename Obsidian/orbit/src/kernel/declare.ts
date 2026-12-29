@@ -9,7 +9,7 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
-  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
+  readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
 export interface Property<T = any> {
@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
