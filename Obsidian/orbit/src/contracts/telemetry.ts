@@ -1,7 +1,7 @@
 import {
   collection, contract, dialog, files, flag, json, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import { config, start } from "./config.ts";
+import { start } from "./config.ts";
 import { net, surroundings } from "./services.ts";
 
 export const states = {
@@ -66,7 +66,7 @@ export const telemetryModule = contract({
   id: "telemetry",
   name: { zh: "使用数据", en: "Usage data" },
   what: { zh: "在本机汇总错误和使用次数，在后台发送汇总，不含任何内容，可以停用。", en: "Sums up errors and use on this device and sends the sums in the background, never any content, unless it is switched off." },
-  needs: [config], reads: [start], uses: [net, surroundings, files],
+  reads: [start], uses: [net, surroundings, files],
   alarms: true,
   collections: [days],
   operations: { listMessages, save },

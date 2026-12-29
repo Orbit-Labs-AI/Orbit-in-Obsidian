@@ -67,6 +67,7 @@ async function device(t: TestContext, endpoint = server(t)) {
     await run(orbit.caughtUp());
     deepStrictEqual(orbit.problems.map(p => String(p.error)), []);
     strictEqual(orbit.part("telemetry").state, "running");
+    strictEqual(orbit.part("config").state, "idle", "the first-page host is not attached when alarms begin");
   }
   await open();
   t.after(async () => { await run(orbit.close()); });
