@@ -193,10 +193,8 @@ export function read(place: Place): Written | null {
 
 type Hit = { state: "same" | "changed"; block: Block; by: How } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
 
-const nearUnits = new WeakMap<Units, Map<string, Unit[]>>()
-
 function landmarks(units: Units, prefix: string): readonly Unit[] {
-  let byPrefix = nearUnits.get(units)
+  let byPrefix = units.near
   if (!byPrefix) {
     byPrefix = new Map()
     for (const unit of units.all) {
@@ -204,7 +202,7 @@ function landmarks(units: Units, prefix: string): readonly Unit[] {
       if (group) group.push(unit)
       else byPrefix.set(key, [unit])
     }
-    nearUnits.set(units, byPrefix)
+    units.near = byPrefix
   }
   return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
 }

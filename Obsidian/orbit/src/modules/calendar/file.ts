@@ -236,7 +236,7 @@ export function calendarExporter(context: Context, dates: Dates) {
       const ics = toICalendar(items, { generatedAt: Math.trunc(context.now()), calendarName });
 
       if (useDisk) {
-        const savedPath = await context.use(saveAs).save(fileName, utf8.encode(ics), gesture);
+        const savedPath = await context.use(saveAs).save(fileName, utf8.encode(ics));
         return {
           saved: savedPath !== null,
           place: "disk" satisfies ExportPlace,

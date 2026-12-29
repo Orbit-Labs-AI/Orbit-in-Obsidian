@@ -8,6 +8,7 @@ import { createTask, tasks, listTasks } from "../../../src/contracts/task.ts";
 import { taskModules } from "./fixture.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 
 test("team: agreed private folder and live guard, private questions and public reply", { tags: ["task.create", "task.query", "comment.reply"] }, async t => {
   const world = new World(99), notices: string[] = [];
@@ -26,7 +27,9 @@ test("team: agreed private folder and live guard, private questions and public r
   await world.finish(orbit.part("agent").start());
   const call = <I, O, P>(speaker: Speaker, operation: Operation<I, O, P>, input: I, options: Options = {}) => world.finish(speaker.call(operation, input, options)).then(done => done.out);
   const get = (path: string) => call(me, ensureFile, { path }).then(out => out.file);
+  await unconfirmedList(world, orbit);
   await assert.rejects(get(shared), { code: "private" });
+  orbit.setRole("maintainer");
   await call(me, updateSettings, { for: "team", set: { "guard.private-folder": "Diary" } });
   const file = await get(personal), team = await get(shared);
   const mine = (await call(me, createTask, { title: "Medical visit", files: [file], private: true })).tasks[0]!;

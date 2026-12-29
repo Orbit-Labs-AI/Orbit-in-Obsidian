@@ -29,7 +29,7 @@ export class Directory {
     return new Directory(entries.sort(newest));
   }
 
-  save(fresh: Map<string, string>, name: () => string, limit: number): Pointer[] | Index {
+  save(fresh: { set(key: string, value: string): unknown }, name: () => string, limit: number): Pointer[] | Index {
     if (this.index) return this.index;
     const rows = this.entries!;
     if (rows.length <= limit) return rows;

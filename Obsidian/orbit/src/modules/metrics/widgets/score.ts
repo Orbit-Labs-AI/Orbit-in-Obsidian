@@ -47,7 +47,7 @@ export function score(team: boolean): Widget {
       return [
         sentence(warning, {}, "side"),
         h(Metric, { label: ["活跃度", "Activity score"], value: numberOf(result.total), unit: ["分", "points"], how,
-          ...result.before !== null && { change: changeOf(result.total, result.before) } }),
+          ...result.before !== null && { change: changeOf(result.total, result.before, shown) } }),
         h(TrendChart, {
           title: ["单日强度与截至当天的七天活跃度", "Daily intensity and the seven days up to each day"], unit: ["分", "points"],
           points: (period.days ?? []).map(day => ({ key: day, label: dayOf(day) })),

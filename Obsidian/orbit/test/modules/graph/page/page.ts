@@ -45,7 +45,7 @@ const AT_ONCE = 200;
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
   { of: boardModule, load: () => import("../../../../src/modules/board/index.ts") },

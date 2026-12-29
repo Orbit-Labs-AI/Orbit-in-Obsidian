@@ -251,6 +251,7 @@ const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" 
 const untitled: Name = { zh: "请写标题", en: "It needs a title" };
 const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
 
+const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
 const privatePassage: Name = { zh: "私密笔记的原文不能放入共享任务。", en: "A passage from a private note can’t go into a shared task." };
 const anchorsOff: Name = { zh: "现在不能读取或记下原文，尚未写入。", en: "Passages can’t be read or kept now. Nothing was written." };
 const takenTask: Name = { zh: "这处提及已对应另一个你无法查看的任务。", en: "This mention already points to another task you can’t see." };
@@ -916,10 +917,10 @@ export const taskModule = contract({
 
   needs: [detailModule, anchorModule], uses: [clipboard], collections: [tasks], reads: [projects, anchorPassages, registeredFiles], settings: [defaultDue],
   operations: {
-    addTaskPassages, archiveTask, assignTask, cancelTask, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getDescription, getTask,
-    importSoloTasks: oldTaskWriter.solo, importTeamTasks: oldTaskWriter.team,
-    listCheckboxes, listDeleted, listTasks, makeNoteTask, moveTask, openFromSelection, promoteCheckbox, readSource, reconcileNote, reopenTask, repeatTask, restoreTask,
-    setAcceptor, setPermission, skipTask, splitTask, submitTask, takeLine, updateCheckbox, updateTask, writeLine, writePage,
+    addTaskPassages, archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, openFromSelection,
+    getTask, getDescription, importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
+    listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, restoreTask,
+    setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   follows: {
@@ -939,8 +940,8 @@ export const taskModule = contract({
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     give(noteMarks, { id: "task.marks", feature: "task.open-source", data: {} }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
-    give(itemParts, { id: "task.of-project", feature: "project.page", data: { ...ofProject, on: ["project"] } }),
     give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
+    give(itemParts, { id: "task.of-project", feature: "project.page", data: { ...ofProject, on: ["project"] } }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     taskPassagesDialog,
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
