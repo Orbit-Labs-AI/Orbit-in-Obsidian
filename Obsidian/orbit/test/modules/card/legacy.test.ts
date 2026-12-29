@@ -1,3 +1,4 @@
+import { cards } from "./fixtures.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -18,12 +19,11 @@ import { resolveCard } from "../../../src/modules/card/sources.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import * as fixtures from "./fixtures.ts";
 
-const cardDef = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
 
 test("a cache receipt covers one durable device collection and cannot be reused for another change", { tags: ["card.cache"] }, async t => {
   const world = new World();
-  const device = new Device(world, [cardDef], "ada");
-  const open = () => world.finish(Orbit.open(device.host(), [cardDef], { workspace: { kind: "solo", name: "" }, person: "ada" }));
+  const device = new Device(world, cards, "ada");
+  const open = () => world.finish(Orbit.open(device.host(), cards, { workspace: { kind: "solo", name: "" }, person: "ada" }));
   const orbit = await open();
   const entry = convertLegacyCache(fixtures.legacyTeamCache).entries[0]!;
   const put = entry as never;
@@ -43,9 +43,9 @@ test("a cache receipt covers one durable device collection and cannot be reused 
 
 for (const edition of ["team", "personal"] as const) test(`card.take-over reads the ${edition} cache once, never overwrites a newer card, and imports no private repository`, { tags: ["card.cache", "card.offline"] }, async t => {
   const world = new World();
-  const device = new Device(world, [cardDef], "ada");
+  const device = new Device(world, cards, "ada");
   const saved = edition === "team" ? fixtures.legacyTeamCache : fixtures.legacyPersonalCache;
-  const orbit = await world.finish(Orbit.open(device.host(), [cardDef], {
+  const orbit = await world.finish(Orbit.open(device.host(), cards, {
     workspace: { kind: "solo", name: "" }, person: "ada",
     services: [offer(oldDevice, {
       edition, login: null, ids: [], entries: () => ({}), list: async () => [],
@@ -197,8 +197,8 @@ test("merging Team and Personal legacy caches keeps newer or richer entries, ign
   assert.equal(merged.heights.get(`${docRef.id}:480`), 180);
 
   const world = new World();
-  const device = new Device(world, [cardDef], "ada");
-  const open = () => world.finish(Orbit.open(device.host(), [cardDef], {
+  const device = new Device(world, cards, "ada");
+  const open = () => world.finish(Orbit.open(device.host(), cards, {
     workspace: { kind: "solo", name: "" },
     person: "ada",
     services: [],

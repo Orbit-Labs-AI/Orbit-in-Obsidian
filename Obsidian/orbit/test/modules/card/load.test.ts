@@ -1,3 +1,4 @@
+import { cards } from "./fixtures.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveObjectURL } from "node:buffer";
@@ -6,13 +7,12 @@ import { getCard, loadCard, fetchCard, setCache, setOnline, refreshCards } from 
 import { noteMoments, type NoteMoments } from "../../../src/contracts/docmodel.ts";
 import { web } from "../../../src/contracts/services.ts";
 import { agentEntry, contract, give, implement, offer, Refusal, type Context } from "../../../src/kernel/index.ts";
-import { cardCache, cardModule } from "../../../src/contracts/card.ts";
+import { cardCache } from "../../../src/contracts/card.ts";
 import type { CardDesk } from "../../../src/modules/card/parts.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { createFakeWeb } from "./fixtures.ts";
 
-const card = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
 const enc = (s: string) => new TextEncoder().encode(s);
 const guide = { url: "https://manual.example/guide", titled: true, path: "Guide.md" };
 
@@ -32,7 +32,7 @@ test("only the 50 MiB most recently used pictures live in memory and module end 
 });
 
 test("passing a card costs no request, rest loads it once, measurements wait and batch until leaving", { tags: ["card.load-policy", "card.cache", "card.refresh"] }, async t => {
-  const world = new World(), device = new Device(world, [card], "ada");
+  const world = new World(), device = new Device(world, cards, "ada");
   const fake = createFakeWeb({ handler: async () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<title>Read me</title>") }) });
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
@@ -69,7 +69,7 @@ test("passing a card costs no request, rest loads it once, measurements wait and
 });
 
 test("card.get shows saved words while a stale card renews and after refusal or losing the network", { tags: ["card.refresh", "card.offline"] }, async t => {
-  const world = new World(), device = new Device(world, [card], "ada");
+  const world = new World(), device = new Device(world, cards, "ada");
   const fake = createFakeWeb({ handler: async () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<title>Saved</title>") }) });
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
@@ -94,7 +94,7 @@ test("card.get shows saved words while a stale card renews and after refusal or 
 });
 
 test("the phone web door receives one fresh press for one card, X fallback or numbered picture and none otherwise", { tags: ["card.safe-fetch", "card.load-policy", "card.x-fetch", "card.offline"] }, async t => {
-  const world = new World(), device = new Device(world, [card], "ada");
+  const world = new World(), device = new Device(world, cards, "ada");
   const requests: string[] = [];
   let online = true;
   const channel = createWeb({
@@ -147,7 +147,7 @@ test("only a checked note link may leave through an agent, and private notes, mi
   };
   const host = { of: helper, load: async () => ({ default: implement(helper, c => { context = c; return { gives: { "agent.notes": notes } }; }) }) };
   const fake = createFakeWeb({ handler: async () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<title>Guide</title>") }) });
-  const device = new Device(world, [card, host], "ada");
+  const device = new Device(world, [...cards, host], "ada");
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
   t.after(() => device.close());

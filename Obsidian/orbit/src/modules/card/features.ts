@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"card.agent","zh":"允许 Agent 切换、调宽与刷新链接卡片","en":"Control link cards from an agent","what":"Let an agent switch a line between a link card and a link, change card width or reload cards for a note through one unified operation.","platforms":{"mobile":"another way: an agent marks the cards for renewal, and the person taps each one"}},
+  {"id":"card.agent","zh":"允许 Agent 切换、调宽与刷新链接卡片","en":"Control link cards from an agent","what":"Let an agent switch a line between a link card and a link, change its width in one managed edit, or renew the cards of a note.","platforms":{"mobile":"another way: an agent marks the cards for renewal, and the person taps each one"}},
   {"id":"card.cache","zh":"这台设备的链接卡片缓存","en":"Device-local link card cache","what":"Import saved cards and heights from either old edition. Save measured heights together every 30 seconds and on leaving. Keep up to 300 link cards cached on each device, refresh them after their expiry window, show the cached count in Settings and let people clear the cache.","level":"advanced","platforms":"all"},
   {"id":"card.diagnostics","zh":"记录链接卡片抓取诊断结果","en":"Record failed or slow link card fetches","what":"Record failed and slow link card fetches without storing URLs or response content.","solo":"changed: keep diagnostic records local to this device","level":"advanced","platforms":"all"},
   {"id":"card.github","zh":"GitHub 条目、Git 仓库与提交链接卡片","en":"GitHub link cards","what":"Render links to GitHub issues, pull requests, repositories and commits with title, state, author and date.","platforms":{"mobile":"another way: it loads after a tap on the card"}},

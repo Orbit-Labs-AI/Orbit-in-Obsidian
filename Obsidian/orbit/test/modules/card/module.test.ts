@@ -1,3 +1,4 @@
+import { cards } from "./fixtures.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -32,7 +33,6 @@ import { createSignalBridge } from "../../../src/platform/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import * as fixtures from "./fixtures.ts";
 
-const cardDef = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
 const enc = (s: string) => new TextEncoder().encode(s);
 
 test("web service is required for online fetches; absent web or generic net keeps online off, serves kept cards and refuses fetchCard", { tags: ["card.safe-fetch", "card.offline", "card.cache"] }, async t => {
@@ -43,8 +43,8 @@ test("web service is required for online fetches; absent web or generic net keep
     handler: async () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<title>From net</title>") }),
   });
   const world = new World();
-  const device = new Device(world, [cardDef], "ada");
-  const orbit = await world.finish(Orbit.open(device.host(), [cardDef], {
+  const device = new Device(world, cards, "ada");
+  const orbit = await world.finish(Orbit.open(device.host(), cards, {
     language: "en",
     workspace: { kind: "solo", name: "" },
     person: "ada",
@@ -75,8 +75,8 @@ test("web service is required for online fetches; absent web or generic net keep
       body: enc(`<head><title>Web ${new URL(req.url).pathname}</title></head>`),
     }),
   });
-  const device2 = new Device(world, [cardDef], "ada");
-  const orbit2 = await world.finish(Orbit.open(device2.host(), [cardDef], {
+  const device2 = new Device(world, cards, "ada");
+  const orbit2 = await world.finish(Orbit.open(device2.host(), cards, {
     language: "en",
     workspace: { kind: "solo", name: "" },
     person: "ada",
@@ -146,8 +146,8 @@ test("archive at any depth and vault exclusions block both listCards and getCard
   });
 
   const world = new World();
-  const device = new Device(world, [cardDef, helperMod], "ada");
-  const orbit = await world.finish(Orbit.open(device.host(), [cardDef, helperMod], {
+  const device = new Device(world, [...cards, helperMod], "ada");
+  const orbit = await world.finish(Orbit.open(device.host(), [...cards, helperMod], {
     workspace: { kind: "solo", name: "" },
     person: "ada",
     services: [offer(webService, fakeWeb.service)],
@@ -215,7 +215,7 @@ test("single cache enforces MRU, limit changes including 0, atomic deleteCache, 
   });
 
   const makeDevice = () => {
-    const d = new Device(world, [cardDef], "ada");
+    const d = new Device(world, cards, "ada");
     d.setup = () => ({ language: "en", workspace: { kind: "solo", name: "" }, services: [offer(webService, fakeWeb.service)] });
     return d;
   };
@@ -315,7 +315,7 @@ test("failures and gone are remembered across restarts, failed renewals show kep
     },
   });
 
-  const device = new Device(world, [cardDef], "ada");
+  const device = new Device(world, cards, "ada");
   let language: "en" | "zh" = "en";
   device.setup = () => ({ language, workspace: { kind: "solo", name: "" }, services: [offer(webService, fakeWeb.service)] });
   let orbit = await device.open();
@@ -419,7 +419,7 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
   });
 
   const bridge = createSignalBridge();
-  const device = new Device(world, [bridge.module, cardDef], "ada");
+  const device = new Device(world, [bridge.module, ...cards], "ada");
   device.setup = () => ({ language: "en", workspace: { kind: "solo", name: "" }, services: [offer(webService, fakeWeb.service)] });
   const orbit = await device.open();
   await world.finish(orbit.part(bridge.module.of.id).start());
@@ -486,7 +486,7 @@ test("real public web channel reads short head of a 1 MiB page without rejecting
     },
   });
 
-  const device = new Device(world, [cardDef], "ada");
+  const device = new Device(world, cards, "ada");
   device.setup = () => ({ language: "en", workspace: { kind: "solo", name: "" }, services: [offer(webService, realWeb)] });
   const orbit = await device.open();
   t.after(async () => { await device.close(); });

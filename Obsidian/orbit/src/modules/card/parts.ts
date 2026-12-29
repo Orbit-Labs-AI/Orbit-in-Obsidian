@@ -76,5 +76,5 @@ export interface CardSpot { readonly path: string; readonly line: number; readon
 /** Of piece `card-change`. */
 export interface CardChange {
   /** Asked before a handle or a line of the menu is shown, and again when `stay.rights` tells: whether this very change may be made. */
-  may(speaker: Pick<Speaker, "may">, at: CardSpot): ReturnType<Speaker["may"]>;
+  may(speaker: Pick<Speaker, "may">, at: CardSpot, edit: { readonly as: "card" | "link" | "other" } | { readonly width: number | null }): ReturnType<Speaker["may"]>;
 }

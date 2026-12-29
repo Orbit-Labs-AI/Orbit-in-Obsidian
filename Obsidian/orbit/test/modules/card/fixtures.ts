@@ -1,4 +1,11 @@
+import { cardModule } from "../../../src/contracts/card.ts";
+import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import type { Web, WebRequest, WebResponse } from "../../../src/contracts/services.ts";
+
+export const cards = [
+  { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+  { of: cardModule, load: () => import("../../../src/modules/card/index.ts") },
+];
 
 const codePoints = (text: string) => Array.from(text).length;
 
