@@ -31,6 +31,8 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
+
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
 
 ## [0.1.0-dev.24] — in preparation

@@ -1,7 +1,7 @@
-import { checkServer, createServer, deleteServer, servers, updateServer, type AccountFacts, type ServerModel, type serverTroubles } from "../../contracts/model.ts";
+import { checkServer, createServer, deleteServer, recordServerCheck, servers, updateServer, type AccountFacts, type ServerModel, type serverTroubles } from "../../contracts/model.ts";
 import type { Keys, OtherWay } from "../../contracts/auth.ts";
 import { net, surroundings } from "../../contracts/services.ts";
-import { Refusal, type Context, type Eye, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Context, type Eye, type Look, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { placeOf, reachAt } from "./address.ts";
 import { nameFor, readModels, type Server } from "./own.ts";
 
@@ -44,10 +44,14 @@ export function serverWay({ key: provider, name: providerName, address, keyed, m
 export function serverOperations(context: Context, { keys, accounts }: Ring) {
   let serial = 0;
   const gone = (): never => { throw new Refusal("gone", updateServer.refuses.gone); };
-  const within = async <T>(signal: AbortSignal, ask: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-    const late = new AbortController(), timer = `server:${++serial}`;
-    context.work.after(PATIENCE, timer, () => late.abort());
-    try { return await ask(AbortSignal.any([signal, late.signal])); } finally { context.work.forget(timer); }
+  const whileCurrent = async (server: Server, signal: AbortSignal, ask: (signal: AbortSignal) => Promise<Found>): Promise<Found> => {
+    const stop = new AbortController(), timer = `server:${++serial}`;
+    const unwatch = context.live(servers, { where: row => row.key === server.key }, rows => {
+      if (rows[0]?.revision !== server.revision) stop.abort();
+    });
+    context.work.after(PATIENCE, timer, () => stop.abort());
+    try { return await ask(AbortSignal.any([signal, stop.signal])); }
+    finally { unwatch(); context.work.forget(timer); }
   };
   return {
     createServer(tx: Tx, { address: typed, name, keyed }: Of<typeof createServer.input>) {
@@ -72,33 +76,40 @@ export function serverOperations(context: Context, { keys, accounts }: Ring) {
       },
     },
     checkServer: {
-      async look({ server }: Of<typeof checkServer.input>, eye: Eye): Promise<{ readonly revision: number; readonly found: Found }> {
+      async run({ server }: Of<typeof checkServer.input>, eye: Eye & Speaker) {
         const row = eye.get(servers, server) ?? gone(), url = `${row.address}/models`;
-        const ask = (headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Found> => within(signal, async signal => {
+        const account = row.keyed ? (await accounts(eye)).find(one => one.provider === server && one.state === "ready") : undefined;
+        const ring = row.keyed ? keys() : undefined;
+        if (row.keyed && (!account || !ring)) throw new Refusal("no-key", checkServer.refuses["no-key"]);
+        const modelServer = { id: server, revision: row.revision, ...(account && { account: account.account }) };
+        const ask = (headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Found> => whileCurrent(row, signal, async signal => {
           let status: number, body = "";
           try {
-            const answer = await context.use(net).open({ url, headers: { accept: "application/json", ...headers }, most: MOST_BYTES, why: checkServer.id }, signal), decoder = new TextDecoder();
+            const answer = await context.use(net, eye).open({ url, modelServer, headers: { accept: "application/json", ...headers }, most: MOST_BYTES, why: checkServer.id }, signal), decoder = new TextDecoder();
             for await (const piece of answer.out) body += decoder.decode(piece, { stream: true });
             body += decoder.decode();
             ({ status } = answer);
-          } catch { return { trouble: "unreachable" }; }
+          } catch (error) {
+            if (error instanceof Refusal && error.code === "off") throw error;
+            return { trouble: "unreachable" };
+          }
           if (status === 401 || status === 403) return { trouble: "refused" };
           const models = status === 200 ? readModels(body) : null;
           return models?.length ? { models } : { trouble: "no-list" };
         });
-        const { revision } = row;
-        if (!row.keyed) return { revision, found: await ask({}, eye.signal) };
-        const account = (await accounts(eye)).find(one => one.provider === server && one.state === "ready"), ring = keys();
-        if (!account || !ring) throw new Refusal("no-key", checkServer.refuses["no-key"]);
-        return { revision, found: await ring.use({ account: account.account, revision: account.revision, address: url }, ask, eye.signal) };
+        const found = account && ring
+          ? await ring.use({ account: account.account, revision: account.revision, address: url }, ask, eye.signal)
+          : await ask({}, eye.signal);
+        return (await context.own.call(recordServerCheck, { server, revision: row.revision, ...found }, { signal: eye.signal })).out;
       },
-      do(tx: Tx, { server }: Of<typeof checkServer.input>, { revision, found }: { readonly revision: number; readonly found: Found }) {
-        const row = tx.get(servers, server) ?? gone(), trouble = "trouble" in found ? found.trouble : null;
-        if (row.revision !== revision) return { models: row.models.length, trouble: row.trouble };
-        const models = "models" in found ? merged(row.models, found.models) : row.models;
-        tx.change(servers, server, { models, checked: tx.now, trouble });
-        return { models: models.length, trouble };
-      },
+    },
+    recordServerCheck(tx: Tx, { server, revision, models: listed, trouble: problem }: Of<typeof recordServerCheck.input>) {
+      if (tx.by !== context.own.by) throw new Refusal("not-allowed", recordServerCheck.refuses["not-allowed"]);
+      const row = tx.get(servers, server) ?? gone();
+      if (row.revision !== revision) return { models: row.models.length, trouble: row.trouble };
+      const models = listed ? merged(row.models, listed) : row.models, trouble = problem ?? null;
+      tx.change(servers, server, { models, checked: tx.now, trouble });
+      return { models: models.length, trouble };
     },
   };
 }

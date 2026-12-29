@@ -1,5 +1,8 @@
 import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { accounts } from "../../contracts/auth.ts";
 import { start } from "../../contracts/config.ts";
+import { checkServer, consents, reserveRequest, servers } from "../../contracts/model.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { probes } from "../../contracts/crew.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
@@ -47,6 +50,7 @@ export class DeviceAccess {
   readonly #active = new Map<string, AbortController>();
   readonly #keys = new Set<string>();
   readonly #usage: Subscription | undefined;
+  #models: { orbit: Orbit; mine: ReturnType<typeof belongsTo>; signal: AbortSignal } | undefined;
   #programs = new Set<string>();
   #forgeBlocked = false;
   #forgeSignIn = new AbortController();
@@ -91,6 +95,11 @@ export class DeviceAccess {
       }
       this.preference(deviceAccess.forge.processes, !this.#forgeBlocked && (source === "auto" || source === "gh" || source === "git"));
     }));
+    if (orbit.parts().some(part => part.id === "model")) {
+      const life = new AbortController();
+      this.#models = { orbit, mine: belongsTo({ device: orbit.store.device, me: orbit.person, linked: orbit.store.log.linked }), signal: life.signal };
+      this.#stops.push(() => { this.#models = undefined; life.abort(); });
+    }
     const usage = this.#usage;
     if (usage && orbit.parts().some(part => part.id === usage.module)) {
       const settings = orbit.part(usage.module).of.settings;
@@ -149,9 +158,36 @@ export class DeviceAccess {
     return AbortSignal.any(grant ? [who.signal, stop, grant.signal] : [who.signal, stop]);
   }
 
+  #server(who: ServiceCall, route: NonNullable<NetOpening["modelServer"]>, request: NetOpening, stop: AbortSignal) {
+    if (!this.#models || who.module !== "model" || who.by.person !== this.#models.orbit.person) throw closed();
+    const { orbit: { me }, mine, signal } = this.#models;
+    const row = me.get(servers, route.id);
+    if (!row || !mine(row) || row.revision !== route.revision || row.keyed !== !!route.account) throw closed();
+    if (route.account) {
+      const account = me.get(accounts, route.account);
+      if (!account || !mine(account) || account.provider !== row.key || account.state !== "ready"
+        || !this.#keys.has("auth/" + route.account) || !request.headers?.authorization) throw closed();
+    }
+    if (Object.keys(request.headers ?? {}).some(name => name !== "accept" && name !== "content-type" && !(row.keyed && name === "authorization"))) throw closed();
+    const live = this.#scope(who, AbortSignal.any([signal, stop]), row.keyed ? "key" : undefined);
+    const { consent } = route;
+    if (!consent) {
+      if (request.why !== checkServer.id || (request.method ?? "GET") !== "GET" || request.body !== undefined || request.url !== row.address + "/models"
+        || who.by.agent || !who.pressed || who.operation !== checkServer.id || !who.takePress()) throw closed();
+    } else {
+      if (request.why !== reserveRequest.id || request.method !== "POST" || typeof request.body !== "function"
+        || !consent.notice || !consent.model.startsWith(row.key + "/") || !request.url.startsWith(row.address + "/")) throw closed();
+      const account = route.account ?? `account:${row.key}`;
+      if (![...me.all(consents)].some(one => mine(one) && one.account === account && one.model === consent.model
+        && (one.work ?? "answers") === consent.work && one.notice === consent.notice && one.read?.destination === request.url)) throw closed();
+    }
+    return live;
+  }
+
   net(service: Net): Bound<Net> {
     return { for: who => {
       const permission = rule(who).net;
+      let server: AbortSignal | undefined;
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
         || permission === "connection" && this.#active.has("verify");
@@ -159,7 +195,7 @@ export class DeviceAccess {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
           return this.#scope(who, stop, usage.setting);
         }
-        if (!permission || permission === "never") throw closed();
+        if (!permission || permission === "never" || who.module === "model" && request.why === checkServer.id) throw closed();
         if (permission === "connection" && !this.#active.has(permission)) {
           if (!open || request.url !== "https://api.github.com/user" || (request.method ?? "GET") !== "GET" || !request.headers?.authorization) throw closed();
           return this.#scope(who, stop, "verify");
@@ -175,10 +211,14 @@ export class DeviceAccess {
         return this.#scope(who, stop, permission);
       };
       return {
-        get online() { return !who.signal.aborted && service.online && ready(); },
+        get online() { return !who.signal.aborted && service.online && (ready() || server?.aborted === false); },
         get streams() { return service.streams; },
         fetch: async (request, stop) => service.fetch(request, authorize(request, stop, false)),
-        open: async (request, stop) => service.open(request, authorize(request, stop, true)),
+        open: async ({ modelServer, ...request }, stop) => {
+          if (!modelServer) return service.open(request, authorize(request, stop, true));
+          server = this.#server(who, modelServer, request, stop);
+          return service.open(request, server);
+        },
       };
     } };
   }
