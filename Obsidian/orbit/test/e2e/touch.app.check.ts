@@ -19,7 +19,7 @@ const steps: TouchStep[] = [
 if (process.env.ORBIT_APP_HOST === "android") {
   const session = new AndroidSession();
   const hand = new AndroidTouch(session);
-  steps.splice(steps.indexOf(settings), 0, ...androidSteps(session, hand));
+  steps.unshift(...androidSteps(session, hand));
   await walk(session, hand, "Android", () => hand.device(),
     steps.map(([name, run]) => [name, () => run(hand)]));
 }

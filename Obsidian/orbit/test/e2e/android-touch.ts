@@ -97,17 +97,17 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
       const page = await Cdp.connect((await device.target(true)).webSocketDebuggerUrl);
       try {
         const side = new Hand((method, params) => page.send(method, params));
-        await side.reach("task in right drawer", title => [...document.querySelectorAll(".orbit-list-name")].find(el => el.textContent?.trim() === title), label);
+        await side.reach("task in right drawer", title => [...document.querySelectorAll(".orbit-list-words")].find(el => el.textContent?.trim() === title), label);
       } finally { page.close(); }
     }
-    const titleIs = (title: string) => document.querySelector(".orbit-dialog-title")?.textContent?.trim().includes(title);
+    const titleIs = (title: string) => document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.trim().endsWith(title);
     await hand.until("parent task", titleIs, label);
     await hand.visible("title", ".orbit-dialog-title");
-    await hand.target("Close", '.orbit-dialog button:is([aria-label="Close"], [aria-label="关闭"])');
+    await hand.target("Close", ".orbit-dialog-controls > button:last-child");
     hand.dialog(label + "-parent");
     await hand.reach("subtask", text => [...document.querySelectorAll(".orbit-dialog *")].reverse().find(el => el.textContent?.trim() === text), label + " child");
     await hand.until("child task", titleIs, label + " child");
-    await hand.reach("add menu", () => document.querySelector('.orbit-dialog button:is([aria-label="Add"], [aria-label="添加"])'));
+    await hand.press("add menu", "Add");
     await hand.until("menu", selector => !!document.querySelector(selector), menu);
     const go = () => device.shell(gesture ? "input swipe 1 1020 720 1020 320" : "input keyevent KEYCODE_BACK");
     go();
@@ -138,9 +138,11 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
       await hand.run(async () => {
         const { app } = window as any;
         await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Forms.md"));
-        const command = Object.keys(app.commands.commands).find(key => /:share(-file)?$/.test(key));
-        if (!command || !app.commands.executeCommandById(command)) throw Error("No file sharing command");
       });
+      assert.ok(device.tap(device.ui(), 'content-desc="More options"'), "Android note menu");
+      const options = device.ui();
+      console.log("Android note actions", [...options.matchAll(/text="([^"]+)"/g)].map(m => m[1]));
+      assert.ok(device.tap(options, 'text="Share'), "Share file in the note menu");
       const xml = device.ui();
       device.picture("share");
       assert.match(xml, /com.android.intentresolver|android:id\/chooser/);

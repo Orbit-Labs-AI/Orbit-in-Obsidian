@@ -121,7 +121,7 @@ export class AndroidSession {
     return this.shell("uiautomator dump /sdcard/orbit.xml >/dev/null && cat /sdcard/orbit.xml");
   }
 
-  #tap(xml: string, control: string) {
+  tap(xml: string, control: string) {
     const bounds = xml.split(control)[1]?.split("/>")[0]?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
     if (!bounds) return false;
     const [, l, t, r, b] = bounds;
@@ -130,7 +130,7 @@ export class AndroidSession {
   }
 
   async #open() {
-    this.shell("am start -n md.obsidian/.MainActivity");
+    this.shell("am start -W -S -n md.obsidian/.MainActivity");
     this.#pid = await until("Obsidian PID", () => this.shell("pidof md.obsidian || true"));
     assert.match(this.#pid, /^\d+$/);
     const socket = "webview_devtools_remote_" + this.#pid;
@@ -141,6 +141,7 @@ export class AndroidSession {
     await host.attach(await this.target(), { native: true });
     await host.waitFor(() => document.readyState === "complete" && !!document.body.innerText && !!(window as any).Capacitor?.Plugins?.Preferences);
     await delay(800);
+    if (host.cdp!.closed) await host.attach(await this.target(), { native: true });
     const opened = await host.eval(async path => {
       const plugins = (window as any).Capacitor.Plugins;
       await plugins.Filesystem.stat({ directory: null, path: path + "/Forms.md" });
@@ -156,7 +157,7 @@ export class AndroidSession {
       await delay(3000);
       host.cdp!.close();
       const selection = this.ui();
-      if (selection.includes("OrbitSynthetic") && this.#tap(selection, 'text="Open vault"')) {
+      if (selection.includes("OrbitSynthetic") && this.tap(selection, 'text="Open vault"')) {
         console.log("Opened OrbitSynthetic from the Android vault picker");
         await delay(2000);
       }
@@ -164,9 +165,9 @@ export class AndroidSession {
     }
     console.log("Android vault", await host.eval(() => [location.href, document.body.innerText.slice(0, 120), localStorage.getItem("mobile-selected-vault")]));
     await host.waitFor(() => (window as any).app?.workspace?.layoutReady, [], { label: "synthetic vault layout" });
-    if (this.#tap(this.ui(), 'text="Trust author and enable plugins"')) {
+    if (this.tap(this.ui(), 'text="Trust author and enable plugins"')) {
       await host.eval(() => (window as any).app.setting?.close());
-      this.#tap(this.ui(), 'content-desc="Close"');
+      this.tap(this.ui(), 'content-desc="Close"');
     }
     await host.waitFor(() => !!(window as any).app?.plugins?.plugins?.orbit?.running, [], { label: "Orbit enabled" });
   }
