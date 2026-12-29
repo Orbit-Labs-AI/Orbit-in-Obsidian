@@ -185,7 +185,7 @@ export function createWeb(options: {
           : stop.aborted ? new Refusal("stopped", { en: "The request was stopped.", zh: "请求已停止。" })
           : deadline.signal.aborted ? timeout()
           : error instanceof Refusal ? error
-          : new Refusal("failed", { en: "The website could not be reached.", zh: "无法访问此网站。" });
+          : new Refusal("failed", { en: "The website could not be reached.", zh: "无法访问这个网站。" });
         throw new Refusal(problem.code, problem.says, { route, ...(phone ? { unchecked } : {}) });
       } finally { cancel(); }
     },

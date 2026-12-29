@@ -84,7 +84,7 @@ export function versions(
     }, "side"),
     plain ? h(Diff, { key: entry.conflict, before, after, names }) : [details(first, version.first), details(second, version.second)],
     onlyCurrent && !!current && sentence(["笔记现在的内容：{now}", "Now in the note: {now}"], { now: asWritten(current) }),
-    folds.length > 0 && h(Disclosure, { label: ["核对详情", "Review details"], place: "sync.conflict", folds }),
+    folds.length > 0 && h(Disclosure, { label: ["核对详情", "Check details"], place: "sync.conflict", folds }),
     h(ActionRow, {
       label: ["保留哪个版本", "Which version to keep"],
       end: beside ? h(Button, { label: ["并排打开两版", "Open side by side"], blocked, onPress: beside })
