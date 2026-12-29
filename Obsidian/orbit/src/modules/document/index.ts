@@ -73,7 +73,7 @@ export default implement(documentModule, context => {
   };
   const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
   const snapshot: SnapshotMap = parseSnapshot(context.get(fileSnapshot, SNAPSHOT_SLOT)?.entries);
-  let broadcastRows: Map<FileKey, FileRecord> | undefined;
+  const before = new Map<FileKey, FileRecord | undefined>();
   let revision = 0;
   const { index } = context.index(registeredFiles, wrote => {
     const index = new RegisterIndex(
@@ -81,21 +81,25 @@ export default implement(documentModule, context => {
       snapshot.departures, row => snapshot.awaitingFile(row.file, row.path, vault),
       path => privacy(path) === "private",
     );
-    const changing = () => {
-      if (revision++) broadcastRows ??= index.cloneRows();
+    const remember = (key: FileKey) => {
+      if (!before.has(key)) before.set(key, index.rowOf(key));
     };
     return {
       index,
       rebuild(rows: Iterable<FileRecord>) {
-        changing();
+        if (revision) for (const row of index.rows()) remember(row.file);
         index.rebuild(rows);
+        if (revision) for (const row of index.rows()) if (!before.has(row.file)) before.set(row.file, undefined);
+        revision++;
       },
-      apply(rows: Iterable<FileRecord>, removed: Iterable<FileKey>) {
-        changing();
+      apply(rows: readonly FileRecord[], removed: readonly FileKey[]) {
+        for (const row of rows) remember(row.file);
+        for (const key of removed) remember(key);
         index.apply(rows, removed);
+        revision++;
       },
     };
-  });
+  }, publishChanges);
   let snapshotDirty = false;
   const txCreated = new WeakMap<Tx, Map<string, FileKey>>();
   const watchers = new Set<() => void>();
@@ -319,9 +323,15 @@ export default implement(documentModule, context => {
     context.work.once("private-paths", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         let visited = 0;
-        let batch: PrivateMove[] = [];
-        for (const row of context.all(registeredFiles, "shared")) {
+        let batch: PrivateMove[] = [], sharedFolder: string | undefined;
+        for (const row of index.rows()) {
           if (++visited % 256 === 0) await context.work.breathe(speaker);
+          if (row.$.private || row.gone) continue;
+          if (!guarded && !index.hasLinkedPaths && !row.path.includes("\\")) {
+            const folder = row.path.slice(0, row.path.lastIndexOf("/") + 1);
+            if (sharedFolder === folder) continue;
+            if (privacy(row.path) === "shared") { sharedFolder = folder; continue; }
+          }
           const move = privateMoveFor(row.file);
           if (!move) continue;
           batch.push(move);
@@ -334,41 +344,31 @@ export default implement(documentModule, context => {
       }));
   };
 
-  context.live(registeredFiles, {}, (rows, diff) => {
-    if (!broadcastRows) return;
+  function publishChanges(): void {
     const movedList: { readonly key: FileKey; readonly from: string; readonly to: string }[] = [];
     const touchedKeys = new Set<FileKey>();
-    const seenBroadcast = broadcastRows;
-    let changed: readonly FileRecord[], removed: readonly FileKey[];
-    if ("all" in diff) {
-      changed = rows;
-      removed = [...seenBroadcast.keys()].filter(key => !index.rowOf(key));
-    } else {
-      changed = [...diff.came, ...diff.changed].map(id => index.rowOf(id)).filter((row): row is FileRecord => !!row);
-      removed = diff.went;
-    }
-    for (const key of removed) {
-      seenBroadcast.delete(key);
-      touchedKeys.add(key);
-      if (snapshot.delete(key)) snapshotDirty = true;
-    }
-    for (const row of changed) {
-      const prev = seenBroadcast.get(row.file);
+    for (const [key, prev] of before) {
+      const row = index.rowOf(key);
       if (prev === row) continue;
-      seenBroadcast.set(row.file, row);
+      if (!row) {
+        touchedKeys.add(key);
+        if (snapshot.delete(key)) snapshotDirty = true;
+        continue;
+      }
       const root = index.canonical(row.file);
       touchedKeys.add(root);
       if (row.file === root && prev && !prev.gone && !row.gone && prev.path !== row.path) {
         movedList.push({ key: root, from: prev.path, to: row.path });
       }
     }
+    before.clear();
     for (const key of touchedKeys) refreshSnapshotFor(key);
     scheduleSnapshot();
     scheduleRepairs(touchedKeys);
     if (touchedKeys.size > 0 || movedList.length > 0) {
       emitChange({ moved: movedList, keys: [...touchedKeys] });
     }
-  });
+  }
 
   const recheck = () => {
     notifyWatchers();

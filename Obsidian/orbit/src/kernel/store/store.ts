@@ -12,7 +12,7 @@ import type { Work } from "../work.ts";
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
 export interface LiveIndex<C extends AnyCollection> {
   rebuild(rows: Iterable<Rec<C>>): void;
-  apply(rows: Iterable<Rec<C>>, removed: Iterable<KeyOf<C>>): void;
+  apply(rows: readonly Rec<C>[], removed: readonly KeyOf<C>[]): void;
 }
 export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
@@ -203,7 +203,7 @@ export class Store {
   readonly #images = new Map<string, Image>();
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
-  readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string> }>();
+  readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
   #more: () => unknown = () => undefined;
 
   constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
@@ -336,7 +336,7 @@ export class Store {
       }
       if (!twin) this.#incoming.push([act, past]);
     }
-    for (const [name, { table, index, dirty }] of this.#indexes) {
+    for (const [name, { table, index, dirty, publish }] of this.#indexes) {
       if (!dirty.size) continue;
       const changed: Rec<any>[] = [], removed: string[] = [];
       for (const id of dirty) {
@@ -345,7 +345,7 @@ export class Store {
         else removed.push(id);
       }
       dirty.clear();
-      try { index.apply(changed, removed); } catch (error) { this.#work.report(name, error); }
+      try { index.apply(changed, removed); publish(line); } catch (error) { this.#work.report(name, error); }
     }
     if (this.ready) this.keep();
   }
@@ -555,11 +555,11 @@ export class Store {
     });
   }
 
-  liveIndex<C extends AnyCollection>(of: C, index: LiveIndex<C>, signal: AbortSignal): void {
+  liveIndex<C extends AnyCollection>(of: C, index: LiveIndex<C>, signal: AbortSignal, publish: (act?: Act) => void): void {
     if (this.#indexes.has(of.id)) throw new Refusal("failed", "the collection already has a live index");
     const table = this.table(of);
     index.rebuild(table.all() as Iterable<Rec<C>>);
-    this.#indexes.set(of.id, { table, index, dirty: new Set() });
+    this.#indexes.set(of.id, { table, index, dirty: new Set(), publish });
     signal.addEventListener("abort", () => this.#indexes.delete(of.id), { once: true });
   }
   live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act: Act | undefined, change: Difference<string>) => void, signal: AbortSignal): void {
@@ -580,6 +580,7 @@ export class Store {
       liveIndex.table = table;
       liveIndex.dirty.clear();
       liveIndex.index.rebuild(table.all());
+      liveIndex.publish(act);
     }
     for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }

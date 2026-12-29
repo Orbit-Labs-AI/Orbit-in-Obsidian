@@ -70,7 +70,7 @@ export interface Context extends Watch {
   has(service: Service): boolean;
   now(): number;
   use<T>(service: Service<T>, from?: Speaker): T;
-  index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I): I;
+  index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I, changed: () => void): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
@@ -749,14 +749,16 @@ export class Orbit {
         const turn = source(from), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
       },
-      index: (of, make) => {
+      index: (of, make, changed) => {
         living();
         if (!part.owns(of) || part.living) throw new Refusal("not-allowed", "only a module starting its own collection can index it");
         const index = make((key, field) => {
           living();
           return this.store.lookUp.wrote(of, key, field);
         });
-        this.store.liveIndex(of, index, signal);
+        this.store.liveIndex(of, index, signal, act => this.work.frame(index, () => {
+          if (!signal.aborted) this.#draw(caller, signal, of.id, changed, act, of.place === "device");
+        }));
         return index;
       },
       newest: reads.newest,
