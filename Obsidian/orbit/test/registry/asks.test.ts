@@ -122,6 +122,7 @@ function readAstOperationSpec(arg: ts.Expression): { id: string | null; gate: Op
   if (!ts.isObjectLiteralExpression(inner)) return { id: null, gate: null };
   let id: string | null = null;
   let agent: string | null = null;
+  let who: string | null = null;
   let shown = false;
   for (const prop of inner.properties) {
     if (!ts.isPropertyAssignment(prop)) continue;
@@ -129,9 +130,10 @@ function readAstOperationSpec(arg: ts.Expression): { id: string | null; gate: Op
     if (!key) continue;
     if (key === "id") id = stringValue(prop.initializer);
     else if (key === "agent") agent = stringValue(prop.initializer);
+    else if (key === "who") who = stringValue(prop.initializer);
     else if (key === "shown") shown = ts.isTrueLiteral(unwrapExpr(prop.initializer));
   }
-  const gate: OperationGate | null = agent === "never"
+  const gate: OperationGate | null = agent === "never" || who === "person"
     ? "never"
     : agent === "asks"
       ? "asks"
@@ -158,7 +160,7 @@ function collectRuntimeOperations(
 
   const record = value as Record<string, unknown>;
   if (record["kind"] === "operation" && typeof record["id"] === "string") {
-    const gate: OperationGate | null = record["agent"] === "never"
+    const gate: OperationGate | null = record["agent"] === "never" || record["who"] === "person"
       ? "never"
       : record["agent"] === "asks"
         ? "asks"
