@@ -266,3 +266,59 @@ test("whoever hears that the rules have changed may set the carrier again at onc
   assert.equal(told, 1);
   assert.equal(a.carrier.state.phase, "not-set-up");
 });
+
+test("a guard that disables Git during a replacement cannot leave a live ignore lookup behind", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" });
+  let stop = () => {};
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged: () => stop() } });
+  await a.now();
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  stop = () => a.carrier.use(false, null);
+  a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { lookup = read; } });
+  assert.equal(a.carrier.kind, "folder");
+  assert.equal(lookup, undefined);
+});
+
+test("a failing old guard still stops or hands over its ignore lookup", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { ".gitignore": "*.secret\n" });
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const bad: Guard = { ...simpleGuard, ignoresChanged(read) { if (!read) throw new Error("old guard failed"); } };
+  const a = await s.add("A", { guard: bad });
+  await a.now();
+  assert.throws(() => a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { lookup = read; } }), /old guard failed/);
+  assert.equal(typeof lookup, "function");
+  a.carrier.use(true, bad);
+  assert.throws(() => a.carrier.use(false, null), /old guard failed/);
+  assert.equal(a.carrier.kind, "folder");
+  assert.doesNotThrow(() => a.carrier.touched(".gitignore"));
+});
+
+test("a guard that cancels or throws while enabling Git cannot leave a half-started carrier", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  a.carrier.use(false, null);
+  const cancel: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) a.carrier.use(false, null); } };
+  assert.doesNotThrow(() => a.carrier.use(true, cancel));
+  assert.equal(a.carrier.kind, "folder");
+  assert.throws(() => a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { if (read) throw new Error("bad lookup"); } }), /bad lookup/);
+  assert.equal(a.carrier.kind, "folder");
+  a.carrier.use(true, simpleGuard);
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});
+
+test("a guard re-entering configure cannot restart before the previous loop has drained", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" });
+  let wired = false;
+  const guard: Guard = { ...simpleGuard, ignoresChanged() { if (wired) { a.carrier.use(true, guard); a.carrier.nudge(); } } };
+  const a = await s.add("A", { guard });
+  const choice = { backup: false, sync: true, runner: "orbit" as const, interval: 30, branch: "", program: "", probe: null };
+  await a.carrier.configure(choice);
+  await a.now();
+  wired = true;
+  await a.carrier.configure({ ...choice, interval: 60 });
+  assert.notEqual(a.carrier.state.phase, "not-set-up");
+  wired = false;
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});

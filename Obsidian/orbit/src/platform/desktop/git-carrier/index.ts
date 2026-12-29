@@ -82,7 +82,9 @@ export class GitCarrier implements Carrier, Transport {
   #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
   #wasOff = false;
-  #requested = false;
+  #requested: Guard | null = null;
+  #changing = false;
+  #restart = false;
   #choice: GitChoice | null | undefined;
   #look = false;
   readonly #edits = new EditWindow();
@@ -125,51 +127,78 @@ export class GitCarrier implements Carrier, Transport {
     this.#is.clock.woke(() => this.#arm(0, { all: true }), signal);
     if (this.#run) this.#begin(this.#run);
     await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
-    this.#stop();
-    await this.#ended;
+    try { this.#apply(); }
+    finally { await this.#ended; }
   }
 
   configure(choice: GitChoice | null): Promise<void> {
-    const was = this.#choice;
-    this.#choice = choice ?? null;
-    if (this.#run && (was?.program !== choice?.program || was?.branch !== choice?.branch
-        || was?.interval !== choice?.interval || was?.probe !== choice?.probe)) this.#stop();
-    const previous = this.#run, drained = this.#ended;
+    const was = this.#choice, before = this.#run, drained = this.#ended;
+    this.#choice = choice;
+    const restart = !!before && (was?.program !== choice?.program || was?.branch !== choice?.branch ||
+      was?.interval !== choice?.interval || was?.probe !== choice?.probe);
+    this.#restart ||= restart;
     this.#apply();
-    return previous && this.#run === previous ? Promise.resolve() : drained;
+    return !restart && before && this.#run === before ? Promise.resolve() : drained;
   }
 
   use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
-    this.#requested = on;
+    this.#requested = on ? guard : null;
     this.#receive = receive;
-    const before = this.#guard;
-    /* Remembered before anybody is told: who hears of it sets the carrier again at once. */
-    this.#guard = guard;
-    if (before !== guard && this.#run) {
-      before?.ignoresChanged();
-      if (on) guard?.ignoresChanged(this.#ignored);
-      this.#arm(0, { all: true });
-    }
     this.#apply();
   }
 
   #apply() {
-    const choice = this.#choice;
-    const permitted = choice === undefined || !!choice && accepts(choice, "sync");
-    if (this.#backup) return;
-    if (!this.#requested || !permitted || this.#life?.aborted) return this.#stop();
-    if (this.#run) return;
-    this.#run = new AbortController();
-    this.#guard?.ignoresChanged(this.#ignored);
-    if (this.#life) this.#begin(this.#run);
+    if (this.#changing || this.#backup) return;
+    this.#changing = true;
+    const errors: unknown[] = [];
+    const detach = (guard: Guard) => {
+      try { guard.ignoresChanged(); }
+      catch (error) { errors.push(error); }
+    };
+    try {
+      for (;;) {
+        const choice = this.#choice, previous = this.#guard;
+        const allowed = choice === undefined || !!choice && accepts(choice, "sync");
+        const target = allowed && !this.#life?.aborted ? this.#requested : null;
+        if (!target || this.#restart) {
+          this.#restart = false;
+          this.#guard = null;
+          try { this.#stop(); }
+          finally { if (previous) detach(previous); }
+          if (previous) continue;
+          if (!target) break;
+        }
+        if (target !== this.#guard) {
+          this.#guard = target;
+          try { target.ignoresChanged(path => this.#guard === target ? this.#ignored(path) : null); }
+          catch (error) {
+            errors.push(error);
+            this.#guard = previous;
+            detach(target);
+            this.#requested = null;
+            continue;
+          }
+          if (previous) detach(previous);
+          if (this.#run) this.#arm(0, { all: true });
+          continue;
+        }
+        if (!this.#run) {
+          this.#run = new AbortController();
+          if (this.#life) this.#begin(this.#run);
+        }
+        break;
+      }
+    } finally { this.#changing = false; }
+    if (errors.length > 1) throw new AggregateError(errors, "Git guard change failed");
+    if (errors.length) throw errors[0];
   }
 
   #stop() {
     if (!this.#run) return;
     this.#wasOff = true;
-    this.#run.abort();
+    const run = this.#run;
     this.#run = undefined;
-    this.#guard?.ignoresChanged();
+    run.abort();
     this.#edits.reset();
     this.#look = false;
     this.#failures = this.#busy = 0;
@@ -461,7 +490,7 @@ export class GitCarrier implements Carrier, Transport {
       const owner = this;
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
-        get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
+        get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);

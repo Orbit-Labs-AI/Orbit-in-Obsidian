@@ -54,7 +54,7 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   const screen: Screen = { signal, el, input: scope, host: dom.host,
     title: words => { model.title = words; }, close: () => { model.closed++; end.abort(); }, pressed: () => undefined };
   const ui = { here: dom.ground, notes: { show: async (name: string) => { opened.push(name); } }, open: async () => { opened.push("dialog"); } };
-  const context = { signal, use: () => ui, defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
+  const context = { signal, has: () => true, use: () => ({ ...ui, beside: async () => { opened.push("beside"); } }), defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
   const part = card(context);
   const settle = async () => {
     for (let i = 0; i < 4; i++) { await new Promise<void>(done => setImmediate(done)); dom.flushFrames(); }
@@ -72,6 +72,20 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   t.after(() => { end.abort(); dom.dispose(); });
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
+
+test("a copy whose name has braces still shows the text differences and chooses the matching second device", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), original = question();
+  s.model.rows = [{ ...original, issue: { ...original.issue,
+    first: { ...original.issue.first, copy: { path: "Plan {draft}.md", sum: "A" } },
+    second: { ...original.issue.second, by: { ...by, device: "Tablet" }, copy: { path: "Plan {final}.md", sum: "B" } },
+  } }];
+  await s.draw();
+  assert.match(s.el.textContent!, /Plan \{draft\}\.md/);
+  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 2);
+  s.press("Use Tablet's version");
+  await s.settle();
+  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "second" }]);
+});
 
 test("one comparison offers whole alternatives, never a choice per hunk; repeated clicks cannot save twice", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);

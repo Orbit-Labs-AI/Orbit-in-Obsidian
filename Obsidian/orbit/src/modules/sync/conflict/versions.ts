@@ -60,19 +60,21 @@ export function versions(
   const may = (take: Take) => !!review && allowed.includes(take), settled = allowed.length === 1 && allowed[0] === "current";
   const action = (take: Take, tone: "quiet" | "main" = "quiet") => h(Button, { key: take, label: label(take), tone, blocked, onPress: () => choose(take) });
   const body = (item: Side, side: "before" | "after"): Child => {
+    const diff = before !== null && after !== null && before !== after && h(Diff, { key: entry.conflict, before, after, alone: side });
     if (item.copy) {
       const { path } = item.copy;
-      return beside ? sentence(asWritten(path), {}) : h(Button, { label: words.open, icon: "file-text", blocked, onPress: () => open(path) });
+      const file = beside ? sentence(asWritten("{path}"), { path: asWritten(path) })
+        : h(Button, { label: words.open, icon: "file-text", blocked, onPress: () => open(path) });
+      return [file, diff];
     }
-    if (before !== null && after !== null && before !== after) return h(Diff, { key: entry.conflict, before, after, alone: side });
-    return item.words ? sentence(asWritten("{text}"), { text: asWritten(lf(item.words)) }) : sentence(deleted(item) ? words.deleted : words.empty, {}, "side");
+    return diff || (item.words ? sentence(asWritten("{text}"), { text: asWritten(lf(item.words)) }) : sentence(deleted(item) ? words.deleted : words.empty, {}, "side"));
   };
   const version = (take: "first" | "second"): Half => ({
     head: author(issue[take].by, me), body: body(issue[take], take === "first" ? "before" : "after"), act: may(take) && h(ActionRow, { label: label(take) }, action(take)),
   });
 
   const folder = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))), field = anchor?.pointer?.map(part => typeof part === "string" ? part : part.title || part.id).join(" · ");
-  const place = [folder, field].filter(Boolean).join(" › ");
+  const place = [folder, field].filter(Boolean).join(" · ");
   const folds: Fold[] = [];
   if (!settled && may("current") && current !== before && current !== after) {
     folds.push({ id: "current", says: ["笔记现在的内容", "Now in the note"], draw: () => [!!current && sentence(asWritten("{now}"), { now: asWritten(current) }), action("current")] });
