@@ -129,7 +129,7 @@ test("Features lists only modules with a reachable view, command, setting, or si
   });
   const emptyMod = contract({ id: "empty-mod", name: { zh: "空模块", en: "Empty module" } });
   const extra: readonly Module[] = [
-    { of: dialogOnly, load: async () => ({ default: implement(dialogOnly, () => ({})) }) },
+    { of: dialogOnly, load: async () => ({ default: implement(dialogOnly, () => ({ gives: { "dialog-only.open": () => {} } })) }) },
     { of: emptyMod, load: async () => ({ default: implement(emptyMod, () => ({})) }) },
   ];
   const all = [...modules, ...teamModules, ...extra];
