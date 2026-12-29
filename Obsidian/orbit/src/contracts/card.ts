@@ -469,7 +469,7 @@ export const cardModule = contract({
   points: [cardDiagnostics, githubSources, pathExclusions],
   gives: [keptPart, lookDialog],
   skill: {
-    zh: "检查笔记里的链接为什么没有变成卡片时用 card.check；列出笔记中的卡片链接用 card.list；查看缓存状态或清除缓存用 card.status、card.delete-cache；按需读取或更新卡片用 card.get、card.fetch、card.refresh；调整卡片或宽度用 card.update。",
-    en: "Use card.check to explain why links in a note do not appear as link cards; card.list to find card links; card.status and card.delete-cache for device cache state; card.get, card.fetch and card.refresh to load or renew cards; card.update to switch between card and link or resize width.",
+    zh: "检查笔记里的链接为什么没有变成卡片时用 card.check；列出笔记中的卡片链接用 card.list；查看缓存状态或清除缓存用 card.status、card.delete-cache；按需读取或更新卡片用 card.get、card.fetch、card.refresh。",
+    en: "Use card.check to explain why links in a note do not appear as link cards; card.list to find card links; card.status and card.delete-cache for device cache state; card.get, card.fetch and card.refresh to load or renew cards.",
   },
 });
