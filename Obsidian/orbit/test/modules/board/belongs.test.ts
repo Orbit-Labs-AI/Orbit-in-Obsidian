@@ -9,6 +9,7 @@ import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../.
 import { offer, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
 import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
+import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { createSavedView } from "../../../src/modules/board/views.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
@@ -49,13 +50,13 @@ async function desk() {
   return { world, device, orbit, me, call, file, make, show, window }
 }
 
-test("a task has to do with the note it lives in, with those it is about and with those that its words point to, each once", () => {
+test("a task has to do with the note it lives in, with those it is about and with those that its words point to, each once", { tags: ["board.about-note"] }, () => {
   const files = ["file:b", "file:a"], names = { one: { to: "file", file: "file:c" }, two: { to: "place", place: "file:d/p/k3f9x2ab" }, three: { to: "place", place: "file:a/p/zz" }, four: { to: "person", person: "ada" } }
   deepStrictEqual(notesOf({ home: { file: "file:a", as: "line", at: "", words: "" }, files, names } as never), ["file:a", "file:b", "file:c", "file:d"])
   deepStrictEqual(notesOf({ home: null, files: [], names: {} } as never), [])
 })
 
-test("the numbers of a project count what is open and overdue, and leave out what was canceled or archived", () => {
+test("the numbers of a project count what is open and overdue, and leave out what was canceled or archived", { tags: ["board.belongs"] }, () => {
   const { items } = reading(data("solo")), loads = loadsOf(items, item => [item.project])
   for (const [key, load] of loads) {
     const own = items.filter(item => item.project === key && item.status !== "canceled" && item.status !== "archived")
@@ -64,7 +65,7 @@ test("the numbers of a project count what is open and overdue, and leave out wha
   ok(loads.size > 1)
 })
 
-test("a press narrows the board, a second one leads back, a note stays within its project, and other filters are left alone", () => {
+test("a press narrows the board, a second one leads back, a note stays within its project, and other filters are left alone", { tags: ["board.belongs"] }, () => {
   const view: BoardView = { layout: "list", filters: { priority: ["high"], project: ["project:a", "project:b"] } }
   deepStrictEqual(placeOf(view), {}, "two projects at once are a filter, not a place")
   deepStrictEqual(placed(view, { project: "project:a" }), { layout: "list", filters: { priority: ["high"], project: ["project:a"] } })
@@ -77,7 +78,7 @@ test("a press narrows the board, a second one leads back, a note stays within it
   deepStrictEqual(foldersOf("Guide/Parts/Seeds.md"), ["Guide", "Guide/Parts"])
 })
 
-test("tasks about this note: those that are about it, live in it or point into it; it keeps them when it is renamed, and says when it was deleted", async () => {
+test("tasks about this note: those that are about it, live in it or point into it; it keeps them when it is renamed, and says when it was deleted", { tags: ["board.about-note"] }, async () => {
   const { world, device, orbit, file, make, show, window } = await desk(), rings = await file("Guide/Rings.md"), seeds = await file("Guide/Parts/Seeds.md")
   await make("Draw the rings", { files: [rings] })
   await make("Tick it here", { home: { file: rings, as: "line", at: "", words: "Tick it here" } })
@@ -98,7 +99,7 @@ test("tasks about this note: those that are about it, live in it or point into i
   close()
 })
 
-test("a folder shows the tasks about all notes in it, and what isn't there is refused", async () => {
+test("a folder shows the tasks about all notes in it, and what isn't there is refused", { tags: ["board.about-note"] }, async () => {
   const { file, make, show, window, call } = await desk()
   await make("Draw the rings", { files: [await file("Guide/Rings.md")] })
   await make("Sow the seeds", { files: [await file("Guide/Parts/Seeds.md")] })
@@ -112,7 +113,7 @@ test("a folder shows the tasks about all notes in it, and what isn't there is re
   await rejects(call(openBoard, { path: "Guide/Nowhere.md" }), code("no-note"))
 })
 
-test("a note to which no task refers is shown empty without being registered, and the first task that is begun there is about it", async () => {
+test("a note to which no task refers is shown empty without being registered, and the first task that is begun there is about it", { tags: ["board.about-note"] }, async () => {
   const { world, orbit, file, make, show, window, device } = await desk(), acts = await device.countActs()
   const input = await show("Quiet.md"), { shown, titles, title, close } = await window(input)
   deepStrictEqual([title(), titles(), await device.countActs()], ["About Quiet.md", [], acts])
@@ -124,7 +125,7 @@ test("a note to which no task refers is shown empty without being registered, an
   close()
 })
 
-test("the list at the title: each project with what is open and overdue, the notes of the chosen one below it, what has no project last, archived ones apart", async () => {
+test("the list at the title: each project with what is open and overdue, the notes of the chosen one below it, what has no project last, archived ones apart", { tags: ["board.belongs"] }, async () => {
   const { world, orbit, me, call, file, make, window } = await desk(), rings = await file("Guide/Rings.md")
   const guide = (await call(createProject, { name: "Field guide" })).out.project, atlas = (await call(createProject, { name: "Atlas" })).out.project, old = (await call(createProject, { name: "Old book" })).out.project
   await make("Draw the rings", { project: guide, files: [rings], due: "2020-01-01" })
@@ -149,7 +150,23 @@ test("the list at the title: each project with what is open and overdue, the not
   close()
 })
 
-test("an agent reads the same tasks about a note as the screen shows, also by a path that had no key when the view was kept", async () => {
+test("a note that is a task as a whole says how many open tasks there are in it besides, and nothing where there are none", { tags: ["board.about-note"] }, async () => {
+  const { me, make, file, window, call, orbit, world } = await desk(), rings = await file("Guide/Rings.md"), quiet = await file("Quiet.md")
+  await make("The rings", { home: { file: rings, as: "note", at: "", words: "The rings" } })
+  await make("The quiet", { home: { file: quiet, as: "note", at: "", words: "The quiet" } })
+  await make("Draw the rings", { files: [rings] })
+  await make("Colour the rings", { files: [rings] })
+  const done = finishSeen([me.get(tasks, await make("Measure the rings", { files: [rings] }))!])
+  await call(finishTask, done.input, { ...done.options, press: orbit.press() })
+  await world.finish(orbit.still())
+  const { shown, close } = await window({ start: "all" }), rows = new Rows(shown)
+  const said = (title: string) => JSON.stringify(rows.after(rows.items().find(row => row.item.title === title)!), (key, value: unknown) => key === "onPress" ? undefined : value)
+  ok(said("The rings").includes("2 tasks in it"), said("The rings"))
+  ok(!said("The quiet").includes("in it") && !said("Draw the rings").includes("in it"))
+  close()
+})
+
+test("an agent reads the same tasks about a note as the screen shows, also by a path that had no key when the view was kept", { tags: ["board.about-note"] }, async () => {
   const { orbit, world, file, make } = await desk(), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "agent")
   const read = async (filters: object) => (await world.finish(agent.call(listBoard, { view: { layout: "list", group: null, filters } } as never)) as { out: { count: number } }).out.count
   strictEqual(await read({ files: ["Plan.md"] }), 0)
@@ -158,7 +175,7 @@ test("an agent reads the same tasks about a note as the screen shows, also by a 
   deepStrictEqual([await read({ files: [plan] }), await read({ files: ["Plan.md"] }), await read({ folder: ["Guide"] })], [1, 1, 0])
 })
 
-test("Refresh reads what lies on this device again, also a record and a move of which nobody told, without going online", async () => {
+test("Refresh reads what lies on this device again, also a record and a move of which nobody told, without going online", { tags: ["board.refresh"] }, async () => {
   const from = await desk(), { world, device, orbit, me, file, make, show, window, call } = from, rings = await file("Guide/Rings.md")
   await make("Draw the rings", { files: [rings] })
   const { titles, title, close } = await window(await show("Guide/Rings.md")), other = new Desk(world), names = device.disk.names("log")
@@ -179,7 +196,7 @@ test("Refresh reads what lies on this device again, also a record and a move of 
   close()
 })
 
-test("a view for the whole team names no note, folder, project or task that only its maker can see", () => {
+test("a view for the whole team names no note, folder, project or task that only its maker can see", { tags: ["board.shared-views"] }, () => {
   const made: object[] = [], hidden = new Set(["project:mine", "task:mine"]), tx = { by: { person: "ada" }, all: () => [], get: (_: unknown, key: string) => ({ key, $: { private: hidden.has(key) } }), create: (_: unknown, fields: object) => { made.push(fields); return "view:1" } }
   const notes = { isShared: (note: string) => !note.startsWith("Private") && note !== "file:mine" }, context = { workspace: "team", me: "ada", device: "mac", notes } as never
   const share = (filters: object, shared = true) => createSavedView(tx as never, context, { name: `View ${made.length}`, view: { layout: "list", filters } as never, shared })
@@ -191,7 +208,7 @@ test("a view for the whole team names no note, folder, project or task that only
   strictEqual(made.length, 7)
 })
 
-test("opening the board in a vault of 2,000 notes reads none of them", async () => {
+test("opening the board in a vault of 2,000 notes reads none of them", { tags: ["board.about-note"] }, async () => {
   const { device, file, make, show, window } = await desk()
   for (let n = 0; n < 2_000; n++) device.vault.seed(`Vault/${n % 40}/Note ${n}.md`, "- [ ] a box")
   await make("One of many", { files: [await file("Vault/7/Note 7.md")] })

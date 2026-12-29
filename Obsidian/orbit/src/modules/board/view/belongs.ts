@@ -62,7 +62,7 @@ export function belongsLines(board: Board): Line[] {
   }
   const projectLine = (project: ProjectKey | null): Omit<Line, "id" | "label"> => {
     const chosen = place.project === project
-    return { icon: chosen ? "check" : project === null ? "circle-dashed" : "folder", current: chosen, ...inOne(loadWords(loads.get(project))), onPress: () => board.narrow(pressed(place, { project })) }
+    return { icon: chosen ? "check" : project === null ? undefined : "folder", current: chosen, ...inOne(loadWords(loads.get(project))), onPress: () => board.narrow(pressed(place, { project })) }
   }
   const project = (key: ProjectKey | null, name: Words) => {
     add(`project.${key ?? ""}`, name, projectLine(key))
