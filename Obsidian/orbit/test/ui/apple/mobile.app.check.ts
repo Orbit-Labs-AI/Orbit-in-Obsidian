@@ -111,7 +111,7 @@ const phoneSteps: TouchStep[] = [
       window.dispatchEvent(new Event("pagehide"));
       try {
         for (const k of Object.keys(localStorage)) {
-          if (!/enable-plugin|vault|obsidian/i.test(k)) localStorage.removeItem(k);
+          if (/^orbit/i.test(k)) localStorage.removeItem(k);
         }
       } catch {}
       try { sessionStorage.clear(); } catch {}
