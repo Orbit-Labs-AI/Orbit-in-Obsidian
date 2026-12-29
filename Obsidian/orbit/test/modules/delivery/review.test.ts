@@ -126,6 +126,20 @@ test("a broken signature is counted in Advanced, never attributed to the author 
   assert.equal((await bob.state(request)).state, "unheard");
 });
 
+test("the team notice explains the remote device, daily limit and account before approval", { tags: ["agent.rules"] }, async t => {
+  const { alice } = await pair(t);
+  const stay = alice.orbit.stay(alice.orbit.me, alice.orbit.me.signal);
+  let lines: readonly Line[] = [];
+  stay.items(settingsParts, parts => {
+    parts.find(part => part.id === "agent.rules")?.code?.(stay, visible => { lines = visible; });
+  });
+  await alice.rest();
+  const notice = lines.find(line => line.kind === "says" && line.says.en.includes("AlphainO"));
+  assert.ok(notice?.kind === "says");
+  assert.match(notice.says.en, /allow.*device.*shared comments.*daily limit.*my account/i);
+  assert.match(notice.says.zh, /允许.*设备.*共享评论.*每日上限.*我的账号/);
+});
+
 test("taking permission back asks again; only a refusal rule declines a later request without asking", { tags: ["delivery.check", "agent.rules"] }, async t => {
   const { bob, alice } = await pair(t);
   await alice.permit(bob);
@@ -152,10 +166,21 @@ test("taking permission back asks again; only a refusal rule declines a later re
   await alice.copy(bob);
   await bob.copy(alice);
   for (const { request } of [next, third]) assert.equal((await bob.state(request)).events.at(-1)?.why, "declined");
+  assert.equal((await alice.state(third.request)).state, "refused");
+  const blocked = await progress(t, alice, "en", "declined");
+  const clear = [...blocked.querySelectorAll("button")].find(button => button.textContent?.includes("Ask me again"));
+  assert.ok(clear);
+  clear.click();
+  await alice.rest();
+  await alice.restart();
+  const later = await bob.send(alice, "ask-again");
+  await alice.copy(bob);
+  assert.equal((await alice.state(later.request)).state, "arrived");
+  assert.match((await progress(t, alice, "en", "ask-again")).textContent!, /Your approval is needed/);
+  assert.equal(alice.program.runs.length, 1);
   await alice.permit(bob);
   await alice.copy(bob);
   assert.equal((await alice.state(third.request)).state, "refused");
-  assert.equal(alice.program.runs.length, 1);
 });
 
 test("before Alice spends her account she sees Bob's name and his device, not an ID", { tags: ["delivery.check"] }, async t => {

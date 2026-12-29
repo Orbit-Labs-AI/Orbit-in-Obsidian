@@ -319,7 +319,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/property/fields.ts#People.give", zone: "content", rule: "rights", why: "A person handing the note to someone else grants them ownership." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
   { kind: "setting", id: "access.enforce-rules", zone: "talk", rule: "rights", why: "Toggles enforcement of folder edit rules and read-only protection." },
-  { kind: "setting", id: "agent.at-once", zone: "agent", rule: "money", why: "Raises the number of concurrent agent requests." },
+  { kind: "setting", id: "agent.at-once", zone: "agent", rule: "money", why: "Raises the number of concurrent Swarm subtasks." },
   { kind: "setting", id: "agent.daily-remote", zone: "agent", rule: "money", why: "Raises how many teammate requests may use this account each day." },
   { kind: "setting", id: "agent.full-access", zone: "agent", rule: "rights", why: "Lets agents change records directly without asking first." },
   { kind: "setting", id: "agent.minutes", zone: "agent", rule: "money", why: "Raises the maximum duration of an agent run." },
