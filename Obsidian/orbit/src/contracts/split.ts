@@ -2,7 +2,7 @@ import {
   collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Of, Words } from "../kernel/index.ts";
+import type { Json, Key, Of, Operation, Words } from "../kernel/index.ts";
 import {
   continueMove, copyFiles, fileSection as sectionType, keepMove, movedLinks, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
 } from "./split-moves.ts";
@@ -870,9 +870,42 @@ export const dialogMoveTo = dialog({
   main: moveFiles, input: shape({ paths: list(pathText, 10_000) }),
 });
 
+export const setSort = operation({
+  id: "split.set-sort", feature: "split.pane-options", does: "write", agent: "may", silent: true,
+  name: { zh: "更改一栏的排序", en: "Sort a pane" },
+  what: { zh: "更改一栏在这台设备上的排序方式，其他栏不变。", en: "Changes how one pane is sorted on this device; the others stay as they are." },
+  input: shape({ pane: paneIdText, order: sortOrderType }),
+  output: shape({ pane: paneIdText, order: sortOrderType }),
+  writes: [writes(deviceState, { create: true, fields: ["sortOrder"] })],
+});
+
+export const expandAll = operation({
+  id: "split.expand-all", feature: "split.pane-options", does: "reach", agent: "may",
+  name: { zh: "展开或收起一栏的所有文件夹", en: "Expand or collapse all folders of a pane" },
+  what: { zh: "展开或收起一栏里的所有文件夹。文件很多时分批展开，期间仍可滚动和点击。", en: "Expands or collapses all folders in a pane. A large vault is expanded in parts, so that the list goes on answering." },
+  input: shape({ pane: paneIdText, open: flag({ zh: "展开还是收起", en: "Whether to expand them" }) }),
+  output: shape({ folders: whole(0, 500_000) }),
+  says: ({ open }, lang) => lang === "zh" ? `${open ? "展开" : "收起"}一栏的所有文件夹` : `${open ? "Expand" : "Collapse"} all folders of a pane`,
+});
+
+export interface FileTouch { readonly does: "move" | "copy" | "create"; readonly path: string; readonly into: string }
+export function touchesOf(asked: { readonly operation: Operation; readonly input: unknown }): readonly FileTouch[] {
+  if (!asked.input) return [];
+  if (asked.operation === createInPane) {
+    const { folder, name } = asked.input as Of<typeof createInPane.input>;
+    return folder === undefined ? [] : [{ does: "create", path: name ?? "", into: folder }];
+  }
+  const does = asked.operation === moveFiles ? "move" : asked.operation === copyFiles ? "copy" : null;
+  if (!does) return [];
+  const { paths, into } = asked.input as Of<typeof moveFiles.input>;
+  return paths.map(path => ({ does, path, into }));
+}
+
 export const splitToBuild = {
-  moving: {
-    collections: [moves, movedLinks], operations: { continueMove, keepMove, moveFiles, undoLast, undoMove },
+  strip: { operations: { expandAll, setSort } },
+  moving: { collections: [moves, movedLinks], operations: { keepMove, moveFiles } },
+  goingBack: {
+    operations: { continueMove, undoLast, undoMove },
     gives: [command(undoLast, { replaces: replaces("undo-last-change") })],
   },
   copying: { operations: { copyFiles } },
@@ -885,8 +918,7 @@ export const splitToBuild = {
       }),
     ],
   },
-  finding: { operations: { revealFile }, settings: [settingMemberFolders] },
-  ordering: { settings: [settingNewestFirst] },
+  finding: { operations: { revealFile }, settings: [settingMemberFolders, settingNewestFirst] },
   takingOver: { operations: { takeOver } },
 } as const;
 

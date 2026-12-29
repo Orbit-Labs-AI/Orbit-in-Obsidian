@@ -1,7 +1,7 @@
 import {
   collection, flag, key, list, maybe, one, operation, orNull, service, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Of, Operation } from "../kernel/index.ts";
+import type { Of } from "../kernel/index.ts";
 
 export const vaultPath = text(1_000, { zh: "仓库内的相对路径，空白表示仓库根目录", en: "Path inside the vault; empty means its top" });
 export const fileSection = one({ human: { zh: "人工分区", en: "Human section" }, agent: { zh: "Agent 分区", en: "Agent section" } }, { zh: "目标分区", en: "Target file section" });
@@ -33,9 +33,10 @@ export const changedLinks = shape({
 });
 export type ChangedLinks = Of<typeof changedLinks>;
 const lostLink = shape({ note: vaultPath, raw: text(2_000), leads: vaultPath });
+export type LostLink = Of<typeof lostLink>;
 
 export const moves = collection({
-  id: "split.moves", feature: "split.section-history", place: "device", most: 500,
+  id: "split.moves", feature: "split.section-history", place: "device", most: 2_000,
   name: { zh: "这台设备上的文件移动", en: "Files moved on this device" },
   key: { move: key("split-move") },
   fields: {
@@ -69,17 +70,24 @@ export const movedLinks = collection({
 
 export interface MoveHost {
   save(paths: readonly string[]): Promise<void>;
-  make(path: string): Promise<boolean>;
-  clear(path: string): Promise<boolean>;
+  make(folder: string): Promise<boolean>;
+  clear(emptyFolder: string): Promise<boolean>;
   copy(from: string, to: string): Promise<boolean>;
-  linksOf(from: string, to: string): readonly NoteLinks[];
-  leads(note: string, raw: string): string | null;
-  readonly followsLinks: boolean;
+  linkers(paths: readonly string[]): ReadonlyMap<string, readonly string[]>;
+  leads(note: string, target: string): string | null;
+  readonly updatesLinks: boolean;
 }
 export const moveHost = service<MoveHost>("split.move-host", {
   zh: "这台设备上现在无法移动文件。",
   en: "Files can't be moved on this device now.",
 });
+
+export interface LinkKeeper {
+  remember(notes: readonly string[]): Promise<readonly NoteLinks[]>;
+  settle(kept: readonly NoteLinks[], isNow: (path: string) => string, whose: "moved" | "all"): Promise<SettledLinks>;
+  restore(changed: readonly ChangedLinks[], isNow: (path: string) => string): Promise<SettledLinks>;
+}
+export interface SettledLinks { readonly changed: readonly ChangedLinks[]; readonly lost: readonly LostLink[] }
 
 const paths = list(vaultPath, MOST, { zh: "要处理的文件和文件夹", en: "The files and folders" });
 const into = text(1_000, { zh: "放进哪个文件夹，空白表示仓库根目录", en: "Into which folder; empty means the top of the vault" });
@@ -91,7 +99,7 @@ const why = {
   changed: { zh: "它之后又被移动过，所以留在现在的位置。", en: "It has been moved again since, so it stays where it is." },
   busy: { zh: "其他程序正在使用它。", en: "Another program is using it." },
   refused: { zh: "你没有移动它的权限。", en: "You may not move it." },
-  stopped: { zh: "你在移到它之前停止了。", en: "You stopped before it was moved." },
+  stopped: { zh: "移到它之前就停止了。", en: "The move stopped before it." },
 } as const;
 export type LeftBecause = keyof typeof why;
 const left = list(shape({ path: vaultPath, why: one(why) }), MOST);
@@ -104,7 +112,7 @@ export const refusals = {
   "rights-unknown": { zh: "还不知道你能修改哪些文件夹，请稍候再试。", en: "Orbit doesn't know yet which folders you may change. Try again in a moment." },
   "not-allowed-here": { zh: "其中有你无权移动的文件，所以全部留在原处。", en: "Something in it may not be moved by you, so everything stays where it is." },
   "nothing-to-move": { zh: "没有可以移动的文件。", en: "There is nothing to move." },
-  "another-waits": { zh: "上次移动中断了，请先选择移动其余文件还是移回。", en: "An earlier move was interrupted. Choose first whether to move the rest or to move it back." },
+  "another-waits": { zh: "正在检查上次中断的移动，请稍候再试。", en: "An interrupted move is still being checked. Try again in a moment." },
 } as const;
 
 export const moveProgress = shape({
@@ -112,6 +120,7 @@ export const moveProgress = shape({
   done: whole(0, MOST), of: whole(0, MOST), path: maybe(vaultPath),
 });
 
+const dryRun = flag({ zh: "只说明会发生什么，不做更改", en: "Only say what would happen, change nothing" });
 const outcome = shape({
   move: orNull(key("split-move")),
   moved: placed, left,
@@ -120,7 +129,7 @@ const outcome = shape({
 export type MoveOutcome = Of<typeof outcome>;
 
 export const moveFiles = operation({
-  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "asks", resumes: true,
+  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "asks",
   name: { zh: "移动文件或文件夹", en: "Move files or folders" },
   what: {
     zh: "把文件和文件夹移进一个文件夹，指向它们和它们里面的链接保持有效。有一项不能移动时，全部留在原处。同名文件会加上编号，从不覆盖。",
@@ -152,7 +161,7 @@ export const copyFiles = operation({
 });
 
 export const continueMove = operation({
-  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "asks", resumes: true,
+  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "asks",
   name: { zh: "处理中断的移动", en: "Finish an interrupted move" },
   what: {
     zh: "移动中断后，继续移动其余文件、把已移动的移回，或保持现状。Orbit 自己不会做这个选择。",
@@ -171,13 +180,13 @@ export const continueMove = operation({
 });
 
 export const undoMove = operation({
-  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "asks", resumes: true,
+  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "asks",
   name: { zh: "撤销一次移动", en: "Undo a move" },
   what: {
     zh: "把一次移动的文件移回原来的文件夹，链接恢复原文，分区也一起恢复。之后又被移动的文件留在现在的位置，并逐一说明。",
     en: "Puts the files of one move back into the folders they came from, with their links as they were written and their section. What has been moved again since stays where it is and is named.",
   },
-  input: shape({ move: key("split-move") }),
+  input: shape({ move: key("split-move"), dryRun: maybe(dryRun) }),
   output: outcome, progress: moveProgress, refuses: refusals,
   says: (_, language) => language === "zh" ? "撤销一次移动" : "Undo a move",
 });
@@ -186,13 +195,22 @@ export const undoLast = operation({
   id: "split.undo-last", feature: "split.section-history", does: "reach", agent: "asks",
   name: { zh: "撤销文件列表中的上一步", en: "Undo the last step in the file list" },
   what: {
-    zh: "撤销你在这台设备的文件列表中最近做的一步，无论是移动文件、更换分区、标记还是修改本机规则。",
-    en: "Takes back what you did last in the file list on this device: a move, a change of section, a mark or a rule of this device.",
+    zh: "撤销你在这台设备的文件列表中最近做的一步，无论是移动文件、更换分区、标记还是修改本机规则。给出历史中的一条时，从最近的一步开始，一直撤销到这一条为止。",
+    en: "Takes back what you did last in the file list on this device: a move, a change of section, a mark or a rule of this device. With an entry of the history, everything from the last step back to that entry, newest first.",
   },
-  input: shape({}),
-  output: shape({ undid: orNull(one({ move: { zh: "移动", en: "A move" }, section: { zh: "分区或标记", en: "A section or a mark" }, rule: { zh: "本机规则", en: "A rule of this device" } })), left }),
+  input: shape({ to: maybe(text(200, { zh: "历史中的一条，来自 split.list-history", en: "An entry of the history, from split.list-history" })), dryRun: maybe(dryRun) }),
+  output: shape({
+    undid: list(shape({
+      entry: text(200),
+      what: one({ move: { zh: "移动", en: "A move" }, section: { zh: "分区或标记", en: "A section or a mark" }, rule: { zh: "本机规则", en: "A rule of this device" } }),
+    }), 200),
+    moved: placed, left, lost: list(lostLink, MOST),
+  }),
+  progress: moveProgress,
   refuses: { ...refusals, "nothing-to-undo": { zh: "这台设备上没有可以撤销的步骤。", en: "There is nothing to undo on this device." } },
-  says: (_, language) => language === "zh" ? "撤销文件列表中的上一步" : "Undo the last step in the file list",
+  says: ({ to }, language) => to
+    ? language === "zh" ? "撤销文件列表中从某一步起的所有操作" : "Undo everything in the file list since one step"
+    : language === "zh" ? "撤销文件列表中的上一步" : "Undo the last step in the file list",
 });
 
 export const keepMove = operation({
@@ -232,11 +250,3 @@ export const takeOver = operation({
   }),
   says: (_, language) => language === "zh" ? "接管旧版的分栏状态" : "Take over what the old Split View kept",
 });
-
-export interface FileTouch { readonly does: "move" | "copy"; readonly path: string; readonly into: string }
-export function touchesOf(asked: { readonly operation: Operation; readonly input: unknown }): readonly FileTouch[] {
-  const does = asked.operation === moveFiles ? "move" : asked.operation === copyFiles ? "copy" : null;
-  if (!does || !asked.input) return [];
-  const input = asked.input as Of<typeof moveFiles.input>;
-  return input.paths.map(path => ({ does, path, into: input.into }));
-}
