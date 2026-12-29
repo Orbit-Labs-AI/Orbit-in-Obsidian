@@ -485,7 +485,6 @@ try {
     }
 
     await clear();
-    await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
     await call("config.open", {});
     await hand.until("settings home stands", () => {
       const box = document.querySelector<HTMLElement>(".modal-container .vertical-tab-content");

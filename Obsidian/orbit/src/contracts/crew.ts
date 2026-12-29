@@ -107,23 +107,23 @@ export const crewRefusals = {
   },
   "cross-person": {
     zh: "来自他人的请求不能拆成多个 Swarm 子任务。",
-    en: "A request from another person cannot be split among several agents.",
+    en: "A request from another person cannot be split into multiple Swarm subtasks.",
   },
   "depth-limit": {
     zh: "Swarm 最多嵌套两层，不能继续向下拆分。",
-    en: "Swarm parts can go at most two levels deep.",
+    en: "Swarm subtasks can be nested at most two levels deep and cannot be split further.",
   },
   "parts-limit": {
     zh: "同一次请求最多拆分为 12 个子任务。",
-    en: "One request can split into at most 12 parts in all.",
+    en: "One request can be split into at most 12 subtasks.",
   },
   "at-once-limit": {
     zh: "同时运行的子任务已达上限，请等待其中一个结束。",
-    en: "The limit on parts running at once is reached; wait for one to finish.",
+    en: "The maximum number of concurrently running subtasks is reached; wait for one to finish.",
   },
   "not-running": {
     zh: "只有正在运行中的请求才能拆分或停止子任务。",
-    en: "Only an active run can start or stop a part.",
+    en: "Only an active run can start or stop a subtask.",
   },
   "program-missing": {
     zh: "这台电脑上没有找到对应的 Agent 程序。",
@@ -134,12 +134,12 @@ export const crewRefusals = {
     en: "Check this program first, then connect it.",
   },
   "notice-changed": {
-    zh: "说明刚刚变了，请再看一遍。",
-    en: "The notice has just changed. Please read it again.",
+    zh: "说明刚刚已更改，请重新阅读。",
+    en: "The description has just changed. Please read it again.",
   },
   "not-trusted": {
     zh: "只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。",
-    en: "Only the person of this device can manage external agent programs or stop swarm parts.",
+    en: "Only the person using this device can manage external agent programs or stop Swarm subtasks.",
   },
   model: {
     zh: "这个程序现在没有这个模型或思考档位，请换一个。",
@@ -198,7 +198,7 @@ export type ProgramRow = Rec<typeof programs>;
 export const swarmParts = collection({
   id: "agent.parts",
   feature: "agent.swarm",
-  name: { zh: "Swarm 子任务", en: "Swarm parts" },
+  name: { zh: "Swarm 子任务", en: "Swarm subtasks" },
   place: "device",
   key: { part: key("part") },
   fields: {
@@ -455,10 +455,10 @@ export const startPart = operation({
   does: "write",
   silent: true,
   agent: "may",
-  name: { zh: "分出 Swarm 子任务", en: "Start a swarm part" },
+  name: { zh: "分出 Swarm 子任务", en: "Start a Swarm subtask" },
   what: {
     zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多 2 层、同时 4 个、总共 12 个。",
-    en: "Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.",
+    en: "Hands one subtask from your own active request to another of your own agents, with at most 2 levels, 4 running at once and 12 in total.",
   },
   input: shape({
     root: key("request", { zh: "顶层请求", en: "Root request" }),
@@ -527,10 +527,10 @@ export const updatePart = operation({
   does: "write",
   silent: true,
   agent: "may",
-  name: { zh: "更新 Swarm 子任务进度", en: "Update swarm part progress" },
+  name: { zh: "更新 Swarm 子任务进度", en: "Update Swarm subtask progress" },
   what: {
     zh: "只由执行该子任务的运行记录当前活动、费用、结果或结束状态。",
-    en: "Recorded only by the executing run for live activity, cost, result or final state.",
+    en: "Only the run executing this subtask records its live activity, cost, result or final state.",
   },
   input: shape({
     part: key("part"),
@@ -555,18 +555,18 @@ export const stopPart = operation({
   does: "write",
   silent: true,
   agent: "may",
-  name: { zh: "停止 Swarm 子任务", en: "Stop a swarm part" },
+  name: { zh: "停止 Swarm 子任务", en: "Stop a Swarm subtask" },
   what: {
     zh: "停止一个正在运行的子任务及其下级子任务；其余子任务继续。",
-    en: "Stops one active swarm part and its children while other parts continue.",
+    en: "Stops one active Swarm subtask and its child subtasks while other subtasks continue.",
   },
-  input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which part to stop" }) }),
+  input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which subtask to stop" }) }),
   writes: [writes(swarmParts, { fields: ["state", "why", "endedAt", "prompt"] })],
   refuses: {
     "not-trusted": crewRefusals["not-trusted"],
     "not-running": crewRefusals["not-running"],
   },
-  says: (_, language) => language === "zh" ? "停止一个 Swarm 子任务" : "Stop one swarm part",
+  says: (_, language) => language === "zh" ? "停止一个 Swarm 子任务" : "Stop one Swarm subtask",
   example: { input: { part: "part:k7m2q9xd4p" } },
 });
 
@@ -593,10 +593,10 @@ export const listParts = operation({
   feature: "agent.swarm",
   does: "read",
   agent: "may",
-  name: { zh: "查看 Swarm 子任务", en: "List swarm parts" },
+  name: { zh: "列出 Swarm 子任务", en: "List Swarm subtasks" },
   what: {
     zh: "列出一次请求的所有 Swarm 子任务、当前状态、正在做什么以及不重复计算的费用汇总。",
-    en: "Lists every part of a request with its state, current activity and de-duplicated cost summary.",
+    en: "Lists every Swarm subtask of a request with its state, current activity and deduplicated cost summary.",
   },
   input: shape({ root: key("request", { zh: "顶层请求", en: "Root request" }) }),
   output: shape({
