@@ -1,6 +1,5 @@
 import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
-import { openNotes } from "../../contracts/detail.ts";
 import type { GuideSurface } from "../../contracts/system-guide.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
@@ -12,6 +11,7 @@ import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { sessionHost } from "./session-host.ts";
 import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -136,7 +136,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     this.#standIns = new StandInRegistry(error => this.#pluginHost.report(error));
     this.#pasting = new PastingRegistry(error => this.#pluginHost.report(error));
@@ -178,22 +178,7 @@ export class Shell extends Component {
       person: null,
       used: false,
     };
-    const scope = (key: string) => {
-      if (!session.person) return key;
-      if (key.startsWith("draft:")) return `draft:${encodeURIComponent(session.person)}:${key.slice(6)}`;
-      if (key.startsWith("recent:")) return `recent:${encodeURIComponent(session.person)}:${key.slice(7)}`;
-      return key;
-    };
-    const host: Host = {
-      ...base,
-      life,
-      keep: {
-        read: key => base.keep.read(scope(key)),
-        write: (key, value) => base.keep.write(scope(key), value),
-      },
-      get home(): Ground { return { ...base.home, host, view: life }; },
-    };
-    session.host = host;
+    session.host = sessionHost(base, life, () => session.person);
     return session;
   }
 
