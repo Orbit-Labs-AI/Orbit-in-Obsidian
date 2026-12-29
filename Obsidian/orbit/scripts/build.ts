@@ -1,7 +1,9 @@
+import { isEntryPoint } from "./entry.ts";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules, isBuiltin } from "node:module";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
@@ -9,7 +11,7 @@ import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_900_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
+const budgets = new Map([["main.js", 4_700_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
@@ -353,12 +355,14 @@ export async function compileBundle(dir = root, usage = false) {
   const version: string = usage ? JSON.parse(description.toString()).version : "";
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
+  const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
+    [id, gzipSync(source, { level: 9 }).toString("base64")]));
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(workers.sources), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     sourcemap: usage ? "external" : false,
     ...(banner ? { banner } : {}),
   });
@@ -416,7 +420,7 @@ export function buildOptions(args: string[]) {
   return { ...values, distribution, usage: values.usage ?? false };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const values = buildOptions(process.argv.slice(2));
   const { files, metafiles, usage } = await compileBundle(root, values.usage);
   checkBudgets(files);

@@ -1,3 +1,4 @@
+import { normalizeVaultPath, vaultPathInput } from "../../shared/path.ts";
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
@@ -8,12 +9,10 @@ export type RawFileEvent =
   | { readonly kind: "deleted"; readonly path: string; readonly folder: boolean; readonly bytes: number; readonly origin: Origin }
   | { readonly kind: "moved"; readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin };
 
-export function normalizeVaultPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
-}
+export { normalizeVaultPath };
 
 function validPath(path: string): string {
-  const clean = normalizeVaultPath(path);
+  const clean = vaultPathInput(path);
   if (!clean) throw new Refusal("invalid", { en: "File path cannot be empty.", zh: "文件路径不能为空。" });
   for (const part of clean.split("/")) {
     if (!part || part === "." || part === ".." || /\0/.test(part)) {

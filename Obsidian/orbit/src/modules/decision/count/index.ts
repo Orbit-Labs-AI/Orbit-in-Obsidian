@@ -2,7 +2,6 @@ export {
   DAY_MS,
   DEFAULT_WAKE_CAP_MS,
   EXTENSION_DAYS,
-  LEGACY_DECISION_FORMAT,
   MAX_CLOCK_AHEAD_MS,
   MAX_EXTENSIONS,
   VOTE_GRACE_MS,
@@ -43,35 +42,4 @@ export {
   parseMoment,
   wakeDelay,
 } from "./time.ts";
-export { resolveWording, type ResolvedWording } from "./wording.ts";
-export { computeTally, prepareBallots, type PreparedBallots, type TallyComputation } from "./ballots.ts";
 export { countDecision } from "./count.ts";
-export {
-  HELD_VOTE_TEXT,
-  LEGACY_DEFINITION,
-  LEGACY_RECHECK_FIELDS,
-  LEGACY_TALLY_FIELDS,
-  TIEBREAK_IGNORED,
-  fromLegacyBallots,
-  fromLegacyDecision,
-  heldBallotsOf,
-  legacyDecisionState,
-  legacyDefinitionChangedAt,
-  legacyExtensionOf,
-  legacyExtensionSince,
-  legacyOpenedAt,
-  legacyTiebreakOf,
-  legacyTiebreakSince,
-  legacyVoteWakeAt,
-  legacyVoteWakeDelay,
-  type LegacyBallotRecord,
-  type LegacyBallotValues,
-  type LegacyDecisionRecord,
-  type LegacyDecisionState,
-  type LegacyDecisionValues,
-  type LegacyEvent,
-  type LegacyExtension,
-  type LegacyFlag,
-  type LegacyTeamSettings,
-  type LegacyTiebreak,
-} from "./legacy.ts";
