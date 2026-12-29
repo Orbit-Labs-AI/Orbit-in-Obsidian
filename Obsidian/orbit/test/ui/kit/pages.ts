@@ -26,7 +26,7 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>, o
       const begun = async () => { while (!await screen.run(() => "orbit" in window)) await new Promise(done => setTimeout(done, 10)); };
       await within(20_000, "the page did not start", begun()).catch(error => { throw new Error([error.message, ...chrome.logs].join("\n")); });
     };
-    for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000, ...proof.tags && { tags: [...proof.tags] } }, async () => {
+    for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000 }, async () => {
       const { files, chrome } = await ready();
       const opened: Screen[] = [], failed: unknown[] = [], keep = (screen: Screen) => { opened.unshift(screen); return screen; };
       try {

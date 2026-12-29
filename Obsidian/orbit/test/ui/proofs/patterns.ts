@@ -1439,7 +1439,7 @@ export const patterns: readonly Proof[] = [
       await screen.rest(40);
       const gaps = await screen.run(() => {
         const [before, first, second, after] = [...document.querySelectorAll<HTMLElement>("#blk-gap > .orbit-root > *")].map(one => one.getBoundingClientRect());
-        return [first.top - before.bottom, second.top - first.bottom, after.top - second.bottom].map(Math.round);
+        return [first!.top - before!.bottom, second!.top - first!.bottom, after!.top - second!.bottom].map(Math.round);
       });
       assert.ok(gaps.every(gap => gap >= 4), "the distances around the blocks: " + gaps);
     },
