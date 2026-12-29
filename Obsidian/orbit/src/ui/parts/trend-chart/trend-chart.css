@@ -40,8 +40,7 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-trend-chart[data-led] .orbit-trend-chart-title,
-  .orbit-heatmap[data-led] .orbit-heatmap-title {
+  .orbit-trend-chart[data-led] .orbit-trend-chart-title {
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     font-weight: 400;
