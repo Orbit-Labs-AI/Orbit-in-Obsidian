@@ -368,21 +368,23 @@
   }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
+    display: inline-block;
+    height: auto;
     margin-inline-start: 4px;
     padding: 0 6px;
-    min-height: 20px;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--button-radius);
     background: var(--background-primary);
     color: var(--text-muted);
     font-family: var(--font-interface);
-    font-size: var(--font-ui-smaller);
-    line-height: var(--line-height-normal);
+    font-size: min(var(--font-ui-smaller), 0.8em);
+    line-height: 1.4;
     vertical-align: baseline;
+    user-select: none;
     cursor: pointer;
+  }
+  .orbit-note-mark-badge::after {
+    content: attr(data-orbit-text);
   }
   .orbit-note-mark-badge:hover {
     border-color: var(--background-modifier-border-hover);

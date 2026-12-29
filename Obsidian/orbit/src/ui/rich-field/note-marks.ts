@@ -205,11 +205,7 @@ export class MarkBadgeWidget extends WidgetType {
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }
-    if (this.#badge.text) {
-      const span = doc.createElement("span");
-      span.textContent = this.#badge.text;
-      button.appendChild(span);
-    }
+    if (this.#badge.text) button.setAttribute("data-orbit-text", this.#badge.text);
     if (this.#badge.label) {
       setAccessibleLabel(button, this.#badge.label, button);
     }

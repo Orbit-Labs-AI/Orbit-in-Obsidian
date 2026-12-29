@@ -78,7 +78,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
   });
 
-  const readingHost = createNoteReadingHost(isActive, getNoteMarks, calls);
+  const readingHost = createNoteReadingHost(getNoteMarks, calls);
 
   return {
     extension: [picksHost.extension, marksExtension, panelsExtension],
@@ -110,7 +110,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
       for (const pane of [...pickPanes]) pane.clear();
       for (const pane of [...markPanes]) pane.clear();
       for (const pane of [...panelPanes]) pane.clear();
-      readingHost.dispose();
+      readingHost.sync();
     },
   };
 }
