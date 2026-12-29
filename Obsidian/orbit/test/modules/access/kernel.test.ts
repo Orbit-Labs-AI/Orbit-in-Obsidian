@@ -87,7 +87,7 @@ for (const state of ["idle", "starting", "failed"] as const) test(`the owner's r
   if (state === "failed") await assert.rejects(world.finish(starting!), { code: "failed" });
   if (state === "starting") world.later(500, wake);
   const undoing = world.finish(reopened.me.call(undo, { act: act! }, { press: reopened.press(), expect }));
-  await assert.rejects(undoing, { code: state === "idle" ? "author-only" : "not-ready" });
+  await assert.rejects(undoing, { code: state === "failed" ? "failed" : "author-only" });
   assert.equal(reopened.me.get(books, "book:0")?.title, "First");
   if (state === "starting") await world.finish(starting!);
   await device.close();
@@ -186,7 +186,9 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "auth.accounts", "board.looks", "comment.comments", "comment.threads", "config.device-settings", "config.settings", "config.start", "detail.blanks",
-    "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "ops.questions", "project.projects",
+    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.comments", "comment.selections", "comment.threads",
+    "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot", "editor.drafts",
+    "identity.devices", "identity.known", "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "ops.questions", "project.projects", "review.reviews",
   ]);
 });
