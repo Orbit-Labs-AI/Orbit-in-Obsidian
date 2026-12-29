@@ -50,8 +50,7 @@ const KNOWN_TOUCH_GEOMETRY: readonly KnownTouchGeometry[] = [
   { finding: "ui-131", code: "target-too-small", target: "span.orbit-list-fact>span.orbit-editable-word" },
   { finding: "ui-131", code: "control-overlap", target: "orbit-path-step", related: "span.orbit-editable-word" },
   { finding: "ui-131", code: "control-overlap", target: "span.orbit-editable-word", related: "orbit-path-step" },
-  { finding: "work-58", code: "control-overlap", target: "span.orbit-sentence-pattern-place>span.orbit-editable-word", related: "span.orbit-sentence-pattern-place>button.orbit-unfolding-action" },
-  { finding: "work-58", code: "control-overlap", target: "span.orbit-sentence-pattern-place>button.orbit-unfolding-action", related: "span.orbit-sentence-pattern-place>span.orbit-editable-word" },
+
 ];
 
 function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
