@@ -4,7 +4,7 @@ import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
 import { Refusal, type Item, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
 import { lines } from "./lines.ts";
-import { boxes, change, hasSigns, plain } from "./checkbox.ts";
+import { notebook } from "./notebook.ts";
 import { firstPage, pageChange, path, readable } from "./readable.ts";
 import type { Work } from "./work.ts";
 
@@ -83,21 +83,7 @@ export function notes(work: Work): Actions {
   }
   return {
     ...lines(work, open),
-    checkboxes: { async run({ file, marked, after = 0 }, turn) {
-      const page = await (await open()).read({ file }, turn);
-      const list = boxes(page.text).filter(box => !box.task && (!marked || hasSigns(box)));
-      const rows = list.slice(after, after + 100).map(({ at, title, ticked, repeats, names, priority, due, parent }) => ({
-        at, title, ticked, repeats, names: context.workspace.kind === "solo" ? [] : names, priority, due,
-        parent: parent && turn.get(tasks, parent) ? parent : null,
-      }));
-      return { rows, more: after + rows.length < list.length ? after + rows.length : null };
-    } },
-    updateCheckbox: { async run({ file, at, words, ticked }, turn) {
-      await (await open()).write({
-        file, module: "task", key: turn.key || undefined, undo: "own step",
-        make: ({ text }) => change(plain(text, at), ticked, words),
-      }, turn);
-    } },
+    ...notebook(work, open),
     writePage: { run: (_, turn) => publish(turn) },
     replacePage: { run: ({ review }, turn) => publish(turn, review) },
   };

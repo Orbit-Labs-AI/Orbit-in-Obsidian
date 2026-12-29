@@ -18,9 +18,18 @@ export const replacePage = operation({
 
 export const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
 export const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
-const box = shape({
+const checkbox = {
   at, title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
   due: orNull(day()), names: list(text(80), 100), parent: orNull(key("task")),
+} as const;
+const box = shape(checkbox);
+export const listCheckboxes = operation({
+  id: "task.list-checkboxes", feature: "task.checkbox", does: "reach", agent: "may",
+  name: { zh: "列出已登记笔记中的复选框", en: "List checkboxes in registered notes" },
+  what: { zh: "按需读取一页。即使这一页为空，只要 more 不为空就还有笔记可查。", en: "Read one bounded page. Even on an empty page, a non-null more means there are notes left to read." },
+  input: shape({ marked: maybe(flag()), after: maybe(text(300)) }),
+  output: shape({ rows: list(shape({ file, ...checkbox }), 100), more: orNull(text(300)) }),
+  says: (_, language) => language === "zh" ? "列出笔记中的复选框" : "List checkboxes in notes",
 });
 export const checkboxes = operation({
   id: "task.checkboxes", feature: "task.checkbox-signs", does: "reach", agent: "may",
@@ -69,4 +78,4 @@ export const takeLine = operation({
   input: shape({ task, at, revision: text<Revision>(1_600) }),
   says: ({ task }, language, name) => (language === "zh" ? "采用原文的改动：" : "Use the reviewed changes for ") + name(task),
 });
-export const noteOperations = { takeLine, writePage, replacePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };
+export const noteOperations = { listCheckboxes, takeLine, writePage, replacePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };
