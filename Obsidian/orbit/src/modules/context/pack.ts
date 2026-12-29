@@ -113,17 +113,18 @@ async function compose(checks: Checks, busy: { spent: number }, ...[context, as,
     if (stop.aborted) return reject(stop.reason);
     const key = waitTag + String(++waits);
     const cancel = () => {
+      stop.onabort = null;
       context.work.forget(key);
       reject(stop.reason);
     };
-    stop.addEventListener("abort", cancel, { once: true });
+    stop.onabort = cancel;
     try {
       context.work.after(ms, key, () => {
-        stop.removeEventListener("abort", cancel);
+        stop.onabort = null;
         resolve();
       }, context.own);
     } catch (error) {
-      stop.removeEventListener("abort", cancel);
+      stop.onabort = null;
       reject(error);
     }
   });
