@@ -38,6 +38,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/test/kit/two-host/day-of-work.ts": readFileSync(new URL("../kit/two-host/day-of-work.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/identity.ts": readFileSync(new URL("../kit/two-host/identity.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/journeys.ts": readFileSync(new URL("../kit/two-host/journeys.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/moves-later.ts": readFileSync(new URL("../kit/two-host/moves-later.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/seed.ts": readFileSync(new URL("../kit/two-host/seed.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/types.ts": readFileSync(new URL("../kit/two-host/types.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
