@@ -45,9 +45,13 @@ export default implement(systemModule, (context, caller) => {
         stay.leaving(stop);
       },
       "system.state": (_, show) => log.watch(() => show(log.aside ? [{
-        kind: "item", id: "system.unread", icon: "activity", name: log.warning, waits: true, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
+        kind: "state", id: "system.unread", tone: "warn", name: log.warning, act: { opens: problems, name: { zh: "查看原因", en: "Review problem" } },
       }] : [])),
-      "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, acts: [{ opens: logDialog, name: { zh: "打开日志", en: "Open log" } }] }]),
+      "system.log": (_, show) => show([{
+        kind: "row", id: "system.show-log", name: logDialog.name,
+        what: { zh: "只保存在这台设备上的运行记录，不含笔记内容，用于查找问题原因。", en: "What ran on this device, kept here only and without the text of notes; it helps to find the cause of a problem." },
+        control: { words: { zh: "查看", en: "Show" }, act: { opens: logDialog, name: { zh: "打开日志", en: "Open log" } } },
+      }]),
       "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },
       "system.device-report": async (screen, stay) => { (await import("./screen.ts")).showLog(screen, stay, log); },
     },

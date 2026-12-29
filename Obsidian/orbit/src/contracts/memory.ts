@@ -415,7 +415,7 @@ export const remembersItself = setting({
 export const mostAlong = setting({
   id: "memory.most-along", feature: "memory.along", ...settingPlace, at: "agents/chat", level: "advanced", order: 20, type: whole(1, 40), normal: limits.along,
   name: { zh: "一次最多带上几条记忆", en: "Memories with one question" },
-  what: { zh: "越多越完整，也越贵、越容易分散注意。", en: "More of them say more, cost more and distract more." },
+  what: { zh: "设置一次提问最多附带的记忆条数。条数越多，内容越完整，费用也越高。", en: "Sets how many memories may go along with one question. More of them give more context and cost more." },
   words: [{ zh: "记忆 数量 上限 提问", en: "memories per question maximum limit" }],
   says: { some: { zh: "一次提问最多带上{<n> 条记忆}。", en: "At most {<n|memory|memories>} can go along with one question." } },
 });

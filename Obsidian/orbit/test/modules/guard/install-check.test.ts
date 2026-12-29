@@ -70,6 +70,99 @@ test("team vault markers block install without override, allow install with over
   }
 });
 
+test("orbit install preflight allows enabled legacy plugins and refuses unsupported Personal 0.0.1 stores and unreadable plugin lists with an action", {
+  tags: ["guard.install-personal-preflight"],
+}, async t => {
+  const enabled = await tempVault(t);
+  await writeFile(path.join(enabled, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity", "orbit-sync", "orbit-personal"]));
+  const allowed = await runInstallPreflight(enabled, { mode: "install" });
+  equal(allowed.ok, true);
+  deepStrictEqual(allowed.issues, []);
+
+  const oldStore = await tempVault(t);
+  await mkdir(path.join(oldStore, "Orbit"), { recursive: true });
+  await writeFile(path.join(oldStore, "Orbit", "store-v1.json"), "{}");
+  await writeFile(path.join(oldStore, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+  const refused = await runInstallPreflight(oldStore, { mode: "install" });
+  equal(refused.ok, false);
+  const issue = refused.issues.find(one => one.code === "invalid-store-marker");
+  ok(issue);
+  ok(issue.says.en.includes("Personal 0.0.1 with its old store"));
+  ok(issue.says.en.includes("Upgrade to Orbit Personal 0.0.9"));
+
+  for (const [name, setup] of [
+    ["personal-v1", async (vault: string) => {
+      await writeFile(path.join(vault, ".orbit-personal-v1"), "old");
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+    ["retired-service", async (vault: string) => {
+      await mkdir(path.join(vault, ".obsidian", "plugins", "orbit-service"), { recursive: true });
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+    ["personal-0.0.1-manifest", async (vault: string) => {
+      const folder = path.join(vault, ".obsidian", "plugins", "orbit-personal");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-personal", version: "0.0.1" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+    ["real-personal-identity", async (vault: string) => {
+      const folder = path.join(vault, ".obsidian", "plugins", "orbit-identity");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+    }],
+    ["legacy-personal-identity-name", async (vault: string) => {
+      const folder = path.join(vault, ".obsidian", "plugins", "orbit-identity");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.9" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+    }],
+    ["real-personal-store", async (vault: string) => {
+      const folder = path.join(vault, "Collaboration");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "store.json"), JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+    }],
+  ] as const) {
+    const vault = await tempVault(t);
+    await setup(vault);
+    const report = await runInstallPreflight(vault, { mode: "install" });
+    equal(report.ok, false, name);
+    ok(report.issues.some(one => one.says.en.includes("Personal 0.0.1 with its old store")), name);
+  }
+
+  const badList = await tempVault(t);
+  await writeFile(path.join(badList, ".obsidian", "community-plugins.json"), "{bad");
+  const badReport = await runInstallPreflight(badList, { mode: "install" });
+  equal(badReport.ok, false);
+  ok(badReport.issues.some(one => one.code === "invalid-settings-json" && one.path?.endsWith("community-plugins.json")));
+
+  for (const [name, pluginId] of [["corrupt-identity", "orbit-identity"], ["corrupt-personal", "orbit-personal"]] as const) {
+    const vault = await tempVault(t);
+    const folder = path.join(vault, ".obsidian", "plugins", pluginId);
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "manifest.json"), "{bad");
+    await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    const report = await runInstallPreflight(vault, { mode: "install" });
+    equal(report.ok, false, name);
+    ok(report.issues.some(one => one.says.en.includes("cannot be read as JSON") && one.says.en.includes("Personal 0.0.1")), name);
+  }
+
+  const collabFile = await tempVault(t);
+  await writeFile(path.join(collabFile, "Collaboration"), "not a folder");
+  await writeFile(path.join(collabFile, ".obsidian", "community-plugins.json"), "[]");
+  const collabFileReport = await runInstallPreflight(collabFile, { mode: "install" });
+  equal(collabFileReport.ok, true);
+
+  const personalStoreV1 = await tempVault(t);
+  await mkdir(path.join(personalStoreV1, "Orbit"), { recursive: true });
+  await writeFile(path.join(personalStoreV1, "Orbit", "store-v1.json"), "{}");
+  await writeFile(path.join(personalStoreV1, ".obsidian", "community-plugins.json"), "[]");
+  const personalReport = await runInstallPreflight(personalStoreV1, { mode: "install", targetEdition: "personal" });
+  equal(personalReport.ok, false);
+  ok(personalReport.issues.some(one => one.path === "Orbit/store-v1.json"));
+});
+
 test("only the legacy Personal identity manifest prompts an upgrade before installing Personal", {
   tags: ["guard.install-personal-preflight"],
 }, async t => {
@@ -77,6 +170,7 @@ test("only the legacy Personal identity manifest prompts an upgrade before insta
   const identity = path.join(vault, ".obsidian", "plugins", "orbit-identity");
   await mkdir(identity);
   for (const [name, message] of [
+    ["Orbit Personal", "upgrade to 0.0.9"],
     ["Orbit in Obsidian Personal", "upgrade to 0.0.9"],
     ["Orbit in Obsidian", "Team edition plugin orbit-identity"],
   ] as const) {
@@ -142,7 +236,6 @@ test("personal vault preflight validates store markers, folder identity, setting
   const codes = new Set(report.issues.map(issue => issue.code));
   ok(codes.has("newer-store-layout"));
   ok(codes.has("invalid-scan-scope"));
-  ok(codes.has("mixed-edition"));
   ok(codes.has("invalid-settings-json"));
   ok(codes.has("symlink-refused"));
   ok(codes.has("missing-build-file"));

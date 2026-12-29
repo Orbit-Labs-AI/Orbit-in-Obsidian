@@ -1213,7 +1213,7 @@ test("core-85: clearing solo local storage recovers person ID and Today tasks wi
 
   const env = domHost();
   t.after(() => env.dispose());
-  const code: Lines = (_, show) => show([{ kind: "says", id: lookPart.id, says: { zh: "外观", en: "Look" }, places: {} }]);
+  const code: Lines = (_, show) => show([{ kind: "row", id: lookPart.id, name: lookPart.name, what: { zh: "外观", en: "Look" } }]);
   const markedPart: PartData = { ...(lookPart.data as PartData), first: 20 };
   const unclaimedStay = createStandinStay({
     parts: [{ module: "ui", id: lookPart.id, data: markedPart, code, load: async () => code }],

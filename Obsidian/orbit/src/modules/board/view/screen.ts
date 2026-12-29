@@ -139,7 +139,7 @@ const BoardPage = component({
       const more: Line[] = []
       if (some) {
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
-        const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
+        const extra = board.layout.value === "table" && additionally(board)
         if (extra) more.push({ id: "board.extra", ...extra })
         more.push(...board.menu().filter(line => line.id !== "board.refresh-menu").map((line): Line => ({ ...line, section: "share" })))
       }

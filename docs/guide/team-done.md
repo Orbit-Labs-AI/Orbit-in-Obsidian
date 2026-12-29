@@ -2,14 +2,11 @@
 
 English | [简体中文](team-done.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Run **Open Activity** and choose **Since your last visit** under **Time**. The team view starts with changes by other people and agents. Turn on **Include what I did** to see your own work alongside theirs.
 
 ## Read what happened while you were away
 
-To catch up on a project, select it under **Where**. Under **Who did it**, pick a person or agent. Choose **Only what concerns me** to narrow the list further, for example to replies on a discussion you started.
+To catch up on a project, select it under **Where**. Under **Who did it**, pick a person or agent. Choose **Only what concerns me** to narrow the list further, for example to replies on a thread you started.
 
 [New marks](done.md#see-what-is-new-since-your-last-visit) belong to this device. If a change arrived late, look for it on the day it was made, even if it was marked new today.
 

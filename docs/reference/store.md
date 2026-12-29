@@ -114,7 +114,7 @@ Permanently removes words of the reviewed records from Orbit’s own logs, local
 | --- | --- |
 | Kind | External action |
 | Rights | Person only |
-| Feature | `store.erase-private` |
+| Feature | `store.erase-shared` |
 
 #### Input
 
@@ -276,6 +276,50 @@ No input.
 ```json
 {
   "input": {}
+}
+```
+
+### Open the erase confirmation (`store.open-erase`)
+
+Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person only |
+| Feature | `store.erase-dialog` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | `string (<= 400)` | Yes | Which item |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `empty` | Choose at least one item to erase for good. |
+| `mixed-scope` | Erase private and shared items in separate steps. |
+| `not-allowed` | Only the author or a verified maintainer may erase a shared item for good. |
+| `too-many` | Erase at most 500 items at once. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "item": "task:it12bhwxblp5xmmv"
+  },
+  "output": {
+    "shown": "here"
+  }
 }
 ```
 

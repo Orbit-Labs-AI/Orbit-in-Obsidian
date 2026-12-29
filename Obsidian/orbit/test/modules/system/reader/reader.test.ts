@@ -16,6 +16,7 @@ import { contract, give, implement, offer, type Given, type Setup } from "../../
 import { finder } from "../../../../src/modules/config/finder.ts";
 import { buildTabGroups } from "../../../../src/modules/config/tab.ts";
 import { scopeSvgThemeCss } from "../../../../src/modules/system/reader/drawings.ts";
+import { envFromStay } from "../../../../src/modules/system/reader/view.ts";
 import { systemModule } from "../../../../src/contracts/system.ts";
 import {
   createGuideHelp,
@@ -70,7 +71,11 @@ function fakeScreens(language: "zh" | "en" = "en"): { readonly service: Screens;
   return { service, opened };
 }
 
-async function openReaderDevice(workspace: { readonly kind: "solo" | "team"; readonly name: string }, extraModules: readonly { of: ReturnType<typeof contract>; load: () => Promise<any> }[] = []) {
+async function openReaderDevice(
+  workspace: { readonly kind: "solo" | "team"; readonly name: string },
+  extraModules: readonly { of: ReturnType<typeof contract>; load: () => Promise<any> }[] = [],
+  role?: "maintainer",
+) {
   const world = new World();
   const ui = fakeScreens("en");
   class Here extends Device {
@@ -79,6 +84,7 @@ async function openReaderDevice(workspace: { readonly kind: "solo" | "team"; rea
       return {
         ...setup,
         workspace,
+        ...(role ? { environment: { ...(setup.environment ?? {}), role } } : {}),
         services: [...(setup.services ?? []), offer(screens, ui.service)],
       };
     }
@@ -178,7 +184,7 @@ test("system.guide-reader: no place in the Places line, no ribbon icon, command 
       shownLines.push(...lines);
     });
     assert.equal(shownLines.length, 1);
-    assert.equal((shownLines[0] as { acts: { by: { id: string } }[] }).acts[0]!.by.id, "system.open-guide");
+    assert.equal((shownLines[0] as { control: { act: { by: { id: string } } } }).control.act.by.id, "system.open-guide");
 
     await device.close();
   } finally {
@@ -196,6 +202,64 @@ test("system.guide-reader: solo openGuide redirects team page to its common targ
     await world.finish(orbit.part("system").start());
     const redirected = await orbit.me.call(openGuide, { page: "share-tasks", section: "give" });
     assert.deepEqual(redirected.out, { page: "tasks" });
+    await device.close();
+  } finally {
+    setGuidePackForTest(undefined);
+  }
+});
+
+test("system.guide-reader: a team maintainer resolves the maintainer page while a member and solo redirect", {
+  tags: ["system.guide-reader"],
+}, async () => {
+  const packed = packGuide(repoRoot);
+  setGuidePackForTest(packed);
+  try {
+    await Promise.all([loadGuideMeta(), loadGuideBody()]);
+    const team = async (role?: "maintainer") => {
+      const opened = await openReaderDevice({ kind: "team", name: "Team" }, [], role);
+      await opened.world.finish(opened.orbit.part("system").start());
+      return opened;
+    };
+
+    const maintainer = await team("maintainer");
+    assert.deepEqual((await maintainer.world.finish(maintainer.orbit.me.call(openGuide, { page: "lead-start" }))).out, { page: "lead-start" });
+    assert.equal(envFromStay(maintainer.orbit.me).role, "maintainer");
+    await maintainer.device.close();
+
+    const member = await team();
+    assert.deepEqual((await member.world.finish(member.orbit.me.call(openGuide, { page: "lead-start" }))).out, { page: "join" });
+    assert.equal(envFromStay(member.orbit.me).role, undefined);
+    await member.device.close();
+
+    const solo = await openReaderDevice({ kind: "solo", name: "Personal" });
+    await solo.world.finish(solo.orbit.part("system").start());
+    assert.deepEqual((await solo.world.finish(solo.orbit.me.call(openGuide, { page: "lead-start" }))).out, { page: "devices" });
+    assert.equal(envFromStay(solo.orbit.me).role, undefined);
+    await solo.device.close();
+  } finally {
+    setGuidePackForTest(undefined);
+  }
+});
+
+test("system.guide-reader: another person's speaker or agent does not claim the local maintainer's guide page", {
+  tags: ["system.guide-reader"],
+}, async () => {
+  const packed = packGuide(repoRoot);
+  setGuidePackForTest(packed);
+  try {
+    await Promise.all([loadGuideMeta(), loadGuideBody()]);
+    const { world, device, orbit } = await openReaderDevice({ kind: "team", name: "Team" }, [], "maintainer");
+    await world.finish(orbit.part("system").start());
+
+    const other = orbit.as({ person: "lin" }, "window");
+    assert.deepEqual((await world.finish(other.call(openGuide, { page: "lead-start" }))).out, { page: "join" });
+
+    const otherAgent = orbit.as({ person: "lin", agent: { id: "helper" } }, "agent");
+    assert.deepEqual((await world.finish(otherAgent.call(openGuide, { page: "lead-start" }))).out, { page: "join" });
+
+    const ownAgent = orbit.as({ person: orbit.me.me, agent: { id: "helper" } }, "agent");
+    assert.deepEqual((await world.finish(ownAgent.call(openGuide, { page: "lead-start" }))).out, { page: "lead-start" });
+
     await device.close();
   } finally {
     setGuidePackForTest(undefined);
