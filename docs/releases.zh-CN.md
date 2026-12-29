@@ -134,8 +134,8 @@ gh workflow run draft-release.yml --ref "$TAG"
 
 随后发生什么取决于 GitHub API 返回的仓库私有标志（`github.event.repository.private`），与 YAML 中写的完全一致：
 
-- **仓库为私有时：** 上述全部验证通过后，名为 `Require GitHub artifact attestations` 的步骤会因 `github.event.repository.private` 为真而执行，打印错误 `Private repositories on the free plan cannot attest artifacts. No draft was created.` 并以状态码 `1` 退出。因此任务在完成包验证后在 attest 步骤以失败结束，上传产物步骤被跳过，随后的 `draft` 任务不会运行。它不会生成草稿发布，也不会创建任何标签。（这是有意设计的非零退出，不是安静变绿的通过。）看到私有仓库上的 `draft-release.yml` 失败时，不要直接认定是打包验证失败，要看具体失败步骤的日志。
-- **仓库为公开（或具备证明能力的计划）时：** 构建产物上传后，第二个任务 `draft` 在拥有 `contents: write`、`id-token: write` 和 `attestations: write` 权限下，以 `digest-mismatch: error` 下载产物。它通过 GitHub API 核对标签仍解析到 `$GITHUB_SHA`，用 `actions/attest` 为 `release/*` 生成证明（不写存储记录），第二次核对标签 SHA，然后运行 `gh release create`（带 `--draft`、`--verify-tag` 和 `--latest=false`；含 `-dev.` 的标签再加 `--prerelease`）。生成的草稿标题为 `$TAG`，正文只是简短的双语占位文字。维护者必须将正文补全为审阅过的完整双语发布说明，并人工确认发布。
+- 仓库为私有时： 上述全部验证通过后，名为 `Require GitHub artifact attestations` 的步骤会因 `github.event.repository.private` 为真而执行，打印错误 `Private repositories on the free plan cannot attest artifacts. No draft was created.` 并以状态码 `1` 退出。因此任务在完成包验证后在 attest 步骤以失败结束，上传产物步骤被跳过，随后的 `draft` 任务不会运行。它不会生成草稿发布，也不会创建任何标签。（这是有意设计的非零退出，不是安静变绿的通过。）看到私有仓库上的 `draft-release.yml` 失败时，不要直接认定是打包验证失败，要看具体失败步骤的日志。
+- 仓库为公开（或具备证明能力的计划）时： 构建产物上传后，第二个任务 `draft` 在拥有 `contents: write`、`id-token: write` 和 `attestations: write` 权限下，以 `digest-mismatch: error` 下载产物。它通过 GitHub API 核对标签仍解析到 `$GITHUB_SHA`，用 `actions/attest` 为 `release/*` 生成证明（不写存储记录），第二次核对标签 SHA，然后运行 `gh release create`（带 `--draft`、`--verify-tag` 和 `--latest=false`；含 `-dev.` 的标签再加 `--prerelease`）。生成的草稿标题为 `$TAG`，正文只是简短的双语占位文字。维护者必须将正文补全为审阅过的完整双语发布说明，并人工确认发布。
 
 在免费套餐私有仓库下，无法把 GitHub 构建证明与这个草稿工作流用作发布通道。私有期间的内部测试应在 Git 之外的目录本地打包，经验证后仅通过蜂群内部私有渠道分发；绝不能把未验证的本地构建附加到公开发布上。
 
@@ -157,16 +157,16 @@ gh workflow run draft-release.yml --ref "$TAG"
    实际执行时请把 `COMMIT` 换成真实的 40 位提交 SHA，不要把示例占位值粘进真实命令。
 
 4. 验证安装包。在 Git 之外的新目录本地打包并用 `files` 模式核验；仓库公开后，也可针对标签运行 `draft-release.yml`，并在发布前检查其验证过的构建产物。交给测试者的 `orbit-installer.zip` 及每个文件，都应与同一次发布中的 `SHA256SUMS` 核对 SHA-256；公开仓库已有 GitHub 构建证明时，再用 `gh attestation verify` 对照仓库 `Orbit-Labs-AI/Orbit-in-Obsidian` 验证。
-5. 发布 GitHub Release：正文先放完整英文发布说明，紧接下方放完整简体中文，内容取自 `docs/release-notes/<version>.md` 与 `docs/release-notes/<version>.zh-CN.md`。附上 `SHA256SUMS` 中列出的全部文件以及 `SHA256SUMS` 本身。版本含 `-dev.` 的构建必须勾选 **预发布（pre-release）**，不要把开发构建标为 GitHub 的 **latest** 正式版。
+5. 发布 GitHub Release：正文先放完整英文发布说明，紧接下方放完整简体中文，内容取自 `docs/release-notes/<version>.md` 与 `docs/release-notes/<version>.zh-CN.md`。附上 `SHA256SUMS` 中列出的全部文件以及 `SHA256SUMS` 本身。版本含 `-dev.` 的构建必须勾选 预发布（pre-release），不要把开发构建标为 GitHub 的 latest 正式版。
 6. 在 `main` 上完成正式版发布后，将 `main` 合并回 `next`，使版本和更新日志记录保持一致。绝不移动、删除或重建已发布标签；若某个已打包发布有问题，经维护者批准后将该 GitHub Release 撤回或做相应标注，并以更高版本号另发新版本。
 
 ## 旧版本
 
 在 `0.1.0-dev.24` 之前，Orbit 分为 `orbit-collab` 和 `orbit-personal` 两条独立插件线发布。这些分支、插件文件夹和更新日志为历史查阅、迁移读取器以及旧版发布策略检查（`scripts/release-policy.mjs` 和 `node --test scripts/release-policy.test.mjs`）保留。
 
-- **早期团队套件（`orbit-collab`，10 个插件）：** 使用 `orbit-collab-v` 标签前缀，最高发布至 `0.1.0-dev.23`（2026-12-23 发布，GitHub 预发布），标签为 `orbit-collab-v0.1.0-dev.23`（它也是首个统一插件发布的版本基线）。十个插件 ID 为 `orbit-identity`、`orbit-board`、`orbit-decisions`、`orbit-comments`、`orbit-notify`、`orbit-sync`、`orbit-projects`、`orbit-tweet-card`、`orbit-split-explorer` 和 `orbit-diagrams`。历史更新日志见 [Obsidian/orbit-collab-core/CHANGELOG.md](../Obsidian/orbit-collab-core/CHANGELOG.md)。更早来自 `Orbit-Labs-AI/Orbit-Tools` 的仓库历史保存在 `docs/archive/repository-history.md`，并收录于[归档索引](archive/README.zh-CN.md)。
-- **早期个人版（`orbit-personal`，8 个插件）：** 使用 `orbit-personal-v` 标签前缀，最高发布至 `0.0.12`（2026-12-23），最新标签为 `orbit-personal-v0.0.12`。八个插件 ID 为 `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`、`orbit-projects` 和 `orbit-tweet-card`。当前检出的 `Obsidian/orbit-personal/CHANGELOG.md` 快照只记录到 `0.0.8`；`0.0.12` 的说明在 `orbit-personal` 分支上（见 [orbit-personal 分支上的 CHANGELOG.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/CHANGELOG.md)）。
-- **早期 `0.2.0` 实验分支：** 标签 `orbit-team-v0.2.0-dev.1`（2026-12-13）仅作历史参考保留。它不是统一插件 `orbit` 的发布线，也不是 `orbit-v` 标签的基准。
+- 早期团队套件（`orbit-collab`，10 个插件）： 使用 `orbit-collab-v` 标签前缀，最高发布至 `0.1.0-dev.23`（2026-12-23 发布，GitHub 预发布），标签为 `orbit-collab-v0.1.0-dev.23`（它也是首个统一插件发布的版本基线）。十个插件 ID 为 `orbit-identity`、`orbit-board`、`orbit-decisions`、`orbit-comments`、`orbit-notify`、`orbit-sync`、`orbit-projects`、`orbit-tweet-card`、`orbit-split-explorer` 和 `orbit-diagrams`。历史更新日志见 [Obsidian/orbit-collab-core/CHANGELOG.md](../Obsidian/orbit-collab-core/CHANGELOG.md)。更早来自 `Orbit-Labs-AI/Orbit-Tools` 的仓库历史保存在 `docs/archive/repository-history.md`，并收录于归档索引（`docs/archive/README.zh-CN.md`）。
+- 早期个人版（`orbit-personal`，8 个插件）： 使用 `orbit-personal-v` 标签前缀，最高发布至 `0.0.12`（2026-12-23），最新标签为 `orbit-personal-v0.0.12`。八个插件 ID 为 `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`、`orbit-projects` 和 `orbit-tweet-card`。当前检出的 `Obsidian/orbit-personal/CHANGELOG.md` 快照只记录到 `0.0.8`；`0.0.12` 的说明在 `orbit-personal` 分支上（见 [orbit-personal 分支上的 CHANGELOG.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/CHANGELOG.md)）。
+- 早期 `0.2.0` 实验分支： 标签 `orbit-team-v0.2.0-dev.1`（2026-12-13）仅作历史参考保留。它不是统一插件 `orbit` 的发布线，也不是 `orbit-v` 标签的基准。
 
 ### orbit-collab 的版本号
 

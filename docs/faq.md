@@ -36,15 +36,15 @@ On a computer with Pi 1.12 or later, you can separately add a Pi profile under *
 
 ## Does Orbit work offline?
 
-Yes. Notes, tasks, comments, decisions, review comparisons without Git, keyword search, local diagrams, and PDF, Word, and Markdown layout run locally. Network calls and child processes are kept optional until a feature that needs them is enabled. Cached link cards remain readable offline, and **Offline mode** on link cards stops automatic card fetches on this device while still letting you load one card on an explicit press. Remote model calls, online card refreshes, GitHub data, and Git remote sync need network.
+Yes. Notes, tasks, comments, decisions, review comparisons without Git, keyword search, local diagrams, and PDF, Word, and Markdown layout run locally. Network calls and child processes are kept optional until a feature that needs them is enabled. Cached link cards remain readable offline, and Offline mode on link cards stops automatic card fetches on this device while still letting you load one card on an explicit press. Remote model calls, online card refreshes, GitHub data, and Git remote sync need network.
 
 ## Should I use Obsidian Sync or Git, and can I use both?
 
-In a **personal workspace**, choose one carrier for two-way file changes: Obsidian Sync, Git sync (`sync.git`), or neither. If Obsidian Sync carries your vault, keep Git sync off; you can turn on **Live backup with Git** (`git.backup`, off by default on desktop) beside it so Git saves one-way snapshots and supplies note history without competing with Obsidian Sync for two-way sync.
+In a personal workspace, choose one carrier for two-way file changes: Obsidian Sync, Git sync (`sync.git`), or neither. If Obsidian Sync carries your vault, keep Git sync off; you can turn on **Live backup with Git** (`git.backup`, off by default on desktop) beside it so Git saves one-way snapshots and supplies note history without competing with Obsidian Sync for two-way sync.
 
-With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: **Sync all other types** (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
+With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: Sync all other types (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
 
-In a **team workspace**, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
+In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
 
 ## What happens to private files when I use Git or join a team?
 
@@ -52,7 +52,7 @@ In personal Obsidian Sync, private folders travel to your other devices unless y
 
 ## Does Orbit send usage data?
 
-Builds produced by the documented `npm run build` command (and by the repository's release and package workflows, which pass no `--usage` flag) contain **no usage-data sender, setting, or upload address at all**; `npm run check:public` verifies their absence from the bundle.
+Builds produced by the documented `npm run build` command (and by the repository's release and package workflows, which pass no `--usage` flag) contain no usage-data sender, setting, or upload address at all; `npm run check:public` verifies their absence from the bundle.
 
 A custom direct build compiled with `--usage` includes the sender, but `telemetry.send` (**Send usage data**) defaults to **off**. Nothing is counted before the first-start page has disclosed the setting and you turn it on. Turning it off stops sending immediately and clears unsent counts. In builds that include the module, **Maintenance** → **See what was sent** (or `telemetry.list-messages`) shows the exact JSON bodies word for word. In current source the receiver constant is loopback `http://127.0.0.1:8411`, and the owner's target receiver policy is still to be reconciled before public release; details are in [Usage data](privacy.md#usage-data).
 
@@ -70,14 +70,14 @@ On a computer, open Orbit settings under **Agents** → **Other programs** and c
 
 ## Where are the guides for the former plugins?
 
-Active guides for using the unified plugin live in [docs/README.md](README.md), [guide/](guide/start.md), [reference/](reference/README.md), and [wiki/](wiki/README.md). The older multi-plugin member guides and agent contracts under `docs/human/` and `docs/agent/orbit-collab/` are archived under `docs/archive/legacy-dev23/`, indexed by [docs/archive/README.md](archive/README.md), with the old retired plugin folders marked archived beside `Obsidian/orbit/`. Do not follow legacy setup instructions on the unified plugin.
+Active guides for using the unified plugin live in [docs/README.md](README.md), [guide/](guide/start.md), [reference/](reference/README.md), and [wiki/](wiki/README.md). The older multi-plugin member guides and agent contracts under `docs/human/` and `docs/agent/orbit-collab/` are archived under `docs/archive/legacy-dev23/`, indexed by `docs/archive/README.md`, with the old retired plugin folders marked archived beside `Obsidian/orbit/`. Do not follow legacy setup instructions on the unified plugin.
 
 ## How do I uninstall Orbit or clean up test credentials completely?
 
 To remove only the plugin from a test vault while keeping notes and `Orbit-Ob/` records:
 
 1. Open Orbit's model settings (**Agents** → **Model and accounts**) and press **Remove** on each connected account, confirming in the dialog. This deletes the stored key from this device's key storage. If key storage refuses deletion, the row stays **Being removed** with **Try removing again** until the key is gone.
-2. Disable Orbit in Obsidian **Settings** → **Community plugins**, then quit Obsidian completely.
+2. Disable Orbit in Obsidian **Settings** → Community plugins, then quit Obsidian completely.
 3. Delete `<vault>/.obsidian/plugins/orbit/`. Your Markdown notes and `Orbit-Ob/` are untouched; delete `Orbit-Ob/` separately only if you also want the test records gone.
 
 Deleting the plugin folder alone does not clear secrets in `app.secretStorage`, and it does not clear device identity or local private data in IndexedDB (`orbit:profile`) on this computer. Deleting a disposable test vault folder removes that vault's files; Obsidian's per-profile local IndexedDB data is only removed if you clear Obsidian's local storage for the application profile. Also revoke API keys on the provider's website if they were used outside disposable tests.

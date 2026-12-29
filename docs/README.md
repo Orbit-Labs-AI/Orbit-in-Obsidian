@@ -146,7 +146,7 @@ Start in the Wiki for the big picture across all modules, or use guides for step
 
 ## Archived and superseded pages
 
-Older pages from before the unified plugin (including former multi-plugin guides and design contracts) are preserved under [docs/archive/](archive/README.md), indexed by date and replacement in the archive README. Current product behavior comes from the pages above and from declarations in `Obsidian/orbit/src/contracts/`, never from archived documents.
+Older pages from before the unified plugin (including former multi-plugin guides and design contracts) are preserved under `docs/archive/README.md`, indexed by date and replacement in the archive README. Current product behavior comes from the pages above and from declarations in `Obsidian/orbit/src/contracts/`, never from archived documents.
 
 <!-- markdownlint-disable MD033 -->
 
