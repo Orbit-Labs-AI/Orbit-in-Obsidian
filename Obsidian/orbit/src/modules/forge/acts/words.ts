@@ -1,9 +1,9 @@
 import { attempts, createComment, createIssue, refusals, reviewPull, settleAttempt, type Account, type AttemptKey } from "../../../contracts/forge-act.ts";
 import { repository } from "../../../contracts/project.ts";
 import { Refusal, type Gesture, type Json, type Name, type Of, type Reach, type Speaker } from "../../../kernel/index.ts";
-import { object } from "../facts.ts";
+import { fields, isObj, object, positiveInt, sameLogin, textOf } from "../facts.ts";
 import { Failure, nextPath } from "../line.ts";
-import { answered, keyOf, once, refuse, type Act, type Line } from "../once.ts";
+import { answered, keyOf, once, refuse, type Act, type Line, type Reply } from "../once.ts";
 
 export type LineOf = (account: Account) => Promise<Line>;
 export type AfterAct = (repo: string, number?: number) => Promise<void>;
@@ -13,20 +13,7 @@ type Mark = { readonly after: number };
 const MAX_SCAN_PAGES = 50;
 
 export const norm = (value: string): string => value.replace(/\r\n?/g, "\n");
-export const sameLogin = (a: unknown, b: string): boolean => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
-
-export const positiveInt = (value: unknown): number => {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
-  return 0;
-};
-
-export const userLogin = (raw: RecordOf): string => {
-  if (raw.user && typeof raw.user === "object" && !Array.isArray(raw.user)) {
-    const login = (raw.user as RecordOf).login;
-    if (typeof login === "string") return login;
-  }
-  return "";
-};
+export const userLogin = (raw: RecordOf): string => isObj(raw.user) ? textOf(raw.user.login) : "";
 
 export async function scanPages(line: Line, startPath: string, signal: AbortSignal, uncertain: boolean, maxPages = MAX_SCAN_PAGES): Promise<RecordOf[]> {
   const rows: RecordOf[] = [];
@@ -41,8 +28,8 @@ export async function scanPages(line: Line, startPath: string, signal: AbortSign
     }
     if (!Array.isArray(reply.data)) throw refuse(uncertain ? "unsure" : "refused");
     for (const entry of reply.data) {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw refuse(uncertain ? "unsure" : "refused");
-      rows.push(entry as RecordOf);
+      if (!isObj(entry)) throw refuse(uncertain ? "unsure" : "refused");
+      rows.push(entry);
     }
     let next = "";
     if (reply.link) {
@@ -60,82 +47,90 @@ export async function scanPages(line: Line, startPath: string, signal: AbortSign
   return rows;
 }
 
-const checkRepo = (repo: string): string => {
+export const checkRepo = (repo: string): string => {
   if (!repository(repo)) throw refuse("refused");
   return repo;
 };
+
+export function itemPath(input: { repository: string; number: number }, kind: "issues" | "pulls") {
+  return `/repos/${checkRepo(input.repository)}/${kind}/${input.number}`;
+}
+
+export const issueHistory = (repo: string) => `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100&page=1`;
+
+async function findPost(
+  line: Line, path: string, signal: AbortSignal, before: Mark, input: { account: Account; text: string },
+  key: "id" | "number", match: (row: RecordOf) => boolean,
+) {
+  const want = norm(input.text);
+  const rows = await scanPages(line, path, signal, true);
+  const found = rows.find(row => positiveInt(row[key]) > before.after && sameLogin(userLogin(row), input.account.login)
+    && match(row) && norm(textOf(row.body)) === want);
+  return found ? positiveInt(found[key]) : 0;
+}
+
+export function pullRefs(pull: RecordOf) {
+  return { head: String(fields(pull.head).sha ?? ""), base: String(fields(pull.base).ref ?? "") };
+}
+
+async function markAfter(line: Line, path: string, signal: AbortSignal, key: "id" | "number") {
+  const existing = await scanPages(line, path, signal, false);
+  const after = existing.reduce((max, row) => Math.max(max, positiveInt(row[key])), 0);
+  return { go: { after } };
+}
+
+function created<T>(reply: Reply, key: "id" | "number", data: (id: number) => T): Reply<T> {
+  if (reply.is !== "done") return reply;
+  const id = positiveInt(fields(reply.data)[key]);
+  return id ? { is: "done", data: data(id) } : { is: "unsure" };
+}
 
 const reviewEvent = { approve: "APPROVE", changes: "REQUEST_CHANGES", comment: "COMMENT" } as const;
 const reviewState = { approve: "APPROVED", changes: "CHANGES_REQUESTED", comment: "COMMENTED" } as const;
 
 export const commentAct: Act<Of<typeof createComment.input>, Of<typeof createComment.output>, Mark> = {
   async look(input, line, before, turn) {
-    const repo = checkRepo(input.repository);
-    const commentsPath = `/repos/${repo}/issues/${input.number}/comments?per_page=100&page=1`;
+    const path = itemPath(input, "issues");
+    const commentsPath = path + "/comments?per_page=100&page=1";
     if (before !== null) {
-      const want = norm(input.text);
-      const rows = await scanPages(line, commentsPath, turn.signal, true);
-      const found = rows.find(row =>
-        positiveInt(row.id) > before.after
-        && sameLogin(userLogin(row), input.account.login)
-        && typeof row.body === "string"
-        && norm(row.body) === want
-      );
-      if (found) return { done: { comment: positiveInt(found.id) } };
+      const comment = await findPost(line, commentsPath, turn.signal, before, input, "id", row => typeof row.body === "string");
+      if (comment) return { done: { comment } };
     }
-    const item = object(answered(await line.get(`/repos/${repo}/issues/${input.number}`, turn.signal)));
+    const item = object(answered(await line.get(path, turn.signal)));
     if (item.locked === true) throw refuse("changed", { now: { locked: true } });
     if (before !== null) return { go: before };
-    const existing = await scanPages(line, commentsPath, turn.signal, false);
-    const after = existing.reduce((max, row) => Math.max(max, positiveInt(row.id)), 0);
-    return { go: { after } };
+    return markAfter(line, commentsPath, turn.signal, "id");
   },
   async send(input, line, _mark, turn) {
-    const repo = checkRepo(input.repository);
-    const reply = await line.send("POST", `/repos/${repo}/issues/${input.number}/comments`, { body: input.text }, turn.signal);
-    if (reply.is !== "done") return reply;
-    const id = reply.data && typeof reply.data === "object" ? positiveInt((reply.data as RecordOf).id) : 0;
-    return id ? { is: "done", data: { comment: id } } : { is: "unsure" };
+    const reply = await line.send("POST", itemPath(input, "issues") + "/comments", { body: input.text }, turn.signal);
+    return created(reply, "id", comment => ({ comment }));
   },
 };
 
 export const reviewAct: Act<Of<typeof reviewPull.input>, Of<typeof reviewPull.output>, Mark> = {
   async look(input, line, before, turn) {
-    const repo = checkRepo(input.repository);
+    const path = itemPath(input, "pulls");
     if (input.verdict === "changes" && !input.text.trim()) throw new Refusal("no-words", reviewPull.refuses["no-words"]);
-    const reviewsPath = `/repos/${repo}/pulls/${input.number}/reviews?per_page=100&page=1`;
+    const reviewsPath = path + "/reviews?per_page=100&page=1";
     if (before !== null) {
-      const want = norm(input.text), state = reviewState[input.verdict];
-      const rows = await scanPages(line, reviewsPath, turn.signal, true);
-      const found = rows.find(row =>
-        positiveInt(row.id) > before.after
-        && sameLogin(userLogin(row), input.account.login)
-        && row.state === state
-        && row.commit_id === input.seen.head
-        && norm(typeof row.body === "string" ? row.body : "") === want
-      );
-      if (found) return { done: { review: positiveInt(found.id) } };
+      const review = await findPost(line, reviewsPath, turn.signal, before, input, "id",
+        row => row.state === reviewState[input.verdict] && row.commit_id === input.seen.head);
+      if (review) return { done: { review } };
     }
-    const pull = object(answered(await line.get(`/repos/${repo}/pulls/${input.number}`, turn.signal)));
+    const pull = object(answered(await line.get(path, turn.signal)));
     const merged = pull.merged === true || !!pull.merged_at;
     if (pull.state !== "open" || merged) throw refuse("changed", { now: { state: merged ? "merged" : String(pull.state ?? "closed") } });
-    const head = pull.head && typeof pull.head === "object" ? String((pull.head as RecordOf).sha ?? "") : "";
-    const base = pull.base && typeof pull.base === "object" ? String((pull.base as RecordOf).ref ?? "") : "";
+    const { head, base } = pullRefs(pull);
     if (head !== input.seen.head || base !== input.seen.base) throw refuse("changed", { now: { head, base } });
     if (input.verdict !== "comment" && sameLogin(userLogin(pull), input.account.login)) throw new Refusal("own", reviewPull.refuses.own);
     if (before !== null) return { go: before };
-    const existing = await scanPages(line, reviewsPath, turn.signal, false);
-    const after = existing.reduce((max, row) => Math.max(max, positiveInt(row.id)), 0);
-    return { go: { after } };
+    return markAfter(line, reviewsPath, turn.signal, "id");
   },
   async send(input, line, _mark, turn) {
-    const repo = checkRepo(input.repository);
-    const reply = await line.send("POST", `/repos/${repo}/pulls/${input.number}/reviews`, {
+    const reply = await line.send("POST", itemPath(input, "pulls") + "/reviews", {
       event: reviewEvent[input.verdict], body: input.text, commit_id: input.seen.head,
     }, turn.signal);
-    if (reply.is !== "done") return reply;
-    const id = reply.data && typeof reply.data === "object" ? positiveInt((reply.data as RecordOf).id) : 0;
-    return id ? { is: "done", data: { review: id } } : { is: "unsure" };
+    return created(reply, "id", review => ({ review }));
   },
 };
 
@@ -143,30 +138,19 @@ export const issueAct: Act<Of<typeof createIssue.input>, Of<typeof createIssue.o
   async look(input, line, before, turn) {
     const repo = checkRepo(input.repository);
     if (!input.title.trim()) throw refuse("refused");
-    const issuesPath = `/repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=100&page=1`;
+    const issuesPath = issueHistory(repo);
     if (before !== null) {
-      const want = norm(input.text);
-      const rows = await scanPages(line, issuesPath, turn.signal, true);
-      const found = rows.find(row =>
-        row.pull_request === undefined
-        && positiveInt(row.number) > before.after
-        && sameLogin(userLogin(row), input.account.login)
-        && row.title === input.title
-        && norm(typeof row.body === "string" ? row.body : "") === want
-      );
-      if (found) return { done: { number: positiveInt(found.number) } };
+      const number = await findPost(line, issuesPath, turn.signal, before, input, "number",
+        row => row.pull_request === undefined && row.title === input.title);
+      if (number) return { done: { number } };
       return { go: before };
     }
-    const existing = await scanPages(line, issuesPath, turn.signal, false);
-    const after = existing.reduce((max, row) => Math.max(max, positiveInt(row.number)), 0);
-    return { go: { after } };
+    return markAfter(line, issuesPath, turn.signal, "number");
   },
   async send(input, line, _mark, turn) {
     const repo = checkRepo(input.repository);
     const reply = await line.send("POST", `/repos/${repo}/issues`, { title: input.title, body: input.text }, turn.signal);
-    if (reply.is !== "done") return reply;
-    const number = reply.data && typeof reply.data === "object" ? positiveInt((reply.data as RecordOf).number) : 0;
-    return number ? { is: "done", data: { number } } : { is: "unsure" };
+    return created(reply, "number", number => ({ number }));
   },
 };
 
@@ -229,13 +213,9 @@ export function createComposerSender<I extends { readonly account: Account }, O>
         try {
           const line = await options.lineOf(prior.input.account);
           const found = await options.act.look(prior.input, line, row.mark as Mark, { ...options.speaker, key: prior.key, signal: options.speaker.signal ?? new AbortController().signal } as never);
-          if ("done" in found) {
-            pending.delete(sending.key);
-            try { await options.speaker.call(settleAttempt, { attempt: prior.attemptKey }); } catch {}
-            return { ok: false, code: "already", failed: alreadyPosted, already: found.done };
-          }
           pending.delete(sending.key);
           try { await options.speaker.call(settleAttempt, { attempt: prior.attemptKey }); } catch {}
+          if ("done" in found) return { ok: false, code: "already", failed: alreadyPosted, already: found.done };
         } catch (error) {
           const { code, failed } = errorName(error);
           return { ok: false, code, failed };
