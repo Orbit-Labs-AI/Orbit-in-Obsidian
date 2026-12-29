@@ -85,9 +85,9 @@ test("a look that this version can't read whole keeps what it can read, and a la
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
 })
 
-test("what judges stays with task: moveCard holds no Done, and no agent moves cards", () => {
+test("what judges stays with task: moveCard holds no Done and agents may move open cards only", () => {
   equal(finishTask.agent, "never")
-  equal(moveCard.agent, "never")
+  equal(moveCard.agent, "may")
   deepEqual(moveCard.writes, [])
   equal(moveCard.with.some(one => one.id === finishTask.id), false)
 })

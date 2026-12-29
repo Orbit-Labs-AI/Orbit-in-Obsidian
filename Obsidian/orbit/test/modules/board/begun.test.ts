@@ -7,7 +7,7 @@ import { createProject, projects } from "../../../src/contracts/project.ts"
 import { createTask, finishTask, submitTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { inboxModule } from "../../../src/contracts/inbox.ts"
 import type { Module } from "../../../src/kernel/index.ts"
-import { collectFaults } from "../../../src/modules/board/view/faults.ts"
+import { clearSelfParents, collectFaults } from "../../../src/modules/board/view/faults.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { Board, type Around } from "../../../src/modules/board/view/board.ts"
 import { folding } from "../../../src/ui/folds.ts"
@@ -146,12 +146,19 @@ test("board.faults: collects unreadable, unknown state, conflict, duplicate ID a
   for (const want of ["duplicate-id", "circle", "unreadable", "conflict", "unknown-state"] as const) {
     ok(kinds.has(want), `missing fault kind ${want} in ${[...kinds].join(", ")}`)
   }
-  strictEqual(faults.find(f => f.kind === "duplicate-id")!.action!.label[1], "Open both")
+  const dupFault = faults.find(f => f.kind === "duplicate-id")!
+  ok(dupFault.text[1].includes("Dup one") && dupFault.text[1].includes("Dup two"), dupFault.text[1])
+  strictEqual(dupFault.action!.label[1], "Split into separate task")
   strictEqual(faults.find(f => f.kind === "unreadable")!.action!.label[1], "Show the note")
   strictEqual(faults.find(f => f.kind === "unknown-state")!.action!.label[1], "Update Orbit")
   ok(board.shown.value!.rows.some(r => r.kind === "item" && r.id === a), "healthy row remains in the list")
   deepStrictEqual(revealed, [])
   strictEqual(taskKind.views.list.fields.length, 2, "list default has at most two facts")
+  board.rows.value = [makeSynthetic({ key: a, title: "Self parent", parent: a })]
+  strictEqual(collectFaults(board).some(f => f.kind === "circle"), false, "editable self-parent is auto-cleared instead of asking manual work")
+  const cleared = new Set<string>()
+  clearSelfParents(board, cleared)
+  ok(cleared.has(a))
   close()
 })
 

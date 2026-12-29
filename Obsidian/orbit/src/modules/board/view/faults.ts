@@ -1,4 +1,4 @@
-import { statuses } from "../../../contracts/task.ts"
+import { createTask, statuses, type Task } from "../../../contracts/task.ts"
 import { ActionRow, AlertBar, Button, component, fill, h, s, sentence, state, toast, type From, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import { namesOf, type Board } from "./board.ts"
@@ -11,7 +11,13 @@ const words = {
   faults: ["需要处理的数据", "Entries that need attention"],
   circle: ["“{a}”和“{b}”互相放到了对方下面", "“{a}” and “{b}” were each put below the other"],
   selfCircle: ["“{a}”被放到了自己下面", "“{a}” was put below itself"],
+  selfCleared: ["已将“{title}”移出自身上级", "Removed “{title}” from under itself"],
   doubleId: ["“{title}”有两份重复编号", "“{title}” appears twice with the same ID"],
+  doubleIdTitle: ["“{title}”有两份重复编号（标题不同：“{a}” / “{b}”）", "“{title}” appears twice with the same ID (different title: “{a}” vs “{b}”)"],
+  doubleIdFields: ["“{title}”有两份重复编号（{fields}不同）", "“{title}” appears twice with the same ID ({fields} differ)"],
+  doubleIdSame: ["“{title}”有两份内容相同的重复编号", "“{title}” appears twice with identical fields"],
+  splitCopy: ["另建为独立任务", "Split into separate task"],
+  splitDone: ["已将重复项“{title}”另建为独立任务", "Split duplicate “{title}” into its own task"],
   missingParent: ["“{title}”的上级任务不在这台设备上", "The parent of “{title}” isn’t on this device"],
   unreadable: ["“{title}”的{fields}读不出来", "Some fields of “{title}” ({fields}) can’t be read"],
   conflict: ["“{title}”的{fields}在两台设备上改得不同", "“{title}” ({fields}) was changed differently on two devices"],
@@ -73,20 +79,39 @@ export function collectFaults(board: Board): readonly FaultEntry[] {
     if (issue.kind !== "duplicate-id") continue
     const item = tasks.byKey.get(issue.id)
     if (!item) continue
+    const copies = (board.rows.value ?? []).filter(row => row.key === issue.id)
+    const [first, second] = copies
+    const text = first && second ? describeDuplicate(first, second) : fill(words.doubleId, { title: item.title })
+    const canSplit = second !== undefined && board.stay.may(createTask).yes
     add({
       key: `duplicate-id:${issue.id}`,
       kind: "duplicate-id",
-      text: fill(words.doubleId, { title: item.title }),
-      action: { label: words.openBoth, onPress: () => board.open(item) },
+      text,
+      action: canSplit
+        ? {
+            label: words.splitCopy,
+            onPress: async ({ event }: From) => {
+              const { act } = await board.stay.call(createTask, {
+                title: second.title,
+                ...(second.status !== "done" && second.status !== "canceled" && { status: second.status }),
+                priority: second.priority,
+                due: second.due,
+                ...(second.project && { project: second.project }),
+              }, { press: board.surface.host.pressed(event) })
+              if (act) board.did(`duplicate-id:${issue.id}`, fill(words.splitDone, { title: second.title }), { act })
+            },
+          }
+        : { label: words.openBoth, onPress: () => board.open(item) },
     })
   }
 
   for (const item of tasks.items) {
     if (!item.circle.length) continue
+    const canBreak = board.mayField(item, "parent")
+    if (item.circle.length === 1 && item.row.parent === item.key && canBreak) continue
     const key = `circle:${[...item.circle].sort().join("\n")}`
     const other = item.circle.length > 1 ? tasks.byKey.get(item.circle.find(id => id !== item.key)!) : undefined
     const text = other ? fill(words.circle, { a: item.title, b: other.title }) : fill(words.selfCircle, { a: item.title })
-    const canBreak = board.mayField(item, "parent")
     add({
       key,
       kind: "circle",
@@ -142,6 +167,26 @@ export function collectFaults(board: Board): readonly FaultEntry[] {
   return entries
 }
 
+function describeDuplicate(first: Task, second: Task): Words {
+  if (first.title !== second.title) return fill(words.doubleIdTitle, { title: first.title, a: first.title, b: second.title })
+  const diff: string[] = []
+  for (const field of ["status", "priority", "due", "project", "parent"] as const) {
+    if (first[field] !== second[field]) diff.push(field)
+  }
+  return diff.length ? fill(words.doubleIdFields, { title: first.title, fields: namesOf(diff) }) : fill(words.doubleIdSame, { title: first.title })
+}
+
+export function clearSelfParents(board: Board, cleared: Set<string>): void {
+  const tasks = board.tasks.value
+  if (!tasks) return
+  for (const item of tasks.items) {
+    if (item.circle.length === 1 && item.row.parent === item.key && board.mayField(item, "parent") && !cleared.has(item.key)) {
+      cleared.add(item.key)
+      void board.write(item, "parent", null)
+    }
+  }
+}
+
 export const Faults = component({
   id: "board-faults",
   name: ["需要处理的数据", "What needs attention"],
@@ -151,8 +196,9 @@ export const Faults = component({
   role: "none",
   keys: [],
   states: { rest: ["收起为一行", "Collapsed to one line"], open: ["展开列出每一项", "Expanded with each entry"] },
-}, () => {
-  const open = state(false)
+}, ui => {
+  const open = state(false), cleared = new Set<string>()
+  ui.life.effect(() => { clearSelfParents(ui.props.value.board, cleared) })
   return ({ board }) => {
     const entries = collectFaults(board)
     if (!entries.length) {
