@@ -18,6 +18,7 @@ import { layoutModule } from "../contracts/layout.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
+import { storeModule } from "../contracts/store.ts";
 import { taskModule } from "../contracts/task.ts";
 import type { Module } from "../kernel/index.ts";
 
@@ -42,8 +43,10 @@ export const modules: readonly Module[] = [
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: storeModule, load: () => import("./store/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
 ];
 
 export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
 export const loadExport = () => import("./export/index.ts");
+export { inspectOrbitStore } from "./store/status.ts";

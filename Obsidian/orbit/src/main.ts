@@ -2,6 +2,7 @@ import { getLanguage, Notice, Plugin } from "obsidian";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { layoutHost } from "./contracts/layout.ts";
+import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
@@ -90,7 +91,7 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
@@ -133,7 +134,17 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      const allModules = [...services.modules, pages.module, ...modules];
+      const legacyPaths: readonly string[] = ["Collaboration", "Agent/collaboration", "Orbit/data", "Orbit/store.json"];
+      const storeService = offer(storeInspection, inspectOrbitStore(
+        () => this.#home,
+        allModules,
+        async () => {
+          const checks = await Promise.all(legacyPaths.map(async p => (await this.app.vault.adapter.exists(p)) ? p : null));
+          return checks.filter((p): p is string => p !== null);
+        },
+      ));
+      return { start, modules: allModules, setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = () => {
       const previous = this.#window;
