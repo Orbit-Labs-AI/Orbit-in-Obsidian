@@ -6,16 +6,16 @@ import { recordRule } from "./access.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
-  protectedRules, signerPin, teamSigners, type GuardReason,
-  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
+  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, maintainerRoster, maintainersChanged,
+  protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
+  privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
 export { guardReasons, type GuardReason };
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
-  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -212,11 +212,14 @@ export const setupFolder = {
 export const guardModule = contract({
   id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  collections: [approvedBuilds, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
+  collections: [approvedBuilds, heldConfig, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
   operations: {
+    approvePluginBuild,
     decideDeletions,
+    forgetHeldConfig,
     handOverMaintainers,
     ...guardOldOperations,
+    runInstallPreflight,
     listKept,
     pinSignersOp,
     rememberGit,
@@ -225,10 +228,12 @@ export const guardModule = contract({
     signerStatusOp,
     sortPrivateNow,
     guardStatus,
+    teamGuardStatus,
+    updateProtectedPaths,
   },
   reads: [settings, deviceSettings, maintainerRoster, protectedRules],
   settings: [deletionLimit, privateFolder, autoSortPrivate],
-  signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged, signersChanged],
+  signals: [deletionDecided, filesHeld, heldConfigChanged, maintainersChanged, policyChanged, signersChanged],
   points: [maintainers, transferGuard],
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
