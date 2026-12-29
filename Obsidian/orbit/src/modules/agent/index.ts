@@ -11,8 +11,9 @@ import { Answers } from "./answers.ts";
 import { drawBounds } from "./bounds.ts";
 import { once } from "./once.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
-import { offered, Programs } from "./programs.ts";
+import { Programs } from "./programs.ts";
 import { Runs } from "./requests.ts";
+import { rpc } from "./rpc.ts";
 import { drawRequests, undoBeside } from "./view.ts";
 
 export default implement(agentModule, async context => {
@@ -34,6 +35,7 @@ export default implement(agentModule, async context => {
       "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
       "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),
       "agent.program-codex": new ProgramDriver(context, "codex", { ...parts, harness: once }),
+      "agent.program-pi": new ProgramDriver(context, "pi", { ...parts, harness: rpc }),
     },
     operations: {
       ...answers.operations,
@@ -47,6 +49,10 @@ export default implement(agentModule, async context => {
       connectProgram(tx, input) { known.connect(tx, input); },
       disconnectProgram(tx, { kind }) { known.disconnect(tx, kind); },
       askProgram: { run: ({ run }) => starts.begin(run) },
+      noteModels(tx, { run, kind, models }) {
+        if (!starts.isRunning(run)) throw cannot("over");
+        known.note(tx, kind, models);
+      },
       createRequest: {
         async look(input, eye) {
           const request = input as NewRequest;

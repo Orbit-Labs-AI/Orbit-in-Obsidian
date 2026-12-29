@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { connectProgram, crewRefusals, disconnectProgram, listPrograms, scanPrograms } from "../../../src/contracts/crew.ts";
+import { askProgram, connectProgram, crewRefusals, disconnectProgram, listPrograms, noteModels, scanPrograms } from "../../../src/contracts/crew.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { once } from "../../../src/modules/agent/once.ts";
@@ -17,6 +17,8 @@ test("no program starts before the person presses Check, and then each is asked 
   await at.install("claude", "codex");
   const offered = await at.sends(await at.ask("claude", "early"));
   await assert.rejects(at.real(at.orbit.me.call(scanPrograms, {})), refusedAs("person-only"));
+  await assert.rejects(at.real(at.orbit.me.call(askProgram, { request: "request:none", run: "run:none" })), refusedAs("over"));
+  await assert.rejects(at.real(at.orbit.me.call(noteModels, { run: "run:none", kind: "claude", models: [] })), refusedAs("over"));
   assert.deepEqual(at.seen(), []);
   const { says, ...early } = await at.about("claude");
   assert.deepEqual([early.status, early.act], ["unchecked", "check"]);
@@ -31,10 +33,13 @@ test("a program is asked only after the person has read where his words go and h
   const at = await desk(t);
   await at.install("claude");
   await at.check();
+  const unread = await at.sends(await at.ask("claude", "unread"));
+  await at.pass(500);
+  assert.equal(at.starts(), 0);
   const { notice, says } = await at.about("claude"), press = () => ({ press: at.orbit.press() });
+  assert.deepEqual(unread, { cannot: "unavailable", says });
   assert.match(notice.says.en, /go to Anthropic/);
   assert.match(notice.says.zh, /发给 Anthropic/);
-  assert.deepEqual(await at.sends(await at.ask("claude", "unread")), { cannot: "unavailable", says });
   await assert.rejects(at.real(at.orbit.me.call(connectProgram, { kind: "claude", notice: "another" }, press())), refusedAs("notice-changed"));
   await assert.rejects(at.real(at.orbit.me.call(connectProgram, { kind: "claude", notice: notice.id })), refusedAs("person-only"));
   assert.equal(at.starts(), 0);
@@ -53,7 +58,19 @@ test("a program is asked only after the person has read where his words go and h
   assert.equal(at.starts(), 1);
 });
 
-test("the question goes in through the input, the command holds nothing of it, and the program runs in an empty folder of its own", { tags: ["agent.programs"] }, async t => {
+test("a program runs in an empty folder of its own, which goes with it, and gets none of the other variables of this computer", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t), request = await at.ask("claude", "folder");
+  assert.equal(await at.sends(request), null);
+  await at.over(request);
+  const { cwd, beside, env } = at.seen().findLast(one => one.pid !== undefined)!;
+  assert.notEqual(cwd, process.cwd());
+  assert.deepEqual(beside, []);
+  assert.equal(existsSync(cwd!), false);
+  const passed = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING"];
+  assert.deepEqual(env!.filter(name => !passed.includes(name)), []);
+});
+
+test("the question goes in through the input, and the command holds nothing of it", { tags: ["agent.programs"] }, async t => {
   const at = await ready(t);
   const expected = {
     claude: ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--restricted", "--strict-mcp-config", "--tools", "", "--permission-prompts", "none", "--disable-slash-commands", "--no-session-persistence", "--model", "opus", "--effort", "high"],
@@ -64,12 +81,9 @@ test("the question goes in through the input, the command holds nothing of it, a
     const request = await at.ask(kind, kind, { wish: { model: kind === "claude" ? "opus" : null, thinking: "high" } });
     assert.equal(await at.sends(request), null);
     assert.deepEqual(await at.over(request), ["answered", null]);
-    const { args, cwd, beside, env } = at.seen().findLast(one => one.kind === kind && one.pid !== undefined)!, { input } = at.seen().findLast(one => one.kind === kind && one.input !== undefined)!;
+    const { args } = at.seen().findLast(one => one.kind === kind && one.pid !== undefined)!, { input } = at.seen().findLast(one => one.kind === kind && one.input !== undefined)!;
     assert.deepEqual(args, expected[kind]);
-    assert.deepEqual(beside, []);
-    assert.equal(existsSync(cwd!), false);
     assert.ok(input!.includes(LINE) && input!.includes(request.ask.words));
-    assert.deepEqual(env!.filter(name => !["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING"].includes(name)), []);
     assert.equal(at.orbit.me.get(requests, request.ask.request)!.cost!.inputTokens, 120);
   }
 });
@@ -124,8 +138,6 @@ test("words that are taken back while the program starts do not reach it", { tag
 
 test("an answer of a program that could read by itself waits for the person where others read, and only there", { tags: ["agent.programs", "agent.answer-in-note"] }, async t => {
   const team = await ready(t, { isTeam: true }), alone = await ready(t);
-  assert.match((await team.about("codex")).notice.says.en, /waits for you first/);
-  assert.doesNotMatch((await alone.about("codex")).notice.says.en, /waits for you|others can read/);
   for (const [at, state, why] of [[team, "kept", "private"], [alone, "placed", null]] as const) {
     const request = await at.ask("codex", "own");
     assert.equal(await at.sends(request), null);
@@ -133,6 +145,8 @@ test("an answer of a program that could read by itself waits for the person wher
     assert.deepEqual([at.answer(request)!.state, at.answer(request)!.why], [state, why]);
     assert.equal(/Nine boats pay\./.test(at.note), state === "placed");
   }
+  assert.match((await team.about("codex")).notice.says.en, /waits for you first/);
+  assert.doesNotMatch((await alone.about("codex")).notice.says.en, /waits for you|others can read/);
   const bounded = await team.ask("claude", "bounded");
   assert.equal(await team.sends(bounded), null);
   assert.deepEqual(await team.over(bounded), ["answered", null]);

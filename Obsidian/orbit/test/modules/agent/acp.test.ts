@@ -100,3 +100,30 @@ test("in a team its answer waits, because it could have read more than it was gi
   assert.deepEqual([at.answer(request)!.state, at.answer(request)!.why], ["kept", "private"]);
   assert.doesNotMatch(at.note, /Nine boats pay\./);
 });
+
+test("the models and thinking levels that Antigravity names can be chosen from then on", { tags: ["agent.programs"] }, async t => {
+  const at = await antigravity(t), names = async () => (await at.about("agy")).models.map(({ model, name, levels }) => [model, name, levels.join(" ")]);
+  assert.deepEqual(await names(), [["default", "default", ""]]);
+  at.acts("names");
+  const first = await at.ask("agy", "first");
+  assert.equal(await at.sends(first), null);
+  assert.deepEqual(await at.over(first), ["answered", null]);
+  const known = [["default", "default", "medium high"], ["neon", "Gemini Neon", "medium high"], ["helium", "Gemini Helium", "medium high"]];
+  assert.deepEqual(await names(), known);
+  await at.check();
+  assert.deepEqual(await names(), known);
+
+  const asked = () => at.seen().filter(one => one.input !== undefined).length;
+  for (const [act, key, wish, over, sent] of [
+    ["names", "chosen", { model: "helium", thinking: null }, ["answered", null], 1],
+    ["names", "level", { model: "helium", thinking: "high" }, ["failed", "level"], 0],
+    ["fewer", "gone", { model: "helium", thinking: null }, ["failed", "gone"], 0],
+  ] as const) {
+    at.acts(act);
+    const before = asked(), request = await at.ask("agy", key, { wish });
+    assert.equal(await at.sends(request), null);
+    assert.deepEqual(await at.over(request), over);
+    assert.equal(asked() - before, sent);
+  }
+  assert.deepEqual(found(at, "chosen"), { model: "helium", effort: "medium" });
+});

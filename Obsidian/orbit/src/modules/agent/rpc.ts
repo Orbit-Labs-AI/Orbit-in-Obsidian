@@ -1,0 +1,73 @@
+import type { Why } from "../../contracts/agent.ts";
+import { costOf, fieldsOf, isSignedOut, lastWord, listOf, textOf, whyOfStatus, type Fields, type Harness, type Line, type Said } from "./harness.ts";
+import { bridged, bridgeFile, bridgeTo } from "./orbit-bridge.ts";
+
+const ALONE = [
+  "--mode", "rpc", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--offline",
+];
+const ends: Readonly<Record<string, Why>> = { length: "cut", aborted: "interrupted" };
+
+const wordsOf = (message: Fields): string => listOf(message.content).map(fieldsOf).filter(({ type }) => type === "text").map(({ text }) => textOf(text)).join("");
+function whyOf(message: string): Why {
+  return isSignedOut(message) ? "signed-out" : whyOfStatus(Number(/^\D{0,20}(\d{3})\b/.exec(message)?.[1]));
+}
+
+/** Pi goes on by itself after a failed attempt, so only `agent_settled` says that its last message is the answer. */
+async function* answer(records: AsyncGenerator<Fields, void>): AsyncGenerator<Said, void> {
+  const used = { read: 0, written: 0, reread: 0, dollars: 0 };
+  let text = "", last: Fields = {};
+  for await (const said of records) {
+    const message = fieldsOf(said.message), event = fieldsOf(said.assistantMessageEvent), data = fieldsOf(said.data);
+    if (said.type === "response" && said.command === "prompt") {
+      if (said.success !== true) return yield { kind: "failed", why: whyOf(textOf(said.error)) };
+      if (data.disposition === "handled") return yield lastWord("");
+    } else if (said.type === "message_start" && message.role === "assistant") text = "";
+    else if (said.type === "message_update" && event.type === "text_delta") yield { kind: "text", text: text += textOf(event.delta) };
+    else if (said.type === "message_end" && message.role === "assistant") {
+      const { input, output, cacheRead, cost } = fieldsOf(message.usage), { total } = fieldsOf(cost);
+      last = message;
+      used.read += Number(input ?? 0);
+      used.written += Number(output ?? 0);
+      used.reread += Number(cacheRead ?? 0);
+      used.dollars += Number(total ?? 0);
+    } else if (said.type === "agent_settled") {
+      // Pi counts nothing for a model whose price it doesn't know.
+      yield costOf({ ...used, dollars: used.dollars || null });
+      const stop = textOf(last.stopReason);
+      if (stop === "error") return yield { kind: "failed", why: whyOf(textOf(last.errorMessage)) };
+      return yield ends[stop] ? { kind: "failed", why: ends[stop] } : lastWord(wordsOf(last));
+    }
+  }
+}
+
+async function modelOf(line: Line, records: AsyncGenerator<Fields, void>): Promise<string | null> {
+  await line.tell({ id: "state", type: "get_state" });
+  for (;;) {
+    const next = await records.next();
+    if (next.done) return null;
+    if (next.value.type !== "response" || next.value.id !== "state") continue;
+    const { provider, id } = fieldsOf(fieldsOf(next.value.data).model);
+    return `${textOf(provider)}/${textOf(id)}`;
+  }
+}
+
+/** Pi over its RPC mode. Its own tools are off; it gets those of Orbit when Orbit has opened a door for the run. */
+export const rpc: Harness = {
+  command: ({ model, thinking, door }) => ({
+    args: [
+      ...ALONE, ...door ? ["--extension", bridgeFile, "--tools", bridged.join(",")] : ["--no-tools"],
+      ...model === null ? [] : ["--model", model], ...thinking === null ? [] : ["--thinking", thinking],
+    ],
+    ...door && { files: { [bridgeFile]: bridgeTo(door) } },
+  }),
+  async *talk(line, { model }, question) {
+    const records = line.records(), now = await modelOf(line, records);
+    if (now === null) return;
+    if (model !== null && now !== model) return yield { kind: "failed", why: "gone" };
+    const asked = await question();
+    if ("why" in asked) return yield { kind: "failed", ...asked };
+    line.farewell = [{ type: "clear_queue" }, { type: "abort" }];
+    await line.tell({ id: "ask", type: "prompt", message: asked.text });
+    yield* answer(records);
+  },
+};

@@ -1,5 +1,6 @@
 import type { Why } from "../../contracts/agent.ts";
-import { costOf, fieldsOf, lastWord, listOf, textOf, type Fields, type Harness, type Line, type Said } from "./harness.ts";
+import { crewLimits, type ProgramModel } from "../../contracts/crew.ts";
+import { costOf, fieldsOf, lastWord, listOf, textOf, type Fields, type Harness, type Launch, type Line, type Said } from "./harness.ts";
 
 const VERSION = 1, NOT_SIGNED_IN = -32000, NOT_OFFERED = -32601;
 /** The way of working in which a program asks before each step. */
@@ -13,6 +14,18 @@ function answerTo({ id, method, params }: Fields): Fields {
   return { jsonrpc: "2.0", id, result: { outcome: no ? { outcome: "selected", optionId: no.optionId } : { outcome: "cancelled" } } };
 }
 
+type Category = "model" | "thought_level";
+/** What can be chosen in a session, in one list or in groups. */
+function choiceOf(options: unknown, category: Category) {
+  const found = listOf(options).map(fieldsOf).find(one => one.category === category && one.type === "select");
+  const values = listOf(found?.options).map(fieldsOf).flatMap(one => one.options === undefined ? [one] : listOf(one.options).map(fieldsOf));
+  return { id: textOf(found?.id), values: values.map(({ value, name }) => ({ value: textOf(value), name: textOf(name) })).filter(({ value }) => value) };
+}
+function offersOf(options: unknown): readonly ProgramModel[] {
+  const levels = choiceOf(options, "thought_level").values.map(({ value }) => value.slice(0, 40)).slice(0, 16);
+  return choiceOf(options, "model").values.slice(0, crewLimits.maxModels).map(({ value, name }) => ({ model: value.slice(0, 200), name: (name || value).slice(0, 120), levels, blocked: null }));
+}
+
 /** One conversation over the Agent Client Protocol. What belongs to another session, or came before the question, is a replay and counts for nothing. */
 class Conversation {
   readonly #line: Line;
@@ -22,6 +35,7 @@ class Conversation {
   #text = "";
   #message: unknown;
   #isAsked = false;
+  #options: unknown;
 
   constructor(line: Line) { this.#line = line; this.#records = line.records(); }
 
@@ -58,13 +72,30 @@ class Conversation {
     if (fieldsOf(greeted.result).protocolVersion !== VERSION) return "program";
     const opened = yield* this.#call("session/new", { cwd: await this.#line.folder(), mcpServers: [] });
     if (!opened) return "left";
-    const { sessionId, modes } = fieldsOf(opened.result), { currentModeId, availableModes } = fieldsOf(modes);
+    const { sessionId, modes, configOptions } = fieldsOf(opened.result), { currentModeId, availableModes } = fieldsOf(modes);
     if (typeof sessionId !== "string") return fieldsOf(opened.error).code === NOT_SIGNED_IN ? "signed-out" : "program";
     this.#session = sessionId;
+    this.#options = configOptions;
     if (currentModeId === undefined || currentModeId === ASKS_FIRST) return null;
     if (!listOf(availableModes).some(mode => fieldsOf(mode).id === ASKS_FIRST)) return "tools";
     const set = yield* this.#call("session/set_mode", { sessionId, modeId: ASKS_FIRST });
     return !set ? "left" : set.error ? "tools" : null;
+  }
+
+  /** Tells what it offers and sets what the person has chosen. The levels can differ from model to model, so they are looked up again. */
+  async *choose({ model, thinking }: Pick<Launch, "model" | "thinking">): AsyncGenerator<Said, Why | null | "left"> {
+    const models = offersOf(this.#options);
+    if (models.length) yield { kind: "offers", models };
+    for (const [category, wanted, missing] of [["model", model, "gone"], ["thought_level", thinking, "level"]] as const) {
+      if (wanted === null) continue;
+      const { id, values } = choiceOf(this.#options, category);
+      if (!values.some(({ value }) => value === wanted)) return missing;
+      const set = yield* this.#call("session/set_config_option", { sessionId: this.#session, configId: id, value: wanted });
+      if (!set) return "left";
+      if (set.error) return missing;
+      this.#options = fieldsOf(set.result).configOptions ?? this.#options;
+    }
+    return null;
   }
 
   async *ask(text: string): AsyncGenerator<Said, void> {
@@ -83,8 +114,8 @@ class Conversation {
 /** Antigravity as an ACP server on its input and output. */
 export const acp: Harness = {
   command: () => ({ args: ["acp", "--sandbox", "--disable-telemetry"] }),
-  async *talk(line, _launch, question) {
-    const conversation = new Conversation(line), why = yield* conversation.open();
+  async *talk(line, launch, question) {
+    const conversation = new Conversation(line), why = (yield* conversation.open()) ?? (yield* conversation.choose(launch));
     if (why === "left") return;
     if (why) return yield { kind: "failed", why };
     const asked = await question();

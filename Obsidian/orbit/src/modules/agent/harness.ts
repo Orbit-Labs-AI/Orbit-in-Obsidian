@@ -1,12 +1,14 @@
 import type { Why } from "../../contracts/agent.ts";
-import { crewLimits, type CostRecord, type ProgramKind } from "../../contracts/crew.ts";
+import { crewLimits, type CostRecord, type ProgramKind, type ProgramModel } from "../../contracts/crew.ts";
 import type { ProcessHandle, ProcessOpenCommand } from "../../contracts/services.ts";
+import type { Door } from "./orbit-bridge.ts";
 
-/** `model` and `thinking` are null where the program follows its own settings. */
-export interface Launch { readonly kind: ProgramKind; readonly executable: string; readonly model: string | null; readonly thinking: string | null }
+/** `model` and `thinking` are null where the program follows its own settings. `door`: the way into Orbit that was opened for this run alone. */
+export interface Launch { readonly kind: ProgramKind; readonly executable: string; readonly model: string | null; readonly thinking: string | null; readonly door?: Door | undefined }
 
-/** `text` is the whole answer as far as it has come. `answered` and `failed` are the last word, whatever the process does afterwards. */
+/** `offers`: the models that the program names itself, for the next question. `text` is the whole answer as far as it has come. `answered` and `failed` are the last word, whatever the process does afterwards. */
 export type Said =
+  | { readonly kind: "offers"; readonly models: readonly ProgramModel[] }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "usage"; readonly cost: CostRecord }
   | { readonly kind: "answered"; readonly text: string }
