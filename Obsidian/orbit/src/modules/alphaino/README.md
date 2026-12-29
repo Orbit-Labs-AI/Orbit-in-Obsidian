@@ -1,0 +1,36 @@
+# Module `alphaino`
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> An agent wrote this guide. It awaits human review.
+
+The agent that lives in Orbit. It takes one request that a person has confirmed, reads what the question is about, has the chosen model answer it and hands the text to the answer writer. It can read and answer, nothing else.
+
+## Who does what
+
+| Part | Its work |
+| --- | --- |
+| [`program.ts`](program.ts) | The one item of `agent.drivers`. Joins the request, the packet of `context`, the door of `model`, the worker and the draft of `agent` |
+| [`talk.ts`](talk.ts) | One question to one [worker](../../workers/alphaino.ts), from opening its storage to its end |
+| [`question.ts`](question.ts) | The words that the model gets, and the parts they rest on |
+
+Keys, addresses, accounts and limits stay in `model`; the place of the answer and the author stay in `agent`. The messages between window and worker are declared once, in [`session.ts`](../../shared/model/session.ts).
+
+## What holds
+
+- Looking at the terms starts no run and sends nothing. Without a door, a model or a consent the agent is unavailable, and the person reads the sentence of whoever refused.
+- What goes to the model is read right before it goes, with the rights of the agent, and nothing older is ever sent. The worker knows the question only by the name of its run. The door asks for the question when it has the key and has written down the cost. Only then the window reads, writes the question and puts it in the place of that name. At the moment at which the network takes the request it looks once more, without waiting for anything and without relying on a notification: nobody has stopped the request, the person and his agent may both still send it, and the agent may still read everything in it, sees it, and finds it as it was read. If something has changed, it reads again. A second sending of the same run goes the same way. What was deleted, changed or withdrawn beside the question is therefore simply not in it.
+- What the person confirmed is checked against that same reading: his comment is there, the agent may read it and it has the confirmed words; a passage has the words he asked about; a note or a task can still be read. Otherwise the run ends as `changed` and nothing goes out, and so it does when the consent was taken back or the account or its key is gone. A comment that isn't posted yet passes only when the terms are looked at, never when something is about to leave.
+- Of the discussions the model gets the lines that stood there when the terms were last looked at, and the question itself. Later replies are left out and don't hold the question up. The line of the answer says how many there were by its end.
+- A question goes to the model only if both the person and his agent may send it. That is asked for the terms, at the start and right before each sending. Otherwise the run ends as `rule`.
+- A question about a passage, a note or a task that can't be found, or whose passage has changed, is refused already with the terms.
+- `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
+- A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
+- `alphaino.answer-length` and `alphaino.instructions` belong to the person and stand before the material, outside its marks. They are read right before each sending.
+- What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: the model is offered no tool, and one that it asks for all the same isn't there.
+- An answer that reaches its longest length ends as `cut` and is never published as a finished one. Its words stay in `agent.answers`.
+- Stop, a refusal and the end of a run close the exchange at the door and the worker. A worker that doesn't end is ended after 5 seconds, and the next question waits for that.
+- The worker keeps the name of the run and the answer in its own storage on this device while it works, never the question or what was read, and deletes them at the end. After a crash the next question finds them, cancels the old call without sending it and deletes them.
+
+One question reads 60,000 characters at most.

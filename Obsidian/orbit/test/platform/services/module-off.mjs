@@ -108,7 +108,7 @@ try {
   await writeFile(registry, `
     import { modules as shipped } from "./shipped.ts";
     import * as holder from "./holder.ts";
-    export { loadExport } from "./shipped.ts";
+    export * from "./shipped.ts";
     export const modules = [...shipped, { of: holder.of, load: async () => holder }];
   `);
   await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));

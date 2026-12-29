@@ -1,8 +1,9 @@
-import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
+import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Name, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { authorLabel, authorOf, nameAuthor, writtenAt } from "../../shared/author.ts";
 
 export interface Ways {
   readonly device: SettingsTab["device"];
@@ -12,19 +13,31 @@ export interface Ways {
   note(): string | null;
 }
 
-function toStamp(stay: Pick<Stay, "nameOf">, wrote?: KernelStamp | null): Stamp | null {
+type ExplainStay = Pick<Stay, "explain" | "me" | "workspace" | "nameOf"> & { say?(name: Name): string };
+
+function toStamp(stay: ExplainStay, wrote?: KernelStamp | null, identity?: IdentityReads): Stamp | null {
   const by = authorOf(wrote), at = writtenAt(wrote);
-  return wrote && by && at !== null && wrote.device !== null ? {
+  if (!wrote || !by || at === null || wrote.device === null) return null;
+  const label = authorLabel(nameAuthor(wrote, {
+    me: stay.me,
+    workspace: stay.workspace.kind,
+    identity,
+    nameOf: id => stay.nameOf(id),
+  }));
+  const displayName = stay.say ? stay.say({ zh: label[0], en: label[1] }) : label[1];
+  return {
     act: wrote.act, at: Date.parse(at), device: wrote.device,
-    by: by.agent ? { kind: "agent", id: by.agent.id, owner: by.person, name: stay.nameOf(by.person) } : { kind: "person", id: by.person, name: stay.nameOf(by.person) },
-  } : null;
+    by: by.agent
+      ? { kind: "agent", id: by.agent.id, owner: by.person, ...(displayName ? { name: displayName } : {}) }
+      : { kind: "person", id: by.person, ...(displayName ? { name: displayName } : {}) },
+  };
 }
 
-export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting<T>): SettingExplain<T> {
+export function explained<T>(stay: ExplainStay, of: Setting<T>, identity?: IdentityReads): SettingExplain<T> {
   const resolved = stay.explain(of as never);
-  const stamp = toStamp(stay, resolved.wrote ?? undefined);
+  const stamp = toStamp(stay, resolved.wrote ?? undefined, identity);
   const conflicts = resolved.conflicts?.flatMap(item => {
-    const wrote = toStamp(stay, item.wrote);
+    const wrote = toStamp(stay, item.wrote, identity);
     return wrote ? [{ value: item.value as T, locked: item.locked, wrote }] : [];
   });
   return {
@@ -71,6 +84,15 @@ function adaptDocumentCheck(out: unknown): readonly Finding[] | undefined {
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
   const carrier = state(device.carrier);
+  let identityNow: IdentityReads | undefined;
+  if (typeof stay.items === "function") {
+    stay.items(identityReads, items => {
+      const item = items[0];
+      if (!item) { identityNow = undefined; return; }
+      if (item.code) { identityNow = item.code; return; }
+      void item.load().then(code => { if (!stay.signal.aborted) identityNow = code; }, () => {});
+    });
+  }
   stay.on(surroundingsChanged, next => { carrier.value = next.carrier; });
   let operations: ReadonlyMap<string, AnyOperation> = new Map();
   const own: SettingsStay = {
@@ -80,7 +102,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
-    explain: of => explained(stay, of),
+    explain: of => explained(stay, of, identityNow),
     settings: (of, show) => stay.settings(of as never, () => show()),
     leaving: last => stay.leaving(last),
     modules(show) {
