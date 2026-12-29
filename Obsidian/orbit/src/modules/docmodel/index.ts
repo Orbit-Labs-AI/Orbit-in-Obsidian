@@ -64,7 +64,10 @@ export default implement(docmodelModule, context => {
   }) : undefined
   if (notes) context.defer(() => notes.end())
   if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
-  context.hear(filesChanged, ({ moved }) => { for (const { from, to } of moved) notes?.renamed(from, to) })
+  context.hear(filesChanged, async ({ files: changed, moved }) => {
+    for (const { from, to } of moved) notes?.renamed(from, to)
+    for (const { path } of changed) await notes?.saved(path)
+  })
 
   async function noteAt(asked: string): Promise<string> {
     register = (await registers())[0]?.code

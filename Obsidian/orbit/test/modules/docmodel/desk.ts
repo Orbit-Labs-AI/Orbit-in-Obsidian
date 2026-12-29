@@ -3,8 +3,9 @@ import { StateEffect } from "@codemirror/state"
 import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
-import { agentEntry, contract, files, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
+import { agentEntry, contract, files, filesChanged, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { AgentEntry, Call, Context, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
+import { createSignalBridge } from "../../../src/platform/services/index.ts"
 import { noteLayer } from "../../../src/ui/note-layer/index.ts"
 import { MemoryPages as EnginePages } from "../../kit/pages/index.ts"
 import { Device, World } from "../../kit/world/world.ts"
@@ -20,7 +21,20 @@ export const TEXT = "# Delta\n\nThe coast retreats each year.\n\n## Sediment\n\n
 export class Desk extends Device {
   readonly pages: MemoryPages
   readonly hasPages: boolean
-  constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) { super(world, [...modules, ...more], "ada"); this.pages = notes; this.hasPages = hasPages }
+  readonly #bridge: ReturnType<typeof createSignalBridge>
+  constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) {
+    const bridge = createSignalBridge()
+    super(world, [...modules, bridge.module, ...more], "ada")
+    this.pages = notes
+    this.hasPages = hasPages
+    this.#bridge = bridge
+  }
+  /** As the host tells it after every save. */
+  async fileChanged(path: string) {
+    await this.world.finish(this.orbit.part(this.#bridge.module.of.id).start())
+    this.#bridge.emit(filesChanged, { files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] })
+    await this.world.run()
+  }
   override setup(): Setup {
     const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false })
     const vault: Files = {
