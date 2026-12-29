@@ -105,6 +105,8 @@ export interface Home {
 }
 
 export const HOPS = 8;
+
+export const settingAsks = (field: string, key: string, allowed: ReadonlySet<string>): boolean => field === "locks" || !allowed.has(key);
 const STEPS = 1000;
 const PROTECTED_MODULES = new Set(["guard", "access", "agent", "alphaino", "tool", "model", "auth", "context", "mention", "memory", "logs", "crew"]);
 
@@ -502,8 +504,8 @@ export class Gate {
       if (cut < 0) return;
       const f = path.slice(0, cut), k = path.slice(cut + 1);
       if (f !== "values" && f !== "locks") return;
-      if (k.startsWith("on.")) { if (!caller.own && this.#protectedModule(k.slice(3), caller.by) && (!personal || !pressed)) throw new Refusal("person-only", "a personal confirmation is required"); }
-      else if (!this.#maySetting.has(k)) asks = true;
+      if (f === "values" && k.startsWith("on.")) { if (!caller.own && this.#protectedModule(k.slice(3), caller.by) && (!personal || !pressed)) throw new Refusal("person-only", "a personal confirmation is required"); }
+      else if (settingAsks(f, k, this.#maySetting)) asks = true;
     };
     const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {

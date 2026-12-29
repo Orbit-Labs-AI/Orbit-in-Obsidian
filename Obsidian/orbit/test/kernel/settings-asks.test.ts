@@ -17,6 +17,7 @@ import {
   updateSettings,
   type Module,
 } from "../../src/kernel/index.ts";
+import { settingAsks } from "../../src/kernel/gate.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 type Category = "rights" | "money-or-limit" | "sends-data" | "protection";
@@ -115,6 +116,12 @@ test("every setting in contracts and register.jsonl declares agent and every ask
 
 const words = (en: string, zh = en) => ({ en, zh });
 const helper = { person: "ada", agent: { id: "helper" } };
+
+test("an agent may change an ordinary value but must ask to lock or unlock that same team setting", () => {
+  const allowed = new Set(["prefs.safe"]);
+  assert.equal(settingAsks("values", "prefs.safe", allowed), false);
+  assert.equal(settingAsks("locks", "prefs.safe", allowed), true);
+});
 
 test("agents change agent:may settings with undo, while agent:asks and unmarked settings still ask first", async () => {
   const safe = setting({ id: "prefs.safe", feature: "prefs.safe", for: "person", level: "main", type: flag(), normal: false, name: words("Safe"), what: words("Safe"), agent: "may" });
