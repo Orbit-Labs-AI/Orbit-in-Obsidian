@@ -52,10 +52,10 @@ export function effects(stay: Stay, life: Life, people: People, current: () => D
     return fill(["{does}，交给{who}", "{does}, given to {who}"], { does, who: [zh, en] });
   };
   const lines = (task: Task): readonly Line[] => {
-    const step = steps.value.get(task.key), person = given.value.get(task.key), to = (id: Step | undefined, label: Words): Line => ({ id: id ?? "keep", label, checked: step === id, onPress: () => { change(steps, task.key, id); } });
+    const step = steps.value.get(task.key), person = given.value.get(task.key), to = (id: Step | undefined, label: Words): Line => ({ id: id ?? "keep", section: "change", label, checked: step === id, onPress: () => { change(steps, task.key, id); } });
     return [
       to(undefined, ["不改动", "Leave it as it is"]), to("start", ["开始", "Start it"]), to("cancel", ["取消", "Cancel it"]),
-      ...team && step !== "cancel" ? people.known(stay).map((one): Line => { const { zh, en } = people.name(one, stay); return { id: `give:${one}`, section: "change", label: [`交给${zh}`, `Give it to ${en}`], checked: one === person, onPress: () => { change(given, task.key, one === person ? undefined : one); } }; }) : [],
+      ...team && step !== "cancel" ? people.known(stay).map((one): Line => { const { zh, en } = people.name(one, stay); return { id: `give:${one}`, section: "share", label: [`交给${zh}`, `Give it to ${en}`], checked: one === person, onPress: () => { change(given, task.key, one === person ? undefined : one); } }; }) : [],
     ];
   };
   const slip = (row: Decision): Child => [

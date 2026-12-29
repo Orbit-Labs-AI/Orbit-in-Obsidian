@@ -14,7 +14,7 @@ const call = (id: string, input: object) => hand.run(async (id, input) => {
   return (await orbit.me.call(orbit.named(id), input)).out;
 }, id, input);
 const show = (words: string) => hand.until(words, words => document.body.innerText.includes(words), words);
-const press = async (words: string) => { await hand.until(words, words => [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === words), words); await hand.press(words, words); };
+const press = (words: string) => hand.reach(words, words => [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]") && one.innerText.trim() === words).at(-1), words);
 const answer = (at: number) => hand.reach(`answer ${at}`, at => document.querySelectorAll(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at], at);
 const stands = (at: number, on: boolean) => hand.until(`answer ${at} ${on}`, (at, on) => document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at]?.ariaChecked === String(on), at, on);
 /** What stands on my ballot in the record, not only on the page. */
@@ -27,7 +27,7 @@ const close = async () => { await hand.key("Escape", "Escape", 27); await hand.u
 /** What sticks out of the dialog at the side, or is cut there. */
 const over = () => hand.run(() => {
   const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { left, right } = dialog.getBoundingClientRect();
-  return [...dialog.querySelectorAll<HTMLElement>(".orbit")].flatMap(one => { const at = one.getBoundingClientRect(); return at.width > 1 && !one.closest("[data-unseen]") && (at.left < left - 1 || at.right > right + 1) ? [one.className] : []; });
+  return [...dialog.querySelectorAll<HTMLElement>(".orbit")].flatMap(one => { const at = one.getBoundingClientRect(); return at.width > 1 && !one.closest("[data-unseen], .orbit-dialog-edge") && (at.left < left - 1 || at.right > right + 1) ? [one.className] : []; });
 });
 
 await walk(session, hand, "team decision", ready, [["one press votes, the keyboard changes it, a second press takes it back; the owner ends the vote and opens it again", async () => {
@@ -61,7 +61,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await later();
   await call("detail.open", { item: decision });
   await show(say("已决定", "Decided"));
-  assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog [data-won] .orbit-answers-words")?.innerText.split("\n")[0]), options[1]!.words);
+  await hand.until("the outcome stands first and is marked", words => document.querySelector<HTMLElement>(".orbit-dialog .orbit-answers-answer")?.matches("[data-won]") && document.querySelector<HTMLElement>(".orbit-dialog [data-won] .orbit-answers-words")!.innerText.startsWith(words), options[1]!.words);
   await hand.picture("decided");
   await press(say("重新决定", "Decide again"));
   await show(say("投票中", "Voting"));
@@ -72,7 +72,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   const { decisions: [decision] } = await call("decision.create", { question: say("哪些部分用哑粉纸？", "Which parts use matte paper?"), options, several: true, own: true }), get = () => call("decision.get", { decision });
   const tasks: string[] = [];
   for (const title of [say("订纸", "Order the paper"), say("再比两家报价", "Compare two more quotes")]) tasks.push((await call("task.create", { title, prerequisites: [decision] })).tasks[0]);
-  const status = async () => Promise.all(tasks.map(async task => (await call("task.get", { task })).task?.status ?? (await call("task.get", { task })).status));
+  const status = () => Promise.all(tasks.map(async task => (await call("task.get", { task })).fields.status));
   await call("detail.open", { item: decision });
   await press(say("开始投票", "Start the vote"));
   await show(say("投票中", "Voting"));
