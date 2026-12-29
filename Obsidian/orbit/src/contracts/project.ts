@@ -208,11 +208,14 @@ export const listSuggestions = operation({
 export const getDestination = operation({
   id: "project.get-destination", feature: "project.binding", does: "read", agent: "may",
   name: { zh: "查询笔记会发布到哪里", en: "Find where a note would be published" },
-  what: { zh: "给出笔记现在对应的仓库、分支和路径。发布前显示一次，写出前再查一次；不一样就停下。", en: "Repository, branch and path of a note as things stand. Whoever publishes shows it, asks again before the first byte leaves, and stops when it differs." },
+  what: { zh: "给出笔记现在对应的仓库，以及设置过的分支和路径。发布前显示一次，写出前再查一次；不一样就停下。", en: "The repository of a note as things stand, with branch and path where they are set. Whoever publishes shows it, asks again before the first byte leaves, and stops when it differs." },
   input: shape({ path: at, repository: maybe(perRepository) }),
-  output: shape({ project: key("project"), repository: perRepository, branch: text(250), path: text(2_000) }),
+  output: shape({
+    project: key("project"), repository: perRepository, branch: orNull(text(250, { zh: "没有设置时为空，由发布取仓库的默认分支", en: "Empty when none is set; publishing then takes the default branch of the repository" })),
+    path: orNull(text(2_000, { zh: "没有设置发布文件夹时为空，由发布按笔记的语言选择", en: "Empty when no folder is set; publishing then chooses one by the language of the note" })),
+  }),
   refuses: {
-    ...noFolder, "no-destination": { zh: "它所属的项目没有设置仓库或发布文件夹", en: "Its project has no repository or no folder for published notes" },
+    ...noFolder, "no-destination": { zh: "它不属于任何项目，或者项目还没有仓库", en: "It belongs to no project, or its project has no repository" },
     unconfirmed: { zh: "文件夹、分支或发布位置由非维护者改过，先由维护者确认", en: "Somebody who is no maintainer changed folder, branch or target; a maintainer has to confirm it first" },
   },
 });
