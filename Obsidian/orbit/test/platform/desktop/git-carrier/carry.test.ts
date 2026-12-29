@@ -165,7 +165,7 @@ test("private folders, hidden and ignored files and the old records never go out
   const names = (await ann.git("-c", "core.quotePath=false", "--git-dir", server, "ls-tree", "-r", "--name-only", "main")).split("\n");
   assert.deepEqual(names, [".gitignore", "Collaboration/a.json", "Fine.md", "Plan.md"]);
   assert.equal(await ann.git("--git-dir", server, "show", "main:Collaboration/a.json"), "{}");
-  assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "old"]);
+  assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "excluded"]);
 });
 
 test("nothing starts beside the old Orbit Sync, without somebody who says what may leave, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {
@@ -201,4 +201,24 @@ test("Git carries unchanged bytes under text=auto eol=lf, but not a real convers
   await ann.now();
   assert.equal(await there("other.md"), null, "the fetched attributes alone would normalize these bytes");
   for (const path of ["Plan.md", line(1), "a.bin", "a.raw"]) assert.equal(await ben.read(path), await ann.read(path), path);
+});
+
+test("after takeover changes to the old Collaboration folder stay untouched on each device", { tags: ["sync.skipped-files"] }, async t => {
+  const original = "Collaboration/first.json", extra = "Collaboration/late.json";
+  const s = await shared(t, { [original]: "original", "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  await writeFile(join(s.seed, original), "late edit");
+  await writeFile(join(s.seed, extra), "late file");
+  await writeFile(join(s.seed, "Plan.md"), "new plan");
+  await s.at(s.seed, "add", "-A");
+  await s.at(s.seed, "commit", "-qm", "late peer");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  await a.now();
+  assert.deepEqual(await Promise.all([original, extra, "Plan.md"].map(a.read)), ["original", null, "new plan"]);
+  assert.equal(await a.git("rev-parse", "HEAD"), await s.at(s.seed, "rev-parse", "HEAD"));
+  assert.deepEqual([...a.carrier.held()], []);
+  await a.write(original, "local");
+  await a.write("New.md", "new file");
+  await a.now();
+  assert.deepEqual(await Promise.all([original, "New.md"].map(s.there)), ["late edit", "new file"]);
 });
