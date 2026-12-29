@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../../kernel/brand.ts";
 import type * as DocxModule from "docx";
 import type { StillTheme } from "../../../shared/still-theme.ts";
 import { stillTextToPlain, type Still, type StillDocument } from "../../../shared/still.ts";
@@ -283,11 +284,11 @@ export async function exportWord(
 
   const wordDoc = new docx.Document({
     ...(doc.meta.title ? { title: collapseSingleLine(doc.meta.title) } : {}),
-    creator: doc.meta.author ? sanitizeXmlText(doc.meta.author) : "Orbit in Obsidian",
+    creator: doc.meta.author ? sanitizeXmlText(doc.meta.author) : PRODUCT_NAME,
     ...(doc.meta.subject ? { subject: sanitizeXmlText(doc.meta.subject) } : {}),
     ...(doc.meta.summary ? { description: sanitizeXmlText(doc.meta.summary) } : {}),
     ...(doc.meta.keywords ? { keywords: sanitizeXmlText(doc.meta.keywords.join(", ")) } : {}),
-    lastModifiedBy: doc.meta.author ? sanitizeXmlText(doc.meta.author) : "Orbit in Obsidian",
+    lastModifiedBy: doc.meta.author ? sanitizeXmlText(doc.meta.author) : PRODUCT_NAME,
     compatibility: { doNotExpandShiftReturn: true },
     externalStyles,
     numbering: createNumberingConfig(ctx, east.body.primary),
