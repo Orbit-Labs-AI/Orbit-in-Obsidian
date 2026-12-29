@@ -1,5 +1,5 @@
 import { deviceDrafts, localStatus } from "./device.ts";
-import { fileRegister } from "../../contracts/document.ts";
+import { canRegisterPath, ensureFile, fileRegister } from "../../contracts/document.ts";
 import { oldKinds, type ImportCount, type ImportReport, type OldKind, type OldRemark, type RecordHost } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
 import { syncModule, syncSettle, withSyncHold } from "../../contracts/sync.ts";
@@ -87,6 +87,11 @@ export function migration(context: Context) {
           return GITHUB_LOGIN.test(name) ? personOfLogin(name) : null;
         },
         file: path => register.now?.keyOf(path, turn) ?? null,
+        async ensure(path) {
+          if (!canRegisterPath(path) || !register.now || register.now.keyOf(path, turn)) return;
+          if (!permitted(store)) throw refused("maintainer-first");
+          await turn.call(ensureFile, { path }, { signal });
+        },
         private(path) {
           if (/^(?:Collaboration|Agent\/collaboration|Tools\/obsidian)\//.test(path)) return false;
           if (path.startsWith("Orbit/")) return context.workspace.kind === "team";

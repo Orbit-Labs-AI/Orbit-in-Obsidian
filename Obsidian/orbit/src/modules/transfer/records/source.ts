@@ -42,7 +42,7 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
   }
 }
 
-async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
+async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>, dryRun = false) {
   const files: Entry[] = [], seen = new Map<string, Scanned>();
   const failedPacks = new Set<string>();
   const packProblem: Note = (remark, waiting) => {
@@ -70,8 +70,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
     if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && oldTeamConfig.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
-      const text = personalNotes.get(path);
-      if (text !== undefined) files.push({ path, text });
+      files.push({ path });
       continue;
     }
     const rel = edition === "team" && inStore ? path.replace(team, "") : "";
@@ -138,7 +137,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   for (const { entry } of seen.values()) { await pause(); await add(entry, true); }
   seen.clear();
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
-  const checked = new Set<string>();
+  const checked = new Set<string>(), attempted = new Set<string>();
   const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
     edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
     private(path) {
@@ -150,13 +149,25 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
       }
       return privatePaths.has(path);
     },
+    async ensure(path, at) {
+      if (!host.ensure || dryRun || this.file(path, at)) return;
+      const target = host.moved(path, at) ?? path;
+      if (!paths.has(target) || !/\.md$/i.test(target) || team.test(target) || /^(?:Orbit|Tools\/obsidian)\//i.test(target) || attempted.has(target)) return;
+      attempted.add(target);
+      await pause();
+      try { await host.ensure(target); }
+      catch (error) {
+        if (!(error instanceof Refusal) || ["cancelled", "over", "uncertain", "maintainer-first"].includes(error.code)) throw error;
+        note({ is: error.code, says: error.says, path: target }, true);
+      }
+    },
     project, person: login => host.person(login, edition),
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
         let file = host.file(path, at);
         if (!file || host.hasMoves?.(path)) {
-          const moved = host.moved(path, at);
+          const moved = host.moved(path, at, file !== null);
           if (moved) {
             if (host.private(moved)) privatePaths.add(path);
             file = host.file(moved, at) ?? file;
@@ -172,7 +183,8 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
         await pause();
         if (kind && !kind.accepts(entry.path, entry.event) && !kind.inspects?.(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
-        const text = entry.text ?? await load(entry.path);
+        const personalNote = personalNotes && edition === "personal" && !personal.test(entry.path);
+        const text = personalNote ? personalNotes!.get(entry.path) : entry.text ?? await load(entry.path);
         if (text === undefined) { missing?.(entry.path); continue; }
         if (lifecyclePath(entry.path)) entry.text = text;
         if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
@@ -184,7 +196,8 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   return source;
 }
 
-export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
+export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>,
+  apply?: (store: OldSource["edition"], kind: OldKind, input: OldSource, read: OldKind["read"]) => Promise<void>, dryRun = false) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
   const paths = new Set<string>();
@@ -196,12 +209,20 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
   const notes = edition === "mixed" ? new Map<string, string>() : undefined;
   for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
-    const source = await scan(host, paths, store, kinds, note, pause, notes);
-    const ready = new Map<OldKind, OldKind["read"]>();
-    for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
-    stores.push({ store, source, ready });
+    let deferred: Parameters<Note>[] | null = [];
+    const source = await scan(host, paths, store, kinds, (...args) => { if (deferred) deferred.push(args); else note(...args); }, pause, notes, dryRun);
+    if (apply) {
+      for (const phase of ["privacy", "files"] as const) for (const kind of kinds) {
+        if (kind.before === phase) await apply(store, kind, source(kind), kind.read);
+      }
+    }
+    for (const args of deferred) note(...args);
+    deferred = null;
+    stores.push({ store, source, ready: new Map() });
   }
-  notes?.clear();
+  for (const { source, ready } of stores) {
+    for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
+  }
   const combined: OldSource = {
     ...stores[0]!.source(),
     async *files(accepts, missing) {
@@ -210,7 +231,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   };
   const project = await projects[0]?.projects?.(combined, texts);
   return stores.map(({ store, source, ready }, index) => ({
-    store, kinds: index ? kinds.filter(kind => !kind.projects) : kinds,
+    store, kinds: kinds.filter(kind => !(apply && kind.before) && !(index && kind.projects)),
     source(kind: OldKind) {
       const read = ready.get(kind) ?? kind.read;
       ready.delete(kind);

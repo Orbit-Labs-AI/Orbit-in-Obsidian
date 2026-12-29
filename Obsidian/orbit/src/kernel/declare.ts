@@ -243,7 +243,7 @@ export interface Pane {
   readonly composing: boolean;
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
-export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export interface PageNow { readonly path: string; readonly raw: string; readonly panes: readonly Pane[] }
 export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed"; readonly pasted?: true; readonly history?: true }

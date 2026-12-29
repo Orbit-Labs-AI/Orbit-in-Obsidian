@@ -11,13 +11,17 @@ When Orbit starts, it checks `community-plugins.json` and the active plugins bef
 1. Click **Orbit is asleep. Check the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
 2. Open **Details** to check **Legacy edition**, **Settings and drafts**, and which sync channels this device uses.
 3. Keep `community-plugins.json` local to each computer. In Obsidian Sync, turn off "Active community plugin list" and check "Installed community plugins".
-4. While Orbit is asleep, **Switch Orbit plugins** is a preview only today: automatic switching inside the dialog is not enabled yet. To wake Orbit, switch the earlier Orbit plugins (including `orbit-sync`) off in Settings → Community plugins first and leave their folders in place.
+4. If the dialog names a missing reader or a sync problem, keep using the old plugins. Once every reader is available, sync is ready, all changes are sent and the plugin list stays local, press **Switch and reload**. Orbit saves a backup before changing the list.
 
 The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit/store-v1.json`, or `.orbit-personal-v1`) are refused as unsupported. Switching also stops if Obsidian or an earlier plugin has unsaved work or active sync.
 
 ## What comes along
 
+The board keeps each card’s last position. When the task history records a completion, the task shows that day, not the day of the last edit. Imported reviews use the same shared or private storage as the note. Earlier approvals stay in the review history. They do not confirm the current text or satisfy a task that depends on that review.
+
 When Orbit starts awake on a computer with earlier plugins installed, it reads `hotkeys.json` once and adds translated Orbit shortcuts without overwriting existing Orbit shortcuts or unrelated plugin shortcuts. It also records which earlier settings and draft files exist on disk without editing or deleting them.
+
+Statistics keeps earlier task counts by day. In a Personal vault, the daily word counts on this device stay private. If task history and the daily counts record the same work, Orbit counts it once.
 
 PDF export reads your saved layout and format options from `orbit-pdf/data.json` until you save new ones in Orbit. Missing fields keep the Personal edition’s defaults, including A4 paper and the theme background. If the earlier plugin never saved a layout, Orbit also reads Obsidian’s PDF preferences. Orbit uses your earlier choice of PDF export window and your extra PDF CSS until you change or reset each setting in Orbit. Saving a layout does not change either setting. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
 

@@ -7,12 +7,13 @@ import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
-import { taskModule, tasks } from "../../../src/contracts/task.ts";
+import { finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { reconcileNote } from "../../../src/contracts/task-notes.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
   templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
-import { files, offer, pages, Refusal, switchModule, updateSettings } from "../../../src/kernel/index.ts";
+import { files, offer, pages, Refusal, switchModule, undo, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
@@ -284,6 +285,74 @@ test("oversized template answers are refused before create or insert and can be 
   await dev.world.finish(dev.orbit.me.call(createNote, { template: "Long", title: "Copy", answers: { Answer: "A" } }));
   assert.equal(dev.pages.files.get("Copy.md")?.length, 500_000);
   assert.ok(dev.pages.files.get("Copy.md")?.endsWith("\nA"));
+});
+
+test("ticking a template checkbox submits its task and finishing the other task ticks only its own line", { tags: ["template.tasks"] }, async t => {
+  const dev = await openTemplatesEnv({ "Templates/Tide.md": "- [ ] {{task}} Check tide\n- [ ] {{task}} Launch boat 📅 2027-01-01\n- [ ] Leave alone\n" });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Tide", title: "Trip" }));
+  const [check, launch] = out.tasks;
+  assert.ok(check && launch);
+  const { out: { file } } = await dev.world.finish(me.call(ensureFile, { path: out.path }));
+  const text = () => dev.pages.files.get(out.path)!;
+  assert.equal(me.get(tasks, check)?.home?.file, file);
+  dev.pages.outside(out.path, text().replace("[ ] Check tide", "[x] Check tide"));
+  await dev.world.finish(me.call(reconcileNote, { file }));
+  assert.equal(me.get(tasks, check)?.status, "in-review");
+  assert.equal(me.get(tasks, launch)?.status, "todo");
+  const seen = finishSeen([me.get(tasks, launch)!]);
+  await dev.world.finish(me.call(finishTask, seen.input, { ...seen.options, press: dev.orbit.press() }));
+  await dev.world.run();
+  assert.equal(me.get(tasks, launch)?.status, "done");
+  assert.ok(text().includes("- [x] Launch boat 📅 2027-01-01"));
+  assert.ok(text().endsWith("- [ ] Leave alone\n"));
+});
+
+test("ambiguous, repeated, already identified and non-checkbox lines keep their tasks without changing the note", { tags: ["template.tasks"] }, async t => {
+  const raw = "- [ ] {{task}} Review\n- [ ] {{task}} Review\n- [ ] {{task}} Check ^keep\n- [ ] {{task}} Repeat 🔁 every day";
+  const dev = await openTemplatesEnv({
+    "Templates/Review.md": raw, "Templates/Code.md": "    - [ ] {{task}} Code",
+    "Templates/Patch.md": "- [ ] {{task}} Ship patch", "Target.md": "- [ ] Ship patch\n",
+  });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  for (const [template, count] of [["Review", 4], ["Code", 1]] as const) {
+    const { out } = await dev.world.finish(me.call(createNote, { template, title: template }));
+    assert.equal(out.tasks.length, count);
+    assert.ok(out.tasks.every(key => me.get(tasks, key) && !me.get(tasks, key)!.home));
+    assert.equal(dev.pages.files.get(out.path), dev.pages.files.get("Templates/" + template + ".md")!.replaceAll("{{task}} ", ""));
+  }
+  const { out: { version } } = await dev.world.finish(me.call(getOutline, { file: "Target.md" }));
+  const { out } = await dev.world.finish(me.call(insertTemplate, { template: "Patch", file: "Target.md", since: version }));
+  assert.ok(me.get(tasks, out.tasks[0]!));
+  assert.equal(dev.pages.files.get(out.path), "- [ ] Ship patch\n\n- [ ] Ship patch");
+});
+
+test("task links preserve priority, spacing, prior ticks and agent mentions without breaking Take back", { tags: ["template.tasks", "template.undo"] }, async t => {
+  const raw = "- [ ] {{task}} Urgent fix ⏫\n- [ ] {{task}} Two  spaces\n- [x] {{task}} Already done\n- [ ] {{task}} Assign @ada/agent";
+  const dev = await openTemplatesEnv({ "Templates/Plan.md": raw });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Plan", title: "Today" }));
+  const urgent = me.get(tasks, out.tasks[0]!);
+  assert.equal(urgent?.priority, "high");
+  assert.ok(urgent?.home);
+  assert.equal(dev.pages.files.get(out.path), raw.replaceAll("{{task}} ", "").replace("⏫", "⏫ ^orbit-" + urgent.key.slice(5)));
+  assert.equal((await dev.world.finish(me.call(undoTemplate, { run: out.run, path: out.path }))).out.note, "gone");
+});
+
+test("undoing a task separately restores the plain text and still allows Take back", { tags: ["template.undo"] }, async t => {
+  const dev = await openTemplatesEnv({ "Templates/Plan.md": "- [ ] {{task}} Verify" });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Plan", title: "Verify" }));
+  const row = me.get(tasks, out.tasks[0]!)!;
+  await dev.world.finish(me.call(undo, { act: row.$.made.act }, { press: dev.orbit.press() }));
+  assert.equal(dev.pages.files.get(out.path), "- [ ] Verify");
+  const taken = await dev.world.finish(me.call(undoTemplate, { path: out.path, run: out.run }));
+  assert.equal(taken.out.note, "gone");
+  assert.ok(!dev.pages.files.has(out.path));
 });
 
 test("template.create-note creates note + tasks idempotently and template.undo reverses or keeps modified notes", {

@@ -44,10 +44,10 @@ async function ready() {
       await plugins.enablePlugin("orbit");
     });
     await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
+    await hand.until("the crew has verified its maintainer", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      orbit.setRole("maintainer");
-      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": "" } });
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": "" } }, { press: orbit.press() });
       await orbit.still();
     });
   }

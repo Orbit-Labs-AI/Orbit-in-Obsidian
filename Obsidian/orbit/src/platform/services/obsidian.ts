@@ -83,7 +83,7 @@ import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
-import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
+import { createNoteVersions, desktopBackups, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 declare const ORBIT_USAGE: false | { readonly to: string };
@@ -289,6 +289,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
   const noteVersionsCtrl = createNoteVersions({
     app,
+    backupHistory: desktop && vault ? await desktopBackups() : undefined,
     desktop,
     ...(vault !== undefined ? { root: vault } : {}),
     versions: options.versions,
@@ -364,6 +365,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leads: (link, from) => linksCtrl.service.leads(link, from),
     follow: (link, from, mayRead) => linksCtrl.service.follow(link, from, mayRead),
     write: (path, from) => linksCtrl.service.write(path, from),
+    ...(linksCtrl.service.markdown && { markdown: linksCtrl.service.markdown }),
     watch: changed => linksCtrl.service.watch(changed),
     remember: paths => rememberLinks(app, paths),
     async repair(moved, remembered, notes, moveSignal) {
