@@ -81,15 +81,15 @@ export function buttons(roster: Live<Names>, open: MentionReads["open"], everyon
         if (reading) {
           button.setAttribute("role", "button");
           button.tabIndex = 0;
-          button.addEventListener("keydown", event => {
-            if ("key" in event && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); button.click(); }
-          });
+          button.onkeydown = event => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); button.click(); }
+          };
         } else button.setAttribute("type", "button");
-        button.addEventListener("click", event => {
+        button.onclick = event => {
           event.preventDefault();
           event.stopPropagation();
           open(target, event);
-        });
+        };
         return button;
       };
       function visit(parent: Element) {
