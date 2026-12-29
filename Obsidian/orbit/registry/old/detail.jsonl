@@ -1,13 +1,13 @@
 {"old":"discuss/detail.inbox-object","to":"detail.item"}
 {"old":"discuss/detail.notify-navigation","to":"detail.place"}
-{"old":"discuss/detail.notify-open-mode","to":"detail.open-mode"}
+{"old":"discuss/detail.notify-open-mode","to":"detail.open-mode","why":"通知点开后在哪里打开的选项。以后和 Obsidian 的其他地方一样：直接点开在当前标签页，按住 Cmd 或 Ctrl 再点就新开一个。"}
 {"old":"kernel/detail.internal-navigation","to":"detail.item"}
 {"old":"work/detail.dialog","to":"detail.item"}
 {"old":"work/detail.discussion","to":"comment.in-item","why":"The details host the same discussion and composer as every other entry point."}
 {"old":"work/detail.focus-comment","to":"detail.place"}
 {"old":"work/detail.from-notice","to":"detail.item"}
 {"old":"work/detail.old-dialog","why":"It has not existed since Personal 0.0.10; the one dialog does what it did."}
-{"old":"work/detail.open-mode","to":"detail.open-mode"}
+{"old":"work/detail.open-mode","to":"detail.open-mode","why":"通知点开后在哪里打开的选项。以后和 Obsidian 的其他地方一样：直接点开在当前标签页，按住 Cmd 或 Ctrl 再点就新开一个。"}
 {"old":"work/detail.pane","to":"detail.side"}
 {"old":"work/detail.router","to":"detail.item"}
 {"old":"work/detail.show-place","to":"detail.place"}
