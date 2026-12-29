@@ -61,6 +61,7 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
+const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
 
 function windowOf(
   { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
@@ -112,7 +113,7 @@ function windowOf(
   });
 
   const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
-  const canWrite = (row: ThreadRow) => matchesScope(privacy(about(row.on)?.key ?? row.on), row) && matchesScope(privacy(row.on), row);
+  const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
     return parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value);
@@ -143,9 +144,10 @@ function windowOf(
 
   const views = () => {
     void trashTick.value;
+    const byId = new Map(all.value.map(row => [row.thread, row]));
     const live = Map.groupBy(said.value, row => row.thread);
     const gone = Map.groupBy(trash?.comments() ?? [], row => row.thread);
-    return (id: ThreadKey) => projectThread(stay, stay.get(threads, id), live.get(id) ?? [], gone.get(id) ?? []);
+    return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
@@ -189,7 +191,10 @@ function windowOf(
         return;
       }
       const gone = kind === "comment" ? trash?.comments().find(one => one.comment === id) : views()(id as ThreadKey).deletedThread;
-      if (!gone) return;
+      if (!gone) {
+        toast(ground, { key: "comment-undo-finished:" + id, text: words.nothingToUndo });
+        return;
+      }
       const gesture = screen.pressed(from.event) as Gesture | undefined;
       if (act && gesture) {
         const liveThread = kind === "comment" && (gone as CommentRow).thread ? stay.get(threads, (gone as CommentRow).thread!) : undefined;
@@ -312,9 +317,11 @@ function windowOf(
       !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
       h(Thread, {
         key: selection, label: fill(words.passages, { name: name.value }), entries: [],
-        empty: reads.length ? { reason: words.pointed } : {
-          reason: words.dropped,
-          starters: allowed ? [{ label: words.choose, onPick: () => away(() => choose({ on: about, selection })) }] : [],
+        empty: {
+          reason: reads.length ? words.pointed : words.dropped,
+          starters: allowed && reads.length < mostPassages
+            ? [{ label: reads.length ? words.another : words.choose, onPick: () => away(() => choose({ on: about, selection })) }]
+            : [],
         },
         passages: reads.map((read, index) => {
           const now = writingAt.value.get(read);
@@ -326,7 +333,6 @@ function windowOf(
         }),
         composer: { key: `${selection} ${host.language.value}`, mount: writer(startOnPassages(stay, selection, show), words.placeholder, words.send, 0) },
       }),
-      allowed && reads.length > 0 && reads.length < mostPassages && h(ActionRow, { key: "more", label: words.doable }, h(Button, { icon: "plus", label: words.another, onPress: () => away(() => choose({ on: about, selection })) })),
     ];
   };
 
@@ -338,7 +344,8 @@ function windowOf(
       ...unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })));
   };
 
-  const notePage = (aboutKey: Key): Child => {
+  const notePage = (requested: Key): Child => {
+    const aboutKey = writeKey(about, requested);
     const viewOf = views(), goneThreads: Child[] = [], visibleThreads: { readonly row: ThreadRow; readonly first: CommentRow }[] = [], goneComments: CommentRow[] = [];
     const keys = about(aboutKey)?.keys;
     for (const row of all.value) {
@@ -403,7 +410,7 @@ function windowOf(
     }
     const visibleComments = view.visible;
     const standing = standingOf(row).is, resolved = standing === "resolved";
-    const target = about(row.on)?.key ?? row.on, scope = privacy(target), writable = canWrite(row);
+    const target = writeKey(about, row.on), scope = privacy(target), writable = canWrite(row);
     const canPoint = writable && scope === "shared";
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
@@ -447,14 +454,15 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 };
 
 export interface Shell {
+  readonly about: Around["about"];
   /** The open note and what is selected in it, taken at the moment of asking. */
   here(): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open }: Shell) => ({
+export const commentWindow = ({ here, open, about: locate }: Shell) => ({
   async openNew({ on }: { readonly on?: Key | null }) {
-    const about = on ? { on } : await here();
+    const about = on ? { on: writeKey(locate, on) } : await here();
     if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(about);
     return { shown: "here" } as const;
