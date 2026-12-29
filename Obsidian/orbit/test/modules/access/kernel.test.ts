@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
 import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
 import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
   byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
-  resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type Module, type Operation, type Options,
+  resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type By, type Change, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -267,6 +268,31 @@ test("team settings follow the current maintainer role, personal rows and local 
   await assert.rejects(choose("team", false), { code: "not-allowed" });
   await assert.rejects(world.finish(orbit.me.call(switchModule, { module: "metrics", on: false, for: "team" }, { press: orbit.press() })), { code: "not-allowed" });
   assert.equal(orbit.me.get(settings, "metrics")?.values[byMember.id], true);
+});
+
+test("only a person can lift a forgotten memory and undo cannot rewrite its trace", { tags: ["memory.forget", "access.check"] }, async t => {
+  const world = new World();
+  const owner = modules.find(m => m.of.id === "memory")!.of;
+  const of = contract({ id: owner.id, collections: [forgotten], gives: owner.gives!.filter(g => g.to === recordRules && g.id === forgotten.id) });
+  const device = new Device(world, [...access, { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("memory").start());
+  const guard = orbit.part("access").living!.guard!;
+  const marker = { in: forgotten.id, id: "forgotten:harbour", seen: [] };
+  const may = (set: Change["set"], by: By = orbit.me.by, operation: Operation = createEntry, made?: true) => guard.may({
+    operation, by, via: "window", input: {}, changes: [{ ...marker, set, ...made && { made } }],
+  }).yes;
+  const set = { trace: traceOf("harbour"), lifted: false };
+  assert.equal(may(set, orbit.me.by, forgetEntries, true), true);
+  assert.equal(may({ ...set, lifted: true }, orbit.me.by, forgetEntries, true), false);
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: forgetEntries.id, do: [{ ...marker, made: true, set }] }));
+  assert.equal(may({ lifted: true }), true);
+  assert.equal(may({ lifted: true }, { person: "ann", agent: { id: "alphaino" } }), false);
+  assert.equal(may({ trace: traceOf("elsewhere") }, orbit.me.by, undo), false);
+  assert.equal(may({ $gone: true }, { person: "bob" }, undo), false);
+  assert.equal(may({ $gone: true }, orbit.me.by, undo), true);
 });
 
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
