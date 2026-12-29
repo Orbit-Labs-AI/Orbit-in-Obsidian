@@ -274,6 +274,51 @@ export const words: readonly Proof[] = [
     await screen.key("Enter");
     assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-checked")), "false");
   } },
+  { name: "in a column Segmented with notes, unselected options stand in ink, notes stay quieter, and a blocked option is still told apart", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("b");
+      orbit.stand("seg-col", () => orbit.createElement(orbit.Segmented, {
+        label: ["方案", "Options"],
+        along: "column",
+        value,
+        options: [
+          { id: "a", label: ["轻型纸", "Lightweight paper"], note: ["优点：书轻 90 克", "For: The book weighs 90 g less"] },
+          { id: "b", label: ["哑粉纸", "Matte coated paper"], note: ["缺点：贵 11%", "Against: Costs 11% more"] },
+          { id: "c", label: ["牛皮纸", "Kraft paper"], note: ["库存不足", "Out of stock"], blocked: ["暂时缺货", "Temporarily unavailable"] },
+        ],
+      }), "width:420px;padding:20px");
+    });
+    const check = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const root = document.querySelector<HTMLElement>("#seg-col")!;
+      const [unselected, chosen, blocked] = [...root.querySelectorAll<HTMLElement>("[role=radio]")] as [HTMLElement, HTMLElement, HTMLElement];
+      const probe = root.appendChild(document.createElement("i"));
+      const of = (v: string) => { probe.style.color = ""; probe.style.color = v; return getComputedStyle(probe).color; };
+      const problems: string[] = [];
+      for (const theme of ["default-light", "default-dark", "orbit-light", "orbit-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        const ink = of("var(--orbit-ink)"), soft = of("var(--orbit-soft)");
+        const uColor = getComputedStyle(unselected).color;
+        const cColor = getComputedStyle(chosen).color;
+        const bColor = getComputedStyle(blocked).color;
+        const uNoteColor = getComputedStyle(unselected.querySelector(".orbit-segmented-note")!).color;
+        const uRing = getComputedStyle(unselected.querySelector(".orbit-segmented-ring")!).boxShadow;
+        const bRing = getComputedStyle(blocked.querySelector(".orbit-segmented-ring")!).boxShadow;
+        if (uColor !== ink) problems.push(`${theme}: unselected color ${uColor} !== ink ${ink}`);
+        if (cColor !== ink) problems.push(`${theme}: chosen color ${cColor} !== ink ${ink}`);
+        if (uNoteColor !== soft) problems.push(`${theme}: note color ${uNoteColor} !== soft ${soft}`);
+        if (bColor !== soft) problems.push(`${theme}: blocked color ${bColor} !== soft ${soft}`);
+        if (bColor === uColor) problems.push(`${theme}: blocked matches unselected color`);
+        if (bRing === uRing) problems.push(`${theme}: blocked ring matches unselected ring`);
+      }
+      probe.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return problems;
+    });
+    assert.deepEqual(check, []);
+  } },
   { name: "a filter says whether it is on, and one in effect is removed with Delete", async run({ screen }) {
     await shelf(screen, "filter-chip", 0);
     await screen.key("Tab"); await screen.key("Tab");
