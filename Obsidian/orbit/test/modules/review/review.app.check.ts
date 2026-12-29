@@ -17,7 +17,7 @@ const session = await openOrbitApp({
     ...Object.fromEntries(Object.keys(cases).map(name => [`Team/${name}.md`, "# Plan\n\nThe fees are 12,400.\n"])),
   },
 });
-if (team) await installWith(session.pluginDir, "../../test/modules/review/team.ts");
+if (team) await installWith(session.pluginDir, "../../test/modules/review/team.ts", "modules", true);
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input), hand = new Hand(send, shots && join(shots, mode + "-"));
 
 const LINE = ".workspace-leaf.mod-active .orbit-note-top-slot > orbit-root:not(:empty)";
@@ -30,8 +30,9 @@ const open = (path: string, reading = false, beside = false) => hand.run(async (
   workspace.leftSplit.collapse();
   workspace.rightSplit.collapse();
   await leaf.openFile(vault.getAbstractFileByPath(path), { state: { mode: reading ? "preview" : "source", source: false } });
+  if (!reading) leaf.view.editor.setCursor(leaf.view.editor.lastLine(), 0);
 }, path, reading, beside);
-const says = (words: string) => hand.until("the line says: " + words, (at, words) => document.querySelector<HTMLElement>(at)?.innerText.replace(/\s+/g, " ").includes(words) ?? false, LINE, words);
+const says = (words: string) => hand.until("the line says: " + words, (at, words) => document.querySelector<HTMLElement>(at)?.innerText.replace(/\s+/g, "").includes(words) ?? false, LINE, words.replace(/\s+/g, ""));
 const acts = () => hand.run(at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].map(one => one.innerText.trim()), LINE);
 const stands = (path: string, state: string) => hand.until(`${path} is ${state}`, async (path, state) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("review.check"), { path })).out.state === state; }, path, state);
 const more = async (words: string) => { await hand.press("the rest of the acts", say("更多", "More")); await hand.press(words, words); };
@@ -141,9 +142,12 @@ const alone: [string, () => Promise<void>][] = [
     await hand.until("the property is named", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("只改了属性：title。", "Only properties have changed: title."));
     await closed();
   }],
-  ["a link to the review comes from the same sign, and a new name of the note changes nothing", async () => {
-    await more(say("复制链接", "Copy link"));
-    await hand.until("the link is in the clipboard", () => /^obsidian:.*review/.test((window as any).require("electron").clipboard.readText()));
+  ["a link is offered behind the same sign as soon as items have links, and a new name of the note changes nothing", async () => {
+    const can = await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return orbit.operations().some((one: any) => one.id === "detail.copy-link"); });
+    await hand.press("the rest", say("更多", "More"));
+    await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length > 1);
+    assert.equal(await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.trim() === words), say("复制链接", "Copy link")), can);
+    await hand.key("Escape", "Escape", 27);
     await hand.run(async () => { const { vault, fileManager } = (window as any).app; await fileManager.renameFile(vault.getAbstractFileByPath("Notes/Plan.md"), "Notes/Rollout.md"); });
     await stands("Notes/Rollout.md", "changed");
     await says(say("笔记有修改", "changed since"));
@@ -154,8 +158,8 @@ const alone: [string, () => Promise<void>][] = [
     assert.equal(await hand.run(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim()), say("更多", "More"));
     await hand.key("Enter", "Enter", 13);
     await hand.until("the menu has the focus", () => !!document.activeElement?.closest(".orbit-menu"));
-    await hand.type(say("要", "R"));
-    for (const [key, code] of [["ArrowDown", 40]] as const) for (let turn = 0; turn < 8 && !await hand.run(words => document.querySelector<HTMLElement>(".orbit-menu-line[data-on]")?.innerText.trim() === words, say("要求修改", "Request changes")); turn += 1) await hand.key(key, key, code);
+    const on = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-menu-line[data-on]")?.innerText.trim());
+    for (let turn = 0; turn < 8 && await on() !== say("要求修改", "Request changes"); turn += 1) await hand.key("ArrowDown", "ArrowDown", 40);
     await hand.key("Enter", "Enter", 13);
     await hand.until("the question has the focus", () => !!document.activeElement?.closest(".orbit-popover .cm-content"));
     await hand.key("Escape", "Escape", 27);
@@ -170,25 +174,34 @@ const alone: [string, () => Promise<void>][] = [
     await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
   }],
   ["the line that dev.23 keeps in a note is hidden where ours stands, in both modes, never taken out, and somebody's own words in it stay", async () => {
-    const callout = () => hand.run(() => { const one = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .callout"); return one && one.getClientRects().length > 0; });
+    /* A note in reading mode keeps its other view beside it, hidden, with a callout of its own. */
+    const callout = () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .callout")].some(one => one.getClientRects().length > 0);
     for (const reading of [false, true]) for (const [path, hidden] of [["Notes/Old.md", true], ["Notes/Warned.md", false]] as const) {
       if (!reading) {
         await open(path);
-        await hand.until("the old line stands before a review", () => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .callout")?.getClientRects().length ?? 0) > 0);
+        await hand.until("the old line stands before a review", callout);
         await call("review.submit", { path }, true);
       } else await open(path, true);
       await says(say("你的 Agent 请你审阅。", "Your agent asks you to review this."));
-      await hand.until(hidden ? "it is hidden" : "it stays", hidden => ((document.querySelector<HTMLElement>(".workspace-leaf.mod-active .callout")?.getClientRects().length ?? 0) > 0) !== hidden, hidden);
-      assert.equal(await callout(), !hidden, `${path}, ${reading ? "reading" : "live preview"}`);
+      if (reading) await hand.until("reading mode has drawn the note", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .markdown-reading-view")?.innerText.includes("Words of the note.") ?? false);
+      for (const end = Date.now() + 3000; await hand.run(callout) === hidden && Date.now() < end;) await new Promise(done => setTimeout(done, 60));
+      assert.equal(await hand.run(callout), !hidden, `${path}, ${reading ? "reading" : "live preview"}`);
     }
     assert.ok(readFileSync(join(session.vault, "Notes/Old.md"), "utf8").startsWith(old));
+  }],
+  ["after a restart of Obsidian the line stands above the open note before anybody does anything", async () => {
+    await open("Notes/Old.md");
+    await hand.run(() => (window as any).app.workspace.requestSaveLayout.run());
+    await session.relaunch();
+    await says(say("你的 Agent 请你审阅。", "Your agent asks you to review this."));
   }],
 ];
 
 const together: [string, () => Promise<void>][] = [
   ["each one reads his own sentence, in one line of the same height, with at most one act and the sign for the rest", async () => {
     await hand.run(async () => {
-      const { plugins } = (window as any).app, before = plugins.plugins.orbit;
+      const { plugins, vault: { adapter } } = (window as any).app, before = plugins.plugins.orbit;
+      await adapter.mkdir("Collaboration/team");
       await plugins.disablePlugin("orbit");
       await before.close();
       let kept: any;
@@ -202,7 +215,6 @@ const together: [string, () => Promise<void>][] = [
       ["changes requested of me", "Changes requested by Carol, waiting for you: The fees"], ["changes requested by Carol", "waiting for Alice: The fees"], ["approved by Bob", "Approved by Bob."], ["my approval lapsed", "Approved by you, changed since."],
       ["somebody else's page", "Approved by Bob, changed since."], ["nobody left", "Nobody is left to review this."],
     ] as const) {
-      await call("review.submit", { path: `Team/${name}.md` }, true).catch(() => {});
       await open(`Team/${name}.md`);
       await says(words);
       heights.add(JSON.stringify(await everywhere(LINE, name.replaceAll(/\W+/g, "-"))));

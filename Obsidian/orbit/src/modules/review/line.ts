@@ -81,7 +81,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const details: Doing = { id: "details", icon: "panel-top-open", label: words.details, onPress: calls(openItem, { item: review }) };
       const acts = steps.map((step): Doing => ({ id: step.id, icon: step.icon, label: pair(step.name), ...step.says && { note: saidOf(step)! }, onPress: pressOf(step) }));
       const first = (next === "approve" ? compare : null) ?? acts.find(one => one.id === next) ?? compare ?? details;
-      const link: Doing = { id: "link", icon: "link", label: words.link, onPress: calls(copyLink, { item: review }, words.linked) };
+      const link: Doing | null = !stay.may(copyLink).yes ? null : { id: "link", icon: "link", label: words.link, onPress: calls(copyLink, { item: review }, words.linked) };
       return { first, main: next !== undefined, rest: [details, compare, said, ...acts, link].filter(one => one !== null && one !== first) as Doing[] };
     };
     const rest = menu(() => { const out = now.value; return !out?.review ? [] : offers(out).rest.map((one): Line => ({ id: `review.${one.id}`, icon: one.icon, label: one.label, ...one.note && { note: one.note }, section: one.id === "link" ? "share" : ["changes", "comments", "details"].includes(one.id) ? "open" : "change", onPress: one.onPress })); });
