@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listAccounts, listModels, listUsage, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listAccounts, listModels, listUsage, modelModule, monthLimit, reserveRequest, settleRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -599,6 +599,23 @@ test("a program that is gone ends its stream, and closing says so", { tags: ["mo
   await it.settle();
   await rejects(it.world.finish(answer.close()), /the worker is gone/);
   deepStrictEqual([lost, it.rows().map(({ counted }) => counted)], [[], [false]]);
+});
+
+test("a window cannot settle a sent request for zero and free its budget for a second send", { tags: ["model.cost-limit", "model.usage"] }, async t => {
+  const it = await open(t, { month: 1 });
+  const request = "request:one", first = await it.begun(request), second = await it.begun("request:two");
+  const exchange = first.send();
+  await it.until(() => it.providers.answers.length === 1, "the first request");
+  const reserved = it.rows()[0]!.cost;
+  ok(reserved > 500_000);
+  try {
+    await it.world.finish(it.here.orbit.me.call(settleRequest, { request, exchange, used: null }));
+  } catch (error) {
+    if (!code("not-allowed")(error)) throw error;
+  }
+  second.send();
+  await it.settle();
+  deepStrictEqual([it.rows()[0]!.cost, it.providers.answers.length, second.no()], [reserved, 1, ["month-limit"]]);
 });
 
 test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] }, async t => {
