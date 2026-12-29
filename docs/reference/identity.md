@@ -306,6 +306,29 @@ Who a person or an agent is, what is in his hands, and why a record shows this n
 | `because` | `array<string (<= 400)> (<= 10)` | Yes | — |
 | `source` | `string (<= 200) \| null` | Yes | The key of a device, or a name in old records such as old:personal:me |
 
+### Import from an older store: Earlier bylines (`identity.import-earlier-names`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `identity.alias` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### Get invitation link (`identity.invite`)
 
 Make a link with this device’s public key and name. It opens the question and grants nothing.
