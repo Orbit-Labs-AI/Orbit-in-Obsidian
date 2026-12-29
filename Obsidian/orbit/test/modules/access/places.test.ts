@@ -2,12 +2,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createNote, ensureFile } from "../../../src/contracts/document.ts";
 import { carryRules, checkAccess, deleteRule, listPlaces, places, protectPlace, setPriority, updateRule } from "../../../src/contracts/access.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { planFolder } from "../../../src/contracts/identity.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
-import { contract, implement, operation, shape, text, undo, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, operation, shape, text, undo, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { Home, home } from "./home.ts";
 
 const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
 const placesIn = (one: Home) => [...one.orbit.me.all(places)].filter(row => row.locked || row.agents).map(({ path, locked, agents, $ }) => ({ path, locked, agents, private: $.private }));
+
+test("a member folder cannot be renamed with a locked note inside, but its completed move can be cleared", { tags: ["access.check", "identity.member-folders"] }, async t => {
+  const one = await home(VAULT, { team: true, only: ["access", "document", "docmodel", "guard", "identity"] });
+  t.after(() => one.close());
+  one.orbit.setRole("maintainer");
+  await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
+  await one.world.run();
+  const mine = { person: one.person, which: "own" as const };
+  const plan = { ...mine, from: "Diary", to: "Renamed" };
+  assert.equal(one.orbit.me.may(planFolder, plan).yes, true);
+  await one.protect("Diary/Today.md", { locked: true });
+  const answer = one.orbit.me.may(planFolder, plan);
+  assert.equal(answer.yes ? "yes" : answer.code, "locked");
+  assert.equal(one.orbit.me.may(planFolder, mine).yes, true);
+});
 
 test("new notes ask about the destination folder, also when the caller names a note there", { tags: ["access.check", "access.explorer-changes"] }, async t => {
   const one = await home(VAULT);

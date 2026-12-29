@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import {
   checked, collection, command, contract, files, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
@@ -987,6 +988,10 @@ export const identityModule = contract({
     updateMember,
   },
   gives: [
+    touching(planFolder, ({ from, to }) => from && to ? [
+      { does: "move", path: from, into: to.slice(0, Math.max(0, to.lastIndexOf("/"))) },
+      { does: "create", path: to },
+    ] : []),
     cardDialog,
     identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),

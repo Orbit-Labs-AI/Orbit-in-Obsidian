@@ -113,10 +113,11 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
       await note(from, to);
       continue;
     }
-    await turn.call(planFolder, { which, person: me.key, from, to });
     let why: Said | undefined;
-    try { if (!await vault.move(from, to)) return { is: "taken", which, path: to }; }
-    catch (error) {
+    try {
+      await turn.call(planFolder, { which, person: me.key, from, to });
+      if (!await vault.move(from, to)) return { is: "taken", which, path: to };
+    } catch (error) {
       turn.signal.throwIfAborted();
       if (!(error instanceof Refusal)) throw error;
       why = error.says;

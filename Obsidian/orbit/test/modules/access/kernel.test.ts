@@ -277,7 +277,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
-    "mention.links", "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
     "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
 });
@@ -287,6 +287,7 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
     "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
     ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
