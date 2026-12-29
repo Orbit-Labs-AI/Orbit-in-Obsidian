@@ -1,0 +1,75 @@
+# 在团队里使用 Orbit in Obsidian
+
+[English](team.md) | 简体中文
+
+给在团队里共享知识库的成员的指南。前面列出团队空间新增功能的页面，后面是通用的指南页面。Orbit 是什么以及其他入口页面，见仓库的 [README](../README.zh-CN.md)。
+
+<!-- guide:start -->
+## 从这里开始
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
+
+## 在团队空间里
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
+
+## 通用指南页面
+
+### 开始和设置
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [开始使用 Orbit](guide/start.zh-CN.md) | 怎么安装，先试什么？ |
+| [按你的习惯设置 Orbit](guide/settings.zh-CN.md) | 怎么改变它的行为，停用不需要的功能？ |
+
+### 写笔记
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [写作和调整内容](guide/write.zh-CN.md) | 写作时怎样插入、粘贴、移动和复用内容？ |
+| [给笔记写评论](guide/comment.zh-CN.md) | 怎样在文字旁边写下想法，而不修改正文？ |
+| [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
+| [导出 PDF 和 Word](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
+
+### 任务和决策
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [管理任务](guide/tasks.zh-CN.md) | 怎样记下要做的事，看清接下来做什么？ |
+| [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |
+
+### Agent
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [审阅 Agent 写的笔记](guide/agent-notes.zh-CN.md) | Agent 写完了一篇笔记，怎样通过或退回？ |
+
+### 查找和回顾
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
+<!-- guide:end -->
+
+## 给成员
+
+十插件团队协作版（`orbit-collab`）的成员指南，在这些插件移出仓库前继续保留。
+
+| 页面 | 它告诉你什么 |
+| --- | --- |
+| [开始使用 Orbit in Obsidian](human/zh-CN/orbit-collab/index.md) | 怎样安装 Orbit，第一天会看到什么，每个插件做什么 |
+| [你的名字和你的页面](human/zh-CN/orbit-collab/pages.md) | Orbit 怎样认出你，谁写了页面，由谁负责，谁可以编辑 |
+| [文件与文件夹](human/zh-CN/orbit-collab/files.md) | 怎样查找、移动、归档、删除和找回文件 |
+| [同步](human/zh-CN/orbit-collab/sync.md) | 你的修改怎样传给其他人，遇到冲突或不同步的文件怎么办 |
+| [新版本到来时](human/zh-CN/orbit-collab/updates.md) | Orbit 更新时你要做什么，期间会看到什么，怎样知道更新好了 |
+| [任务与看板](human/zh-CN/orbit-collab/tasks.md) | 怎样新建、查找和修改任务 |
+| [评论与修改记录](human/zh-CN/orbit-collab/comments.md) | 怎样在正文旁边讨论页面，谁改过页面 |
+| [决策与页面审阅](human/zh-CN/orbit-collab/decisions.md) | 怎样投票，页面怎样通过审阅 |
+| [通知收件箱](human/zh-CN/orbit-collab/notifications.md) | 什么事在等你，有什么新消息，什么时候弹出横幅 |
+| [团队动态与统计](human/zh-CN/orbit-collab/activity.md) | 团队做了什么，数字是什么意思 |
+| [项目与 GitHub](human/zh-CN/orbit-collab/projects.md) | 怎样阅读、回复和审阅 GitHub 上的内容，怎样发布页面 |
+| [卡片和图表](human/zh-CN/orbit-collab/cards-and-diagrams.md) | 怎样把链接显示为卡片，怎样画图表、热力图和文件夹地图 |
