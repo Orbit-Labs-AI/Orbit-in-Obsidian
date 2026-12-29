@@ -1,15 +1,70 @@
 import { test } from "node:test";
 import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
+import { rowOf } from "../../../scripts/settings/all.ts";
 import {
-  applyDecision, archiveDecision, conclude, correctWording, decisions, objectToDecision, reopenDecision, reword,
-  startVote, turned, updateDecision, vote, withdraw,
+  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, objectToDecision, reopenDecision, reword,
+  defaultTieBreaker, setTieBreaker, startVote, turned, updateDecision, vote, withdraw,
 } from "../../../src/contracts/decision.ts";
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
+import { members, type Member, type Members } from "../../../src/contracts/identity.ts";
+import { contract, give, implement, resolveConflict, updateSettings } from "../../../src/kernel/index.ts";
 import { ballotWriter } from "../../../src/modules/decision/ballots.ts";
 import { only } from "../task/fixture.ts";
 import { asks, desk } from "./fixture.ts";
+
+test("the released team default and its setter keep their keys while team.json stores tieBreaker", { tags: ["decision.tie-breaker"] }, () => {
+  assert.deepEqual(defaultTieBreaker.replaces, [{ key: "team/orbit-identity/setting/team.tieBreaker" }]);
+  assert.deepEqual(rowOf(defaultTieBreaker).replaces, [{ edition: "team", plugin: "orbit-identity", key: "tieBreaker" }]);
+  assert.deepEqual(setTieBreaker.replaces, ["team/orbit-identity/operation/team.set"]);
+});
+
+test("a maintained team default is captured only on new decisions and never replaces the draft's own choice", { tags: ["decision.tie-breaker"] }, async t => {
+  const bob: Member = { key: "bob", name: "Bobby", also: ["B"], ids: ["bob", "earlier"], hue: 0, me: false, left: false, stands: "confirmed" };
+  let roster: Member[] = [bob];
+  const directory: Members = {
+    list: () => roster, of: id => roster.find(person => person.ids.includes(id)) ?? null,
+    groups: () => [], folder: () => null,
+  };
+  const of = contract({ id: "identity", points: [members], gives: [give(members, { id: "identity.members", feature: "identity.members", data: {} })] });
+  const { a, b, ask, meet, decision, world } = await desk({}, [{ of, load: async () => ({ default: implement(of, () => ({ gives: { "identity.members": directory } })) }) }]);
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  const set = (tieBreaker: string) => a.call(setTieBreaker, { tieBreaker });
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "helper" } }, "agent");
+  const team = (value: string) => ({ for: "team" as const, set: { [defaultTieBreaker.id]: value } });
+  await assert.rejects(b.call(setTieBreaker, { tieBreaker: "bob" }));
+  await assert.rejects(b.call(updateSettings, team("bob")));
+  a.orbit.setRole("maintainer");
+  await assert.rejects(world.finish(agent.call(setTieBreaker, { tieBreaker: "bob" })), only("person-only"));
+  for (const id of ["Bobby", "B", "earlier", "me", "missing"]) await assert.rejects(set(id), only("voting-rules"));
+  await set("bob");
+  assert.equal(a.me.setting(defaultTieBreaker), "bob");
+  assert.equal((await a.get(decision)).poll?.tieBreaker, "ann");
+  const captured = await ask({ open: true }), custom = await ask({ tieBreaker: "ann" });
+  await meet();
+  assert.equal(b.me.setting(defaultTieBreaker), "bob");
+  const byMember = (await b.call(createDecision, { question: "Where next?" })).out.decisions[0]!;
+  assert.equal(b.me.get(decisions, byMember)?.tieBreaker, "bob");
+  assert.equal((await b.get(captured)).poll?.tieBreaker, "bob");
+  assert.equal((await b.get(custom)).poll?.tieBreaker, "ann");
+  await assert.rejects(b.call(updateSettings, { for: "person", set: team("ann").set }));
+  roster = [{ ...bob, left: true }];
+  await assert.rejects(ask(), only("voting-rules"));
+  roster = [{ ...bob, stands: "disputed" }];
+  await assert.rejects(set("bob"), only("voting-rules"));
+  roster = [bob, { ...bob, key: "other", ids: ["other", "bob"] }];
+  await assert.rejects(set("bob"), only("voting-rules"));
+  await set("");
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
+  assert.equal((await a.get(captured)).poll?.tieBreaker, "bob");
+  roster = [bob];
+  await a.call(updateSettings, team("Bobby"));
+  await assert.rejects(ask(), only("voting-rules"));
+  assert.equal((await a.get(await ask({ tieBreaker: "ann" }))).poll?.tieBreaker, "ann");
+  await a.call(updateSettings, team("bob"));
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "bob");
+});
 
 test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
   const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });
@@ -208,6 +263,67 @@ test("two devices for one voter agree on one standing cast; after seeing it the 
   await other.cast(alternate);
   await meet(a, other);
   assert.deepEqual((await a.get()).poll!.ballots[0]!.options, [merged.options[alternate]!.id]);
+});
+
+test("while the question or an option has two versions nobody votes, corrects, ends or decides; only the owner chooses, one version at a time, and the ballots given before still count", { tags: ["decision.conflict", "decision.wording", "decision.rights"] }, async () => {
+  const { a, b, decision, meet, open, start, world } = await desk();
+  const other = await open("ann");
+  const all = async () => { for (let turn = 0; turn < 2; turn++) { await meet(a, other); await meet(a, b); } };
+  const row = (at: typeof a) => at.me.get(decisions, decision)!;
+  const clashes = (at: typeof a) => row(at).$.open.flatMap(one => one.is === "other-value" ? [one] : []);
+  await start();
+  await all();
+  await b.cast(1);
+  await all();
+  const before = await a.get(), first = before.options[0]!.id, ballots = JSON.stringify(row(a).ballots);
+  const correct = (at: typeof a, question: string, words: string) =>
+    at.call(correctWording, { decision, wording: before.wording, question, options: [{ id: first, words }] }, { expect: before.revision });
+  await correct(a, "Which press prints it?", "A, by the harbour");
+  await correct(other, "Which press binds it?", "A, by the station");
+  await all();
+
+  for (const at of [a, b, other]) {
+    assert.deepEqual(clashes(at).map(one => one.field).toSorted(), ["options/" + first, "question"]);
+    assert.equal((await at.get()).state, "incomplete");
+  }
+  const refused = async () => {
+    const mine = await a.get(), theirs = await b.get();
+    await assert.rejects(b.cast(0, theirs), only("competing"));
+    await assert.rejects(b.call(withdraw, { decision, wording: theirs.wording }, { expect: theirs.revision }), only("competing"));
+    await assert.rejects(a.call(correctWording, { decision, wording: mine.wording, question: "A third one?" }, { expect: mine.revision }), only("competing"));
+    await assert.rejects(a.end(undefined, mine), only("competing"));
+    await assert.rejects(a.end(0, mine), only("competing"));
+    assert.equal(JSON.stringify(row(a).ballots), ballots);
+    assert.equal(row(a).outcome ?? null, null);
+  };
+  await refused();
+
+  const choose = (at: typeof a, field: string, take: string, expect = row(at).$.revision) => {
+    const [name, member] = field.split("/");
+    return at.call(resolveConflict, { of: decisions.id, key: decision, field: name!, ...member && { member }, take }, { expect });
+  };
+  const question = clashes(a).find(one => one.field === "question")!, mine = a.me.wrote(decisions, decision, "question")!.act, reviewed = row(other).$.revision;
+  await assert.rejects(choose(b, "question", question.wrote.act), only("not-owner"));
+  await choose(a, "question", question.wrote.act);
+  assert.equal(row(a).question, question.value);
+  await all();
+  assert.deepEqual(clashes(b).map(one => one.field), ["options/" + first], "one choice settles one field");
+  await refused();
+  await assert.rejects(choose(other, "question", mine, reviewed), only("changed"), "the other device chooses again only after seeing the choice made here");
+  assert.equal(row(other).question, question.value);
+  const kept = row(a).options.find(one => one.id === first)!.words;
+  await choose(a, "options/" + first, "shown");
+  await all();
+  await world.run();
+
+  for (const at of [a, b, other]) {
+    const now = await at.get();
+    assert.deepEqual([row(at).$.open, now.state, now.question, now.options.find(one => one.id === first)!.words], [[], "open", question.value, kept]);
+    assert.deepEqual([now.poll!.ballots.map(one => [one.voter, one.labels]), now.poll!.excluded, now.poll!.revote], [[["bob", ["B"]]], [], []]);
+  }
+  await b.cast(0);
+  await all();
+  assert.deepEqual((await a.get()).poll!.ballots.map(one => [one.voter, one.labels]), [["bob", [kept]]]);
 });
 
 test("a plurality short of a requested strict majority waits for the owner", { tags: ["decision.voters"] }, async () => {

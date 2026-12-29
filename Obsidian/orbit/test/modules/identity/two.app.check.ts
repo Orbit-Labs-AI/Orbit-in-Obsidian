@@ -9,10 +9,10 @@ import { deliver } from "./deliver.ts";
 const [language = "en", shots] = process.argv.slice(2), zh = language === "zh";
 const L = zh
   ? { mine: "是我的", allow: "开始接受", rename: "改名", remove: "移除", removing: "移除设备", wrote: "是我写的", takeBack: "收回", advanced: "高级", agents: "这里的 Agent", devices: "我的设备",
-      asks: "“iPad”是你的吗？", phoneAsks: "“iPhone”是你的吗？", oneAsks: "“iPad”也在用它，是你的吗？", step: "还差一步：在“iPad”上点一下", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "可以从这里请它做事",
+      asks: "“iPad”是你的吗？", phoneAsks: "“iPhone”是你的吗？", oneAsks: "“iPad”也在用它，是你的吗？", step: "还差一步：在“iPad”上点一下", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "在“iPad”上，可以从这里请它做事",
       still: "“iPhone”还接受“iPad”", isNew: "当作新设备", earlier: "这台设备被识别为新设备之前", failed: "未能保存", name: "书桌", first: "白", rest: "鹭" }
   : { mine: "It’s mine", allow: "Allow requests", rename: "Rename", remove: "Remove", removing: "Remove device", wrote: "I wrote that", takeBack: "Take it back", advanced: "Advanced", agents: "Agents here", devices: "My devices",
-      asks: "Is iPad yours?", phoneAsks: "Is iPhone yours?", oneAsks: "iPad uses it too. Is it yours?", step: "One step left: press once on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "Can be asked from here",
+      asks: "Is iPad yours?", phoneAsks: "Is iPhone yours?", oneAsks: "iPad uses it too. Is it yours?", step: "One step left: press once on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "On iPad, and you can ask it from here",
       still: "iPhone still lets iPad in", isNew: "counts this device as a new one", earlier: "before this device was treated as a new one", failed: "Could not save", name: "Study", first: "Har", rest: "bour" };
 
 const session = await openOrbitApp({ name: "identity-two-" + language, deadlineMs: 170_000, seedFiles: { "Notes/Welcome.md": "# Welcome\n" } });

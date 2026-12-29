@@ -49,6 +49,18 @@ const searchText = () => hand.run(
   () => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " "),
 );
 
+const findButton = (words: string, look: boolean) => {
+  const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")]
+    .filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+  if (found && !look) found.scrollIntoView({ block: "center" });
+  return !!found;
+};
+const press = async (label: string, words: string) => {
+  await hand.until(label + ": no " + words, findButton, words, true);
+  await hand.run(findButton, words, false);
+  await hand.press(label, words);
+};
+
 await walk(session, hand, "tool-settings in Obsidian", ready, [
     ["Agents settings shows tool.approvals default sentence and restores a person exception with saw-time revision", async () => {
       await hand.run(() => {
@@ -71,35 +83,34 @@ await walk(session, hand, "tool-settings in Obsidian", ready, [
       );
       await hand.picture("1-agents-approvals");
 
-      await hand.press("restore default approval", "Restore default");
+      await press("restore default approval", "Restore default");
       await hand.until("approval deleted via Press.expect revision", async () => {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.approvals");
         return [...orbit.me.all(col)].length === 0;
       });
       assert.equal(await approvalCount(), 0);
+      await hand.until("exception row removed from Agents settings", () => !(document.querySelector<HTMLElement>(".vertical-tab-content-container")?.innerText ?? "").includes("Restore default"));
       const afterText = await settingsText();
       assert.equal(afterText.includes("Restore default"), false, "exception row removed after Restore default");
     }],
 
     ["Agents Advanced shows tool.programs and opens connectDialog cleanly", async () => {
-      await hand.run(() => {
-        const container = document.querySelector<HTMLElement>(".vertical-tab-content-container")!;
-        const target = [...container.querySelectorAll<HTMLElement>('button, [role="button"], .setting-item')]
-          .find(el => /^Advanced\b/.test(el.innerText.trim()));
-        if (!target) throw new Error("Advanced row not found");
-        target.click();
-      });
+      await hand.reach("open Advanced settings", () =>
+        [...document.querySelectorAll<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold")]
+          .find(el => /^Advanced settings\b/.test(el.innerText.trim())) ?? null,
+      );
       await hand.until(
         "tool.programs renders in Advanced",
         () => {
+          const fold = document.querySelector<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold");
           const text = document.querySelector<HTMLElement>(".vertical-tab-content-container")?.innerText ?? "";
-          return text.includes("Connect a program") && text.includes("Save the instructions");
+          return fold?.getAttribute("aria-expanded") === "true" && text.includes("Connect a program") && text.includes("Save the instructions");
         },
       );
       await hand.picture("2-agents-programs");
 
-      await hand.press("open Connect a program dialog", "Connect a program");
+      await press("open Connect a program dialog", "Connect a program");
       await hand.until(
         "connectDialog opens",
         () => !!document.querySelector(".orbit-dialog .orbit-tool-connect"),

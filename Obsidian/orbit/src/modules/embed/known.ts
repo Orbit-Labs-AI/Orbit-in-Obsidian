@@ -1,9 +1,11 @@
 import { kinds, type KindCode, type KindData } from "../../contracts/component.ts";
 import { items as detailItems, openItem, type ItemCode, type ItemData, type ItemNow, type Line, type Said } from "../../contracts/detail.ts";
 import { linkedKinds, type LinkedCode, type LinkedKind, type LinkedNow, type LinkForm } from "../../contracts/embed.ts";
-import { Refusal, type Context, type Eye, type Item, type Key, type Name, type Stay, type Stop } from "../../kernel/index.ts";
-import { kindsFor, type Knows } from "../../shared/block/read.ts";
-import { kindOfItem, writeItemMarkdown } from "../../shared/item-link.ts";
+import { Refusal, type Context, type Item, type Key, type Look, type Name, type Stay, type Stop } from "../../kernel/index.ts";
+import { kindsFor, read, type Knows } from "../../shared/block/read.ts";
+import { write } from "../../shared/block/write.ts";
+import { itemTitle, kindOfItem, writeItemMarkdown } from "../../shared/item-link.ts";
+import { dress } from "../../shared/markdown/units.ts";
 
 export interface KnownEntry {
   readonly item: Key;
@@ -33,7 +35,53 @@ export function formatLine(line: Line | undefined, language: "zh" | "en"): strin
   return filled.trim() || null;
 }
 
-function itemNowToLinked(now: ItemNow): LinkedNow {
+const readOnly = { yes: false, code: "read-only", says: { zh: "读取条目时不能执行操作。", en: "An item snapshot cannot run an action." } } as const;
+
+function mayOf(eye: Look): Stay["may"] | undefined {
+  return "may" in eye && typeof eye.may === "function" ? eye.may.bind(eye) : undefined;
+}
+
+export function sharedEye<T extends Look>(eye: T): T {
+  const may = mayOf(eye);
+  return Object.create(eye, {
+    readPrivate: { value: () => false },
+    nameOf: { value: (key: string) => eye.nameOf(key) },
+    ...(may ? { may: { value: may } } : {}),
+    get: {
+      value: (of: Parameters<Look["get"]>[0], key: Parameters<Look["get"]>[1]) => {
+        const rec = eye.get(of, key);
+        return rec && !rec.$.private ? rec : undefined;
+      },
+    },
+    deleted: {
+      value: (of: Parameters<Look["deleted"]>[0], key: Parameters<Look["deleted"]>[1]) => {
+        const rec = eye.deleted(of, key);
+        return rec && !rec.$.private ? rec : undefined;
+      },
+    },
+    deletedOf: {
+      value: (of: Parameters<Look["deletedOf"]>[0]) => [...eye.deletedOf(of)].filter(rec => !rec.$.private),
+    },
+    all: {
+      value: (of: Parameters<Look["all"]>[0]) => eye.all(of, "shared"),
+    },
+    fate: {
+      value: (of: Parameters<Look["fate"]>[0], key: Parameters<Look["fate"]>[1]) => {
+        if (eye.get(of, key)?.$.private || eye.deleted(of, key)?.$.private) return "unknown";
+        return eye.fate(of, key);
+      },
+    },
+    wrote: {
+      value: (of: Parameters<Look["wrote"]>[0], key: Parameters<Look["wrote"]>[1], field: Parameters<Look["wrote"]>[2], member?: string) => {
+        if (eye.get(of, key)?.$.private || eye.deleted(of, key)?.$.private) return null;
+        return eye.wrote(of, key, field, member);
+      },
+    },
+  }) as T;
+}
+
+function itemNowToLinked(now: ItemNow, allowPrivate = true): LinkedNow {
+  if (!allowPrivate && "private" in now && now.private) return { is: "unknown" };
   if (now.fate === "deleted") return { is: "deleted", title: now.item.title };
   if (now.fate === "damaged") return { is: "here", title: now.item.title, state: now.state, ...(now.lines[0] && { says: now.lines[0] }), steps: [] };
   if (now.fate !== "here") return { is: now.fate };
@@ -75,16 +123,20 @@ export class KnownItems {
     return { kinds: kindsFor(all, workspace), workspace, acts: () => [], act: () => null };
   }
 
-  block(item: Key) {
-    const kind = this.blocks.kinds.find(one => one.name === kindOfItem(item));
+  format(item: Key, title: string, form: LinkForm, prefix = ""): string | Name {
+    if (form !== "block") return writeItemMarkdown(item, title, form);
+    const blocks = this.blocks;
+    const kind = blocks.kinds.find(one => one.name === kindOfItem(item));
     const id = kind?.lines["id"]?.takes.read(item);
-    return id && "value" in id && id.value === item ? kind : undefined;
+    if (!kind || !id || !("value" in id) || id.value !== item) return { zh: "这种条目没有实时块。", en: "This kind of item has no live block." };
+    const body = write({ kind, title: itemTitle(title), values: { id: item }, inputs: {}, at: {} }, null);
+    return read(body, blocks).findings[0]?.says ?? dress("```orbit\n" + body + "\n```", prefix);
   }
 
   markdown(item: Key, title: string, form: LinkForm, prefix = ""): string {
-    const kind = form === "block" ? this.block(item) : form;
-    if (!kind) throw new Refusal("no-block", { zh: "这种条目没有实时块。", en: "This kind of item has no live block." });
-    return writeItemMarkdown(item, title, kind, prefix);
+    const result = this.format(item, title, form, prefix);
+    if (typeof result !== "string") throw new Refusal("no-block", result);
+    return result;
   }
 
   #say(name: Name): string {
@@ -120,14 +172,11 @@ export class KnownItems {
     return null;
   }
 
-  async snapshot(item: Key, eye: Eye): Promise<KnownEntry> {
-    const kind = kindOfItem(item);
-    const provider = await this.#findProvider(kind);
-    if (!provider) return this.describe(item, { is: "unknown" });
-
-    const stay = Object.create(eye, {
+  #stayFor(eye: Look): Stay {
+    return Object.create(eye, {
       on: { value: () => {} },
       leaving: { value: () => {} },
+      signal: { value: "signal" in eye ? (eye as { readonly signal: AbortSignal }).signal : this.#context.signal },
       me: { value: this.#context.me },
       workspace: { value: this.#context.workspace },
       role: { value: () => this.#context.role() },
@@ -140,38 +189,80 @@ export class KnownItems {
       rights: { value: (...args: Parameters<Context["rights"]>) => this.#context.rights(...args) },
       modules: { value: (...args: Parameters<Context["modules"]>) => this.#context.modules(...args) },
       answer: { value: (...args: Parameters<Context["answer"]>) => this.#context.answer(...args) },
-      call: { value: (...args: Parameters<Stay["call"]>) => this.#context.own.call(...args) },
+      may: { value: mayOf(eye) ?? (() => readOnly) },
+      call: { value: () => { throw new Refusal(readOnly.code, readOnly.says); } },
     }) as Stay;
+  }
+
+  #isHiddenPrivate(code: ItemCode, item: Key, eye: Look): boolean {
+    if (eye.readPrivate() || !code.isPrivate) return false;
+    try { return code.isPrivate(item, this.#stayFor(this.#context)); } catch { return true; }
+  }
+
+  snapshotSync(item: Key, eye: Look): KnownEntry | null {
+    const kind = kindOfItem(item);
+    const allowPrivate = eye.readPrivate();
+    const stay = this.#stayFor(eye);
+    const linked = this.#linkedKinds.find(one => one.data.kind === kind);
+    if (linked?.code) {
+      let emitted: LinkedNow | undefined;
+      let stop: Stop | undefined;
+      try {
+        stop = linked.code.watch(item, stay, v => { emitted = v; });
+      } catch {
+        return this.describe(item, { is: "unknown" });
+      } finally {
+        stop?.();
+      }
+      if (emitted) return this.describe(item, emitted);
+    }
+    const detail = this.#detailItems.find(one => one.data.kind === kind);
+    if (detail?.code) {
+      if (this.#isHiddenPrivate(detail.code, item, eye)) return this.describe(item, { is: "unknown" });
+      if (detail.code.now) {
+        try { return this.describe(item, itemNowToLinked(detail.code.now(item, stay), allowPrivate)); } catch { return this.describe(item, { is: "unknown" }); }
+      }
+    }
+    if (allowPrivate) {
+      const latest = this.#subs.get(item)?.latest;
+      if (latest) return this.describe(item, latest);
+    }
+    return null;
+  }
+
+  async snapshot(item: Key, eye: Look): Promise<KnownEntry> {
+    const kind = kindOfItem(item);
+    const provider = await this.#findProvider(kind);
+    if (!provider) return this.describe(item, { is: "unknown" });
+
+    const allowPrivate = eye.readPrivate();
+    if (provider.type === "detail" && this.#isHiddenPrivate(provider.code, item, eye)) {
+      return this.describe(item, { is: "unknown" });
+    }
+    const stay = this.#stayFor(eye);
 
     if (provider.type === "detail" && provider.code.now) {
       try {
-        return this.describe(item, itemNowToLinked(provider.code.now(item, stay)));
+        return this.describe(item, itemNowToLinked(provider.code.now(item, stay), allowPrivate));
       } catch {
         return this.describe(item, { is: "unknown" });
       }
     }
 
-    const now = await new Promise<LinkedNow>(resolve => {
-      let settled = false;
-      let stop: Stop | undefined;
-      const done = (val: LinkedNow) => {
-        if (settled) return;
-        settled = true;
-        void Promise.resolve().then(() => stop?.());
-        resolve(val);
-      };
-      try {
-        if (provider.type === "detail") {
-          stop = provider.code.watch(item, stay, v => done(itemNowToLinked(v)));
-        } else {
-          stop = provider.code.watch(item, stay, v => done(v));
-        }
-      } catch {
-        done({ is: "unknown" });
-      }
-      if (!settled) void Promise.resolve().then(() => done({ is: "unknown" }));
-    });
-    return this.describe(item, now);
+    let now: LinkedNow | undefined;
+    const first = (value: LinkedNow) => { now ??= value; };
+    let stop: Stop | undefined;
+    try {
+      stop = provider.type === "detail"
+        ? provider.code.watch(item, stay, value => first(itemNowToLinked(value, allowPrivate)))
+        : provider.code.watch(item, stay, first);
+      if (!now) await Promise.resolve();
+    } catch {
+      first({ is: "unknown" });
+    } finally {
+      stop?.();
+    }
+    return this.describe(item, now ?? { is: "unknown" });
   }
 
   watch(item: Key, stay: Stay, show: (now: LinkedNow) => void): Stop {

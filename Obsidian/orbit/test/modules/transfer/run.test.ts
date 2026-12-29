@@ -1,9 +1,14 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-records.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { surroundings } from "../../../src/contracts/services.ts";
+import { transport } from "../../../src/contracts/sync.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { listRemarks, oldVersion, start, transferModule, transferStatus, updateRemark, type OldVersion } from "../../../src/contracts/transfer.ts";
-import { collection, contract, give, implement, key, offer, text } from "../../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, offer, text, updateSettings } from "../../../src/kernel/index.ts";
 import { sources } from "../../../src/modules/transfer/records/source.ts";
 import { trackMoves } from "../../../src/modules/transfer/records/moves.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -51,6 +56,52 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
+test("an old task on line zero and later damaged records survive transfer and retry with one-based locations", { tags: ["transfer.quarantine-unreadable-note"] }, async t => {
+  const world = new World();
+  const taskId = "44444444-4444-4444-8444-444444444444", event = "55555555-5555-4555-8555-555555555555";
+  const path = `Collaboration/log/events/${event}.json`, damaged = "Collaboration/log/events/damaged.json", policy = "Collaboration/tasks-db/log.jsonl";
+  const source = new Map([
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Collaboration/team/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] })],
+    [path, JSON.stringify({
+      schema: 1, id: event, actor: "ada", at: "2026-09-01T11:00:00Z", entity: "task", entityId: taskId, parents: [],
+      patch: { owner: "ada", title: "Review spec", status: "todo", cycle: "Sprint 1" },
+    })],
+    [damaged, "{not valid json"],
+    [policy, "{first\n{second"],
+  ]);
+  const device = new Device(world, modules.filter(({ of }) => ["transfer", "sync", "guard", "docmodel", "task", "project", "anchor", "detail", "editor"].includes(of.id)), "gh-ada");
+  device.setup = () => ({
+    person: "gh-ada", workspace: { kind: "team", name: "TeamVault" }, environment: { device: "computer", role: "maintainer" },
+    services: [
+      offer(surroundings, { ...hostDevice({ isPhone: false }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
+      offer(transport, {
+        state: { phase: "settled", waiting: 0, since: "2026-12-29T10:00:00.000Z", says: null, cause: null },
+        watch: () => () => {}, held: () => [], choices: () => null, choose: async () => false, keepBranch: async () => false,
+        followAgain: async () => false, place: () => null, use() {}, nudge() {}, suspend() {}, async drained() {}, async now() {},
+      }),
+      offer(oldVersion, {
+        async records() { return { store: "team" as const, host: { paths: () => source.keys(), roster: [{ login: "ada" }], read: async path => source.get(path) } }; },
+        read: async path => source.get(path) ?? null, devices: async () => [],
+      }),
+    ],
+  });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  await world.finish(orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    equal((await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out.whole, true);
+    equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
+    const { remarks } = (await world.finish(orbit.me.call(listRemarks, {}))).out;
+    const task = remarks.find(row => row.path === path && row.kind === "cycle");
+    deepStrictEqual([task?.line, task?.endLine], [1, 1]);
+    deepStrictEqual(remarks.filter(row => row.path === policy && row.words).map(row => [row.line, row.words]).sort(), [[1, "{first"], [2, "{second"]]);
+    ok(remarks.some(row => row.path === damaged && row.line === undefined));
+  }
+});
+
 test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
   const entries = { "here-orbit-ui-draft:bad": "{", "here-orbit-ui-draft:ok": '{"text":"untouched"}',
     "other-orbit-ui-draft:notice": '{"text":"other vault"}', "here-orbit-decisions-drafts:ada2": '{"version":1}' };
@@ -96,6 +147,8 @@ test("a mixed vault reads Personal notification data only for the recognized sou
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
     ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
     [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
+    [`.obsidian/plugins/orbit-notify/activity/${soloId}/log.jsonl`, "local changes"],
+    [`.obsidian/plugins/orbit-notify/activity/${soloId}/stats/days.json`, "daily words"],
   ]);
   const app = { loadLocalStorage: (key: string) => here[key], vault: { configDir: ".obsidian", adapter: {
     stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
@@ -113,11 +166,19 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
   await rejects(mixed.file("orbit-identity", "data.json"), { code: "forbidden" });
   await rejects(mixed.file("orbit-notify", "../data.json"), { code: "forbidden" });
+  equal(await mixed.file("orbit-notify", `activity/${soloId}/log.jsonl`), "local changes");
+  equal(await mixed.file("orbit-notify", `activity/${soloId}/stats/days.json`), "daily words");
+  for (const name of [`activity/${teamId}/log.jsonl`, `activity/${soloId}/snapshot.json`, `activity/${soloId}/../log.jsonl`, "activity/device/stats/days.json"]) {
+    await rejects(mixed.file("orbit-notify", name), { code: "forbidden" });
+  }
+  await rejects(mixed.list("orbit-notify", "activity"), { code: "forbidden" });
+  await rejects(mixed.file("orbit-identity", `activity/${soloId}/stats/days.json`), { code: "forbidden" });
   files.delete("Orbit/store.json");
   const team = (await source.records(new AbortController().signal))!.host.device!;
   deepStrictEqual(team.ids, [teamId]);
   deepStrictEqual(await devices(), [[teamId, "ada"]]);
   await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
+  await rejects(team.file("orbit-notify", `activity/${soloId}/log.jsonl`), { code: "forbidden" });
 });
 
 test("old move chains follow the original document, not the new note at its former path", { tags: ["document.move-tracking"] }, async () => {
@@ -132,15 +193,24 @@ test("old move chains follow the original document, not the new note at its form
   deepStrictEqual(paths, [...files.keys()]);
   equal(trail.moved("A.md", "2026-09-01T00:00:00Z"), "C.md");
   equal(trail.moved("A.md", "2026-09-04T00:00:00Z"), "D.md");
+  equal(trail.moved("A.md", "2026-09-05T00:00:00Z", false), "D.md");
   const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
     progress() {}, report() {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "D.md" ? "file:later" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");
   equal(scans[1]!.source(one).input.person("me"), "self");
   equal(input.private("A.md"), true);
   equal(input.file("A.md", "2026-09-01T00:00:00Z"), "file:secret");
+  equal(input.file("A.md", "2026-09-04T00:00:00Z"), "file:later");
+  equal(input.file("A.md", "2026-09-05T00:00:00Z"), "file:reused");
+  files.set("Collaboration/log/documents/2.json", JSON.stringify({ schema: 1, id: "2", documentId: "two", event: "deleted", path: "A.md", to: "", by: "mira", at: "2026-09-04T10:00:00Z" }));
+  const deleted = trackMoves(host);
+  const remaining = [];
+  for await (const path of deleted.paths()) remaining.push(path);
+  deepStrictEqual(remaining, [...files.keys()]);
+  equal(deleted.moved("A.md", "2026-09-05T00:00:00Z", false), null);
 });

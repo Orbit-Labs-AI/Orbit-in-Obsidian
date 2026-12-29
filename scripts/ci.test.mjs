@@ -30,7 +30,7 @@ import {
 } from "./ci.mjs";
 import { stageNextPackage } from "./stage-next-package.mjs";
 
-const linuxParts = Array.from({ length: 12 }, (_, i) => String(i + 1));
+const linuxParts = Array.from({ length: 18 }, (_, i) => String(i + 1));
 
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
@@ -539,7 +539,6 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       selectPackageTests: options.selectPackageTests ?? (() => []),
       writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
-        if (args[0] === "rev-parse") return args.at(-1) === "HEAD" ? "current" : options.newest ?? "current";
         if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
         if (args[0] === "ls-files") return [...repoFiles, ...(options.extraFiles ?? [])].join("\0") + "\0";
         if (args[0] === "diff") return changed.join("\0") + "\0";
@@ -645,8 +644,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   assert.ok(!bootstrap.steps.some(step => step.startsWith("run:node --test") || step.startsWith("npm:test")));
   assert.ok(runRecorded(["README.md"], { phase: "group", group: "1", mode: "full",
     env: { ...marker, CI_ROUND_OUT: "out" } }).steps.some(step => step.includes("kit/beta/test/display.test.mjs")));
-  const stale = runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker, newest: "other" });
-  assert.deepEqual(stale, { steps: [], outputs: ["stale=true"] });
+  assert.deepEqual(runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker }).outputs, roundOutputs);
 
   const affectedUiSet = [
     "test/modules/b.test.ts",
@@ -1148,12 +1146,14 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   });
 
   assert.notEqual(forkBase, nextHead);
-  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
+  const newer = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "chore(repo): advance next during checkout");
+  git("update-ref", "refs/remotes/origin/next", newer);
+  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
     "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
     `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full", "output:windows_checks=false"
-  ], "a docs-only push rechecks the merged product and schedules all Linux shares, without a PR title");
+  ], "a docs-only marker checks its own commit and schedules every Linux share even after next advances");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -1468,7 +1468,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /PR_TITLE:\s*\$\{\{\s*github\.event\.pull_request\.title\s*\}\}/);
   assert.match(jobBlocks.fast, /fetch-depth:\s*0/);
-  assert.match(jobBlocks.fast, /stale:\s*\$\{\{\s*steps\.check\.outputs\.stale\s*\}\}/);
+  assert.doesNotMatch(jobBlocks.fast, /\bstale\b/);
   assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
   assert.match(jobBlocks.fast, /test_groups:\s*\$\{\{\s*steps\.check\.outputs\.test_groups\s*\}\}/);
@@ -1699,7 +1699,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     draft = false,
     deleted = false,
     forced = false,
-    stale = false,
     action,
     label = undefined,
     labels = ["state: ready"],
@@ -1734,8 +1733,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
         outputs: {
           test_groups: fastResult === "success" ? testGroups : "",
           test_mode: fastResult === "success" ? testMode : "",
-          windows_checks: fastResult === "success" ? windowsChecks : "",
-          stale: stale ? "true" : ""
+          windows_checks: fastResult === "success" ? windowsChecks : ""
         }
       }
       : { result: "skipped", outputs: { test_groups: "", test_mode: "", windows_checks: "" } };
@@ -1801,7 +1799,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     { ...cross, packageTestsRuns: true });
   assert.equal(simulateWorkflow({ ...request, cancelled: true }).verifyRuns, false);
   assert.deepEqual(simulateWorkflow({ eventName: "push" }), real);
-  assert.deepEqual(simulateWorkflow({ eventName: "push", stale: true }), { ...skipped, group: real.group, fastRuns: true });
   for (const mode of [full, affected]) {
     assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...real, packageTestsRuns: true });
   }

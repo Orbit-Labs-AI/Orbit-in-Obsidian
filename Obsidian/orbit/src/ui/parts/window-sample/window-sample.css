@@ -1,83 +1,108 @@
 @layer orbit.parts {
   .orbit-window-sample {
-    display: grid;
-    grid-template-columns: 30% minmax(0, 1fr);
+    display: block;
     inline-size: 100%;
     aspect-ratio: 8 / 5;
     overflow: hidden;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--orbit-round);
     background: var(--background-primary);
+    container-type: inline-size;
+  }
+
+  /* A picture grows and shrinks as a whole: everything in it is measured by its width. */
+  .orbit-window-sample-inside {
+    display: grid;
+    grid-template-columns: 27% minmax(0, 1fr);
+    block-size: 100%;
+    font-size: 3.7cqi;
+    font-weight: 400;
+    line-height: 1.5;
+    white-space: nowrap;
+    user-select: none;
   }
 
   .orbit-window-sample-side {
     display: grid;
     align-content: start;
-    gap: 9%;
-    padding: 16% 14%;
+    gap: 0.35em;
+    padding: 1.4em 0.7em;
     background: var(--background-secondary);
+    color: color-mix(in oklab, var(--text-normal) 78%, var(--background-secondary));
+  }
+
+  .orbit-window-sample[data-custom] .orbit-window-sample-side {
+    color: var(--text-muted);
+  }
+
+  .orbit-window-sample-folder {
+    overflow: hidden;
+    padding: 0.2em 0.7em;
+    border-radius: 0.5em;
+  }
+
+  .orbit-window-sample-folder[data-open] {
+    background: color-mix(in srgb, var(--text-normal) 9%, transparent);
+    color: var(--text-normal);
   }
 
   .orbit-window-sample-page {
     display: grid;
     align-content: start;
-    gap: 9%;
-    padding: 8% 11%;
-  }
-
-  .orbit-window-sample-text {
-    display: grid;
-    gap: 5px;
-  }
-
-  .orbit-window-sample-bar {
-    display: block;
-    block-size: 3px;
-    border-radius: 2px;
-    background: var(--text-faint);
-    opacity: 0.55;
-  }
-
-  .orbit-window-sample-side > .orbit-window-sample-bar:nth-child(2) {
-    background: var(--text-normal);
-    opacity: 1;
-  }
-
-  .orbit-window-sample-bar:nth-child(even) {
-    inline-size: 72%;
+    padding: 1.4em 1.8em;
+    color: var(--text-normal);
   }
 
   .orbit-window-sample-title {
-    display: block;
-    inline-size: 56%;
-    block-size: 6px;
-    border-radius: 3px;
-    background: var(--text-normal);
+    font-size: 1.65em;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .orbit-window-sample-text {
+    overflow: hidden;
+    margin-block-start: 0.4em;
   }
 
   .orbit-window-sample-card {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) 26%;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 8%;
-    padding: 7% 8%;
+    gap: 0.7em;
+    margin-block-start: 1.5em;
+    padding: 0.75em 0.8em 0.75em 1em;
     border: 1px solid var(--background-modifier-border);
-    border-radius: calc(var(--orbit-round) * 0.75);
+    border-radius: 0.9em;
     background: var(--menu-background);
   }
 
   .orbit-window-sample-ring {
     display: block;
-    inline-size: 9px;
-    block-size: 9px;
+    inline-size: 1.15em;
+    block-size: 1.15em;
     border-radius: 50%;
-    box-shadow: inset 0 0 0 1.5px var(--text-muted);
+    box-shadow: inset 0 0 0 0.13em var(--text-muted);
+  }
+
+  .orbit-window-sample-task {
+    overflow: hidden;
   }
 
   .orbit-window-sample-press {
-    display: block;
-    block-size: 9px;
-    border-radius: 4px;
+    padding: 0.2em 0.9em;
+    border-radius: 0.6em;
+    background: var(--orbit-here);
+    color: var(--orbit-ground);
+    font-weight: 600;
+  }
+
+  .orbit-window-sample[data-custom] .orbit-window-sample-press {
     background: var(--interactive-accent);
+    color: var(--text-on-accent);
+  }
+
+  /* A picture says nothing: its words are drawn here, so that nothing in it is text. */
+  .orbit-window-sample [data-word]::before {
+    content: attr(data-word);
   }
 }

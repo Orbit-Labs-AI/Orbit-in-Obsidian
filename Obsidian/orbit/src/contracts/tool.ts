@@ -2,7 +2,7 @@ import {
   agentEntry, collection, contract, dialog, either, flag, give, json, key, list, maybe, moment, number, one, operation, orNull, point, questions, service, settingsPart, shape, text, whole, writes,
   type AnyOperation, type Json, type Name, type Of, type Rec, type Service, type Speaker,
 } from "../kernel/index.ts";
-import { agentModule, belowAnswer } from "./agent.ts";
+import { agentModule, belowAnswer, requestCopies } from "./agent.ts";
 import { patchNote } from "./docmodel.ts";
 import { waiting } from "./inbox.ts";
 import type { RequestKey } from "./mention.ts";
@@ -209,7 +209,7 @@ export const keepPlan = operation({
 export const forgetPlan = operation({
   id: "tool.forget-plan", feature: "tool.changes", does: "write", silent: true, agent: "never",
   name: { zh: "清理旧的修改记录", en: "Clear an old change record" },
-  what: { zh: "只由 Orbit 清理已结束且超过保留数量的修改记录。", en: "Orbit alone removes finished records beyond the retention limit." },
+  what: { zh: "只由 Orbit 清理超过保留数量的已完成记录或随请求抹除的计划。", en: "Orbit alone removes finished records beyond the retention limit or plans for erased requests." },
   input: shape({ plan }), writes: [writes(plans, { delete: true })],
   refuses: { "not-allowed": onlyOrbit },
 });
@@ -390,6 +390,9 @@ export const toolModule = contract({
     approvalsPart,
     give(belowAnswer, { id: "tool.changes", feature: "tool.changes", data: { order: 5 } }),
     connectDialog,
+    give(requestCopies, { id: "tool.erase-copies", feature: "store.erase-copies", data: {
+      collections: [plans.id], label: { zh: "Agent 的修改计划", en: "Agent change plans" },
+    } }),
     give(outside, { id: "tool.outside-here", feature: "tool.programs", data: {} }),
     planDialog,
     programsPart,

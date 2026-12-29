@@ -76,7 +76,7 @@ function kill(pid: number, signal: NodeJS.Signals) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ESRCH") return;
     if (code === "EPERM") {
-      const rows = execFileSync("ps", ["-axo", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 1500 });
+      const rows = execFileSync("ps", [process.platform === "darwin" ? "-axo" : "-eo", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 1500 });
       const alive = rows.trim().split("\n").some(line => {
         const [id, group, state] = line.trim().split(/\s+/);
         return !/^Z|E/.test(state ?? "") && (pid < 0 ? Number(group) === -pid : Number(id) === pid);
@@ -87,7 +87,8 @@ function kill(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, stop: AbortSignal, log: string) {
+export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, stop: AbortSignal, log: string) {
+  stop.throwIfAborted();
   const start = performance.now();
   const fd = openSync(log, "wx+");
   try {
@@ -122,6 +123,33 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
     }
   } finally {
     closeSync(fd);
+  }
+}
+
+async function endProfileProcesses(profile: string): Promise<void> {
+  const pids = new Set<number>();
+  if (process.platform === "win32") {
+    for (const row of await listProcesses()) {
+      if (row.pid > 1 && row.command.includes("--user-data-dir=" + profile + sep)) pids.add(row.pid);
+    }
+  } else {
+    const flags = process.platform === "darwin" ? ["-Eww", "-axo", "pid=,command="] : ["axeww", "-o", "pid=,command="];
+    const out = execFileSync("ps", flags, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5000 });
+    const envPattern = new RegExp(`(?:ORBIT_E2E_TMP|TMPDIR)=${profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      if (pid > 1 && pid !== process.pid && (envPattern.test(line) || line.includes("--user-data-dir=" + profile))) pids.add(pid);
+    }
+  }
+  for (const pid of pids) kill(pid, "SIGKILL");
+  for (const end = Date.now() + 3000; pids.size > 0 && Date.now() < end;) {
+    const waiting = [...pids].filter(pid => {
+      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+    });
+    if (!waiting.length) return;
+    await new Promise(done => setTimeout(done, 50));
   }
 }
 
@@ -201,11 +229,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
       return false;
     } finally {
       save();
-      // On macOS Launch Services starts Obsidian outside the check's process group.
-      for (const row of await listProcesses()) {
-        if (row.command.includes("--user-data-dir=" + profile + sep)) kill(row.pid, "SIGKILL");
-      }
-      rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      try { await endProfileProcesses(profile); } finally { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
     }
   }
 
@@ -228,6 +252,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     save();
     if (!packageDir) {
       const built = await launch(dir, ["scripts/build.ts", "--out", build], process.env, 60_000, stop, join(scratch, "build.log"));
+      stop.throwIfAborted();
       if (built.timedOut || built.exit !== 0) throw new Error("Build failed: " + built.tail.slice(-1500));
     }
     const retry = new Set<Check>();
@@ -251,7 +276,8 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     stop.throwIfAborted();
     run.state = checks.some(check => check.state === "failed") ? "failed" : checks.some(check => check.state === "missing") ? "broken" : "passed";
   } catch (error) {
-    const why = String(error).split("\n")[0]!;
+    const reason: unknown = stop.aborted ? stop.reason : error;
+    const why = (reason instanceof Error ? reason.message : String(reason)).split("\n")[0]!;
     console.error(error);
     for (const check of checks) if (!check.tries.length) { check.why = why; line(check); }
   } finally {

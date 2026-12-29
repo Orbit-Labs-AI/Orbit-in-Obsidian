@@ -283,6 +283,52 @@
 | `missing` | 找不到这条消息 |
 | `team-only` | 这项功能仅在团队空间可用 |
 
+### 从旧版存储接管：消息 (`message.import-messages`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；维护者 |
+| 所属功能 | `message.old-messages` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
+### 接管到此个人仓库：消息 (`message.import-messages-solo`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；个人空间 |
+| 所属功能 | `message.old-messages` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
 ### 列出消息 (`message.list`)
 
 列出消息，新的在前。Agent 只会得到写给它的和它写的；标为已读用 inbox.update。

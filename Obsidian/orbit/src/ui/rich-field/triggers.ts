@@ -97,6 +97,9 @@ interface Open {
   readonly from: number;
   readonly tail: number;
   readonly found: TriggerFound;
+  readonly rest: readonly Opened[];
+  readonly place: Place;
+  readonly noteBody: boolean;
 }
 
 function rowsFor({ trigger, asking }: Open, items: readonly unknown[]): Row[] {
@@ -382,7 +385,7 @@ export class Triggers extends EditorSuggest<Row> {
     };
   }
 
-  #find(cursor: EditorPosition, editor: Editor): Open | null {
+  #find(_cursor: EditorPosition, editor: Editor): Open | null {
     const place = this.#where(editor);
     const { cm: view } = editor as WithView;
     if (!place || !view) return null;
@@ -392,48 +395,66 @@ export class Triggers extends EditorSuggest<Row> {
     const candidates = openedAll(this.all, context.prefix, context.where);
     if (!candidates.length) return null;
     const { main, at } = place;
-    const mainHead = main.state.selection.main.head;
-    const activePicks = picksOf(main.state);
-
-    const noteBody = at.note && main === view && !(editor as WithView).inTableCell;
+    const noteBody = Boolean(at.note && main === view && !(editor as WithView).inTableCell);
     if (context.where === "orbit-fence" && !noteBody) return null;
-    for (const { trigger, query } of candidates) {
-      if (at.where === "note" && trigger.waiting && !noteBody) continue;
-      const length = query.length + trigger.opens.length;
-      const from = head - length;
-      const mainFrom = mainHead - length;
-      if (activePicks.some(pick => pick.from === mainFrom)) continue;
-      const before = this.#inside;
-      const inside =
-        before?.trigger === trigger && before.view === view && before.from === from ? before.items : [];
-      this.#abortAsked();
+    for (let i = 0; i < candidates.length; i += 1) {
+      const chosen = candidates[i]!;
+      const rest = candidates.slice(i + 1).filter(one => one.from === chosen.from && one.query === chosen.query);
+      const open = this.#openCandidate(place, view, main, context.where, context.fence, view.state.doc.length - head, chosen, rest, noteBody);
       if (place.signal?.aborted) return null;
-      const asked = new AbortController();
-      this.#asked = asked;
-      this.#openLife = fieldLife(view.dom);
-      if (place.signal) {
-        this.#openLife.on(place.signal, "abort", () => {
-          this.close();
-        }, { once: true });
-      }
-      const asking: Asking = {
-        ...at, query, where: context.where, inside, signal: asked.signal,
-        ...(context.fence !== undefined && { fence: context.fence }),
-      };
-      const found = this.#calls.run(trigger.id, "find", () => trigger.find(asking));
-      if (!found) continue;
-      if (isProgressiveFound(found)) {
-        if (!found.items.length && !inside.length && /\s/.test(query)) {
-          this.#abortAsked();
-          continue;
-        }
-      } else if (found instanceof Promise ? context.where !== "orbit-fence" && /\s/.test(query) : !found.length && !inside.length) {
-        this.#abortAsked();
-        continue;
-      }
-      return { trigger, asking, view, main, from, tail: view.state.doc.length - head, found };
+      if (open) return open;
     }
     return null;
+  }
+
+  #openCandidate(
+    place: Place,
+    view: EditorView,
+    main: EditorView,
+    where: Asking["where"],
+    fence: string | undefined,
+    tail: number,
+    candidate: Opened,
+    rest: readonly Opened[],
+    noteBody: boolean,
+  ): Open | undefined {
+    const { trigger, query } = candidate;
+    const head = view.state.selection.main.head;
+    const length = query.length + trigger.opens.length;
+    const from = head - length;
+    const mainFrom = main.state.selection.main.head - length;
+    if (picksOf(main.state).some(pick => pick.from === mainFrom)) return undefined;
+    if (where === "orbit-fence" && !noteBody) return undefined;
+    if (place.at.where === "note" && trigger.waiting && !noteBody) return undefined;
+    const before = this.#inside;
+    const inside =
+      before?.trigger === trigger && before.view === view && before.from === from ? before.items : [];
+    this.#abortAsked();
+    if (place.signal?.aborted) return undefined;
+    const asked = new AbortController();
+    this.#asked = asked;
+    this.#openLife = fieldLife(view.dom);
+    if (place.signal) {
+      this.#openLife.on(place.signal, "abort", () => {
+        this.close();
+      }, { once: true });
+    }
+    const asking: Asking = {
+      ...place.at, query, where, inside, signal: asked.signal,
+      ...(fence !== undefined && { fence }),
+    };
+    const found = this.#calls.run(trigger.id, "find", () => trigger.find(asking));
+    if (!found) return undefined;
+    if (isProgressiveFound(found)) {
+      if (!found.items.length && !inside.length && /\s/.test(query)) {
+        this.#abortAsked();
+        return undefined;
+      }
+    } else if (found instanceof Promise ? where !== "orbit-fence" && /\s/.test(query) : !found.length && !inside.length) {
+      this.#abortAsked();
+      return undefined;
+    }
+    return { trigger, asking, view, main, from, tail, found, rest, place, noteBody };
   }
 
   #appendMore(open: Open, initial: Row[], more: ProgressiveFound["more"]): void {
@@ -481,11 +502,82 @@ export class Triggers extends EditorSuggest<Row> {
     void consume();
   }
 
+  #progressive(open: Open, found: ProgressiveFound): Row[] | Promise<Row[]> {
+    const { trigger, asking } = open;
+    const initial = rowsFor(open, found.items);
+    if (initial.length > 0) {
+      this.#appendMore(open, initial, found.more);
+      return initial;
+    }
+    return (async () => {
+      if (isAsyncIterable<readonly unknown[]>(found.more)) {
+        const iterator = found.more[Symbol.asyncIterator]();
+        try {
+          while (!asking.signal.aborted && this.#open === open) {
+            const step = await iterator.next();
+            if (step.done) return [];
+            const first = rowsFor(open, step.value);
+            if (first.length) {
+              const rest: AsyncIterable<readonly unknown[]> = {
+                [Symbol.asyncIterator]: () => iterator,
+              };
+              this.#appendMore(open, first, rest);
+              return first;
+            }
+          }
+        } catch (error) {
+          if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
+          return [];
+        }
+        return [];
+      }
+      try {
+        return rowsFor(open, await found.more);
+      } catch (error) {
+        if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
+        return [];
+      }
+    })();
+  }
+
+  async #settle(open: Open, found: Promise<readonly unknown[]>): Promise<Row[]> {
+    let items: readonly unknown[];
+    try { items = await found; } catch { items = []; }
+    if (this.#open !== open) return [];
+    if (items.length) return rowsFor(open, items);
+    let current = open, rest = open.rest;
+    while (rest.length) {
+      const [candidate, ...others] = rest;
+      const next = this.#openCandidate(current.place, current.view, current.main, current.asking.where, current.asking.fence, current.tail, candidate!, others, current.noteBody);
+      if (!next) {
+        if (this.#open !== current) return [];
+        rest = others;
+        continue;
+      }
+      this.#open = next;
+      current = next;
+      rest = others;
+      const result = next.found;
+      if (isProgressiveFound(result)) {
+        const rows = await this.#progressive(next, result);
+        if (this.#open !== next) return [];
+        if (rows.length) return rows;
+        continue;
+      }
+      let nextItems: readonly unknown[];
+      if (result instanceof Promise) {
+        try { nextItems = await result; } catch { nextItems = []; }
+      } else nextItems = result;
+      if (this.#open !== next) return [];
+      if (nextItems.length) return rowsFor(next, nextItems);
+    }
+    return [];
+  }
+
   override getSuggestions(): Row[] | Promise<Row[]> {
     const open = this.#open;
     if (!open) return [];
     const { trigger, asking, found } = open;
-    const rows = (items: readonly unknown[]): Row[] => rowsFor(open, items);
     const suggestEl = this.#list.suggestEl;
     if (suggestEl?.ownerDocument) {
       const way = this.#wayEl(suggestEl.ownerDocument);
@@ -501,43 +593,8 @@ export class Triggers extends EditorSuggest<Row> {
         ? [{ command: Platform.isMacOS ? "\u2318 \u21b5" : "Ctrl \u21b5", purpose: trigger.now }]
         : [],
     );
-    if (isProgressiveFound(found)) {
-      const initial = rows(found.items);
-      if (initial.length > 0) {
-        this.#appendMore(open, initial, found.more);
-        return initial;
-      }
-      return (async () => {
-        if (isAsyncIterable<readonly unknown[]>(found.more)) {
-          const iterator = found.more[Symbol.asyncIterator]();
-          try {
-            while (!asking.signal.aborted && this.#open === open) {
-              const step = await iterator.next();
-              if (step.done) return [];
-              const first = rows(step.value);
-              if (first.length) {
-                const rest: AsyncIterable<readonly unknown[]> = {
-                  [Symbol.asyncIterator]: () => iterator,
-                };
-                this.#appendMore(open, first, rest);
-                return first;
-              }
-            }
-          } catch (error) {
-            if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
-            return [];
-          }
-          return [];
-        }
-        try {
-          return rows(await found.more);
-        } catch (error) {
-          if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
-          return [];
-        }
-      })();
-    }
-    return found instanceof Promise ? found.then(rows, () => []) : rows(found);
+    if (isProgressiveFound(found)) return this.#progressive(open, found);
+    return found instanceof Promise ? this.#settle(open, found) : rowsFor(open, found);
   }
 
   override renderSuggestion(row: Row, el: HTMLElement): void {

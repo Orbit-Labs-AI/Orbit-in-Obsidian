@@ -10,13 +10,13 @@ const NOTE = "Harbour.md", OWN = "私有/Pay.md", SECOND = "私有/Second.md";
 const FIRST = "Print the harbour guide", CHILD = "Check the tide table", AFTER = "Send out the winter report", TRASH = "A task that went to the trash", LATER = "A task written after the update", BLANK = "A task I have not finished";
 const TEXT = "Bring **40 copies** to the kiosk", UNSENT = "half a reply about winter", LOST = "These words cannot be saved now", FAILS = "This comment cannot be sent now", DRAFTS = ["document.snapshot"];
 const it = await person("update", { [NOTE]: "# Harbour fees\n\nThe **fee** for small boats is 40 crowns a night.\n", [OWN]: "# Pay\n\nSynthetic text.\n" });
-const { hand, ok, say, step } = it, entries = () => hand.run(() => document.querySelectorAll(".orbit-dialog [data-entry]").length), box = ".orbit-dialog .orbit-composer .cm-content";
+const { hand, ok, say, step } = it, entries = () => hand.run(() => document.querySelectorAll(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]").length), box = ".orbit-dialog .orbit-composer .cm-content, .orbit-margin-card[data-open] .orbit-composer .cm-content", rowSel = ".orbit-dialog .orbit-list-line[data-kind='row'], .orbit-dialog .orbit-item-link, .orbit-margin .orbit-margin-brief, .orbit-margin .orbit-margin-mark";
 const send = async (text: string) => {
   const was = await entries();
   await hand.type(text);
   await wait(200);
   await hand.key(...ENTER, MOD);
-  await hand.until("sent: " + text, was => document.querySelectorAll(".orbit-dialog [data-entry]").length > was, was);
+  await hand.until("sent: " + text, was => document.querySelectorAll(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]").length > was, was);
   await wait(400);
 };
 
@@ -182,7 +182,7 @@ await it.all(async () => {
     await it.into("the reply", box);
     await hand.key("End", "End", 35);
     await hand.key(...ENTER, MOD);
-    await hand.until("the reply is sent", () => document.querySelectorAll(".orbit-dialog [data-entry]").length === 3);
+    await hand.until("the reply is sent", () => document.querySelectorAll(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]").length === 3);
     await it.leave();
   });
   await step("the private note after the update", async () => {
@@ -191,10 +191,10 @@ await it.all(async () => {
     await wait(1500);
     say("what the command says on a private note with an old comment", await it.said());
     await it.shot("private-old");
-    ok("the old comment on the private note is within reach", await hand.run(shows, ".orbit-dialog", "pay is private"), await it.said());
-    if (await hand.run(() => !document.querySelector(".orbit-dialog [data-entry]") && !!(document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link")))) {
-      await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link"));
-      await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry]"));
+    ok("the old comment on the private note is within reach", await hand.run(shows, ".orbit-dialog, .orbit-margin", "pay is private"), await it.said());
+    if (await hand.run((sel: string) => !document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]") && !!document.querySelector(sel), rowSel)) {
+      await hand.reach("the thread in the list", (sel: string) => document.querySelector(sel), rowSel);
+      await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]"));
     }
     if (await hand.run(box => !!document.querySelector(box), box)) {
       say("its draft", await it.composer());
@@ -297,7 +297,7 @@ await it.all(async () => {
     await it.into("the box", box);
     await hand.key(...ENTER, MOD);
     await wait(1500);
-    ok("it can be sent now", await hand.run((text: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(one => one.innerText.includes(text)), FAILS), await it.said());
+    ok("it can be sent now", await hand.run((text: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]")].some(one => one.innerText.includes(text)), FAILS), await it.said());
     await it.leave();
   });
   const s5 = await it.state();

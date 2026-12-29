@@ -81,7 +81,7 @@ export interface RegisterChange {
 
 export interface FileRegister {
   startupMoves?(eye: Look): RegisterChange["moved"];
-  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  privacy(path: string, eye: Look, require?: "existing"): ReturnType<typeof pagePrivacy>;
   keyOf(path: string, eye: Look): FileKey | undefined;
   about(key: FileKey, eye: Look): FileState;
   canonical(key: FileKey, eye: Look): FileKey;
@@ -130,6 +130,7 @@ export const fileRegister = point<Record<string, never>, FileRegister>({
 export const registerChanged = signal<RegisterChange>({
   id: "document.changed",
   feature: "document.move-tracking",
+  replaces: ["team/orbit-identity/event/orbit-moves:changed", "personal/orbit-personal/event/orbit-moves:changed"],
   name: { en: "File register changed", zh: "文件登记已更新" },
 });
 
@@ -266,11 +267,12 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
+  words: [{"zh":"排除 忽略 文件夹 扫描范围 模板 附件","en":"exclude ignore skip folder scan scope templates attachments"},{"zh":"模板里的待办出现在看板上","en":"template checkboxes show up on board"}],
   id: "document.excluded-folders", feature: "document.scan-scope", for: "person", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
-  name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不会在这些文件夹中查找任务和提及，也不会自动改动笔记。你仍可自行编辑或请自己的智能体在私密对话中修改。", en: "Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat." },
+  name: { zh: "不扫描的文件夹", en: "Excluded folders" },
+  what: { zh: "指定 Orbit 跳过扫描的文件夹（例如模板与附件目录）。这些目录中的笔记不会提取任务、提及或审阅，也不会自动写入作者属性；你仍可自己编辑或在私密对话中请 Agent 修改。", en: "Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, but you can still edit them yourself or ask your agent in a private chat." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
     one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
@@ -283,7 +285,7 @@ export const watchedFolders = setting({
   id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
-  what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
+  what: { zh: "限定 Orbit 扫描任务、提及与审阅的文件夹范围；留空则扫描整个仓库。未列入文件夹中的笔记不会被纳入看板或提醒。", en: "Limits where Orbit scans for tasks, mentions, and reviews; leave empty to scan the entire vault. Notes outside these folders are not included in boards or reminders." },
   says: {
     none: { zh: "Orbit 读取{整个仓库}里的笔记。", en: "Orbit reads the notes in {the whole vault}." },
     one: { zh: "Orbit 只读取{<first>}里的笔记。", en: "Orbit reads only the notes in {<first>}." },
@@ -324,6 +326,7 @@ export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
 
 export interface Birth {
   readonly text: string;
+  readonly creditMe?: boolean;
   valid(): boolean;
 }
 export type NoteBirth = (path: string, turn: Pick<Speaker, "by">) => Birth | undefined;
@@ -375,7 +378,8 @@ export const createNote = operation({
   input: shape({
     title, path: maybe(where),
     text: maybe(text(1_000_000, { zh: "正文 Markdown；不写就是空笔记", en: "Its Markdown; left out, the note is empty" })),
-    authors: maybe(list(text(80), 50, { zh: "合著者，仅用于团队；本人和 Agent 由 Orbit 记下", en: "Co-authors, in a team only; Orbit records the person and the agent by itself" })),
+    authors: maybe(list(text(80), 50, { zh: "团队笔记的合著者，不含本人", en: "Co-authors of a team note, excluding yourself" })),
+    creditMe: maybe(flag({ zh: "仅限本人在新建窗口中为这一篇共享笔记署名，不改变团队设置", en: "Credit yourself on this shared note only, from the New note window. Does not change team settings." })),
     key: maybe(text(200, { zh: "这次新建的名称；重复请求时只建一次", en: "A name for this piece of work: asked twice, the note is made once" })),
   }),
   output: shape({

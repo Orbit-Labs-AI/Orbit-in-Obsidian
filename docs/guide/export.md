@@ -12,13 +12,13 @@ On a computer, open the note and run **Export this note**, **Export this note to
 
 Word and PDF exports stop if a note or attachment they need is private or Orbit cannot verify that it is shared. Orbit checks again before saving. Copying as Markdown leaves embedded notes out. To include their text, use the Markdown file preview and check which notes go along.
 
-For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Switch between **Preview** and **Source** above the text, and review **Going along** and **Stays in the vault** beside it. If words from embedded notes are included, a banner above the preview names them with **Leave them out**.
+For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Press **Source** to inspect the Markdown. Check **Going along** and **Stays in the vault** beside or below the text. If the file includes text from other notes, a warning above **Export** names them and offers **Leave them out**.
 
 On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. You can save Word files and Markdown archives. On Obsidian 1.16 or later, if the device supports native printing, choose **PDF** to export one note at a time. For several notes in one PDF, use a computer.
 
 ## Set the page
 
-The preview shows the pages whole, as they will come out. Press a page to read it closely, and press it again to see the whole sheet. For a PDF, paper, orientation and page range stand in the line above the pages; margins, content, page breaks, header and footer, fonts and links open in the line below them.
+The preview shows whole pages. Press a page to read it closely and press it again to return. The format sits on the left above the preview. For PDF, choose paper, orientation and pages on the right. Open **Options** for margins, content, page breaks, headers and footers, fonts and links. In a narrow window, switch between **Preview** and **Options**. The format stays at the top and **Export** at the bottom.
 
 Press the number of pages to choose **All pages** or **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow.
 
@@ -36,7 +36,7 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 **Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
 
-Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices warns that links carry the name of the vault and the paths of notes. From that line you can **preview linked notes**, switch to **text only** or **path text**, or include their preview with **embedded preview**. Word and Markdown always turn links to notes outside the export into plain text.
+Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Above **Export**, choose **Preview linked notes** to inspect them or **Keep the text only** to remove the links. For **Path text** or **Embed linked notes**, open **Options**. Word and Markdown always turn links to notes outside the export into plain text.
 
 ## Choose where the file goes
 
@@ -52,10 +52,10 @@ When your layout is already settled, skip the preview window; when notes belong 
 
 On a computer, **Export this note as last time** reuses your last PDF choices and folder. If those choices would send internal links outside the vault, Orbit opens the export window so you can review them before saving. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
 
-On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device.
+On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device. If you used the Personal edition, Orbit uses your earlier PDF window and extra CSS choices until you change or reset each setting.
 
 ## When something looks wrong
 
 - If Obsidian's built-in PDF dialog opens instead of Orbit's, **Replace built-in PDF export** is off. Search for it in [settings](settings.md#say-what-is-wrong-or-find-a-setting) and turn it back on.
 - If Chinese, Japanese or Korean characters look wrong on Windows or Linux, select a font under **Chinese, Japanese, Korean**. If styling differs from the screen, check **Print styles of the theme** under **Links and saving** and **Extra CSS for PDF export** in [settings](settings.md#change-a-setting).
-- If wide tables or code lines clip, turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or change **Portrait** to **Landscape** (or pick **One long page**). If the line about links appears, press **text only** before saving.
+- If wide tables or code lines clip, turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or change **Portrait** to **Landscape** (or pick **One long page**). If the line about links appears, press **Keep the text only** before saving.

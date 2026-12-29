@@ -9,6 +9,7 @@ import { device as thisDeviceOf, person as personOf, random as hexRandom } from 
 import { projection } from "../../../src/platform/host/storage.ts";
 import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
+import { useCommentDialog } from "./surfaces.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
@@ -33,14 +34,14 @@ interface DialogSnapshot {
   readonly open: boolean;
   readonly text: string;
   readonly entries: readonly EntrySnapshot[];
-  readonly hasComposer: boolean;
+  readonly focused: boolean;
   readonly sideways: number;
 }
 
 async function readDialog(session: OrbitAppSession): Promise<DialogSnapshot> {
   return await session.host.eval(() => {
     const box = document.querySelector<HTMLElement>('[role="dialog"]');
-    if (!box) return { open: false, text: "", entries: [], hasComposer: false, sideways: 0 };
+    if (!box) return { open: false, text: "", entries: [], focused: false, sideways: 0 };
     const entries = [...box.querySelectorAll<HTMLElement>("[data-entry]")].map(el => ({
       id: el.getAttribute("data-entry") ?? "",
       who: el.querySelector<HTMLElement>(".orbit-thread-who")?.innerText?.trim() ?? "",
@@ -59,7 +60,7 @@ async function readDialog(session: OrbitAppSession): Promise<DialogSnapshot> {
       open: true,
       text: box.innerText ?? "",
       entries,
-      hasComposer: Boolean(box.querySelector(".orbit-composer")),
+      focused: Boolean(box.querySelector(".orbit-composer")?.contains(document.activeElement)),
       sideways,
     };
   });
@@ -279,6 +280,7 @@ async function run(): Promise<void> {
   try {
     await session.launch({ enableOrbit: true });
     await pastFirstPage(session);
+    await useCommentDialog(session);
     const localInfo = await waitOrbitReady(session);
 
     await setViewportAndTheme(session, 1100, 820, false);
@@ -289,25 +291,7 @@ async function run(): Promise<void> {
       const ran = w.app.commands.executeCommandById("orbit:comment.open-new");
       if (!ran) throw new Error("Failed to run orbit:comment.open-new");
     }, NOTE_PATH);
-    await waitDialog(session, "open-new dialog ready", snap => snap.open && snap.hasComposer);
-
-    const composerPoint = await session.host.eval(() => {
-      const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content, [role="dialog"] .orbit-composer textarea');
-      if (!el) return null;
-      el.focus();
-      const r = el.getBoundingClientRect();
-      return { x: r.left + Math.min(20, r.width / 2), y: r.top + Math.min(16, r.height / 2) };
-    });
-    assert.ok(composerPoint, "Composer not found");
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"] as const) {
-      await session.host.cdp!.send("Input.dispatchMouseEvent", {
-        type,
-        x: composerPoint.x,
-        y: composerPoint.y,
-        button: type === "mouseMoved" ? "none" : "left",
-        clickCount: type === "mouseMoved" ? 0 : 1,
-      });
-    }
+    await waitDialog(session, "open-new dialog focuses the composer", snap => snap.open && snap.focused);
     await session.host.type(LOCAL_TEXT);
     for (const type of ["keyDown", "keyUp"] as const) {
       await session.host.cdp!.send("Input.dispatchKeyEvent", {

@@ -28,6 +28,25 @@ const stand = () => {
 const openIt = async (screen: Screen) => { await screen.run(stand); await screen.click(await screen.at("#view button")); await screen.rest(60); };
 const follow = async (screen: Screen) => { await screen.click(await screen.at(".orbit-dialog-body:not([inert]) .orbit-item-link")); await screen.rest(60); };
 
+/** A dialog of as many lines as `lines` says, which may change while it is open. */
+const late = async (screen: Screen) => {
+  await screen.run(() => {
+    const { createElement: e, Button } = orbit, lines = orbit.state(1);
+    Object.assign(window, { lines });
+    orbit.stand("view", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, {
+      key: "late", title: ["晚到", "Late"], start: {}, draw: () => Array.from({ length: lines.value }, (_, index) => e("p", { key: index }, "一行")),
+    }); } }), "padding:20px");
+  });
+  await screen.click(await screen.at("#view button"));
+  await screen.rest(60);
+  return async (lines: number) => {
+    await screen.run((lines: number) => { (window as unknown as { lines: { value: number } }).lines.value = lines; }, lines);
+    await screen.rest(80);
+    const [, top, , height] = await frame(screen);
+    return { top, height };
+  };
+};
+
 export const scrolling: readonly Proof[] = [
   { name: "at every height a dialog settles in one layout, also with a scroll bar that takes room, and the place in the text stays", async run({ screen }) {
     await screen.size(1100, 900);
@@ -66,6 +85,28 @@ export const scrolling: readonly Proof[] = [
 ];
 
 export const windows: readonly Proof[] = [
+  { name: "a window that fills only after it has opened goes up to have room and never down; where a person has put it, it stays", async run({ screen }) {
+    const fill = await late(screen), first = await fill(1), full = await fill(9), less = await fill(2);
+    assert.ok(full.height > first.height && full.top < first.top, JSON.stringify({ first, full }));
+    assert.deepEqual([less.top, less.height < full.height], [full.top, true]);
+    const head = await screen.at(".orbit-dialog-head");
+    await screen.drag(head, { x: head.x + 40, y: head.y + 90 });
+    assert.deepEqual([(await fill(2)).top - less.top, (await fill(9)).top - less.top], [90, 90]);
+    await screen.key("Escape");
+  } },
+  { name: "on a phone it stands below the clock with round corners and ends above the bar there, and its ground goes on to the lower edge", async run({ screen }) {
+    await screen.size(360, 780, true);
+    await screen.run(() => { document.body.classList.add("is-mobile"); for (const [name, value] of [["top", "59px"], ["bottom", "34px"]]) document.body.style.setProperty("--safe-area-inset-" + name, value!); });
+    try {
+      await (await late(screen))(60);
+      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, stands: dialog.closest<HTMLElement>(".orbit-layer")!.dataset.stands }; });
+      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, stands: "sheet" });
+      await screen.key("Escape");
+    } finally {
+      await screen.run(() => { document.body.classList.remove("is-mobile"); for (const name of ["top", "bottom"]) document.body.style.removeProperty("--safe-area-inset-" + name); });
+      await screen.size(760, 900, false);
+    }
+  } },
   { name: "one window goes from a matter to the next: size and place stay, the title has the focus, and back is the link, the place in the text and what was typed", async run({ screen }) {
     await openIt(screen);
     await screen.type("aaa");
@@ -151,7 +192,19 @@ export const windows: readonly Proof[] = [
     await screen.type("sk-123");
     await screen.key("Escape");
     await screen.rest(60);
+    assert.equal(await count(screen, ".orbit-confirm"), 1, "the secret cannot be recovered");
+    await screen.key("Escape");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")[1]?.value), "sk-123");
+    await screen.key("Escape");
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+    await screen.rest(60);
+    assert.equal(await count(screen, ".orbit-dialog"), 0);
     assert.deepEqual([await screen.run(() => orbit.host.keep.read("draft:account:1")), await toasts(screen)], [{ values: { name: "Lin" }, since: { name: "" }, sent: {} }, ["没有保存。输入的内容还留着，只有密钥没有留下。"]]);
+    await screen.click(await screen.at("#view button"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => Array.from(document.querySelectorAll<HTMLInputElement>(".orbit-dialog input"), input => input.value)), ["Lin", ""]);
   } },
   { name: "each conflict names its field, the choice belongs to that field alone, and a secret is quoted nowhere", async run({ screen }) {
     type Own = { stored: { value: object }; form: { fields: Record<string, { value: string }> }; fail(error: Error): void };
@@ -250,7 +303,11 @@ export const windows: readonly Proof[] = [
       await screen.key("Meta+Enter");
       await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-theirs" }; });
       await screen.rest(30);
-      if (closed) await screen.key("Escape");
+      if (closed) {
+        await screen.key("Escape");
+        await screen.rest();
+        await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+      }
       await screen.run((what: string) => { (window as unknown as Own).fail(what); }, what);
       await screen.rest(60);
       const told = await screen.run(() => orbit.errors.splice(0)), page = await screen.run(() => document.documentElement.outerHTML + JSON.stringify(orbit.host.keep.read("draft:account:4") ?? null));
@@ -321,18 +378,25 @@ export const windows: readonly Proof[] = [
     await screen.rest(60);
     for (let turn = 0; turn < 2; turn += 1) {
       assert.deepEqual(await stretch(), [55, 40], `turn ${turn}`);
-      await screen.size(360, 780);
+      if (turn) {
+        await screen.size(820, 780, true);
+        await screen.rest(60);
+        assert.ok(await count(screen, ".orbit-dialog[data-tablet]"));
+      }
+      await screen.size(360, 780, true);
       await screen.rest(60);
-      assert.deepEqual([await frame(screen), await count(screen, ".orbit-dialog-edge")], [[0, 0, 360, 780], 0]);
-      await screen.size(1100, 780);
+      const phone = await frame(screen);
+      assert.ok(phone[1] > 0 && phone[1] < 780, JSON.stringify(phone));
+      assert.deepEqual([phone[0], phone[2], phone[1] + phone[3], await count(screen, ".orbit-dialog-edge")], [0, 360, 780, 0]);
+      await screen.size(1100, 780, false);
       await screen.rest(60);
     }
     await screen.key("Escape");
     await screen.run(() => { orbit.kept.clear(); });
-    await screen.size(360, 780);
+    await screen.size(360, 780, true);
     await screen.click(await screen.at("#view button"));
     await screen.rest(60);
-    await screen.size(1100, 780);
+    await screen.size(1100, 780, false);
     await screen.rest(60);
     assert.deepEqual([(await frame(screen))[0], (await frame(screen))[2]], [230, 640]);
     assert.deepEqual(await stretch(), [55, 40]);
@@ -444,6 +508,8 @@ export const windows: readonly Proof[] = [
       return seen;
     };
     assert.deepEqual([await open(610), await open(390)], [{ dialogs: 2, back: 0, whole: true }, { dialogs: 1, back: 1, whole: true }]);
+    await screen.run(() => { Object.assign(orbit.host, { hands: orbit.state({ form: "phone", keyboard: "screen" }) }); });
+    assert.deepEqual(await open(860), { dialogs: 1, back: 1, whole: true });
   } },
   { name: "a dialog stays when the button or the menu line that opened it is drawn no longer, and ends with its view", async run({ screen }) {
     await screen.run(() => {

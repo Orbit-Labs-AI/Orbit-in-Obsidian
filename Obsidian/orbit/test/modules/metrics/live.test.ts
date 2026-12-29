@@ -15,6 +15,7 @@ test("the first scan writes no words, cached edits use the diff and a cold save 
   const one = seen("One.md", "---\nkey: v\n---\none two");
   await live.observe([one], true);
   await live.begin(day, "2026-12-10T12:00:00Z", false);
+  assert.deepEqual((await live.pending()).rows, [], "the initial timestamp alone is not a day to publish");
   assert.equal((await live.read(day, day)).vault?.words, 2);
   const unchanged = await live.compare([[one.note, one.bytes, one.changed]]);
   assert.deepEqual(unchanged.wants, []);
@@ -25,6 +26,7 @@ test("the first scan writes no words, cached edits use the diff and a cold save 
   await cold.observe([seen("One.md", "other four five")]);
   const { rows } = await cold.pending();
   assert.deepEqual(rows[0]?.notes[one.note], { own: 2, ownCut: 1 });
+  assert.equal(rows[0]?.since, "2026-12-10T12:00:00Z");
   assert.equal(rows[0]?.changes, 1);
   assert.deepEqual((await cold.read(day, day)).vault, { notes: 1, words: 3 });
 });

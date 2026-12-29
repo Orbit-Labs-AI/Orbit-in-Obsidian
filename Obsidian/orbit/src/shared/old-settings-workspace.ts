@@ -135,15 +135,23 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
     "key": "layout",
     "to": "split.layout",
     "for": "device",
-    "fromOld": "splitOff true becomes 'single'; otherwise 'panes' or 'lists' as stored, and 'panes' for any other value."
+    "fromOld": "Keep 'lists' and 'panes'; the former 'switch' layout means 'panes'."
   },
   {
     "edition": "both",
     "plugin": "orbit-split-explorer",
-    "key": "splitOff",
+    "key": "splitActive",
     "to": "split.layout",
     "for": "device",
-    "fromOld": "splitOff true becomes 'single'; otherwise 'panes' or 'lists' as stored, and 'panes' for any other value."
+    "fromOld": "Use 'single' when splitting was disabled. Otherwise retain the active layout."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-sync",
+    "key": "protection.privateFolder",
+    "to": "guard.private-folder",
+    "for": "person",
+    "fromOld": "Strip the trailing slash from a valid folder name; keep an explicit empty choice and leave an invalid choice unresolved."
   },
   {
     "edition": "both",
@@ -152,6 +160,14 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
     "to": "split.hidden-extensions",
     "for": "person",
     "fromOld": "Keep lowercase extension strings stripped of leading dots (invalid entries dropped). dev.23 stored them without the dot; a dot is put in front."
+  },
+  {
+    "edition": "both",
+    "plugin": "orbit-split-explorer",
+    "key": "newestFirst",
+    "to": "split.newest-first",
+    "for": "person",
+    "fromOld": "Copy stored boolean newestFirst directly (defaults to true)."
   },
   {
     "edition": "both",

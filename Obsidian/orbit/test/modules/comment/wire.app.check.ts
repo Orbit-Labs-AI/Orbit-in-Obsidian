@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
+import { replyField, tabTo, useCommentDialog } from "./surfaces.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const OTHER_PATH = "Notes/Tide.md";
@@ -168,19 +169,6 @@ async function clickDialogButton(session: OrbitAppSession, labels: readonly stri
   await clickCenter(session, point);
 }
 
-async function focusDialogComposer(session: OrbitAppSession): Promise<void> {
-  const point = await session.host.eval(() => {
-    const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content, [role="dialog"] .orbit-composer textarea');
-    if (!el) return null;
-    el.scrollIntoView({ block: "nearest" });
-    el.focus();
-    const r = el.getBoundingClientRect();
-    return { x: r.left + Math.min(20, r.width / 2), y: r.top + Math.min(16, r.height / 2) };
-  });
-  assert.ok(point, "Dialog composer not found");
-  await clickCenter(session, point);
-}
-
 async function captureShot(session: OrbitAppSession, shotsDir: string | undefined, name: string): Promise<void> {
   if (!shotsDir) return;
   const cdp = session.host.cdp;
@@ -240,6 +228,7 @@ export async function runCommentWireAppCheck() {
 
     const launch1 = await session.launch({ enableOrbit: true });
     await pastFirstPage(session);
+    await useCommentDialog(session);
     const inspect1 = await session.inspectOrbit();
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
@@ -254,8 +243,7 @@ export async function runCommentWireAppCheck() {
     assert.match(local.text, /kept with your private notes|和你的私密笔记保存在一起/);
     await session.host.type(PRIVATE_TEXT);
     await sendModEnter(session);
-    await waitDialog(session, "private discussion", snap => snap.entries === 1 && snap.text.includes(PRIVATE_TEXT));
-    await focusDialogComposer(session);
+    await waitDialog(session, "private discussion ready for a reply", snap => snap.entries === 1 && snap.text.includes(PRIVATE_TEXT) && snap.focused);
     await session.host.type(PRIVATE_REPLY);
     await sendModEnter(session);
     await waitDialog(session, "private reply", snap => snap.entries === 2 && snap.text.includes(PRIVATE_REPLY) && snap.draft === "");
@@ -275,12 +263,11 @@ export async function runCommentWireAppCheck() {
     const posted = await waitDialog(
       session,
       "rapid double-send posts one comment as rich text",
-      snap => snap.entries === 1 && snap.strong.includes("fee") && snap.draft === "",
+      snap => snap.entries === 1 && snap.strong.includes("fee") && snap.draft === "" && snap.focused,
     );
     assert.equal(posted.entries, 1);
     assert.equal(FORBIDDEN_SOLO.test(posted.text), false, "solo thread must contain no colleague/login words");
 
-    await focusDialogComposer(session);
     await session.host.type(REPLY_TEXT);
     await sendModEnter(session);
     const replied = await waitDialog(
@@ -335,7 +322,7 @@ export async function runCommentWireAppCheck() {
       snap => snap.entries === 2 && !/This thread is resolved|这段讨论已解决/.test(snap.text),
     );
 
-    await focusDialogComposer(session);
+    await tabTo(session, replyField);
     await session.host.type(DRAFT_TEXT);
     await session.host.waitFor(
       async (expected: string) => {
@@ -405,10 +392,9 @@ export async function runCommentWireAppCheck() {
     const recovered = await waitDialog(
       session,
       "persisted thread and unsent draft recover after restart",
-      snap => snap.entries === 2 && snap.draft === DRAFT_TEXT,
+      snap => snap.entries === 2 && snap.draft === DRAFT_TEXT && snap.focused,
     );
     assert.match(recovered.text, /fee[\s\S]*every/);
-    await focusDialogComposer(session);
     await sendModEnter(session);
     await waitDialog(session, "recovered draft sends cleanly after restart", snap => snap.entries === 3 && snap.draft === "");
 

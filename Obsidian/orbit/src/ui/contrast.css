@@ -52,7 +52,8 @@
       font-weight: 600;
     }
 
-    .orbit-editable-word[data-state="locked"] {
+    .orbit-editable-word[data-state="locked"],
+    .orbit-unfolding-action[data-blocked] {
       color: GrayText;
       text-decoration: none;
     }
@@ -61,12 +62,19 @@
       text-decoration: underline wavy 1.5px Highlight;
     }
 
-    .orbit-button:not([data-blocked]):not([aria-busy]):hover {
+    .orbit-button:not([data-blocked]):not([aria-busy]):hover,
+    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"],
+    .orbit-diff-mark {
       outline: 1px solid Highlight;
       outline-offset: -1px;
     }
 
-    .orbit-button[data-tone="main"] {
+    .orbit-button[data-tone="main"],
+    .orbit[aria-pressed="true"],
+    .orbit-filter-chip[data-on],
+    .orbit-thread-reaction[data-mine],
+    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"],
+    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
       forced-color-adjust: none;
       border: 1px solid Highlight;
       background-color: Highlight;
@@ -98,15 +106,6 @@
       background-color: currentColor;
     }
 
-    .orbit[aria-pressed="true"],
-    .orbit-filter-chip[data-on],
-    .orbit-thread-reaction[data-mine] {
-      forced-color-adjust: none;
-      border: 1px solid Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
     .orbit[aria-pressed="true"] > .orbit-icon,
     .orbit-filter-chip[data-on] > .orbit-icon,
     .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
@@ -124,20 +123,15 @@
       border: 1px solid currentColor;
     }
 
+    .orbit-chart-grid-offers,
+    .orbit-schedule-bar {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
       border: 1px solid CanvasText;
       background-color: Canvas;
-    }
-
-    .orbit-unfolding-action[data-blocked] {
-      color: GrayText;
-    }
-
-    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"] {
-      forced-color-adjust: none;
-      border: 1px solid Highlight;
-      background-color: Highlight;
-      color: HighlightText;
     }
 
     .orbit-segmented[data-along="row"] > .orbit-segmented-option[aria-checked="true"]::after,
@@ -148,11 +142,6 @@
       background-color: Highlight;
     }
 
-    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"] {
-      outline: 1px solid Highlight;
-      outline-offset: -1px;
-    }
-
     .orbit-switch-track {
       forced-color-adjust: none;
       border: 1px solid ButtonText;
@@ -160,9 +149,12 @@
     }
 
     .orbit-switch[data-on] .orbit-switch-track,
-    .orbit-switch[aria-checked="true"] .orbit-switch-track {
+    .orbit-switch[aria-checked="true"] .orbit-switch-track,
+    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box,
+    .orbit-checkbox[data-tone="quiet"][data-checked] .orbit-checkbox-box {
       border-color: Highlight;
       background-color: Highlight;
+      color: HighlightText;
     }
 
     .orbit-switch-thumb {
@@ -196,12 +188,6 @@
       color: Canvas;
     }
 
-    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
-      border-color: Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
     .orbit-checkbox[data-blocked] .orbit-checkbox-box {
       border-color: GrayText;
     }
@@ -228,6 +214,19 @@
       outline-offset: -2px;
     }
 
+    .orbit-columns-strip:hover {
+      border-color: Highlight;
+    }
+
+    .orbit-metric-share,
+    .orbit-loading-state-track {
+      block-size: 6px;
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-loading-state-bar {
+      border: 1px solid GrayText;
+    }
     .orbit-columns-strip,
     .orbit-failed-state-raw,
     .orbit-plain-field-code-wrap,
@@ -277,9 +276,6 @@
       border-block: 1px solid CanvasText;
     }
 
-    .orbit-diff-mark {
-      outline: 1px solid Highlight;
-    }
 
     .orbit-step-rows-item[data-cause] {
       border: 1px dashed Highlight;

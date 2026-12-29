@@ -14,24 +14,8 @@ interface KnownGeometry {
   readonly size?: "16" | "20";
 }
 const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
-  { finding: "ui-132", code: "truncated-without-reveal", target: "span.orbit-thread-passage-text", widths: [360], group: "the rest" },
-  { finding: "ui-132", code: "target-too-small", target: "button.orbit-metric-open", widths: [360], group: "the rest" },
-  { finding: "ui-132", code: "target-too-small", target: "button.orbit-heatmap-nav-btn", widths: [360], group: "the rest" },
   { finding: "ui-133", code: "target-too-small", target: "span.orbit-columns-full-word", widths: [360], group: "lists" },
   { finding: "ui-133", code: "element-clipped", target: "div.orbit-table-empty>button.orbit-button", widths: [760, 1100, 1440], group: "lists" },
-  { finding: "ui-135", code: "element-clipped", target: "button.orbit-failed-state-toggle", group: "the rest" },
-  { finding: "ui-135", code: "control-overlap", target: "button.orbit-segmented-option", group: "the rest" },
-  { finding: "ui-135", code: "target-too-small", target: "button.orbit-chart-grid-tile-btn", widths: [360], group: "the rest" },
-  { finding: "ui-135", code: "control-overlap", target: "button.orbit-unfolding-action", widths: [360], group: "the rest" },
-  { finding: "ui-135", code: "control-overlap", target: "button.orbit-thread-passage-btn", widths: [360], group: "the rest" },
-  { finding: "ui-135", code: "text-overlap", target: "span.orbit-state-mark-words", widths: [360], group: "the rest", size: "20" },
-  { finding: "ui-135", code: "target-too-small", target: "button.orbit-answers-names", widths: [360], group: "the rest" },
-  { finding: "ui-135", code: "target-too-small", target: "span.orbit-sentence-pattern-place>span.orbit-editable-word", widths: [360], group: "the rest" },
-  { finding: "ui-135", code: "root-horizontal-spill", target: "div", widths: [360], group: "the rest", language: "en", size: "20" },
-  { finding: "ui-136", code: "element-horizontal-spill", target: "div.orbit-list-cell>time.orbit-time", widths: [760, 1100, 1440], group: "lists", language: "en" },
-  { finding: "ui-136", code: "root-horizontal-spill", target: "div", widths: [760, 1100, 1440], group: "lists", language: "en" },
-  { finding: "ui-136", code: "truncated-without-reveal", target: "span.orbit-columns-name", widths: [760, 1100, 1440], group: "lists" },
-  { finding: "ui-136", code: "control-overlap", target: "span.orbit-property-list-part>span.orbit-item-link", widths: [360], group: "lists" },
 ];
 function isKnownGeometry(
   finding: { readonly code: Finding["code"]; readonly target: string },
@@ -51,7 +35,7 @@ function isKnownGeometry(
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
-const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
+const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-schedule-axis, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there, and each component is checked in its own bounded call. */

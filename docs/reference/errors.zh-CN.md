@@ -10,38 +10,33 @@
 | --- | --- | ---: |
 | `ask-first` | 请先在 Orbit 中确认要执行的操作。 | 0 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
-| `changed` | 记录或所选版本在你查看后发生了变化。 | 31 |
+| `changed` | 记录或所选版本在你查看后发生了变化。 | 40 |
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 2 |
-| `deleted` | 这条记录已删除。 | 8 |
 | `erased` | 这条记录已永久清除，无法恢复。 | 1 |
-| `failed` | Orbit 无法保存这个私密文件。 | 1 |
+| `failed` | Orbit 无法保存这个私密文件。 | 4 |
 | `forbidden` | 无法检查权限 | 0 |
 | `full` | 这台设备的存储空间不足，无法保存这个文件。请腾出空间后重试。 | 2 |
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
-| `invalid` | 只有团队设置可以锁定或解除锁定。 | 2 |
+| `invalid` | 只有团队设置可以锁定或解除锁定。 | 4 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
-| `missing` | 找不到这条记录。 | 29 |
+| `missing` | 找不到这条记录。 | 41 |
 | `mixed-scope` | 批量清除时只能选择私密记录。 | 3 |
-| `not-allowed` | 这项设置已由团队锁定。 | 19 |
-| `not-saved` | Orbit 未能保存这次修改。 | 0 |
+| `not-allowed` | 这项设置已由团队锁定。 | 22 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
 | `on-its-way` | 这条记录或其中的部分内容尚未同步到这台设备。 | 5 |
-| `over` | 本次操作已结束。 | 19 |
-| `person` | 此操作只能由本人在 Orbit 中执行，不能由 Agent 代办。 | 0 |
-| `person-only` | 只有本人在窗口中亲自确认，才能出借私密记录。 | 5 |
+| `over` | 本次操作已结束。 | 25 |
+| `person-only` | 只有本人在窗口中亲自确认，才能出借私密记录。 | 8 |
 | `plan-changed` | 方案已修改或过期，请重新确认。 | 0 |
-| `private` | Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。 | 21 |
-| `read-only` | 存储处于只读状态，Orbit 无法写入这次修改。 | 1 |
-| `reused` | 另一个请求已使用此键。 | 3 |
-| `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 11 |
-| `stopped` | 操作尚未完成就已停止。 | 1 |
-| `too-large` | 这个文件超过 20 MB，无法附加。 | 2 |
-| `too-long` | 操作超时。 | 3 |
-| `too-many` | 本次运行已达到私密提议的数量上限。 | 9 |
+| `private` | Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。 | 48 |
+| `reused` | 另一个请求已使用此键。 | 5 |
+| `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 15 |
+| `too-large` | 这个文件超过 20 MB，无法附加。 | 3 |
+| `too-long` | 操作超时。 | 5 |
+| `too-many` | 本次运行已达到私密提议的数量上限。 | 17 |
 | `uncertain` | 操作可能已经完成，请在重试前检查。 | 3 |
-| `unknown` | Orbit 找不到请求的操作、视图、组件或集合。 | 6 |
+| `unknown` | Orbit 找不到请求的操作、视图、组件或集合。 | 8 |
 | `unreadable` | 这个字段由更新版本的 Orbit 写入，请更新后先阅读内容再决定。 | 2 |
-| `unseen` | 请先查看记录或有冲突的版本，再做决定。 | 0 |
+| `unseen` | 请先查看记录或有冲突的版本，再做决定。 | 2 |
 
 ## 操作拒绝码
 
@@ -58,12 +53,26 @@
 | `address` | [`model.create-server`](model.zh-CN.md) | 这不是一个能用的地址。请写成 http://localhost:11434 或 https://models.example.org/v1。 |
 | `address` | [`model.update-server`](model.zh-CN.md) | 这不是一个能用的地址。请写成 http://localhost:11434 或 https://models.example.org/v1。 |
 | `agent-unredacted` | [`logs.export-report`](logs.zh-CN.md) | Agent 只能读取脱敏后的报告，不能导出名称或正文内容。 |
+| `all` | [`project.connect`](project.zh-CN.md) | 团队空间里，项目不能占用整个仓库 |
+| `all` | [`project.create`](project.zh-CN.md) | 团队空间里，项目不能占用整个仓库 |
+| `all` | [`project.get-destination`](project.zh-CN.md) | 团队空间里，项目不能占用整个仓库 |
+| `all` | [`project.open-new`](project.zh-CN.md) | 团队空间里，项目不能占用整个仓库 |
 | `alone` | [`memory.create`](memory.zh-CN.md) | 这个工作空间里只有你一个人，没有人可以共享 |
 | `alone` | [`memory.share`](memory.zh-CN.md) | 这个工作空间里只有你一个人，没有人可以共享 |
+| `already-applied` | [`agent.apply-proposal`](agent.zh-CN.md) | 这条修改建议已经处理过 |
+| `already-applied` | [`agent.dismiss-proposal`](agent.zh-CN.md) | 这条修改建议已经处理过 |
+| `already-approved` | [`review.approve`](review.zh-CN.md) | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
 | `already-approved` | [`review.submit`](review.zh-CN.md) | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
+| `already-asked` | [`review.submit`](review.zh-CN.md) | 这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。 |
+| `already-asking` | [`agent.ask-back`](agent.zh-CN.md) | 这个请求已经有一个问题在等待回答 |
 | `already-submitted` | [`task.submit`](task.zh-CN.md) | 任务已在等待验收，这份说明没有保存。请先退回，再重新提交。 |
 | `always-asks` | [`tool.create-approval`](tool.zh-CN.md) | 这类修改每次都要你同意 |
+| `anchors-off` | [`task.add-passages`](task.zh-CN.md) | 现在不能读取或记下原文，尚未写入。 |
+| `anchors-off` | [`task.create`](task.zh-CN.md) | 现在不能读取或记下原文，尚未写入。 |
+| `anchors-off` | [`task.from-selection`](task.zh-CN.md) | 现在不能读取或记下原文，尚未写入。 |
 | `answer-full` | [`model.reserve-request`](model.zh-CN.md) | 这个回答已经用完了一次回答的 Token 上限。 |
+| `answered` | [`review.give-back`](review.zh-CN.md) | 已经答复的人不能移除，他的意见保留到下一轮。 |
+| `answered` | [`review.update`](review.zh-CN.md) | 已经答复的人不能移除，他的意见保留到下一轮。 |
 | `archived` | [`board.move-card`](board.zh-CN.md) | 它已归档，请先取回 |
 | `archived` | [`component.to-text`](component.zh-CN.md) | 这篇笔记已归档，不能修改。 |
 | `archived` | [`decision.conclude`](decision.zh-CN.md) | 请先从归档恢复这条决策。 |
@@ -89,22 +98,39 @@
 | `being-written` | [`agent.view-answer`](agent.zh-CN.md) | 这个回答正在写入 |
 | `blanks` | [`template.create-note`](template.zh-CN.md) | 还有必须填写的空。 |
 | `blanks` | [`template.insert`](template.zh-CN.md) | 还有必须填写的空。 |
+| `broken` | [`compose.join`](compose.zh-CN.md) | 有一篇笔记的格式无法原样恢复。请修正后再合并，或保留原笔记。 |
 | `broken` | [`docmodel.patch`](docmodel.zh-CN.md) | 这段文字会破坏笔记的结构。 |
 | `busy` | [`cite.add-citation`](cite.zh-CN.md) | 暂时无法修改这篇笔记。 |
 | `busy` | [`cite.update-bibliography`](cite.zh-CN.md) | 暂时无法修改这篇笔记。 |
 | `busy` | [`cite.update-citation`](cite.zh-CN.md) | 暂时无法修改这篇笔记。 |
+| `busy` | [`compose.edit-through`](compose.zh-CN.md) | 请等这次移动结束。 |
+| `busy` | [`compose.join`](compose.zh-CN.md) | 请等这次移动结束。 |
+| `busy` | [`compose.move`](compose.zh-CN.md) | 请等这次移动结束。 |
+| `busy` | [`compose.show`](compose.zh-CN.md) | 请等这次移动结束。 |
+| `busy` | [`compose.split`](compose.zh-CN.md) | 请等这次移动结束。 |
+| `busy` | [`compose.take-out`](compose.zh-CN.md) | 请等这次移动结束。 |
 | `busy` | [`docmodel.get`](docmodel.zh-CN.md) | 暂时无法读取这篇笔记。 |
 | `busy` | [`docmodel.patch`](docmodel.zh-CN.md) | 暂时无法修改这篇笔记。 |
 | `busy` | [`sync.resolve-conflict`](sync.zh-CN.md) | 请先完成当前文件的编辑，再重试。 |
+| `busy` | [`system.clean-shared`](system.zh-CN.md) | 请先完成迁移和同步，并检查设备版本。 |
+| `busy` | [`system.inspect-shared`](system.zh-CN.md) | 请先完成迁移和同步，并检查设备版本。 |
 | `busy` | [`template.create`](template.zh-CN.md) | 暂时无法写入这篇笔记。 |
 | `busy` | [`template.create-note`](template.zh-CN.md) | 暂时无法写入这篇笔记。 |
 | `busy` | [`template.insert`](template.zh-CN.md) | 暂时无法写入这篇笔记。 |
 | `busy` | [`template.undo`](template.zh-CN.md) | 暂时无法写入这篇笔记。 |
+| `changed` | [`access.confirm-people`](access.zh-CN.md) | 规则已更改，请重新查看。 |
+| `changed` | [`agent.resume-request`](agent.zh-CN.md) | 原文或讨论已有变化，没有发给 Agent |
 | `changed` | [`cite.add-citation`](cite.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`cite.update-bibliography`](cite.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`cite.update-citation`](cite.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`component.add-row`](component.zh-CN.md) | 这张表改过了，什么也没有写。 |
 | `changed` | [`component.to-text`](component.zh-CN.md) | 这篇笔记刚刚改过，什么也没有写。 |
+| `changed` | [`compose.edit-through`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.join`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.move`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.show`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.split`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.take-out`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`decision.apply`](decision.zh-CN.md) | 记录已变，请核对后再确认。 |
 | `changed` | [`decision.object`](decision.zh-CN.md) | 记录已变，请核对后再确认。 |
 | `changed` | [`decision.propose`](decision.zh-CN.md) | 记录已变，请核对后再确认。 |
@@ -119,26 +145,39 @@
 | `changed` | [`forge.update-item`](forge.zh-CN.md) | 你查看之后，GitHub 上的内容有变化。没有发出任何内容。 |
 | `changed` | [`history.restore`](history.zh-CN.md) | 笔记刚有修改，没有恢复。请核对新的对比后重试。 |
 | `changed` | [`inbox.update`](inbox.zh-CN.md) | 收件箱已变化，请刷新后再试。 |
+| `changed` | [`mention.ask`](mention.zh-CN.md) | 原文或讨论已有变化，没有发给 Agent |
+| `changed` | [`mention.convert`](mention.zh-CN.md) | 任务内容已有变化，请核对后再关联 |
+| `changed` | [`mention.resend`](mention.zh-CN.md) | 笔记刚刚有变化，请再看一次后发送 |
 | `changed` | [`model.create-consent`](model.zh-CN.md) | 去向、账号、密钥或价格刚刚变了，请再看一遍。 |
-| `changed` | [`property.continue-tidy`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
+| `changed` | [`property.credit`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`property.hand-over`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`property.tidy`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
-| `changed` | [`property.tidy-all`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
-| `changed` | [`property.undo-tidy`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`property.update`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`property.update-people`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`review.approve`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
 | `changed` | [`review.send-back`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
 | `changed` | [`template.insert`](template.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`tool.allow-steps`](tool.zh-CN.md) | 你查看后内容已有修改，请重新确认 |
+| `changed-by-person` | [`comment.update`](comment.zh-CN.md) | 有人改过这条评论的文字，Agent 不能再改 |
 | `changed-since-seen` | [`layout.delete-team-layout`](layout.zh-CN.md) | 该团队布局方案已变化，与预期删除的内容不一致。 |
 | `character` | [`document.create`](document.zh-CN.md) | 标题里不能有 \ / : * ? " < > \|，它们在部分设备上无法用于文件名。 |
+| `checkbox-line` | [`task.from-selection`](task.zh-CN.md) | 这一行是普通复选框，请用“把复选框变成任务”。 |
 | `circle` | [`decision.update`](decision.zh-CN.md) | 决策不能取代自己 |
 | `circle` | [`task.create`](task.zh-CN.md) | 这样任务会等待自己 |
 | `circle` | [`task.move`](task.zh-CN.md) | 这样任务会等待自己 |
 | `circle` | [`task.split`](task.zh-CN.md) | 这样任务会等待自己 |
 | `circle` | [`task.update`](task.zh-CN.md) | 这样任务会等待自己 |
 | `cited` | [`cite.delete-reference`](cite.zh-CN.md) | 还有笔记引用它。 |
+| `closed` | [`comment.add-passage`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.create`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.delete`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.delete-thread`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.reopen`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.reply`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.resolve`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`comment.restore`](comment.zh-CN.md) | 这个条目的讨论只能查看。 |
+| `closed` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件在不搜索的文件夹里 |
+| `closed` | [`task.add-passages`](task.zh-CN.md) | 任务已结束，先重新打开 |
 | `closed` | [`task.cancel`](task.zh-CN.md) | 任务已结束，先重新打开 |
 | `closed` | [`task.create`](task.zh-CN.md) | 任务已结束，先重新打开 |
 | `closed` | [`task.finish`](task.zh-CN.md) | 任务已结束，先重新打开 |
@@ -159,6 +198,11 @@
 | `conflict` | [`docmodel.patch`](docmodel.zh-CN.md) | 无法确定之前那次是否已经写入。 |
 | `cross-person` | [`agent.start-part`](agent.zh-CN.md) | 来自他人的请求不能拆分成多个 Agent 分工执行。 |
 | `cut` | [`docmodel.patch`](docmodel.zh-CN.md) | 只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。 |
+| `damaged` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件已损坏，无法读取 |
+| `day-limit` | [`agent.create-request`](agent.zh-CN.md) | {person} 的这台设备今天接收的请求已满，本地零点后再试。 |
+| `day-limit` | [`agent.receive-request`](agent.zh-CN.md) | {person} 的这台设备今天接收的请求已满，本地零点后再试。 |
+| `day-limit` | [`agent.resume-request`](agent.zh-CN.md) | {person} 的这台设备今天接收的请求已满，本地零点后再试。 |
+| `day-limit` | [`agent.start-request`](agent.zh-CN.md) | {person} 的这台设备今天接收的请求已满，本地零点后再试。 |
 | `deadline` | [`decision.reopen`](decision.zh-CN.md) | 请给出新的截止时间，或写明不设截止时间。 |
 | `decided` | [`decision.apply`](decision.zh-CN.md) | 已经决定了。请先重新打开，再修改。 |
 | `decided` | [`decision.conclude`](decision.zh-CN.md) | 已经决定了。请先重新打开，再修改。 |
@@ -169,7 +213,16 @@
 | `decided` | [`decision.update`](decision.zh-CN.md) | 已经决定了。请先重新打开，再修改。 |
 | `deleted` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 这段对话已删除，没有写入；你的文字还在 |
 | `deleted` | [`alphaino.create-question`](alphaino.zh-CN.md) | 这段对话已删除，没有写入；你的文字还在 |
+| `deleted` | [`comment.add-passage`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.create`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.delete`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.delete-thread`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
 | `deleted` | [`comment.get`](comment.zh-CN.md) | 已删除 |
+| `deleted` | [`comment.list-wordings`](comment.zh-CN.md) | 已删除 |
+| `deleted` | [`comment.reopen`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.reply`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.resolve`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
+| `deleted` | [`comment.restore`](comment.zh-CN.md) | 这个条目已删除，只能查看已有讨论。 |
 | `deleted` | [`review.approve`](review.zh-CN.md) | 这篇笔记已删除，无法继续审阅。 |
 | `deleted` | [`review.reopen`](review.zh-CN.md) | 这篇笔记已删除，无法继续审阅。 |
 | `deleted` | [`review.revise`](review.zh-CN.md) | 这篇笔记已删除，无法继续审阅。 |
@@ -191,15 +244,25 @@
 | `drag-in-progress` | [`layout.apply-team-layout`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
 | `drag-in-progress` | [`layout.open-device-tabs`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
 | `drag-in-progress` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
+| `duplicate` | [`mention.convert`](mention.zh-CN.md) | 此处提及已关联其他任务 |
 | `duplicate-id` | [`docmodel.patch`](docmodel.zh-CN.md) | 这个 ID 重复、已属于另一个块，或该块已有其他 ID。请先核对现有 ID 再选择。 |
 | `empty` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 还没有写内容 |
 | `empty` | [`alphaino.create-question`](alphaino.zh-CN.md) | 还没有写内容 |
 | `empty` | [`alphaino.update-chat`](alphaino.zh-CN.md) | 标题不能为空 |
 | `empty` | [`comment.create`](comment.zh-CN.md) | 还没有写内容 |
 | `empty` | [`comment.reply`](comment.zh-CN.md) | 还没有写内容 |
+| `empty` | [`comment.update`](comment.zh-CN.md) | 还没有写内容 |
 | `empty` | [`component.add-row`](component.zh-CN.md) | 先填一格再添加。 |
 | `empty` | [`component.to-text`](component.zh-CN.md) | 这一块现在没有可转成文字的内容。 |
+| `empty` | [`compose.edit-through`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.join`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.move`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.show`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.split`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.take-out`](compose.zh-CN.md) | 请选择要移动的块。 |
 | `empty` | [`document.create`](document.zh-CN.md) | 请输入标题。 |
+| `empty` | [`flow.create`](flow.zh-CN.md) | 请写明要请 Agent 做什么 |
+| `empty` | [`flow.turn-on`](flow.zh-CN.md) | 请写明要请 Agent 做什么 |
 | `empty` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 维护者名单不能为空，至少保留一位维护者。 |
 | `empty` | [`inbox.report`](inbox.zh-CN.md) | 请写明汇总内容 |
 | `empty` | [`memory.create`](memory.zh-CN.md) | 请写下要记住的事 |
@@ -229,13 +292,20 @@
 | `exists` | [`template.create`](template.zh-CN.md) | 已有同名模板。 |
 | `exists` | [`template.create-note`](template.zh-CN.md) | 已有同名笔记。 |
 | `expired` | [`decision.restore-draft`](decision.zh-CN.md) | 这份草稿的 10 秒撤销时间已过，无法恢复。 |
+| `failed` | [`system.clean-device`](system.zh-CN.md) | 无法重建索引，请检查本机记录和可用空间。 |
+| `failed` | [`system.clean-shared`](system.zh-CN.md) | 无法核实清理结果。请检查同步状态，再重新预览。 |
+| `failed` | [`system.inspect-shared`](system.zh-CN.md) | 无法核实清理结果。请检查同步状态，再重新预览。 |
 | `failed` | [`ui.set-look`](ui.zh-CN.md) | 文件写不进去，或 Obsidian 没有换上主题。什么都没有改变。 |
+| `few` | [`compose.join`](compose.zh-CN.md) | 至少要两篇笔记。 |
 | `folder` | [`review.approve`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
 | `folder` | [`review.open`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
 | `folder` | [`review.reopen`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
 | `folder` | [`review.revise`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
 | `folder` | [`review.send-back`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
 | `folder` | [`review.submit`](review.zh-CN.md) | 只能审阅笔记文件，不能审阅文件夹。 |
+| `folder-taken` | [`project.connect`](project.zh-CN.md) | 这个文件夹已属于另一个项目 |
+| `folder-taken` | [`project.create`](project.zh-CN.md) | 这个文件夹已属于另一个项目 |
+| `folder-taken` | [`project.open-new`](project.zh-CN.md) | 这个文件夹已属于另一个项目 |
 | `folder-unset` | [`guard.sort-private`](guard.zh-CN.md) | 尚未确定团队的私有文件夹，请先在设置中确认。 |
 | `forgotten` | [`memory.confirm`](memory.zh-CN.md) | 本人撤销过它，或让它被忘掉了 |
 | `forgotten` | [`memory.create`](memory.zh-CN.md) | 本人撤销过它，或让它被忘掉了 |
@@ -246,6 +316,7 @@
 | `full` | [`editor.set-draft`](editor.zh-CN.md) | 这台设备上的草稿已经存满。 |
 | `full` | [`sync.resolve-conflict`](sync.zh-CN.md) | 没有足够空间保留原版。请腾出空间后重试。 |
 | `ghost-leaf` | [`layout.publish-team-layout`](layout.zh-CN.md) | 侧边栏包含未加载完成的占位标签页，请稍后再发布。 |
+| `gone` | [`agent.start-request`](agent.zh-CN.md) | 请求所涉及的内容已不在 |
 | `gone` | [`auth.check-account`](auth.zh-CN.md) | 这台设备上没有这个账号了。 |
 | `gone` | [`auth.delete-account`](auth.zh-CN.md) | 这台设备上没有这个账号了。 |
 | `gone` | [`auth.finish-removal`](auth.zh-CN.md) | 这台设备上没有这个账号了。 |
@@ -253,8 +324,16 @@
 | `gone` | [`component.add-row`](component.zh-CN.md) | 那张表已经不在了，什么也没有写。 |
 | `gone` | [`component.get`](component.zh-CN.md) | 笔记中已没有这个块。 |
 | `gone` | [`component.to-text`](component.zh-CN.md) | 笔记中已没有这个块。 |
+| `gone` | [`compose.edit-through`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
+| `gone` | [`compose.join`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
+| `gone` | [`compose.move`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
+| `gone` | [`compose.show`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
+| `gone` | [`compose.split`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
+| `gone` | [`compose.take-out`](compose.zh-CN.md) | 这些块已经不在笔记里，什么也没有动。 |
 | `gone` | [`docmodel.get`](docmodel.zh-CN.md) | 笔记中已没有这个位置。 |
 | `gone` | [`docmodel.patch`](docmodel.zh-CN.md) | 笔记中已没有这个块。 |
+| `gone` | [`export.copy-markdown`](export.zh-CN.md) | 笔记中已没有这个位置。 |
+| `gone` | [`export.get-markdown`](export.zh-CN.md) | 笔记中已没有这个位置。 |
 | `gone` | [`forge.create-comment`](forge.zh-CN.md) | 它已在 GitHub 上删除。 |
 | `gone` | [`forge.create-issue`](forge.zh-CN.md) | 它已在 GitHub 上删除。 |
 | `gone` | [`forge.merge-pull`](forge.zh-CN.md) | 它已在 GitHub 上删除。 |
@@ -277,6 +356,10 @@
 | `gone` | [`model.update-server`](model.zh-CN.md) | 这台设备上没有这个模型服务了。 |
 | `has-key` | [`model.delete-server`](model.zh-CN.md) | 请先移除它的密钥，再移除这个服务。 |
 | `here` | [`cite.add-citation`](cite.zh-CN.md) | 代码、公式和属性里不能插入引用。 |
+| `hidden` | [`project.connect`](project.zh-CN.md) | 隐藏文件夹不能归入项目 |
+| `hidden` | [`project.create`](project.zh-CN.md) | 隐藏文件夹不能归入项目 |
+| `hidden` | [`project.get-destination`](project.zh-CN.md) | 隐藏文件夹不能归入项目 |
+| `hidden` | [`project.open-new`](project.zh-CN.md) | 隐藏文件夹不能归入项目 |
 | `hidden` | [`task.create`](task.zh-CN.md) | 仅自己可见的任务不能成为团队任务的一部分或前置 |
 | `hidden` | [`task.move`](task.zh-CN.md) | 仅自己可见的任务不能成为团队任务的一部分或前置 |
 | `hidden` | [`task.split`](task.zh-CN.md) | 仅自己可见的任务不能成为团队任务的一部分或前置 |
@@ -287,27 +370,33 @@
 | `in-conflict` | [`docmodel.patch`](docmodel.zh-CN.md) | 这篇笔记有合并冲突。请先选择要保留的版本，再做其他修改。 |
 | `in-review` | [`forge.publish-note`](forge.zh-CN.md) | 它还在等待审阅，通过后才能发布。 |
 | `invalid` | [`docmodel.patch`](docmodel.zh-CN.md) | 有一处修改缺少内容或写错。 |
+| `invalid` | [`mention.ask`](mention.zh-CN.md) | 请求与它的摘要不符 |
 | `invalid` | [`mention.store-sending`](mention.zh-CN.md) | 请求与它的摘要不符 |
+| `invalid` | [`task.add-passages`](task.zh-CN.md) | 请至少选择一处原文 |
 | `invalid-digest` | [`guard.approve-build`](guard.zh-CN.md) | 构建校验值必须是 64 位小写十六进制摘要。 |
 | `invalid-entry` | [`layout.set-startup-views`](layout.zh-CN.md) | 启动列表包含无效的视图名或路径。 |
 | `invalid-fingerprint` | [`guard.pin-signers`](guard.zh-CN.md) | 密钥指纹格式无效，必须以 SHA256: 开头。 |
 | `invalid-path` | [`guard.update-protection`](guard.zh-CN.md) | 路径格式无效：请使用仓库内相对路径，不能包含反斜杠、控制字符或 ..。 |
 | `joined` | [`identity.delete-member`](identity.zh-CN.md) | 已经有人以这个名字加入，不能从名单中删除。 |
 | `joined-elsewhere` | [`identity.join`](identity.zh-CN.md) | 已经有人在另一台设备上以这个名字加入。如果那也是你，请先说明那台设备是你的。 |
+| `kept` | [`project.connect`](project.zh-CN.md) | 归档和 Orbit 自己的文件夹不能归入项目 |
+| `kept` | [`project.create`](project.zh-CN.md) | 归档和 Orbit 自己的文件夹不能归入项目 |
+| `kept` | [`project.get-destination`](project.zh-CN.md) | 归档和 Orbit 自己的文件夹不能归入项目 |
+| `kept` | [`project.open-new`](project.zh-CN.md) | 归档和 Orbit 自己的文件夹不能归入项目 |
 | `label` | [`cite.create-reference`](cite.zh-CN.md) | 这个写法已属于另一条文献。 |
 | `label` | [`cite.update-reference`](cite.zh-CN.md) | 这个写法已属于另一条文献。 |
 | `late` | [`agent.stop-request`](agent.zh-CN.md) | 回答已经在写入，不能再停止 |
-| `left` | [`property.continue-tidy`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
+| `left` | [`property.credit`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
 | `left` | [`property.hand-over`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
 | `left` | [`property.tidy`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
-| `left` | [`property.tidy-all`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
-| `left` | [`property.undo-tidy`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
 | `left` | [`property.update`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
 | `left` | [`property.update-people`](property.zh-CN.md) | Orbit 不改这个文件的属性：它不是笔记，或是模板、绘图、归档笔记 |
 | `left-alone` | [`document.create`](document.zh-CN.md) | Orbit 不在这个文件夹里创建笔记。可以在设置中更改排除的文件夹。 |
 | `level` | [`model.choose`](model.zh-CN.md) | 请选择这个模型提供的思考档位。 |
 | `limit` | [`agent.create-request`](agent.zh-CN.md) | 等候的请求已满，或额度已用完 |
 | `limit` | [`agent.receive-request`](agent.zh-CN.md) | 等候的请求已满，或额度已用完 |
+| `limit` | [`agent.resume-request`](agent.zh-CN.md) | 等候的请求已满，或额度已用完 |
+| `limit` | [`agent.start-request`](agent.zh-CN.md) | 等候的请求已满，或额度已用完 |
 | `limited` | [`forge.create-comment`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
 | `limited` | [`forge.create-issue`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
 | `limited` | [`forge.merge-pull`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
@@ -316,31 +405,53 @@
 | `limited` | [`forge.resolve-thread`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
 | `limited` | [`forge.review-pull`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
 | `limited` | [`forge.update-item`](forge.zh-CN.md) | GitHub 暂时限制了请求。没有发出任何内容。 |
+| `locked` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件有密码，无法读取 |
 | `long` | [`document.create`](document.zh-CN.md) | 标题太长，请缩短。 |
 | `look-again` | [`identity.confirm-device`](identity.zh-CN.md) | 你的另一台设备说它已经不是你的了，请先看一看 |
 | `look-again` | [`identity.link-records`](identity.zh-CN.md) | 你的另一台设备说它已经不是你的了，请先看一看 |
 | `look-again` | [`identity.remove-device`](identity.zh-CN.md) | 你的另一台设备说它已经不是你的了，请先看一看 |
 | `look-again` | [`identity.trust-device`](identity.zh-CN.md) | 你的另一台设备说它已经不是你的了，请先看一看 |
 | `look-again` | [`identity.unlink-records`](identity.zh-CN.md) | 你的另一台设备说它已经不是你的了，请先看一看 |
-| `look-again` | [`property.continue-tidy`](property.zh-CN.md) | 这次查看已失效，请重新查看 |
-| `look-again` | [`property.list-changes`](property.zh-CN.md) | 这次查看已失效，请重新查看 |
-| `look-again` | [`property.tidy-all`](property.zh-CN.md) | 这次查看已失效，请重新查看 |
-| `look-again` | [`property.undo-tidy`](property.zh-CN.md) | 这次查看已失效，请重新查看 |
+| `look-again` | [`property.list-changes`](property.zh-CN.md) | 这次查看已失效，或传入的选择与它不同，请重新查看 |
+| `look-again` | [`property.tidy-all`](property.zh-CN.md) | 这次查看已失效，或传入的选择与它不同，请重新查看 |
 | `look-up` | [`cite.create-reference`](cite.zh-CN.md) | 先用 cite.list-candidates 查询这个编号；查到的信息只保留到 Obsidian 关闭。 |
 | `maintainer` | [`identity.update-member`](identity.zh-CN.md) | 只有本人或维护者可以这样做。 |
 | `maintainer-first` | [`transfer.start`](transfer.zh-CN.md) | 团队的旧记录由一位维护者接管一次，其他人不需要再做。 |
 | `maintainer-only` | [`layout.set-startup-views`](layout.zh-CN.md) | 只有团队维护者可以修改团队推荐启动列表。 |
 | `maintainers-only` | [`board.update-view`](board.zh-CN.md) | 团队先看到哪个视图由维护者决定，现在还没有维护者 |
+| `managed` | [`compose.edit-through`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
+| `managed` | [`compose.join`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
+| `managed` | [`compose.move`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
+| `managed` | [`compose.show`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
+| `managed` | [`compose.split`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
+| `managed` | [`compose.take-out`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
 | `managed` | [`docmodel.patch`](docmodel.zh-CN.md) | 这一部分由 Orbit 自行维护。 |
+| `may-already` | [`access.ask`](access.zh-CN.md) | 你可以直接修改。 |
+| `members-unavailable` | [`review.hand-in`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.reopen`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.submit`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.update`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `mention-missing` | [`task.create`](task.zh-CN.md) | 指定的提及必须包含在原文列表中。 |
+| `missing` | [`access.delete-rule`](access.zh-CN.md) | 这里没有设置规则。 |
 | `missing` | [`board.create-member-note`](board.zh-CN.md) | 请指定一位成员 |
 | `missing` | [`board.delete-own-view`](board.zh-CN.md) | 找不到这个视图 |
 | `missing` | [`board.delete-view`](board.zh-CN.md) | 找不到这个视图 |
 | `missing` | [`board.update-view`](board.zh-CN.md) | 找不到这个视图 |
+| `missing` | [`comment.add-passage`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.create`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.delete`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.delete-thread`](comment.zh-CN.md) | 找不到这个条目。 |
 | `missing` | [`comment.get`](comment.zh-CN.md) | 找不到这段讨论 |
+| `missing` | [`comment.list-wordings`](comment.zh-CN.md) | 找不到这条评论 |
+| `missing` | [`comment.reopen`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.reply`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.resolve`](comment.zh-CN.md) | 找不到这个条目。 |
+| `missing` | [`comment.restore`](comment.zh-CN.md) | 找不到这个条目。 |
 | `missing` | [`decision.discard-draft`](decision.zh-CN.md) | 找不到这份草稿。 |
 | `missing` | [`decision.get`](decision.zh-CN.md) | 找不到这个决策 |
 | `missing` | [`decision.history`](decision.zh-CN.md) | 找不到这条决策。 |
 | `missing` | [`decision.restore-draft`](decision.zh-CN.md) | 找不到这份草稿。 |
+| `missing` | [`detail.list-changes`](detail.zh-CN.md) | 找不到这一条 |
 | `missing` | [`detail.open-note`](detail.zh-CN.md) | 这篇笔记不在这台设备上 |
 | `missing` | [`editor.delete-draft`](editor.zh-CN.md) | 这条草稿已不存在。 |
 | `missing` | [`forge.create-comment`](forge.zh-CN.md) | GitHub 上找不到它，或这个账号没有权限查看。 |
@@ -353,6 +464,7 @@
 | `missing` | [`forge.update-item`](forge.zh-CN.md) | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `missing` | [`graph.explain`](graph.zh-CN.md) | 这项任务已不在这里 |
 | `missing` | [`memory.get`](memory.zh-CN.md) | 找不到这条记忆 |
+| `missing` | [`mention.open`](mention.zh-CN.md) | 请先打开一篇笔记 |
 | `missing` | [`mention.open-name`](mention.zh-CN.md) | 这里找不到这个名字。 |
 | `missing` | [`mention.show-place`](mention.zh-CN.md) | 找不到这段原文。 |
 | `missing` | [`message.ask-people`](message.zh-CN.md) | 找不到这条消息 |
@@ -372,6 +484,7 @@
 | `moved` | [`agent.confirm-answer`](agent.zh-CN.md) | 你查看后原文或回答已有修改，请查看当前内容后重新决定 |
 | `moved` | [`agent.drop-answer`](agent.zh-CN.md) | 你查看后原文或回答已有修改，请查看当前内容后重新决定 |
 | `moved` | [`agent.place-answer`](agent.zh-CN.md) | 你查看后原文或回答已有修改，请查看当前内容后重新决定 |
+| `moved` | [`card.update`](card.zh-CN.md) | 笔记已有改动，找不到唯一对应的链接，所以没有修改。 |
 | `moved` | [`embed.update`](embed.zh-CN.md) | 这个条目已不在原处，未作任何修改。 |
 | `multiple-offers` | [`layout.apply-team-layout`](layout.zh-CN.md) | 有多个并列的团队布局方案，请指定要应用哪一个。 |
 | `name-is-key` | [`auth.create-account`](auth.zh-CN.md) | 名字里像是有一个密钥，名字会显示出来，请换一个。 |
@@ -381,7 +494,9 @@
 | `name-taken` | [`project.create`](project.zh-CN.md) | 已有这个名称的项目 |
 | `name-taken` | [`project.update`](project.zh-CN.md) | 已有这个名称的项目 |
 | `names-inside` | [`memory.rename-subject`](memory.zh-CN.md) | 这个维度里还有名字，只能整个换成另一个维度 |
+| `need-question` | [`agent.resume-request`](agent.zh-CN.md) | 重启后未保存原问题，请重新输入问题以继续 |
 | `needs-key` | [`comment.open-new`](comment.zh-CN.md) | 请先以 Agent 自己的身份登记笔记，再打开评论。 |
+| `no` | [`mention.ask`](mention.zh-CN.md) | 已取消请求 |
 | `no-answer` | [`agent.confirm-answer`](agent.zh-CN.md) | 这个回答已经写入，或已不在这台设备上 |
 | `no-answer` | [`agent.drop-answer`](agent.zh-CN.md) | 这个回答已经写入，或已不在这台设备上 |
 | `no-answer` | [`agent.keep-answer`](agent.zh-CN.md) | 这个回答已经写入，或已不在这台设备上 |
@@ -392,19 +507,35 @@
 | `no-block` | [`component.to-text`](component.zh-CN.md) | 这个位置不是交互块。 |
 | `no-block` | [`embed.get`](embed.zh-CN.md) | 这种条目没有实时块。 |
 | `no-block` | [`embed.update`](embed.zh-CN.md) | 这种条目没有实时块。 |
+| `no-card` | [`card.open-menu`](card.zh-CN.md) | 这一行没有显示链接卡片。 |
+| `no-card` | [`card.update`](card.zh-CN.md) | 这一行显示为普通链接，没有宽度。 |
 | `no-change` | [`board.move-card`](board.zh-CN.md) | 它已经在这里了 |
 | `no-column` | [`component.add-row`](component.zh-CN.md) | 表格里没有这一列。 |
+| `no-cursor` | [`embed.open-picker`](embed.zh-CN.md) | 请先在可编辑的笔记里点出光标位置。 |
+| `no-destination` | [`calendar.export`](calendar.zh-CN.md) | 这台设备无法保存日程文件。 |
 | `no-destination` | [`forge.publish-note`](forge.zh-CN.md) | 它所属的项目还没有 GitHub 仓库。 |
+| `no-destination` | [`project.get-destination`](project.zh-CN.md) | 它不属于任何项目，或者项目还没有仓库 |
+| `no-file` | [`access.protect`](access.zh-CN.md) | 找不到这个文件夹或这篇笔记。 |
+| `no-file` | [`access.set-priority`](access.zh-CN.md) | 找不到这个文件夹或这篇笔记。 |
+| `no-file` | [`access.update`](access.zh-CN.md) | 找不到这个文件夹或这篇笔记。 |
+| `no-file` | [`search.list-excerpts`](search.zh-CN.md) | 没有这个文件 |
 | `no-file` | [`search.open-place`](search.zh-CN.md) | 没有这个文件 |
 | `no-folder` | [`document.create`](document.zh-CN.md) | 没有这个文件夹。 |
 | `no-folder` | [`lint.check`](lint.zh-CN.md) | 没有这个文件夹。 |
+| `no-folder` | [`project.connect`](project.zh-CN.md) | 没有这个文件夹 |
+| `no-folder` | [`project.create`](project.zh-CN.md) | 没有这个文件夹 |
+| `no-folder` | [`project.open-new`](project.zh-CN.md) | 没有这个文件夹 |
 | `no-footnote` | [`cite.update-citation`](cite.zh-CN.md) | 笔记里没有这个脚注。 |
 | `no-group` | [`identity.delete-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
 | `no-group` | [`identity.update-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
+| `no-headings` | [`compose.split`](compose.zh-CN.md) | 这篇笔记没有可以拆分的小标题。 |
 | `no-home` | [`agent.create-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
 | `no-home` | [`agent.receive-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
+| `no-home` | [`agent.resume-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
+| `no-home` | [`agent.start-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
 | `no-id-place` | [`docmodel.patch`](docmodel.zh-CN.md) | 在这里增删 ID 会改变 Markdown 结构。请读取单个完整块并核对已有的 ID。 |
 | `no-item` | [`embed.open-here`](embed.zh-CN.md) | 光标处没有条目。 |
+| `no-item` | [`embed.open-picker`](embed.zh-CN.md) | 这个条目现在不能插入这篇笔记。 |
 | `no-item` | [`message.create`](message.zh-CN.md) | 找不到消息提到的笔记或条目 |
 | `no-item` | [`message.create-from-orbit`](message.zh-CN.md) | 找不到消息提到的笔记或条目 |
 | `no-key` | [`model.check-server`](model.zh-CN.md) | 请先为这个服务填写密钥。 |
@@ -412,6 +543,8 @@
 | `no-kind` | [`board.list`](board.zh-CN.md) | 没有启用能显示它的模块 |
 | `no-kind` | [`board.open`](board.zh-CN.md) | 没有启用能显示它的模块 |
 | `no-label` | [`forge.update-item`](forge.zh-CN.md) | 这个 GitHub 仓库里没有这个标签。 |
+| `no-link` | [`card.update`](card.zh-CN.md) | 这一行不是单独成行的链接。 |
+| `no-metric` | [`metrics.list`](metrics.zh-CN.md) | 没有这个指标，请先用 metrics.list-definitions 查看。 |
 | `no-name` | [`auth.create-account`](auth.zh-CN.md) | 请给账号起一个名字。 |
 | `no-name` | [`auth.update-account`](auth.zh-CN.md) | 请给账号起一个名字。 |
 | `no-name` | [`memory.create`](memory.zh-CN.md) | 请写下归在哪里 |
@@ -419,6 +552,10 @@
 | `no-name` | [`memory.replace`](memory.zh-CN.md) | 请写下归在哪里 |
 | `no-name` | [`memory.update`](memory.zh-CN.md) | 请写下归在哪里 |
 | `no-name` | [`search.save`](search.zh-CN.md) | 请填写搜索名称。 |
+| `no-note` | [`board.open`](board.zh-CN.md) | 这里没有这篇笔记或这个文件夹 |
+| `no-note` | [`card.check`](card.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`card.refresh`](card.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`card.update`](card.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`cite.add-citation`](cite.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`cite.create-reference`](cite.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`cite.export-references`](cite.zh-CN.md) | 没有这篇笔记。 |
@@ -427,10 +564,18 @@
 | `no-note` | [`cite.update-bibliography`](cite.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`cite.update-citation`](cite.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`comment.open-new`](comment.zh-CN.md) | 先打开一篇笔记 |
+| `no-note` | [`comment.open-on-block`](comment.zh-CN.md) | 先打开一篇笔记 |
+| `no-note` | [`comment.toggle-margin`](comment.zh-CN.md) | 先打开一篇笔记 |
 | `no-note` | [`component.add-row`](component.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`component.check`](component.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`component.get`](component.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`component.to-text`](component.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.edit-through`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.join`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.move`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.show`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.split`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.take-out`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`docmodel.excerpt`](docmodel.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`docmodel.get`](docmodel.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`docmodel.get-outline`](docmodel.zh-CN.md) | 没有这篇笔记。 |
@@ -438,6 +583,8 @@
 | `no-note` | [`embed.list`](embed.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`embed.update`](embed.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`embed.update-titles`](embed.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`export.copy-markdown`](export.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`export.get-markdown`](export.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`forge.publish-note`](forge.zh-CN.md) | 只能发布 Markdown 笔记。 |
 | `no-note` | [`history.get-version`](history.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`history.list-versions`](history.zh-CN.md) | 没有这篇笔记。 |
@@ -445,15 +592,14 @@
 | `no-note` | [`history.restore`](history.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`lint.check`](lint.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`lint.open`](lint.zh-CN.md) | 没有这篇笔记。 |
-| `no-note` | [`property.continue-tidy`](property.zh-CN.md) | 没有这篇笔记 |
+| `no-note` | [`property.credit`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`property.get`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`property.hand-over`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`property.tidy`](property.zh-CN.md) | 没有这篇笔记 |
-| `no-note` | [`property.tidy-all`](property.zh-CN.md) | 没有这篇笔记 |
-| `no-note` | [`property.undo-tidy`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`property.update`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`property.update-people`](property.zh-CN.md) | 没有这篇笔记 |
 | `no-note` | [`review.approve`](review.zh-CN.md) | 找不到这篇笔记。 |
+| `no-note` | [`review.give-back`](review.zh-CN.md) | 找不到这篇笔记。 |
 | `no-note` | [`review.list-steps`](review.zh-CN.md) | 找不到这篇笔记。 |
 | `no-note` | [`review.open`](review.zh-CN.md) | 找不到这篇笔记。 |
 | `no-note` | [`review.open-new`](review.zh-CN.md) | 找不到这篇笔记。 |
@@ -461,6 +607,9 @@
 | `no-note` | [`review.revise`](review.zh-CN.md) | 找不到这篇笔记。 |
 | `no-note` | [`review.send-back`](review.zh-CN.md) | 找不到这篇笔记。 |
 | `no-note` | [`review.submit`](review.zh-CN.md) | 找不到这篇笔记。 |
+| `no-note` | [`review.update`](review.zh-CN.md) | 找不到这篇笔记。 |
+| `no-note` | [`review.withdraw`](review.zh-CN.md) | 找不到这篇笔记。 |
+| `no-note` | [`task.from-selection`](task.zh-CN.md) | 先打开一篇笔记 |
 | `no-note` | [`template.create`](template.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`template.insert`](template.zh-CN.md) | 没有这篇笔记。 |
 | `no-notes` | [`export.open`](export.zh-CN.md) | 没有可导出的笔记。 |
@@ -474,31 +623,41 @@
 | `no-page` | [`detail.open-new`](detail.zh-CN.md) | 这个操作没有对应的详情页 |
 | `no-passage` | [`comment.add-passage`](comment.zh-CN.md) | 所选的原文已不在这台设备上，请重新选择 |
 | `no-passage` | [`comment.create`](comment.zh-CN.md) | 所选的原文已不在这台设备上，请重新选择 |
-| `no-passage` | [`comment.set-selection`](comment.zh-CN.md) | 所选的原文已不在这台设备上，请重新选择 |
 | `no-person` | [`memory.create`](memory.zh-CN.md) | 找不到这个人。没有账号的人写成 people/名字 |
 | `no-person` | [`memory.rename-subject`](memory.zh-CN.md) | 找不到这个人。没有账号的人写成 people/名字 |
 | `no-person` | [`memory.replace`](memory.zh-CN.md) | 找不到这个人。没有账号的人写成 people/名字 |
 | `no-person` | [`memory.update`](memory.zh-CN.md) | 找不到这个人。没有账号的人写成 people/名字 |
+| `no-person` | [`metrics.list`](metrics.zh-CN.md) | 团队里没有这个人。 |
 | `no-person` | [`property.hand-over`](property.zh-CN.md) | 找不到这个人，请选择一位成员 |
 | `no-person` | [`property.update-people`](property.zh-CN.md) | 找不到这个人，请选择一位成员 |
+| `no-picture` | [`card.load`](card.zh-CN.md) | 这张链接卡片里没有这张图片。 |
+| `no-place` | [`access.protect`](access.zh-CN.md) | 整个仓库、隐藏文件夹和 Orbit 自己的文件夹不能设置规则，请选择一个文件夹或一篇笔记。 |
+| `no-place` | [`access.set-priority`](access.zh-CN.md) | 只有笔记有优先级。 |
+| `no-place` | [`access.update`](access.zh-CN.md) | 整个仓库、隐藏文件夹和 Orbit 自己的文件夹不能设置规则，请选择一个文件夹或一篇笔记。 |
 | `no-place` | [`agent.confirm-answer`](agent.zh-CN.md) | 找不到可以写入的位置；你可以复制这段回答 |
 | `no-place` | [`agent.drop-answer`](agent.zh-CN.md) | 找不到可以写入的位置；你可以复制这段回答 |
 | `no-place` | [`agent.place-answer`](agent.zh-CN.md) | 找不到可以写入的位置；你可以复制这段回答 |
 | `no-place` | [`board.list`](board.zh-CN.md) | 上一页最后的条目已不在这里，请从头再读 |
 | `no-place` | [`detail.open-new`](detail.zh-CN.md) | 空白页上没有地方显示这些内容 |
+| `no-plan` | [`alphaino.undo-run`](alphaino.zh-CN.md) | 这台设备上没有这组修改 |
 | `no-plan` | [`tool.get-steps`](tool.zh-CN.md) | 这台设备上没有这组修改 |
 | `no-plan` | [`tool.open-plan`](tool.zh-CN.md) | 这台设备上没有这组修改 |
+| `no-plan` | [`tool.undo-steps`](tool.zh-CN.md) | 这台设备上没有这组修改 |
+| `no-project` | [`calendar.export`](calendar.zh-CN.md) | 请选择一个项目。 |
 | `no-project` | [`memory.create`](memory.zh-CN.md) | 找不到这个项目 |
 | `no-project` | [`memory.rename-subject`](memory.zh-CN.md) | 找不到这个项目 |
 | `no-project` | [`memory.replace`](memory.zh-CN.md) | 找不到这个项目 |
 | `no-project` | [`memory.update`](memory.zh-CN.md) | 找不到这个项目 |
+| `no-project` | [`project.open`](project.zh-CN.md) | 它不属于任何项目 |
 | `no-properties` | [`property.continue-tidy`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
+| `no-properties` | [`property.credit`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.hand-over`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.tidy`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.tidy-all`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.undo-tidy`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.update`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.update-people`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
+| `no-reader` | [`search.list-excerpts`](search.zh-CN.md) | Orbit 还不能读取这种文件 |
 | `no-reason` | [`review.send-back`](review.zh-CN.md) | 要求修改时请写明理由。 |
 | `no-reference` | [`cite.add-citation`](cite.zh-CN.md) | 没有这条文献。 |
 | `no-reference` | [`cite.delete-reference`](cite.zh-CN.md) | 没有这条文献。 |
@@ -507,23 +666,34 @@
 | `no-reference` | [`cite.open`](cite.zh-CN.md) | 没有这条文献。 |
 | `no-reference` | [`cite.update-citation`](cite.zh-CN.md) | 没有这条文献。 |
 | `no-reference` | [`cite.update-reference`](cite.zh-CN.md) | 没有这条文献。 |
+| `no-review` | [`review.give-back`](review.zh-CN.md) | 这篇笔记还没有审阅记录。 |
 | `no-review` | [`review.reopen`](review.zh-CN.md) | 这篇笔记还没有审阅记录。 |
 | `no-review` | [`review.revise`](review.zh-CN.md) | 这篇笔记还没有审阅记录。 |
+| `no-review` | [`review.update`](review.zh-CN.md) | 这篇笔记还没有审阅记录。 |
+| `no-review` | [`review.withdraw`](review.zh-CN.md) | 这篇笔记还没有审阅记录。 |
+| `no-run` | [`property.continue-tidy`](property.zh-CN.md) | 这台设备上没有这次整理的记录 |
+| `no-run` | [`property.get-run`](property.zh-CN.md) | 这台设备上没有这次整理的记录 |
+| `no-run` | [`property.undo-tidy`](property.zh-CN.md) | 这台设备上没有这次整理的记录 |
 | `no-run` | [`template.undo`](template.zh-CN.md) | 这台设备上没有这次套用的记录。 |
+| `no-selection` | [`task.from-selection`](task.zh-CN.md) | 先在笔记里选中一段文字 |
 | `no-source` | [`memory.create`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
 | `no-source` | [`memory.replace`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
 | `no-target` | [`review.approve`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.check`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
+| `no-target` | [`review.give-back`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.list-steps`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.open-new`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.reopen`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.revise`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.send-back`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.submit`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
+| `no-target` | [`review.update`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
+| `no-target` | [`review.withdraw`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-template` | [`layout.apply-team-layout`](layout.zh-CN.md) | 团队尚未发布推荐侧边栏布局。 |
 | `no-template` | [`template.create-note`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.get`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.insert`](template.zh-CN.md) | 没有这个模板。 |
+| `no-text` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件只有图像，没有文字，可能是扫描件 |
 | `no-time` | [`memory.create`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
@@ -533,25 +703,35 @@
 | `no-view` | [`board.open`](board.zh-CN.md) | 找不到这个视图 |
 | `no-view` | [`detail.open`](detail.zh-CN.md) | 没有启用能打开它的模块 |
 | `no-way-back` | [`property.continue-tidy`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
+| `no-way-back` | [`property.tidy`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
 | `no-way-back` | [`property.tidy-all`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
 | `no-way-back` | [`property.undo-tidy`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
 | `no-words` | [`forge.review-pull`](forge.zh-CN.md) | 请写明要修改什么。 |
+| `no-work` | [`compose.undo`](compose.zh-CN.md) | 这台设备上没有这一次的记录。 |
+| `nobody` | [`access.ask`](access.zh-CN.md) | 这里没有负责人，也不知道维护者是谁。 |
+| `nobody` | [`mention.resend`](mention.zh-CN.md) | 这篇笔记里没有可通知的其他人 |
 | `nobody` | [`message.ask-people`](message.zh-CN.md) | 还没有选择收件人 |
 | `nobody` | [`message.create`](message.zh-CN.md) | 还没有选择收件人 |
+| `nobody-asked` | [`review.reopen`](review.zh-CN.md) | 请选择由谁审阅。 |
+| `nobody-asked` | [`review.submit`](review.zh-CN.md) | 请选择由谁审阅。 |
+| `nobody-asked` | [`review.update`](review.zh-CN.md) | 请选择由谁审阅。 |
 | `none` | [`cite.export-references`](cite.zh-CN.md) | 没有可导出的文献。 |
 | `none` | [`cite.update-bibliography`](cite.zh-CN.md) | 这篇笔记没有引用。 |
 | `not-a-change` | [`tool.run-steps`](tool.zh-CN.md) | 这个操作只能读取，或不能由 Agent 调用 |
 | `not-a-voter` | [`decision.vote`](decision.zh-CN.md) | 这次投票没有请你参加 |
+| `not-agreed` | [`agent.start-request`](agent.zh-CN.md) | 本人没有同意过这样的请求 |
 | `not-allowed` | [`agent.confirm-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`agent.drop-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`agent.keep-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`agent.place-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
+| `not-allowed` | [`comment.resolve`](comment.zh-CN.md) | 你不能一起解决这些讨论。 |
 | `not-allowed` | [`logs.record-incident`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.record-run`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.scrub-incidents`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.scrub-runs`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`memory.set-look`](memory.zh-CN.md) | 只能由本机核对来源 |
+| `not-allowed` | [`mention.resend`](mention.zh-CN.md) | 你没有权限重新发送本页提及 |
 | `not-allowed` | [`model.record-server-check`](model.zh-CN.md) | 只有 Orbit 能保存检查结果。 |
 | `not-allowed` | [`model.reserve-request`](model.zh-CN.md) | 只有 Orbit 自己在发送请求时记录用量。 |
 | `not-allowed` | [`model.settle-request`](model.zh-CN.md) | 只有 Orbit 自己在发送请求时记录用量。 |
@@ -561,20 +741,30 @@
 | `not-allowed` | [`tool.allow-steps`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`tool.forget-plan`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`tool.keep-plan`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
+| `not-allowed` | [`tool.mark-access`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-alone` | [`embed.update`](embed.zh-CN.md) | 它在句子、标题或表格里，只能是链接。 |
 | `not-approved` | [`review.reopen`](review.zh-CN.md) | 只有已通过的笔记才能重新打开。 |
 | `not-asked` | [`memory.create`](memory.zh-CN.md) | 这是别人提的问题，不往本人的记忆里写 |
 | `not-asked` | [`memory.replace`](memory.zh-CN.md) | 这是别人提的问题，不往本人的记忆里写 |
+| `not-asked` | [`review.approve`](review.zh-CN.md) | 这次审阅没有请你参加。 |
+| `not-asked` | [`review.give-back`](review.zh-CN.md) | 这次审阅没有请你参加。 |
+| `not-asked` | [`review.send-back`](review.zh-CN.md) | 这次审阅没有请你参加。 |
 | `not-author` | [`memory.forget`](memory.zh-CN.md) | 只有作者本人可以忘掉、合并或收回共享记忆。 |
 | `not-author` | [`memory.merge`](memory.zh-CN.md) | 只有作者本人可以忘掉、合并或收回共享记忆。 |
 | `not-author` | [`memory.unshare`](memory.zh-CN.md) | 只有作者本人可以忘掉、合并或收回共享记忆。 |
 | `not-before` | [`memory.replace`](memory.zh-CN.md) | 原来的一条在这一天或之后才开始，没有更早的情况可留。请用更正 |
+| `not-by-member` | [`metrics.list`](metrics.zh-CN.md) | 这个团队只统计合计。维护者可以在设置里允许按成员查看。 |
 | `not-connected` | [`agent.connect-program`](agent.zh-CN.md) | 请先检查这个程序，再连接它。 |
 | `not-deleted` | [`alphaino.restore-chat`](alphaino.zh-CN.md) | 这段对话没有被删除 |
+| `not-found` | [`agent.apply-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
+| `not-found` | [`agent.undo-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
 | `not-found` | [`logs.get-run`](logs.zh-CN.md) | 在这台设备上找不到这条运行记录。 |
+| `not-found` | [`mention.convert`](mention.zh-CN.md) | 找不到该任务或已被删除 |
 | `not-found` | [`store.cancel-erase`](store.zh-CN.md) | 这项待执行的彻底抹除已完成或已取消。 |
 | `not-here` | [`message.ask-people`](message.zh-CN.md) | 这个空间里没有这个收件人 |
 | `not-here` | [`message.create`](message.zh-CN.md) | 这个空间里没有这个收件人 |
+| `not-in-note` | [`card.fetch`](card.zh-CN.md) | Agent 只能加载所指笔记里已有的链接。 |
+| `not-in-note` | [`card.get`](card.zh-CN.md) | Agent 只能加载所指笔记里已有的链接。 |
 | `not-invited` | [`message.confirm-co-sender`](message.zh-CN.md) | 你没有被列为这条消息的共同发送者 |
 | `not-looked` | [`activity.mark-seen`](activity.zh-CN.md) | 只有本人看过的才算已看 |
 | `not-moved` | [`memory.end-copy`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
@@ -582,6 +772,12 @@
 | `not-moved` | [`memory.unshare`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-on-phone` | [`model.create-server`](model.zh-CN.md) | 请在电脑上添加自己的模型服务。 |
 | `not-owner` | [`decision.apply`](decision.zh-CN.md) | 请由发起人操作。 |
+| `not-prepared` | [`anchor.follow-move`](anchor.zh-CN.md) | 没有可核实的移动记录。 |
+| `not-prepared` | [`comment.follow-move`](comment.zh-CN.md) | 没有可核实的移动记录。 |
+| `not-prepared` | [`compose.set-work`](compose.zh-CN.md) | 只能记录正在进行的重组。 |
+| `not-prepared` | [`compose.tell-moved`](compose.zh-CN.md) | 只有两篇笔记中的改动都已核实才能记录移动。 |
+| `not-prepared` | [`property.save-handover`](property.zh-CN.md) | 只能由 Orbit 自己调用 |
+| `not-prepared` | [`task.follow-move`](task.zh-CN.md) | 没有可核实的移动记录。 |
 | `not-ready` | [`transfer.check-format`](transfer.zh-CN.md) | 设备尚未就绪。请在迁移详情中检查版本和无法读取的文件。 |
 | `not-repeating` | [`task.skip`](task.zh-CN.md) | 只有重复任务可以跳过一次。 |
 | `not-running` | [`agent.start-part`](agent.zh-CN.md) | 只有正在运行中的请求才能拆分或停止子任务。 |
@@ -600,14 +796,21 @@
 | `not-there` | [`identity.update-member`](identity.zh-CN.md) | 名单里没有这个人，或者记录还没有到。 |
 | `not-there` | [`memory.create`](memory.zh-CN.md) | 来源那里没有这些原话 |
 | `not-there` | [`memory.replace`](memory.zh-CN.md) | 来源那里没有这些原话 |
+| `not-trusted` | [`agent.answer-ask-back`](agent.zh-CN.md) | 只有这台设备的本人可以回答 |
+| `not-trusted` | [`agent.apply-proposal`](agent.zh-CN.md) | 只有本人可以采纳修改建议 |
 | `not-trusted` | [`agent.create-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
+| `not-trusted` | [`agent.dismiss-proposal`](agent.zh-CN.md) | 只有本人可以忽略修改建议 |
 | `not-trusted` | [`agent.purge-answers`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.purge-requests`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.receive-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
+| `not-trusted` | [`agent.resume-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.start-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
+| `not-trusted` | [`agent.start-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
 | `not-trusted` | [`agent.stop-request`](agent.zh-CN.md) | 只有这台设备的本人可以停止请求 |
+| `not-trusted` | [`agent.undo-proposal`](agent.zh-CN.md) | 只有本人可以撤销修改建议 |
 | `not-voting` | [`decision.apply`](decision.zh-CN.md) | 现在不能投票 |
+| `not-voting` | [`decision.create`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.object`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.reopen`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.reword`](decision.zh-CN.md) | 现在不能投票 |
@@ -618,6 +821,7 @@
 | `not-wanted` | [`memory.create`](memory.zh-CN.md) | 本人关闭了 Agent 自动记忆。可以把这句话告诉他，由他自己记下 |
 | `not-wanted` | [`memory.replace`](memory.zh-CN.md) | 本人关闭了 Agent 自动记忆。可以把这句话告诉他，由他自己记下 |
 | `not-written` | [`board.create-member-note`](board.zh-CN.md) | 无法写入成员任务笔记，请检查目标路径后重试 |
+| `not-written` | [`calendar.export`](calendar.zh-CN.md) | 无法写入日程文件，请再试一次。 |
 | `not-written` | [`graph.create-canvas`](graph.zh-CN.md) | 没有写成，请再试一次 |
 | `not-yours` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 只有处理这个请求的运行可以写它的回答 |
 | `not-yours` | [`board.delete-own-view`](board.zh-CN.md) | 不能删除这个视图 |
@@ -626,24 +830,37 @@
 | `not-yours` | [`comment.delete`](comment.zh-CN.md) | 只有写评论的人或其 Agent 的主人可以删除或恢复 |
 | `not-yours` | [`comment.delete-thread`](comment.zh-CN.md) | 只有写评论的人或其 Agent 的主人可以删除或恢复 |
 | `not-yours` | [`comment.restore`](comment.zh-CN.md) | 只有写评论的人或其 Agent 的主人可以删除或恢复 |
+| `not-yours` | [`comment.update`](comment.zh-CN.md) | 只有写评论的人或其 Agent 的主人可以修改它 |
 | `not-yours` | [`forge.publish-note`](forge.zh-CN.md) | 你不能修改这篇笔记，所以也不能发布。 |
 | `not-yours` | [`message.ask-people`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
 | `not-yours` | [`message.end-waiting`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
 | `not-yours` | [`message.withdraw`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
+| `not-yours` | [`property.continue-tidy`](property.zh-CN.md) | 只有维护者可以整理所有笔记 |
 | `not-yours` | [`property.hand-over`](property.zh-CN.md) | 只有所有者或维护者可以转交这篇笔记 |
+| `not-yours` | [`property.tidy`](property.zh-CN.md) | 整理会改变笔记的转交权限，请让维护者亲自整理。 |
+| `not-yours` | [`property.tidy-all`](property.zh-CN.md) | 只有维护者可以整理所有笔记 |
+| `not-yours` | [`property.undo-tidy`](property.zh-CN.md) | 只有维护者可以整理所有笔记 |
+| `not-yours` | [`property.update-people`](property.zh-CN.md) | 这篇笔记没有所有者，不能把自己加为作者并获得转交权限 |
+| `not-yours` | [`review.update`](review.zh-CN.md) | 只有发起审阅的人或维护者可以这样做。 |
+| `not-yours` | [`review.withdraw`](review.zh-CN.md) | 只有发起审阅的人或维护者可以这样做。 |
 | `nothing` | [`cite.list-candidates`](cite.zh-CN.md) | 没有查到。请核对编号，或手工填写。 |
 | `nothing` | [`graph.create-canvas`](graph.zh-CN.md) | 请至少选一项 |
 | `nothing` | [`memory.open-new`](memory.zh-CN.md) | 这里没有可以记住的文字 |
+| `nothing` | [`property.credit`](property.zh-CN.md) | 没有说明要改什么 |
+| `nothing` | [`property.hand-over`](property.zh-CN.md) | 没有说明要改什么 |
+| `nothing` | [`property.tidy`](property.zh-CN.md) | 没有说明要改什么 |
+| `nothing` | [`property.update`](property.zh-CN.md) | 没有说明要改什么 |
+| `nothing` | [`property.update-people`](property.zh-CN.md) | 没有说明要改什么 |
 | `nothing-chosen` | [`decision.conclude`](decision.zh-CN.md) | 请选一个选项，或写下你的决定 |
 | `nothing-chosen` | [`decision.propose`](decision.zh-CN.md) | 请选一个选项，或写下你的决定 |
 | `nothing-chosen` | [`decision.vote`](decision.zh-CN.md) | 请选一个选项，或写下你的决定 |
 | `nothing-old` | [`transfer.start`](transfer.zh-CN.md) | 这个仓库里没有旧版 Orbit 的记录。 |
-| `nothing-to-undo` | [`property.undo-tidy`](property.zh-CN.md) | 没有可以撤销的整理 |
+| `nothing-to-undo` | [`agent.undo-proposal`](agent.zh-CN.md) | 这条修改建议没有可撤销的修改 |
 | `notice-changed` | [`agent.connect-program`](agent.zh-CN.md) | 说明刚刚变了，请再看一遍。 |
 | `off` | [`cite.check-references`](cite.zh-CN.md) | 设置里关闭了联网查询。 |
 | `off` | [`cite.list-candidates`](cite.zh-CN.md) | 设置里关闭了联网查询。 |
+| `off` | [`mention.open`](mention.zh-CN.md) | 当前没有可用的界面 |
 | `off` | [`task.create`](task.zh-CN.md) | 暂时不能保存私人任务，尚未写入。 |
-| `off` | [`task.split`](task.zh-CN.md) | 暂时不能保存私人任务，尚未写入。 |
 | `off` | [`ui.set-look`](ui.zh-CN.md) | 这个版本的 Obsidian 不让 Orbit 更换主题；要在它的设置里选。 |
 | `offline` | [`forge.create-comment`](forge.zh-CN.md) | 当前离线。没有发出任何内容。 |
 | `offline` | [`forge.create-issue`](forge.zh-CN.md) | 当前离线。没有发出任何内容。 |
@@ -656,6 +873,7 @@
 | `old-record` | [`comment.delete`](comment.zh-CN.md) | 旧版本的评论记录目前还不能删除或恢复 |
 | `old-record` | [`comment.delete-thread`](comment.zh-CN.md) | 旧版本的评论记录目前还不能删除或恢复 |
 | `old-record` | [`comment.restore`](comment.zh-CN.md) | 旧版本的评论记录目前还不能删除或恢复 |
+| `old-record` | [`comment.update`](comment.zh-CN.md) | 旧版本的评论不能修改，可以回复它 |
 | `on-its-way` | [`review.approve`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `on-its-way` | [`review.reopen`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `on-its-way` | [`review.revise`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
@@ -663,17 +881,24 @@
 | `on-its-way` | [`review.submit`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `one-answer` | [`decision.vote`](decision.zh-CN.md) | 只能选一个 |
 | `only-pull` | [`forge.update-item`](forge.zh-CN.md) | 只有拉取请求可以这样做。 |
+| `open` | [`mention.ask`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
+| `open` | [`mention.delete-sending`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
 | `open` | [`mention.settle-sending`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
 | `open-below` | [`task.finish`](task.zh-CN.md) | 请先查看还有哪些子任务未完成。 |
 | `orbit-only` | [`message.create-from-orbit`](message.zh-CN.md) | 只有 Orbit 自己可以这样发布 |
+| `other-item` | [`comment.resolve`](comment.zh-CN.md) | 只能一起解决同一条目的讨论。 |
 | `other-note` | [`anchor.create`](anchor.zh-CN.md) | 原文证据与目标笔记不一致 |
 | `other-note` | [`anchor.move`](anchor.zh-CN.md) | 只能选择同一篇笔记里的原文 |
 | `other-note` | [`comment.add-passage`](comment.zh-CN.md) | 一段讨论里的原文都要在同一篇笔记里 |
 | `other-note` | [`comment.create`](comment.zh-CN.md) | 一段讨论里的原文都要在同一篇笔记里 |
-| `other-note` | [`comment.set-selection`](comment.zh-CN.md) | 一段讨论里的原文都要在同一篇笔记里 |
 | `other-passage` | [`comment.reply`](comment.zh-CN.md) | 这段讨论没有指向这处原文 |
+| `other-person` | [`mention.ask`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
+| `other-person` | [`mention.convert`](mention.zh-CN.md) | 只能处理自己的提及。 |
+| `other-person` | [`mention.delete-sending`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
+| `other-person` | [`mention.resend`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
 | `other-person` | [`mention.settle-sending`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
 | `other-person` | [`mention.store-sending`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
+| `other-person` | [`mention.unlink`](mention.zh-CN.md) | 只能处理自己的提及。 |
 | `other-thread` | [`comment.open`](comment.zh-CN.md) | 这条评论不在这段讨论里 |
 | `other-thread` | [`comment.reply`](comment.zh-CN.md) | 这条评论不在这段讨论里 |
 | `outdated` | [`lifecycle.archive`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
@@ -681,12 +906,18 @@
 | `outdated` | [`lifecycle.impact`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
 | `outdated` | [`lifecycle.restore`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
 | `outdated` | [`lifecycle.settle`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
+| `over` | [`agent.answer-ask-back`](agent.zh-CN.md) | 请求已撤回或已过期 |
+| `over` | [`agent.ask-back`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.ask-program`](agent.zh-CN.md) | 请求已撤回或已过期 |
+| `over` | [`agent.cancel-ask-back`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.create-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.move-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.note-models`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.receive-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
+| `over` | [`agent.record-proposal`](agent.zh-CN.md) | 请求已撤回或已过期 |
+| `over` | [`agent.resume-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.settle-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
+| `over` | [`agent.start-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`alphaino.send-question`](alphaino.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`identity.confirm-device`](identity.zh-CN.md) | Orbit 正要在这台设备上重新开始，请稍后再试 |
@@ -700,6 +931,12 @@
 | `over` | [`tool.allow-steps`](tool.zh-CN.md) | 这组修改已经结束，不能再决定 |
 | `over` | [`tool.choose-steps`](tool.zh-CN.md) | 这组修改已经结束，不能再决定 |
 | `over` | [`tool.decline-steps`](tool.zh-CN.md) | 这组修改已经结束，不能再决定 |
+| `overlap` | [`compose.edit-through`](compose.zh-CN.md) | 所选内容有重叠。 |
+| `overlap` | [`compose.join`](compose.zh-CN.md) | 所选内容有重叠。 |
+| `overlap` | [`compose.move`](compose.zh-CN.md) | 所选内容有重叠。 |
+| `overlap` | [`compose.show`](compose.zh-CN.md) | 所选内容有重叠。 |
+| `overlap` | [`compose.split`](compose.zh-CN.md) | 所选内容有重叠。 |
+| `overlap` | [`compose.take-out`](compose.zh-CN.md) | 所选内容有重叠。 |
 | `overlap` | [`docmodel.patch`](docmodel.zh-CN.md) | 两处修改有重叠。 |
 | `own` | [`forge.review-pull`](forge.zh-CN.md) | 这是你自己的拉取请求。 |
 | `own-act` | [`memory.create`](memory.zh-CN.md) | 共享由本人来做 |
@@ -711,38 +948,72 @@
 | `parent-closed` | [`task.restore`](task.zh-CN.md) | 请先重新打开上级任务“{parent}”，或请有权限的人恢复这项子任务。 |
 | `parts-limit` | [`agent.start-part`](agent.zh-CN.md) | 同一次请求最多拆分为 12 个子任务。 |
 | `passage-not-found` | [`task.edit-description`](task.zh-CN.md) | 说明中没有恰好出现一次的对应文字 |
+| `past` | [`decision.create`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.reopen`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.reword`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.start`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.update`](decision.zh-CN.md) | 截止时间已过 |
+| `past-due` | [`review.reopen`](review.zh-CN.md) | 请选择今天或之后的日期。 |
+| `past-due` | [`review.submit`](review.zh-CN.md) | 请选择今天或之后的日期。 |
+| `past-due` | [`review.update`](review.zh-CN.md) | 请选择今天或之后的日期。 |
 | `pending` | [`component.add-row`](component.zh-CN.md) | 这一行已经在打开的笔记里，还没有存进文件。它会随笔记一起保存，不要再加一次。 |
 | `person-only` | [`board.move-card`](board.zh-CN.md) | 移到已完成列属于完成或验收，只能由本人操作。 |
-| `person-only` | [`comment.forget-selection`](comment.zh-CN.md) | 窗口中的选择只由人来定 |
-| `person-only` | [`comment.set-selection`](comment.zh-CN.md) | 窗口中的选择只由人来定 |
+| `person-only` | [`identity.link-records`](identity.zh-CN.md) | 只有你本人可以停止信任这台设备。 |
+| `person-only` | [`identity.remove-device`](identity.zh-CN.md) | 只有你本人可以停止信任这台设备。 |
+| `person-only` | [`identity.trust-device`](identity.zh-CN.md) | 只有你本人可以停止信任这台设备。 |
+| `person-only` | [`identity.unlink-records`](identity.zh-CN.md) | 只有你本人可以停止信任这台设备。 |
 | `person-only` | [`logs.clear-incidents`](logs.zh-CN.md) | 只有本人可以在窗口中清空这台设备的错误日志。 |
 | `person-only` | [`logs.clear-runs`](logs.zh-CN.md) | 只有本人可以在窗口中清空这台设备的运行记录。 |
+| `person-only` | [`mention.ask`](mention.zh-CN.md) | 只有本人可以确认请求 |
 | `phone-unsupported` | [`layout.apply-team-layout`](layout.zh-CN.md) | 桌面侧边栏模板不应用于手机端。 |
 | `private` | [`anchor.create`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
 | `private` | [`anchor.move`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
+| `private` | [`anchor.remove`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
 | `private` | [`anchor.set-step`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
-| `private` | [`comment.add-passage`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.create`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.delete`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.delete-thread`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.open-new`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.reopen`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.reply`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.resolve`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.restore`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.restore-thread`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
-| `private` | [`comment.set-selection`](comment.zh-CN.md) | 无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。 |
+| `private` | [`board.create-view`](board.zh-CN.md) | 这个视图提到了只有你能看到的内容，所以不能共享；请去掉相关筛选，或只保存给自己 |
+| `private` | [`board.update-view`](board.zh-CN.md) | 这个视图提到了只有你能看到的内容，所以不能共享；请去掉相关筛选，或只保存给自己 |
+| `private` | [`comment.add-passage`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.create`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.delete`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.delete-thread`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.list-wordings`](comment.zh-CN.md) | 私密评论以前的文字只有你能查看。 |
+| `private` | [`comment.open`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.open-new`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.react`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.reopen`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.reply`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.resolve`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.restore`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.restore-thread`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`comment.update`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
+| `private` | [`compose.edit-through`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
+| `private` | [`compose.join`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
+| `private` | [`compose.move`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
+| `private` | [`compose.show`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
+| `private` | [`compose.split`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
+| `private` | [`compose.take-out`](compose.zh-CN.md) | 本次运行读过私密内容，不能写入他人可见的笔记。 |
 | `private` | [`docmodel.patch`](docmodel.zh-CN.md) | 本次运行读取过私密内容，只能写入仅本人可见的笔记。 |
 | `private` | [`document.ensure-key`](document.zh-CN.md) | 无法安全登记此文件，请检查文件位置和共享范围。 |
 | `private` | [`graph.create-canvas`](graph.zh-CN.md) | 这些内容仅自己可见，不能写进别人能读到的文件 |
 | `private` | [`inbox.update`](inbox.zh-CN.md) | 请分开整理私密条目和共享条目。 |
 | `private` | [`message.create`](message.zh-CN.md) | 消息提到了私密内容，不能放到消息板上 |
 | `private` | [`message.create-from-orbit`](message.zh-CN.md) | 消息提到了私密内容，不能放到消息板上 |
+| `private` | [`project.connect`](project.zh-CN.md) | 只能将已确认共享的文件夹归入项目 |
+| `private` | [`project.create`](project.zh-CN.md) | 只能将已确认共享的文件夹归入项目 |
+| `private` | [`project.get-destination`](project.zh-CN.md) | 只能将已确认共享的文件夹归入项目 |
+| `private` | [`project.open-new`](project.zh-CN.md) | 只能将已确认共享的文件夹归入项目 |
+| `private` | [`review.approve`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
 | `private` | [`review.open-new`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
+| `private` | [`review.reopen`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
+| `private` | [`review.send-back`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
+| `private` | [`review.submit`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
+| `private` | [`review.update`](review.zh-CN.md) | 私密笔记只留在你这里，不能请别人审阅。 |
+| `private` | [`task.add-passages`](task.zh-CN.md) | 私密笔记的原文不能放入共享任务。 |
+| `private` | [`task.create`](task.zh-CN.md) | 私密笔记的原文不能放入共享任务。 |
+| `private` | [`task.from-selection`](task.zh-CN.md) | 私密笔记的原文不能放入共享任务。 |
+| `private` | [`template.create`](template.zh-CN.md) | 无法确认这篇笔记可共享。请选择私密模板文件夹。 |
+| `private` | [`template.create-note`](template.zh-CN.md) | 模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。 |
+| `private` | [`template.insert`](template.zh-CN.md) | 模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。 |
 | `private-source` | [`memory.confirm`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
 | `private-source` | [`memory.create`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
 | `private-source` | [`memory.replace`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
@@ -764,6 +1035,8 @@
 | `reserved` | [`document.create`](document.zh-CN.md) | Windows 保留了这个名称，请换一个标题。 |
 | `reused` | [`agent.create-request`](agent.zh-CN.md) | 这个请求已经交给 Agent，内容不能再改 |
 | `reused` | [`agent.receive-request`](agent.zh-CN.md) | 这个请求已经交给 Agent，内容不能再改 |
+| `reused` | [`agent.resume-request`](agent.zh-CN.md) | 这个请求已经交给 Agent，内容不能再改 |
+| `reused` | [`agent.start-request`](agent.zh-CN.md) | 这个请求已经交给 Agent，内容不能再改 |
 | `reused` | [`docmodel.patch`](docmodel.zh-CN.md) | 这个请求编号已用于另一次调用。 |
 | `reworded` | [`decision.conclude`](decision.zh-CN.md) | 问题或选项刚刚变了，请看过再选。 |
 | `reworded` | [`decision.correct`](decision.zh-CN.md) | 问题或选项刚刚变了，请看过再选。 |
@@ -773,11 +1046,20 @@
 | `reworded` | [`decision.vote`](decision.zh-CN.md) | 问题或选项刚刚变了，请看过再选。 |
 | `rule` | [`agent.create-request`](agent.zh-CN.md) | 你的设置不允许这样请求 |
 | `rule` | [`agent.receive-request`](agent.zh-CN.md) | 你的设置不允许这样请求 |
+| `rule` | [`agent.resume-request`](agent.zh-CN.md) | 你的设置不允许这样请求 |
+| `rule` | [`agent.start-request`](agent.zh-CN.md) | 你的设置不允许这样请求 |
 | `running` | [`property.continue-tidy`](property.zh-CN.md) | 正在整理，请稍候 |
+| `running` | [`property.tidy`](property.zh-CN.md) | 正在整理，请稍候 |
 | `running` | [`property.tidy-all`](property.zh-CN.md) | 正在整理，请稍候 |
 | `running` | [`property.undo-tidy`](property.zh-CN.md) | 正在整理，请稍候 |
 | `running` | [`transfer.start`](transfer.zh-CN.md) | 接管正在进行。 |
 | `same` | [`cite.merge-references`](cite.zh-CN.md) | 请选两条不同的文献。 |
+| `same` | [`compose.edit-through`](compose.zh-CN.md) | 它们已经在那里了。 |
+| `same` | [`compose.join`](compose.zh-CN.md) | 它们已经在那里了。 |
+| `same` | [`compose.move`](compose.zh-CN.md) | 它们已经在那里了。 |
+| `same` | [`compose.show`](compose.zh-CN.md) | 它们已经在那里了。 |
+| `same` | [`compose.split`](compose.zh-CN.md) | 它们已经在那里了。 |
+| `same` | [`compose.take-out`](compose.zh-CN.md) | 它们已经在那里了。 |
 | `same-option` | [`decision.correct`](decision.zh-CN.md) | 已经有这个选项 |
 | `same-option` | [`decision.create`](decision.zh-CN.md) | 已经有这个选项 |
 | `same-option` | [`decision.reword`](decision.zh-CN.md) | 已经有这个选项 |
@@ -793,6 +1075,7 @@
 | `self` | [`identity.remove-device`](identity.zh-CN.md) | 这就是你正在使用的设备 |
 | `self` | [`identity.trust-device`](identity.zh-CN.md) | 这就是你正在使用的设备 |
 | `self` | [`identity.unlink-records`](identity.zh-CN.md) | 这就是你正在使用的设备 |
+| `sent` | [`mention.ask`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `sent` | [`mention.store-sending`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `several` | [`template.create-note`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
 | `several` | [`template.insert`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
@@ -806,6 +1089,7 @@
 | `span` | [`calendar.list`](calendar.zh-CN.md) | 结束日期不能早于开始日期，一次最多查看 400 天。 |
 | `spills` | [`docmodel.patch`](docmodel.zh-CN.md) | 这样修改会影响没有指定的块。 |
 | `stale` | [`anchor.move`](anchor.zh-CN.md) | 笔记已变，请重新读取 |
+| `stale` | [`anchor.remove`](anchor.zh-CN.md) | 笔记已变，请重新读取 |
 | `stale` | [`comment.add-passage`](comment.zh-CN.md) | 笔记已变，请重新读取 |
 | `stale` | [`comment.create`](comment.zh-CN.md) | 笔记已变，请重新读取 |
 | `stale` | [`comment.get`](comment.zh-CN.md) | 翻页位置已失效，请不带 after 从头重新获取。 |
@@ -816,10 +1100,21 @@
 | `stale` | [`store.erase`](store.zh-CN.md) | 预览之后内容已有修改，请重新核对后再彻底抹除。 |
 | `stale` | [`store.schedule-erase`](store.zh-CN.md) | 预览之后内容已有修改，请重新核对后再彻底抹除。 |
 | `stale` | [`sync.resolve-conflict`](sync.zh-CN.md) | 这段内容已变，请重新核对后再选择。 |
-| `stays-here` | [`forge.publish-note`](forge.zh-CN.md) | 它在私有、归档或 Orbit 自己的文件夹里，不会离开这个仓库。 |
+| `stale` | [`system.clean-device`](system.zh-CN.md) | 记录有变或不完整，已停止重建。 |
+| `stale` | [`system.clean-shared`](system.zh-CN.md) | 预览已失效。请重新查看文件。 |
+| `stale` | [`system.inspect-shared`](system.zh-CN.md) | 预览已失效。请重新查看文件。 |
+| `stays-here` | [`forge.create-comment`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.create-issue`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.merge-pull`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.publish-note`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.react`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.resolve-thread`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.review-pull`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.update-item`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `step-changed` | [`task.edit-description`](task.zh-CN.md) | 找不到唯一对应的清单行 |
 | `step-changed` | [`task.split`](task.zh-CN.md) | 找不到唯一对应的清单行 |
 | `stopped` | [`model.reserve-request`](model.zh-CN.md) | 这次请求已经发送过，不会再发一次。 |
+| `stored` | [`mention.ask`](mention.zh-CN.md) | 这次发送已经存下，内容不能再改 |
 | `stored` | [`mention.store-sending`](mention.zh-CN.md) | 这次发送已经存下，内容不能再改 |
 | `successor` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 请从保留的维护者中指定一位超级管理员。 |
 | `sync-pending` | [`transfer.start`](transfer.zh-CN.md) | 旧版的文件还没有同步完，完成后再试。 |
@@ -840,6 +1135,8 @@
 | `taken` | [`identity.update-group`](identity.zh-CN.md) | 另一位成员现在或以前用这个名字，请换一个。 |
 | `taken` | [`identity.update-member`](identity.zh-CN.md) | 另一位成员现在或以前用这个名字，请换一个。 |
 | `taken` | [`message.create`](message.zh-CN.md) | 这次发送已经有一条内容不同的消息，这次没有写入 |
+| `taken` | [`task.create`](task.zh-CN.md) | 这处提及已对应另一个你无法查看的任务。 |
+| `taken` | [`tool.create-access`](tool.zh-CN.md) | 已有同名的程序 |
 | `task-changed` | [`decision.apply`](decision.zh-CN.md) | 相关任务已变化或无法查看，请按最新内容再决定。 |
 | `task-changed` | [`decision.conclude`](decision.zh-CN.md) | 相关任务已变化或无法查看，请按最新内容再决定。 |
 | `task-changed` | [`decision.propose`](decision.zh-CN.md) | 相关任务已变化或无法查看，请按最新内容再决定。 |
@@ -851,8 +1148,10 @@
 | `team-only` | [`message.create`](message.zh-CN.md) | 这项功能仅在团队空间可用 |
 | `team-only` | [`message.end-waiting`](message.zh-CN.md) | 这项功能仅在团队空间可用 |
 | `team-only` | [`message.got-it`](message.zh-CN.md) | 这项功能仅在团队空间可用 |
+| `terms` | [`mention.ask`](mention.zh-CN.md) | 按下时还没有显示当前的模型、账号和去向，所以没有发送。请看过后再发送 |
 | `theirs` | [`identity.take-folder`](identity.zh-CN.md) | 这是另一位成员的文件夹。 |
 | `title` | [`template.create-note`](template.zh-CN.md) | 请给新笔记写标题。 |
+| `titled` | [`card.update`](card.zh-CN.md) | 这个链接已有自己的标题，所以没有修改。 |
 | `today` | [`board.create-view`](board.zh-CN.md) | “今天”是单独的一页，不能存成视图；请用列表、表格或分列 |
 | `today` | [`board.update-view`](board.zh-CN.md) | “今天”是单独的一页，不能存成视图；请用列表、表格或分列 |
 | `too-deep` | [`task.create`](task.zh-CN.md) | 最多八层 |
@@ -860,21 +1159,40 @@
 | `too-deep` | [`task.split`](task.zh-CN.md) | 最多八层 |
 | `too-large` | [`history.get-version`](history.zh-CN.md) | 这篇笔记超过 1 MB，无法显示或恢复这个版本。 |
 | `too-large` | [`history.restore`](history.zh-CN.md) | 这篇笔记超过 1 MB，无法显示或恢复这个版本。 |
+| `too-large` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件太大，无法读取 |
 | `too-long` | [`agent.create-request`](agent.zh-CN.md) | 内容太长，Agent 无法处理 |
 | `too-long` | [`agent.receive-request`](agent.zh-CN.md) | 内容太长，Agent 无法处理 |
+| `too-long` | [`agent.resume-request`](agent.zh-CN.md) | 内容太长，Agent 无法处理 |
+| `too-long` | [`agent.start-request`](agent.zh-CN.md) | 内容太长，Agent 无法处理 |
 | `too-long` | [`forge.publish-note`](forge.zh-CN.md) | 议题最多容纳 65536 个字符，请改为拉取请求。 |
+| `too-loose` | [`review.reopen`](review.zh-CN.md) | 团队要求每个人都通过。 |
+| `too-loose` | [`review.submit`](review.zh-CN.md) | 团队要求每个人都通过。 |
+| `too-loose` | [`review.update`](review.zh-CN.md) | 团队要求每个人都通过。 |
 | `too-many` | [`auth.create-account`](auth.zh-CN.md) | 账号太多了，请先移除不用的。 |
 | `too-many` | [`comment.add-passage`](comment.zh-CN.md) | 一段讨论最多指向 20 处原文 |
 | `too-many` | [`comment.create`](comment.zh-CN.md) | 一段讨论最多指向 20 处原文 |
 | `too-many` | [`memory.check-forget`](memory.zh-CN.md) | 派生的记忆太多。请先选中其中一部分总结，分次忘掉。 |
 | `too-many` | [`memory.forget`](memory.zh-CN.md) | 派生的记忆太多。请先选中其中一部分总结，分次忘掉。 |
+| `too-many` | [`mention.resend`](mention.zh-CN.md) | 一条评论里放不下这些名字，尚未发送。 |
 | `too-many` | [`message.create`](message.zh-CN.md) | 一条消息最多写给 50 个收件人 |
 | `too-many` | [`model.create-server`](model.zh-CN.md) | 模型服务太多了，请先移除不用的。 |
+| `too-many` | [`project.connect`](project.zh-CN.md) | 一个项目最多 50 个文件夹 |
+| `too-many` | [`project.create`](project.zh-CN.md) | 一个项目最多 50 个文件夹 |
+| `too-many` | [`project.open-new`](project.zh-CN.md) | 一个项目最多 50 个文件夹 |
+| `too-many` | [`review.reopen`](review.zh-CN.md) | 请减少审阅人数。 |
+| `too-many` | [`review.submit`](review.zh-CN.md) | 请减少审阅人数。 |
+| `too-many` | [`review.update`](review.zh-CN.md) | 请减少审阅人数。 |
 | `too-many` | [`store.erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
 | `too-many` | [`store.erase-preview`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
+| `too-many` | [`tool.create-access`](tool.zh-CN.md) | 最多连接 20 个程序，请先断开不用的 |
 | `too-many-senders` | [`message.create`](message.zh-CN.md) | 一条消息最多添加 9 位共同发送者（含发件人共 10 位） |
 | `too-much` | [`memory.merge`](memory.zh-CN.md) | 合起来超过了一条记忆能放下的归类、来源或说明，请少合几条，或先用 memory.get 读完再把说明写短 |
 | `too-slow` | [`search.find`](search.zh-CN.md) | 这个正则表达式算得太久，已经停止 |
+| `trusted` | [`identity.link-records`](identity.zh-CN.md) | 这台设备仍受信任，不能标为不是我写的；请移除它。 |
+| `trusted` | [`identity.remove-device`](identity.zh-CN.md) | 这台设备仍受信任，不能标为不是我写的；请移除它。 |
+| `trusted` | [`identity.trust-device`](identity.zh-CN.md) | 这台设备仍受信任，不能标为不是我写的；请移除它。 |
+| `trusted` | [`identity.unlink-records`](identity.zh-CN.md) | 这台设备仍受信任，不能标为不是我写的；请移除它。 |
+| `two-options` | [`decision.create`](decision.zh-CN.md) | 投票至少要有两个选项 |
 | `two-options` | [`decision.reopen`](decision.zh-CN.md) | 投票至少要有两个选项 |
 | `two-options` | [`decision.reword`](decision.zh-CN.md) | 投票至少要有两个选项 |
 | `two-options` | [`decision.start`](decision.zh-CN.md) | 投票至少要有两个选项 |
@@ -884,23 +1202,29 @@
 | `two-versions` | [`memory.share`](memory.zh-CN.md) | 这条记忆有两个版本，请先选定一个 |
 | `two-versions` | [`memory.unshare`](memory.zh-CN.md) | 这条记忆有两个版本，请先选定一个 |
 | `two-versions` | [`memory.update`](memory.zh-CN.md) | 这条记忆有两个版本，请先选定一个 |
+| `unavailable` | [`access.protect`](access.zh-CN.md) | 已经是这样了。 |
 | `unavailable` | [`agent.create-request`](agent.zh-CN.md) | Agent 现在无法在这里工作，没有向它发出任何内容 |
 | `unavailable` | [`agent.receive-request`](agent.zh-CN.md) | Agent 现在无法在这里工作，没有向它发出任何内容 |
+| `unavailable` | [`agent.resume-request`](agent.zh-CN.md) | Agent 现在无法在这里工作，没有向它发出任何内容 |
+| `unavailable` | [`agent.start-request`](agent.zh-CN.md) | Agent 现在无法在这里工作，没有向它发出任何内容 |
+| `unavailable` | [`mention.ask`](mention.zh-CN.md) | 无法请求该 Agent |
 | `unbounded` | [`agent.start-part`](agent.zh-CN.md) | 这个程序的权限无法限制在 Orbit 操作内，因此只为本人只读回答，不能替他人执行。 |
 | `uncertain` | [`agent.confirm-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
 | `uncertain` | [`agent.drop-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
 | `uncertain` | [`agent.place-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
-| `unclear` | [`property.continue-tidy`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
+| `unclear` | [`access.confirm-people`](access.zh-CN.md) | 有人尚未识别或重名。请先核对身份，再确认权限。 |
+| `unclear` | [`property.credit`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unclear` | [`property.hand-over`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unclear` | [`property.tidy`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
-| `unclear` | [`property.tidy-all`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
-| `unclear` | [`property.undo-tidy`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unclear` | [`property.update`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unclear` | [`property.update-people`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unconfirmed` | [`forge.publish-note`](forge.zh-CN.md) | 发布位置由非维护者改过，先由维护者确认。 |
+| `unconfirmed` | [`project.get-destination`](project.zh-CN.md) | 项目文件夹、仓库、分支或发布路径尚未核实。请维护者确认发布位置。 |
 | `undo-uncertain` | [`agent.confirm-answer`](agent.zh-CN.md) | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
 | `undo-uncertain` | [`agent.drop-answer`](agent.zh-CN.md) | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
 | `undo-uncertain` | [`agent.place-answer`](agent.zh-CN.md) | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
+| `unknown` | [`flow.create`](flow.zh-CN.md) | 这件事不能触发自动化 |
+| `unknown` | [`flow.turn-on`](flow.zh-CN.md) | 这件事不能触发自动化 |
 | `unknown` | [`identity.link-records`](identity.zh-CN.md) | 这台设备的记录还没有到，或者签名对不上 |
 | `unknown` | [`identity.remove-device`](identity.zh-CN.md) | 这台设备的记录还没有到，或者签名对不上 |
 | `unknown` | [`identity.renew-device`](identity.zh-CN.md) | 这台设备上找不到这位作者。 |
@@ -910,11 +1234,15 @@
 | `unknown-author` | [`comment.delete`](comment.zh-CN.md) | 作者不明的评论目前还不能删除或恢复 |
 | `unknown-author` | [`comment.delete-thread`](comment.zh-CN.md) | 作者不明的评论目前还不能删除或恢复 |
 | `unknown-author` | [`comment.restore`](comment.zh-CN.md) | 作者不明的评论目前还不能删除或恢复 |
+| `unknown-author` | [`comment.update`](comment.zh-CN.md) | 作者不明的评论不能修改，可以回复它 |
 | `unknown-candidate` | [`guard.pin-signers`](guard.zh-CN.md) | 找不到对应的密钥候选版本，请刷新后重试。 |
 | `unknown-kind` | [`search.find`](search.zh-CN.md) | 没有这种类型，或者它的模块没有启用 |
 | `unknown-person` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 名单中包含未识别的成员，请先确认其身份。 |
 | `unknown-person` | [`project.set-people`](project.zh-CN.md) | 找不到这个人，请选择一位成员 |
 | `unknown-person` | [`review.hand-in`](review.zh-CN.md) | 找不到这位成员，或他已离开团队。 |
+| `unknown-person` | [`review.reopen`](review.zh-CN.md) | 找不到这位成员，或他已离开团队。 |
+| `unknown-person` | [`review.submit`](review.zh-CN.md) | 找不到这位成员，或他已离开团队。 |
+| `unknown-person` | [`review.update`](review.zh-CN.md) | 找不到这位成员，或他已离开团队。 |
 | `unknown-person` | [`task.assign`](task.zh-CN.md) | 找不到这个人，请选择一位成员 |
 | `unknown-person` | [`task.create`](task.zh-CN.md) | 找不到这个人，请选择一位成员 |
 | `unknown-person` | [`task.set-acceptor`](task.zh-CN.md) | 找不到这个人，请选择一位成员 |
@@ -927,10 +1255,12 @@
 | `unplaced` | [`agent.drop-answer`](agent.zh-CN.md) | 没有写入，回答仍为你保留 |
 | `unplaced` | [`agent.place-answer`](agent.zh-CN.md) | 没有写入，回答仍为你保留 |
 | `unproven` | [`anchor.move`](anchor.zh-CN.md) | 这个位置已不能确定，请重新选择 |
+| `unproven` | [`anchor.remove`](anchor.zh-CN.md) | 这个位置已不能确定，请重新选择 |
 | `unproven` | [`comment.add-passage`](comment.zh-CN.md) | 这个位置已不能确定，请重新选择 |
 | `unproven` | [`comment.create`](comment.zh-CN.md) | 这个位置已不能确定，请重新选择 |
 | `unread` | [`memory.merge`](memory.zh-CN.md) | 这里有还没读过的说明。请先用 memory.get 读完，再交回它的 detailsDigest |
 | `unread` | [`memory.update`](memory.zh-CN.md) | 这里有还没读过的说明。请先用 memory.get 读完，再交回它的 detailsDigest |
+| `unread` | [`metrics.run-count`](metrics.zh-CN.md) | 暂时读不了 Git 历史，已有的数字保持不变。请稍后重试。 |
 | `unread` | [`task.update`](task.zh-CN.md) | 说明超过了预览长度。替换全文前请先用 task.get-description 读取全文并传回 digest；添加或勾选步骤、修改一处文字请用 task.edit-description。 |
 | `unreadable` | [`history.get-version`](history.zh-CN.md) | 暂时无法读取这个版本，请重试。 |
 | `unreadable` | [`history.restore`](history.zh-CN.md) | 暂时无法读取这个版本，请重试。 |
@@ -939,11 +1269,23 @@
 | `unrelated` | [`decision.apply`](decision.zh-CN.md) | 请选择关联或等待这项决策的任务。 |
 | `unrelated` | [`decision.conclude`](decision.zh-CN.md) | 请选择关联或等待这项决策的任务。 |
 | `unrelated` | [`decision.propose`](decision.zh-CN.md) | 请选择关联或等待这项决策的任务。 |
+| `unsafe` | [`export.copy-markdown`](export.zh-CN.md) | 无法确认导出内容可以分享，已停止导出。 |
+| `unsafe` | [`export.get-markdown`](export.zh-CN.md) | 无法确认导出内容可以分享，已停止导出。 |
+| `unsaved` | [`review.approve`](review.zh-CN.md) | 这篇笔记还有没保存的修改，请稍等再决定。 |
+| `unsaved` | [`review.send-back`](review.zh-CN.md) | 这篇笔记还有没保存的修改，请稍等再决定。 |
 | `unsaved-draft` | [`layout.apply-team-layout`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 | `unsaved-draft` | [`layout.open-device-tabs`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 | `unsaved-draft` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
+| `unseen` | [`review.approve`](review.zh-CN.md) | 你还没有看过这一版，请先打开笔记。 |
+| `unseen` | [`review.send-back`](review.zh-CN.md) | 你还没有看过这一版，请先打开笔记。 |
 | `unsure` | [`component.add-row`](component.zh-CN.md) | 分不清是哪一张表了，什么也没有写。 |
 | `unsure` | [`component.to-text`](component.zh-CN.md) | 分不清是哪一块了，什么也没有写。 |
+| `unsure` | [`compose.edit-through`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
+| `unsure` | [`compose.join`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
+| `unsure` | [`compose.move`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
+| `unsure` | [`compose.show`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
+| `unsure` | [`compose.split`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
+| `unsure` | [`compose.take-out`](compose.zh-CN.md) | 分不清是哪个块，什么也没有动。 |
 | `unsure` | [`docmodel.get`](docmodel.zh-CN.md) | 无法确定是哪个位置。 |
 | `unsure` | [`docmodel.patch`](docmodel.zh-CN.md) | 无法确定是哪个块。 |
 | `unsure` | [`forge.create-comment`](forge.zh-CN.md) | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
@@ -954,6 +1296,8 @@
 | `unsure` | [`forge.resolve-thread`](forge.zh-CN.md) | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 | `unsure` | [`forge.review-pull`](forge.zh-CN.md) | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 | `unsure` | [`forge.update-item`](forge.zh-CN.md) | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
+| `unsure` | [`mention.ask`](mention.zh-CN.md) | 还在确认之前的发送结果，请稍后再试 |
+| `unsure` | [`mention.delete-sending`](mention.zh-CN.md) | 还在确认之前的发送结果，请稍后再试 |
 | `unsure` | [`mention.store-sending`](mention.zh-CN.md) | 还在确认之前的发送结果，请稍后再试 |
 | `untitled` | [`cite.create-reference`](cite.zh-CN.md) | 请写标题。 |
 | `untitled` | [`cite.update-reference`](cite.zh-CN.md) | 请写标题。 |
@@ -968,6 +1312,7 @@
 | `unverified` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 这台设备尚未验证当前维护者名单，请先完成验证。 |
 | `unverified` | [`guard.update-protection`](guard.zh-CN.md) | 这台设备尚未验证维护者身份，无法修改保护规则。 |
 | `username` | [`identity.create-member`](identity.zh-CN.md) | GitHub 用户名只有字母、数字和单个连字符。 |
+| `voting-rules` | [`decision.create`](decision.zh-CN.md) | 请检查投票人和投票规则。 |
 | `wait` | [`cite.list-candidates`](cite.zh-CN.md) | 对方要求稍后再查。 |
 | `waiting` | [`sync.resolve-conflict`](sync.zh-CN.md) | 另一版尚未到达。在此之前请保留两个文件。 |
 | `waiting` | [`task.create`](task.zh-CN.md) | 任务还在等待 |

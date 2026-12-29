@@ -41,6 +41,8 @@ A group puts several members under one name, so that one @ mentions them. An @ t
 
 ## Folders of members
 
+Earlier folder assignments are shown on this device only when the roster, folder map and matching marker agree. They do not grant membership, move folders or replace a current assignment.
+
 Who has joined gets a place for his own pages and one for his weekly reports. The settings of the team say where. No empty folder is made: Orbit notes the place, and the folder appears with its first page.
 
 - With a new name both folders move, and Obsidian updates the links. Only the devices of the person himself move them. Both destinations are checked before anything moves. A folder that he has renamed himself, or a name that differs only in upper and lower case, stays as it is.

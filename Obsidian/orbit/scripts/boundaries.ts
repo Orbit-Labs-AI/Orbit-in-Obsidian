@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
-import { API, type Checker, type Symbol } from "typescript/sync";
+import { API, SymbolFlags, type Checker, type Symbol } from "typescript/sync";
 import { imports, paths } from "./imports.ts";
 import { forbiddenRead, layer, lifetimeSubscriptions, violation } from "./policy.ts";
 
@@ -116,17 +116,79 @@ function discardedStops(checker: Checker, file: string, source: ts.SourceFile, e
   visit(source);
 }
 
+// Open wiring gaps of other modules; remove a point here once a production give reaches it.
+const unwiredPoints = new Set([
+  "card.diagnostics-sink",
+  "card.github-sources",
+  "card.path-exclusions",
+  "diagram.folder-sections",
+  "embed.kinds",
+  "search.files",
+  "task.askers",
+]);
+
+type PointDeclaration = { readonly file: string; readonly name: string; readonly id: string };
+
+function pointId(call: ts.CallExpression, name: string): string {
+  const spec = call.arguments[0];
+  if (spec && ts.isObjectLiteralExpression(spec)) for (const field of spec.properties) {
+    if (ts.isPropertyAssignment(field) && ts.isIdentifier(field.name) && field.name.text === "id" && ts.isStringLiteralLikeNode(field.initializer))
+      return field.initializer.text;
+  }
+  return name;
+}
+
+function checkPoints(checker: Checker, files: string[], sourceOf: (file: string) => ts.SourceFile | undefined, errors: string[]) {
+  const declared = new Map<number, PointDeclaration>();
+  const given = new Set<number>();
+  const symbolOf = (node: ts.Node): Symbol | undefined => {
+    const symbol = checker.getSymbolAtLocation(node);
+    if (!symbol) return undefined;
+    return symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  };
+  for (const file of files) {
+    const source = sourceOf(file);
+    if (!source) continue;
+    if (file.startsWith("src/contracts/")) for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement)
+        || !statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        const call = declaration.initializer;
+        if (!ts.isIdentifier(declaration.name) || !call || !ts.isCallExpression(call)
+          || !ts.isIdentifier(call.expression) || call.expression.text !== "point") continue;
+        const symbol = symbolOf(declaration.name);
+        if (symbol) declared.set(symbol.id, { file, name: declaration.name.text, id: pointId(call, declaration.name.text) });
+      }
+    }
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "give") {
+        const argument = node.arguments[0];
+        const symbol = argument && ts.isIdentifier(argument) ? symbolOf(argument) : undefined;
+        if (symbol) given.add(symbol.id);
+      }
+      node.forEachChild(visit);
+    };
+    visit(source);
+  }
+  for (const [symbol, point] of declared) {
+    if (!given.has(symbol) && !unwiredPoints.has(point.id))
+      errors.push(`${point.file}: ${point.name} (${point.id}): contract point has no production give provider`);
+  }
+}
+
 function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
   const program = api.createProgram(files.map(file => resolve(dir, file)), {
     types: [], allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true,
   });
+  const checker = program.getProject().checker;
   for (const file of files) {
     const source = program.getSourceFile(resolve(dir, file));
     if (!source) throw new Error(`Missing boundary input: ${file}`);
-    if (/\b(?:live|on)\b/.test(source.text)) discardedStops(program.getProject().checker, file, source, errors);
+    if (/\b(?:live|on)\b/.test(source.text)) discardedStops(checker, file, source, errors);
     if ((file.startsWith("src/modules/") || file.startsWith("src/platform/") || file.startsWith("src/shared/")) && source.text.includes("vault"))
-      vaultReads(program.getProject().checker, file, source, errors);
+      vaultReads(checker, file, source, errors);
   }
+  checkPoints(checker, files, file => program.getSourceFile(resolve(dir, file)), errors);
 }
 
 export function boundaryErrors(dir: string) {

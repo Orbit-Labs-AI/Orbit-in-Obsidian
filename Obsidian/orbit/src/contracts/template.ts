@@ -108,6 +108,10 @@ const writtenOut = {
 const chosenTasks = maybe(list(whole(1, 1_000_000), limits.tasks, { zh: "只创建这些行的任务；不写就是全部", en: "Make only the tasks of these lines; all unless given" }));
 const refusals = {
   "no-template": noTemplate, busy,
+  private: {
+    zh: "模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。",
+    en: "The template or an included note is not shared. Choose a private note and deselect team tasks.",
+  },
   several: { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." },
   blanks: { zh: "还有必须填写的空。", en: "A blank that has to be filled in is empty." },
   tasks: { zh: "笔记已写好，任务没有创建。再试一次只补上任务。", en: "The note is there, but its tasks weren't made. Trying again only adds the tasks." },
@@ -196,7 +200,10 @@ export const createTemplate = operation({
     const what = name ?? ("example" in from ? examples[from.example][language] : from.file);
     return language === "zh" ? `新建模板“${what}”` : `Make the template "${what}"`;
   },
-  refuses: { "no-note": { zh: "没有这篇笔记。", en: "There is no such note." }, exists: { zh: "已有同名模板。", en: "A template of that name exists." }, busy },
+  refuses: {
+    "no-note": { zh: "没有这篇笔记。", en: "There is no such note." }, exists: { zh: "已有同名模板。", en: "A template of that name exists." }, busy,
+    private: { zh: "无法确认这篇笔记可共享。请选择私密模板文件夹。", en: "This note is not known to be shared. Choose a private template folder." },
+  },
   example: { input: { from: { example: "meeting" } } },
 });
 
@@ -219,6 +226,7 @@ export const templateRuns = collection({
   fields: {
     template, path: path({ zh: "写到了哪篇笔记", en: "The note that was written" }), isNew: flag({ zh: "是否新建的笔记", en: "Whether the note was made" }),
     was: maybe(version({ zh: "写入前的版本；新建的笔记没有", en: "The version before; a new note has none" })), version: version({ zh: "写入后的版本", en: "The version after writing" }),
+    beforeMarks: maybe(text(80, { zh: "写入任务编号前的笔记指纹", en: "Fingerprint of the note before task IDs were added" })),
     back: list(noteEdit, 100, { zh: "取出写入内容所需的修改", en: "What takes the written part out" }),
     acts: list(text(200), limits.tasks, { zh: "创建任务的各步", en: "The acts that made the tasks" }), tasks: list(key("task"), limits.tasks),
     state: one({ meant: { zh: "即将写入", en: "About to be written" }, noted: { zh: "笔记已写好", en: "The note is written" }, done: { zh: "已完成", en: "Done" }, back: { zh: "已撤回", en: "Taken back" } }),
@@ -232,15 +240,15 @@ export const keepRun = operation({
   what: { zh: "在这台设备上记下写到哪一步，中断后接着完成，也用来撤回。", en: "Notes on this device how far a use of a template got, to finish it after an interruption and to take it back." },
   input: shape({
     run, template, path: path({ zh: "写到了哪篇笔记", en: "The note that was written" }), isNew: flag(), was: maybe(version()), version: version(),
-    back: list(noteEdit, 100), acts: list(text(200), limits.tasks), tasks: list(key("task"), limits.tasks), state: one(["meant", "noted", "done", "back"]), at: moment(),
+    beforeMarks: maybe(text(80)), back: list(noteEdit, 100), acts: list(text(200), limits.tasks), tasks: list(key("task"), limits.tasks), state: one(["meant", "noted", "done", "back"]), at: moment(),
   }),
-  writes: [writes(templateRuns, { create: true, fields: ["template", "path", "isNew", "was", "version", "back", "acts", "tasks", "state", "at"] })],
+  writes: [writes(templateRuns, { create: true, fields: ["template", "path", "isNew", "was", "version", "beforeMarks", "back", "acts", "tasks", "state", "at"] })],
 });
 
 export const folderSetting = setting({
   id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "模板", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
   name: { zh: "模板文件夹", en: "Template folder" },
-  what: { zh: "这个文件夹里的笔记都可以当模板用。不填时，沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template. Without one, the folder that Obsidian or Templater uses counts." },
+  what: { zh: "这个文件夹里的笔记都可以当模板用，不填时沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template, falling back to the folder set in Obsidian or Templater when left blank." },
   words: [{ zh: "模板 文件夹 Templater 位置", en: "template folder templater location" }],
   says: { none: { zh: "模板放在 {Obsidian 或 Templater 设置的文件夹}里。", en: "Templates are in {the folder that Obsidian or Templater uses}." }, some: { zh: "模板放在{你选的文件夹}里。", en: "Templates are in {the folder you chose}." } },
 });

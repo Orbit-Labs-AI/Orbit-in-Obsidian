@@ -2,11 +2,11 @@ import { correctWording, decisionFields, decisions, decisionRefusals, reword, tu
 import { sends } from "../../contracts/detail.ts";
 import { digest, type Context, type Draw, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { managesDecision, poll, showPoll, type Poll } from "./poll.ts";
+import { managesDecision, poll, showPoll, type Poll, type Who } from "./poll.ts";
 import { rulesOf } from "./rules.ts";
 
 type Shown = Of<typeof pollShown>;
@@ -31,16 +31,16 @@ export function votesSay(row: Decision, { state }: Poll, { ballots, missing, exc
   };
 }
 
-export const votes = (context: Context, people: People): Draw => (screen, stay) => {
+export const votes = (context: Context, people: People, who?: Who): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, send = sends(stay, screen.pressed), error = state<Words | null>(null), tick = state(0);
-    const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item, "wording"])), { keep: store } = surface.ground.host;
-    const keep = (id: string): Keep => ({ read: key => store.read(`${prefix}:${id}:${key}`), write: (key, value) => store.write(`${prefix}:${id}:${key}`, value) });
+    const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item, "wording"]));
+    const keep = (id: string): Keep => keepWords(surface.ground.host, ["decision", "wording", prefix, id], { legacy: `${prefix}:${id}:draft:plain` });
     const nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     stay.on(turned, ({ decision }) => { if (decision === item) tick.value++; });
     surface.life.own(people.follow(stay, () => { tick.value++; }));
     const run = async (work: () => PromiseLike<unknown>) => { try { error.value = null; await work(); return true; } catch (failure) { error.value = why(failure); return false; } };
-    const rules = rulesOf(stay, people, (rules, event) => { const row = nearby.peek().find(one => one.key === item); return row && run(() => send({ by: updateDecision, input: { decision: item, rules }, expect: [row.$.revision] }, event)); });
+    const rules = rulesOf(stay, people, (rules, event) => { const row = nearby.peek().find(one => one.key === item); return row && run(() => send({ by: updateDecision, input: { decision: item, rules }, expect: [row.$.revision] }, event)); }, who);
     /** The question as the owner found it when he began to change it, with his words. */
     const draft = state<{ readonly from: Decision; readonly question: State<string>; readonly options: readonly { readonly id: string; readonly words: State<string> }[]; readonly removed: State<readonly string[]>; readonly added: State<string>; readonly kind: State<string> } | null>(null);
     const begin = (row: Decision) => { draft.value = { from: row, question: state(row.question), options: row.options.map(({ id, words }) => ({ id, words: state(words) })), removed: state([]), added: state(""), kind: state("") }; };
@@ -49,10 +49,16 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
       const { from, question, options, removed, added, kind } = draft.value!, gone = removed.value, more = added.value.trim(), other = gone.length > 0 || more !== "", stale = wordingOf(from) !== wordingOf(row);
       const changed = options.filter(one => !gone.includes(one.id) && one.words.value.trim() !== from.options.find(old => old.id === one.id)!.words), touched = other || changed.length > 0 || question.value.trim() !== from.question;
       const save = ({ event }: From) => run(async () => {
+        const sent = new Map([["question", question.peek()], ["added", added.peek()], ...options.map(({ id, words }) => [id, words.peek()] as const)]);
         const change = { decision: item, wording: wordingOf(from), question: question.peek().trim(), options: changed.map(({ id, words }) => ({ id, words: words.peek().trim() })) };
         await (count && kind.peek() === "anew" || !count && other ? send({ by: reword, input: { ...change, remove: gone, add: more ? [more] : [] }, expect: [row.$.revision] }, event) : send({ by: correctWording, input: change, expect: [row.$.revision] }, event));
-        for (const id of ["question", "added", ...options.map(one => one.id)]) keep(id).write("text", null);
-        draft.value = null;
+        let newer = false;
+        for (const [id, text] of sent) {
+          const device = keep(id), held = device.read("draft:plain") as { values: { value: string } } | null;
+          if (held && held.values.value !== text) newer = true;
+          else if (held) device.write("draft:plain", null);
+        }
+        if (!newer && draft.peek()?.from === from) draft.value = null;
       });
       return [
         stale && h(AlertBar, { tone: "warn", text: pair(decisionRefusals.reworded), exits: [{ label: ["从现在的措辞重新改", "Begin again from the new words"], onPress: () => { begin(row); } }] }),
@@ -75,7 +81,7 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
       const row = nearby.value.find(one => one.key === item);
       void tick.value;
       if (!row) return null;
-      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now()), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(row, stay);
+      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now(), who), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(info.owner, stay);
       const name = (person: string): Words => pair(people.name(person, stay)), said = ({ labels = [], words }: { readonly labels?: readonly string[]; readonly words: string }): Words => { const all = [...labels, ...words ? [words] : []]; return [all.join("、"), all.join(", ")]; };
       const label = (id: string) => row.options.find(one => one.id === id)?.words ?? "";
       if (now.state === "draft") return [error.value && h(AlertBar, { tone: "crit", text: error.value }), rules(row, writes)];

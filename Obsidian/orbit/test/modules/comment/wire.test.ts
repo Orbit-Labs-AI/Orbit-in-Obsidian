@@ -64,6 +64,7 @@ import { taskModules } from "../task/fixture.ts";
 import { readThread } from "../../../src/modules/comment/rules.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
 import { read, watched } from "./anchor-stand.ts";
 import { createHarness, NOTE_BODY, WiredDevice } from "./wired.ts";
@@ -293,12 +294,13 @@ test("a shared agent cannot open or register a private page through the owner’
     entry = context.use(agentEntry);
     return {};
   }) }) };
-  const path = "Private/Window.md", stop = new AbortController();
-  const h = await createHarness({ withGuard: true, extra: [client], initialNote: { path, selected: false } });
+  const path = "Private/Window.md", stop = new AbortController(), dom = domHost();
+  const noFields = (() => ({ field: () => { throw new Error("no field in this test"); }, composer: () => { throw new Error("no composer in this test"); }, text: () => { throw new Error("no text in this test"); }, show: () => ({ unload() {}, async update() {} }) })) as unknown as FieldsService;
+  const h = await createHarness({ withGuard: true, extra: [client], initialNote: { path, selected: false }, drawnIn: { host: dom.host, fields: noFields } });
   h.services.files.put(path, NOTE_BODY);
   h.services.files.flush();
   await h.open();
-  t.after(async () => { stop.abort(); await h.dispose(); });
+  t.after(async () => { stop.abort(); await h.dispose(); dom.dispose(); });
   const { orbit } = h.device, register = await h.getRegister();
   await h.world.finish(orbit.part("agent").start());
   const agentRun = entry.open({ from: orbit.me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
@@ -320,8 +322,8 @@ test("a shared agent cannot open or register a private page through the owner’
   assert.equal(register.keyOf(NOTE_A, orbit.me), undefined);
   await h.world.finish(orbit.me.call(openNew, {}));
   assert.ok(register.keyOf(NOTE_A, orbit.me));
-  await h.world.finish(agentRun.call(openNew, {}));
-  assert.equal(h.openedDialogs.length, 3);
+  assert.deepEqual((await h.world.finish(agentRun.call(openNew, {}))).out, { shown: "offered" });
+  assert.equal(h.openedDialogs.length, 2);
 });
 
 test("after moving a note into Private only deletion, restoration and their undo may touch the earlier shared discussion", { tags: ["comment.delete", "comment.follow-note"] }, async t => {

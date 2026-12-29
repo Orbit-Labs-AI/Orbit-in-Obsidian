@@ -336,7 +336,7 @@
             "task.legacy-records",
             "project.legacy-records"
           ],
-          "says": "What one finds again and where; that notes and old blocks are not rewritten."
+          "says": "Where to find earlier reviews, card positions and task completion dates; why an earlier approval cannot confirm the current text. Notes and old blocks are not rewritten."
         },
         {
           "id": "stays",
@@ -2893,9 +2893,10 @@
           "owns": [
             "notify.kind-settings",
             "notify.news",
-            "notify.banner-preview"
+            "notify.banner-preview",
+            "notify.folding"
           ],
-          "says": "What it shows on a locked screen."
+          "says": "What appears on a locked screen and how to group repeated notifications."
         },
         {
           "id": "none",
@@ -4055,7 +4056,8 @@
           "for": "team",
           "from": [
             "property",
-            "access"
+            "access",
+            "document"
           ],
           "owns": [
             "property.change-authors",
@@ -4585,7 +4587,7 @@
             "guard"
           ],
           "owns": [],
-          "says": "Whoever can write into the folder can delete it; how one gets it back."
+          "says": "Current rights on undo and conflict choices; what a folder writer can delete outside Orbit and how to recover it."
         }
       ]
     },
@@ -4712,7 +4714,8 @@
           "owns": [
             "system.clean-shared",
             "lifecycle.notice-digest"
-          ]
+          ],
+          "says": "In Maintenance > Advanced, review old index snapshots and silent device markers after migration. One confirmation removes the unchanged set in one Git commit. Account files and notes stay."
         },
         {
           "id": "back",

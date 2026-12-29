@@ -81,8 +81,11 @@ export const credit: CreditPart = desk => {
   context.defer(context.items(identityReads, items => { identity = items.find(item => item.module === "identity")?.code; }));
   const member = () => context.workspace.kind === "team" && person(context.me) === context.me
     && desk.members().some(member => member.key === context.me && !member.left);
-  const eligible = (path: string) => /\.md$/i.test(path) && !desk.isLeftAlone(path)
-    && (context.workspace.kind !== "team" || context.setting(auto)) && desk.schemeOf(path) !== "none";
+  const eligible = (path: string, creditMe = false) => {
+    if (!/\.md$/i.test(path) || desk.isLeftAlone(path)) return false;
+    const scheme = desk.schemeOf(path);
+    return scheme !== "none" && (context.workspace.kind !== "team" || context.setting(auto) || creditMe && scheme === "seven");
+  };
   const end = (path: string) => {
     if (!episodes.delete(path)) return;
     context.work.forget(path);
@@ -136,7 +139,8 @@ export const credit: CreditPart = desk => {
       let result = current;
       await notes.write({ file: path, undo: "none", make(now) {
         result = current;
-        if (now.path !== path || now.text !== cert.text || now.text !== note.text || !eligible(path) || turn.by.person !== context.me
+        const creditMe = cert.creditMe === true && !turn.by.agent && turn.via === "window";
+        if (now.path !== path || now.text !== cert.text || now.text !== note.text || !eligible(path, creditMe) || turn.by.person !== context.me
           || desk.schemeOf(path) !== note.scheme || !(note.scheme === "four" || note.scheme === "seven" && member())) return [];
         if (read.keys.some(key => grantsRights(key)) || current.unclear.some(key => grantsRights(key))) return [];
         const name = turn.by.agent && agentLabel(identity?.byline({ by: turn.by, device: context.device }).agent?.name);

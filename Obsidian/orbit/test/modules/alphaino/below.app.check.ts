@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { buildWorkers } from "../../../scripts/build.ts";
+import { buildWorkers, packWorker } from "../../../scripts/build.ts";
 import { cite } from "../../../src/modules/alphaino/cite.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/place.ts";
@@ -34,7 +34,8 @@ const session = await openOrbitApp({
     "Notes/Old.md": oldInitial,
   },
 });
-await installWith(session.pluginDir, resolve(import.meta.dirname, "below-walk.ts"), "modules", true, (await buildWorkers()).sources);
+const workers = Object.fromEntries(Object.entries((await buildWorkers()).sources).map(([id, source]) => [id, packWorker(source)]));
+await installWith(session.pluginDir, resolve(import.meta.dirname, "below-walk.ts"), "modules", true, workers);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "below-"));
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));

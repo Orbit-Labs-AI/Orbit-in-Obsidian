@@ -1,22 +1,5 @@
 import { DAY_MS, DEFAULT_WAKE_CAP_MS, MAX_CLOCK_AHEAD_MS, type BallotEvent, type EarlyCloseClockCheck } from "./types.ts";
 
-function digit(s: string, i: number): number {
-  const c = s.charCodeAt(i) - 48;
-  return c >= 0 && c <= 9 ? c : -1;
-}
-
-function twoDigits(s: string, i: number): number {
-  const a = digit(s, i);
-  const b = digit(s, i + 1);
-  return a >= 0 && b >= 0 ? a * 10 + b : -1;
-}
-
-function fourDigits(s: string, i: number): number {
-  const a = twoDigits(s, i);
-  const b = twoDigits(s, i + 2);
-  return a >= 0 && b >= 0 ? a * 100 + b : -1;
-}
-
 function daysInMonth(year: number, month: number): number {
   if (month === 2) {
     return (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) ? 29 : 28;
@@ -33,63 +16,13 @@ export function parseMoment(value: string | number | Date | null | undefined): n
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : NaN;
   if (typeof value !== "string") return NaN;
-  const len = value.length;
-  if (len < 17) return NaN;
-  if (
-    value.charCodeAt(4) !== 45 ||
-    value.charCodeAt(7) !== 45 ||
-    value.charCodeAt(10) !== 84 ||
-    value.charCodeAt(13) !== 58
-  ) {
-    return NaN;
-  }
-  const year = fourDigits(value, 0);
-  const month = twoDigits(value, 5);
-  const day = twoDigits(value, 8);
-  const hour = twoDigits(value, 11);
-  const minute = twoDigits(value, 14);
-  if (!isValidCalendarDate(year, month, day) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    return NaN;
-  }
-
-  let pos = 16;
-  let second = 0;
-  let ms = 0;
-  if (pos < len && value.charCodeAt(pos) === 58) {
-    if (pos + 2 >= len) return NaN;
-    second = twoDigits(value, pos + 1);
-    if (second < 0 || second > 59) return NaN;
-    pos += 3;
-    if (pos < len && value.charCodeAt(pos) === 46) {
-      pos++;
-      let fracDigits = 0;
-      let scale = 100;
-      while (pos < len) {
-        const d = digit(value, pos);
-        if (d < 0) break;
-        if (scale >= 1) {
-          ms += d * scale;
-          scale = Math.floor(scale / 10);
-        }
-        fracDigits++;
-        pos++;
-      }
-      if (fracDigits === 0 || fracDigits > 9) return NaN;
-    }
-  }
-
-  let tzOffsetMs = 0;
-  if (pos === len - 1 && value.charCodeAt(pos) === 90) {
-    tzOffsetMs = 0;
-  } else if (pos === len - 6 && (value.charCodeAt(pos) === 43 || value.charCodeAt(pos) === 45) && value.charCodeAt(pos + 3) === 58) {
-    const sign = value.charCodeAt(pos) === 43 ? 1 : -1;
-    const tzH = twoDigits(value, pos + 1);
-    const tzM = twoDigits(value, pos + 4);
-    if (tzH < 0 || tzH > 23 || tzM < 0 || tzM > 59) return NaN;
-    tzOffsetMs = sign * (tzH * 60 + tzM) * 60_000;
-  } else {
-    return NaN;
-  }
+  const parts = /^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,9}))?)?(?:Z|([+-])([01]\d|2[0-3]):([0-5]\d))$/.exec(value);
+  if (!parts) return NaN;
+  const year = Number(parts[1]), month = Number(parts[2]), day = Number(parts[3]);
+  if (!isValidCalendarDate(year, month, day)) return NaN;
+  const hour = Number(parts[4]), minute = Number(parts[5]), second = Number(parts[6] ?? 0);
+  const ms = Number((parts[7] ?? "").slice(0, 3).padEnd(3, "0"));
+  const tzOffsetMs = parts[8] ? (parts[8] === "+" ? 1 : -1) * (Number(parts[9]) * 60 + Number(parts[10])) * 60_000 : 0;
 
   if (year < 100) {
     const d = new Date(0);

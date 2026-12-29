@@ -16,7 +16,12 @@ export const pages: readonly Proof[] = [
       return [document.activeElement === field, field.value, field.getBoundingClientRect().width];
     });
     assert.deepEqual(await look(), [true, "", 208]);
+    const apart = () => screen.run(() => {
+      const field = document.querySelector<HTMLElement>(".orbit-page-find input")!.getBoundingClientRect(), clear = document.querySelector<HTMLElement>(".orbit-page-find .orbit-plain-field-clear button")!.getBoundingClientRect();
+      return Math.max(field.left, clear.left) - Math.min(field.right, clear.right);
+    });
     await screen.type("notes");
+    assert.ok(await apart() >= 0, `the Clear target stands beside the field, not on it: ${await apart()} px between them`);
     await screen.key("Escape");
     await screen.key("Escape");
     assert.deepEqual(await look(), [true, "", 208]);

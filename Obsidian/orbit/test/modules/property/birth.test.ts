@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { accessModule } from "../../../src/contracts/access.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createNote, localNotes, noteBirth, type Birth, type LocalNotes } from "../../../src/contracts/document.ts";
 import { identityReads } from "../../../src/contracts/identity.ts";
-import { creditNote, type PropertyHost } from "../../../src/contracts/property.ts";
-import { offer, type Context, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import { auto, creditNote, teamScheme, type PropertyHost } from "../../../src/contracts/property.ts";
+import { files, offer, updateSettings, type Context, type Files, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { credit } from "../../../src/modules/property/credit.ts";
 import { rules } from "../../../src/modules/property/rules.ts";
 import { localDay } from "../../../src/shared/day.ts";
 import { editYaml } from "../../../src/shared/markdown/yaml.ts";
-import { PropertyDesk } from "./desk.ts";
+import { World } from "../../kit/world/world.ts";
+import { Desk } from "../docmodel/desk.ts";
+import { VaultFiles } from "../document/harness.ts";
+import { property, PropertyDesk } from "./desk.ts";
 
 const host: PropertyHost = {
   values: () => null, changed() {}, kinds() {}, draw() {}, drawTitle() {}, templates: () => [], isEditing: () => false,
@@ -51,6 +56,55 @@ async function open(t: TestContext, kind: "solo" | "team", proof?: { module: str
   }
   return { desk, state, native, values, dates: { added: today, updated: today, Types: [] } };
 }
+
+test("with automatic credit off, only a person's explicit New note choice credits that one shared note", { tags: ["document.create-attributed", "property.edit-credit"] }, async t => {
+  const local: LocalNotes = { watch: () => () => {}, current: () => () => true };
+  class Team extends Desk {
+    override setup(): Setup {
+      const base = super.setup();
+      const vault = new VaultFiles(() => this.world.now, () => {});
+      for (const folder of ["Notes", "Notes/Harbour", "Private"]) vault.seedFolder(folder);
+      const write: Files["write"] = async (path, seen, text) => {
+        if (!await vault.service.write(path, seen, text)) return false;
+        this.pages.files.set(path, text);
+        return true;
+      };
+      return { ...base, workspace: { kind: "team", name: "Harbour" }, services: [
+        ...base.services!.filter(([service]) => service !== files),
+        offer(files, { for: () => ({ ...vault.service, write }) }), offer(localNotes, local),
+      ] };
+    }
+  }
+  const desk = new Team(new World(), undefined, true, [
+    { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
+    { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
+    property((context, notes) => credit({
+      context, notes, host, rules, schemeOf: () => context.setting(teamScheme), isLeftAlone: () => false,
+      members: () => [{ key: "ada", name: "Ada", left: false }],
+    })),
+  ]);
+  const orbit = await desk.open();
+  t.after(() => desk.close());
+  orbit.setRole("maintainer");
+  await desk.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private", [auto.id]: false } }));
+  orbit.setRole(null);
+  const make = (title: string, creditMe = false, caller: Speaker = orbit.me, path = "Notes/Harbour") =>
+    desk.finish(caller.call(createNote, { title, path, text: "Draft", ...creditMe && { creditMe } }));
+  const plain = await make("Plain");
+  assert.equal(desk.pages.files.get(plain.path), "Draft");
+  const chosen = await make("Chosen", true);
+  assert.equal(chosen.path, "Notes/Harbour/Chosen.md");
+  const note = editYaml(desk.pages.files.get(chosen.path)!, []);
+  assert.ok(note.ok);
+  assert.deepEqual(note.values["Author"], ["ada"]);
+  assert.equal(note.values["Owner"], "ada");
+  assert.deepEqual(note.values["Reviewer"], ["ada"]);
+  assert.equal((await desk.read({ file: chosen.path })).version, chosen.version);
+  assert.equal(orbit.me.setting(auto), false);
+  for (const { path } of [await make("Next"), await make("Agent", true, desk.agent), await make("Private", true, orbit.me, "Private")]) {
+    assert.equal(desk.pages.files.get(path), "Draft");
+  }
+});
 
 for (const kind of ["team", "solo"] as const) {
   test(kind + " notes get one initial credit from document.create and from a native blank note", { tags: ["property.edit-credit", "document.auto-attribution"] }, async t => {

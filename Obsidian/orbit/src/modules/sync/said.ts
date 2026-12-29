@@ -24,7 +24,7 @@ export const together = (why: HeldWhy) => why === "many" || why === "unexpected"
 
 /** Asking whether there is news isn't news: what was settled stays so until something waits or stops. */
 export const calm = (before: Status | null, now: Status): Status =>
-  before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since, says: before.says } : now;
+  before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since, says: before.says, ...before.apart && { apart: true } } : now;
 
 const clock = (at: string): Words => ["zh-CN", "en"].map(locale => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(at))) as unknown as Words;
 const files = (n: number): Words => [n + " 个文件", n === 1 ? "1 file" : n + " files"];
@@ -39,6 +39,10 @@ export function said(now: Status): Said {
   const base = ((): Omit<Said, "asks"> => {
     switch (now.phase) {
       case "settled":
+        if (now.apart) return {
+          mark: "waiting", short: asks ? fill(DECIDE, { n: now.asks }) : now.held ? held : ["同步待核对", "Check sync"],
+          long: ["本地分支与服务器上的版本尚未一致。", "The local branch and the server are not yet in step."],
+        };
         if (asks) return { mark: "waiting", short: fill(DECIDE, { n: now.asks }), long: fill(["{n} 项等你决定，其余内容都已同步。", "{n} for you to decide. Everything else is in step."], { n: now.asks }) };
         if (now.held) return { mark: "waiting", short: held, long: fill(["{files}还没有同步，其余内容都已同步。", "{files} not in step yet. Everything else is."], { files: files(now.held) }) };
         if (now.waiting) return { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) };
@@ -77,5 +81,5 @@ export function item(now: Status): { readonly words: Words | null; readonly tone
     ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to check" : "{n} conflicts to check"], { n: now.conflicts }), tone: "attention" }
     : { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
-  return { words: short, tone: now.paused?.long || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
+  return { words: short, tone: now.paused?.long || now.apart || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
 }

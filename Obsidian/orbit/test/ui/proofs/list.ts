@@ -4,7 +4,7 @@ import type { Task } from "../gallery/ugly.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
-declare const orbit: Bench;
+declare const orbit: Bench & { wear(theme: string, size: string): void };
 type Row = { readonly id: string; readonly name: string; readonly of?: string; readonly under?: string; readonly done?: true };
 type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; opened: string[]; chosen: { value: ReadonlySet<string> }; locked: { value: ReadonlySet<string> }; drawn: string[]; end(): void };
 declare const held: Held;
@@ -37,6 +37,28 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "deep rows stop at five steps or three on a phone and the fold misses the sign's touch target", async run({ screen }) {
+    for (const [width, touch, depth] of [[1100, false, 5], [390, true, 3]] as const) {
+      await screen.size(width, 800, touch);
+      await screen.run(() => {
+        const rows = Array.from({ length: 8 }, (_, i) => String(i));
+        orbit.stand("nested", () => orbit.list<string>({
+          place: "nested", label: ["层级", "Levels"], empty: ["空", "Empty"], rows, facts: [],
+          id: row => row, name: row => row, sign: () => orbit.createElement("span", {}, "•"), parent: row => row === "0" ? null : String(Number(row) - 1),
+        }), "height:750px;overflow:auto");
+      });
+      await screen.rest(60);
+      const layout = await screen.run(() => {
+        const rows = [...document.querySelectorAll<HTMLElement>("#nested .orbit-list-line[data-kind=row]")];
+        const widths = rows.map(one => Math.round(one.querySelector(".orbit-list-words")!.getBoundingClientRect().left));
+        const sign = rows[0]!.querySelector(".orbit-stem-sign")!.getBoundingClientRect(), fold = rows[0]!.querySelector(".orbit-list-under > .orbit-stem-fold:first-child")?.getBoundingClientRect();
+        return { count: widths.length, steps: new Set(widths).size - 1, gap: fold && fold.left - (sign.left + sign.width / 2 + 22) };
+      });
+      assert.deepEqual([layout.count, layout.steps], [8, depth]);
+      if (touch) assert.ok(layout.gap !== undefined && layout.gap >= 0, JSON.stringify(layout));
+      await screen.run(() => { orbit.clear(); });
+    }
+  } },
   { name: "a path and a short status have separate full touch targets on a phone", async run({ screen }) {
     for (const language of ["zh", "en"] as const) for (const width of [360, 390]) {
       await screen.size(width, 740, true);
@@ -80,29 +102,7 @@ export const list: readonly Proof[] = [
     await screen.rest(320);
     assert.equal(await screen.run(() => document.querySelector("#chosen")?.textContent), "Status");
   } },
-  { name: "deep rows stop at five steps or three on a phone and the fold misses the sign's touch target", async run({ screen }) {
-    for (const [width, touch, depth] of [[1100, false, 5], [390, true, 3]] as const) {
-      await screen.size(width, 800, touch);
-      await screen.run(() => {
-        const rows = Array.from({ length: 8 }, (_, i) => String(i));
-        orbit.stand("nested", () => orbit.list<string>({
-          place: "nested", label: ["层级", "Levels"], empty: ["空", "Empty"], rows, facts: [],
-          id: row => row, name: row => row, sign: () => orbit.createElement("span", {}, "•"), parent: row => row === "0" ? null : String(Number(row) - 1),
-        }), "height:750px;overflow:auto");
-      });
-      await screen.rest(60);
-      const layout = await screen.run(() => {
-        const rows = [...document.querySelectorAll<HTMLElement>("#nested .orbit-list-line[data-kind=row]")];
-        const widths = rows.map(one => Math.round(one.querySelector(".orbit-list-words")!.getBoundingClientRect().left));
-        const sign = rows[0]!.querySelector(".orbit-stem-sign")!.getBoundingClientRect(), fold = rows[0]!.querySelector(".orbit-list-under > .orbit-stem-fold:first-child")?.getBoundingClientRect();
-        return { count: widths.length, steps: new Set(widths).size - 1, gap: fold && fold.left - (sign.left + sign.width / 2 + 22) };
-      });
-      assert.deepEqual([layout.count, layout.steps], [8, depth]);
-      if (touch) assert.ok(layout.gap !== undefined && layout.gap >= 0, JSON.stringify(layout));
-      await screen.run(() => { orbit.clear(); });
-    }
-  } },
-  { name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     for (const top of [0, 100, 333, 7000, 121_111, 1e9, 212, 0]) {
@@ -155,7 +155,7 @@ export const list: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await screen.run(focus), await screen.run(visible, "r3")], ["r3", true], "a row that was scrolled away comes back");
   } },
-  { name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
@@ -306,6 +306,22 @@ export const list: readonly Proof[] = [
     await screen.key("Meta+a");
     assert.equal(await screen.run(() => held.chosen.value.size), 40);
   } },
+  { name: "checkboxes of notes keep the edge of a list whose rows can be chosen", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set()), checked = state(false);
+      const one = (sign: (row: string) => unknown, chosenRows?: typeof chosen) => orbit.list<string>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows, id: row => row, name: row => row, facts: [], sign: sign as never, ...chosenRows ? { chosen: chosenRows } : {} });
+      orbit.stand("list", () => createElement("div", { class: "orbit", style: "display:grid;gap:24px" },
+        one(row => createElement("svg", { width: 16, height: 16 }, createElement("circle", { cx: 8, cy: 8, r: 6 })), chosen),
+        one(() => createElement(Checkbox, { label: ["框", "Box"], words: "hidden", checked })),
+      ), "height:200px;width:500px;overflow:auto");
+    });
+    await screen.rest(60);
+    const columns = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-stems")].map(list => {
+      const line = list.querySelector<HTMLElement>(".orbit-list-line")!, sign = line.querySelector<HTMLElement>(".orbit-stem-sign")!.getBoundingClientRect(), words = line.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect();
+      return { mark: Math.round(sign.left + sign.width / 2), words: Math.round(words.left) };
+    }));
+    assert.deepEqual(columns[1], columns[0]);
+  } },
   { name: "what one can do with a row stands there as signs, opens by the right button and by key, and the focus returns", async run({ screen }) {
     await screen.run(long, 40, { actions: true });
     await screen.rest(40);
@@ -408,6 +424,22 @@ export const list: readonly Proof[] = [
       });
       assert.deepEqual(covered, [], `${width} px`);
     }
+  } },
+  { name: "a fact stays inside its column after the size of the text changes while the list stands", async run({ screen }) {
+    await screen.size(1100, 900, false);
+    await screen.run(() => {
+      orbit.speak("en");
+      orbit.wear("default-light", "20");
+      orbit.stand("live", () => orbit.list<Task>({ ...orbit.uglyEntries("live"), heads: true }));
+    });
+    await screen.rest(80);
+    await screen.run(() => { orbit.wear("default-light", "16"); });
+    await screen.rest(120);
+    const spills = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#live .orbit-list-cell")].flatMap(cell => {
+      const time = cell.querySelector<HTMLElement>(".orbit-time");
+      return time ? [Math.round((time.getBoundingClientRect().right - cell.getBoundingClientRect().right) * 10) / 10] : [];
+    }).filter(over => over > 0.5));
+    assert.deepEqual(spills, []);
   } },
   { name: "a list goes on in a second window: it follows the scroll bar there, and its keys", async run({ screen, popout }) {
     const other = await popout();

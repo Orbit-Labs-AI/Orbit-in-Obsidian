@@ -311,7 +311,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
           initial: { page: "export" },
         });
         for (let i = 0; i < 80; i++) {
-          if ((restored.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF or Word document") break;
+          if ((restored.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF, Word or Markdown file") break;
           await new Promise(r => setTimeout(r, 25));
         }
         const restoredTitle = restored.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "";
@@ -358,7 +358,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
       assert.deepEqual(result.switched, [{ module: "task", on: true, for: "device" }], "Switch on calls switchModule");
       assert.equal(result.hasBack, true);
       assert.ok(result.keptCount > 0, "per-tab history persisted via screen.keep");
-      assert.equal(result.restoredTitle, "Make a PDF or Word document", "initial page opens over restored tab state");
+      assert.equal(result.restoredTitle, "Make a PDF, Word or Markdown file", "initial page opens over restored tab state");
       assert.equal(result.restoredBackTitle, "Start with Orbit", "Back returns to restored tab page");
       assert.equal(result.replacedCount, 1, "internal-embed SVG replaced");
       assert.equal(result.sanitizedHtml.includes("<script"), false, "planted <script> stripped from SVG");

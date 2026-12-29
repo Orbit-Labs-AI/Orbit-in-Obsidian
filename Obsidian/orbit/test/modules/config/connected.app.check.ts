@@ -1,14 +1,14 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-one|ways-six|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-bar|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 
-export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-one", "ways-six", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
+export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
 const [asked = appParts[0], shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
-await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");
+await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario.startsWith("ways-") ? "withWays" : "modules");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, asked + "-"));
 /** Where the settings are: the first window, or the one of their own. */
 let pane = hand;
@@ -49,9 +49,9 @@ const everywhere = async (name: string, frame: string, beside = 0) => {
 
 if (scenario === "first") {
   step("a new vault shows the page once, with everything running behind it", async () => {
-    await hand.until("the page stands", stands, "never text, titles, paths or names");
+    await hand.until("the page stands", stands, "never includes note content");
     const words = await hand.run(page);
-    assert.match(words, /Orbit sends/);
+    assert.match(words, /Send anonymous usage data/);
     assert.doesNotMatch(words, /Orbit speaks/);
     assert.doesNotMatch(words, /team|member|colleague/i);
     assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));
@@ -102,18 +102,17 @@ if (scenario === "first") {
     await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
   });
 } else if (scenario.startsWith("ways-")) {
-  const count = scenario === "ways-one" ? 1 : 6;
-  step("the first page shows the ways in, whether the ribbon is there or not", async () => {
-    await hand.until("the ways stand", stands, "Open sample view " + count);
-    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-ways button, .orbit-setting-ways [role=button]").length), count);
-    assert.ok(await hand.run(stands, count === 1 ? "Later you find it in the command palette, under Orbit." : "Later you find them in the command palette, under Orbit."));
+  const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
+  step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
+    await hand.until("the page stands", stands, "Start");
+    assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");
     await everywhere("page", ".orbit-dialog");
   });
-  step("one of them closes the page and opens its view, and the page is over", async () => {
-    await hand.press("the way", "Open sample view 1");
+  step("Start closes the page and opens the first of the ways in, and the page is over", async () => {
+    await hand.press("start", "Start");
     await hand.until("the view stands", shows, "sample view 1 stands");
     assert.ok(await hand.run(gone));
     await session.relaunch();
@@ -147,7 +146,7 @@ if (scenario === "first") {
     check("no unavailable features counted", !/\d+ off/.test(list), list);
     for (const query of ["Crew", "Roster", "team", "团队动态"]) {
       const seen = await type(query);
-      check(query, !/Access|Roster|all devices follow|Show activity on start/.test(seen), seen);
+      check(query, !/Access|Activity|Roster|all devices follow|Show activity on start/.test(seen), seen);
     }
   });
   step("the same query follows the open note, carrier and feature without reopening settings", async () => {
@@ -193,8 +192,8 @@ if (scenario === "first") {
     await open("features");
     await pane.until("the features stand", said, "Thumbnails");
     const features = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
-    check("no team-only switches", !/Access|Roster/.test(features), features);
-    const control = ".vertical-tab-content [role=switch]";
+    check("no team-only switches", !/Access|Activity|Roster/.test(features), features);
+    const control = ".vertical-tab-content .orbit-checkbox input";
     const inPlace = () => pane.until("the switch is under the pointer", selector => {
       const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
@@ -213,13 +212,13 @@ if (scenario === "first") {
     await pane.until("switches again", said, "Thumbnails");
     await inPlace();
     const at = await pane.run(selector => {
-      const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.getAttribute("aria-checked") };
+      const button = document.querySelectorAll<HTMLInputElement>(selector)[1]!, box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.checked };
     }, control);
-    assert.equal(at.checked, "true");
+    assert.ok(at.checked);
     await pane.click(at.x, at.y);
-    await pane.until("a real press works", selector => document.querySelectorAll(selector)[1]?.getAttribute("aria-checked") === "false", control);
-    await pane.until("the page confirms that it is off", said, "Its notes and records are still there.");
+    await pane.until("a real press works", selector => document.querySelectorAll<HTMLInputElement>(selector)[1]?.checked === false, control);
+    await pane.until("the page confirms that it is off", said, "Switched off; its notes and records are still there.");
   });
   step("Obsidian's own search finds a setting and a feature by pinyin", async () => {
     await open();
@@ -265,6 +264,7 @@ if (scenario === "first") {
       const at = input.getBoundingClientRect();
       return document.elementFromPoint(at.right - 35, at.y + at.height / 2) === input;
     });
+    await hand.until("no page row cuts its value", () => [...document.querySelectorAll<HTMLElement>(".orbit-settings .setting-item.mod-navigable .setting-item-value")].every(one => one.scrollWidth <= one.clientWidth));
     await hand.picture("back");
   });
 } else if (scenario === "find") {
@@ -355,16 +355,16 @@ if (scenario === "first") {
   });
 } else {
   const command = () => "orbit:card.refresh" in (window as any).app.commands.commands;
-  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLElement>(".vertical-tab-content [role=switch]")].map(one => ({ on: one.getAttribute("aria-checked"), right: Math.round(one.getBoundingClientRect().right), top: one.getBoundingClientRect().top })));
-  const turn = async (at: number) => { await pane.run(at => { document.querySelectorAll<HTMLElement>(".vertical-tab-content [role=switch]")[at]!.focus(); }, at); await pane.key(" ", "Space", 32); };
-  step("the page has one line per feature, its switches on one edge", async () => {
+  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLInputElement>(".vertical-tab-content .orbit-checkbox input")].map(one => ({ on: one.checked, left: Math.round(one.getBoundingClientRect().left), top: one.getBoundingClientRect().top })));
+  const turn = async (at: number) => { await pane.run(at => { document.querySelectorAll<HTMLElement>(".vertical-tab-content .orbit-checkbox input")[at]!.focus(); }, at); await pane.key(" ", "Space", 32); };
+  step("the page has one line per feature, its boxes on one edge", async () => {
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:card.refresh"); });
     await hand.until("the view stands", shows, "cards stand here");
     await open("features");
     await pane.until("the features stand", said, "Shows links as cards");
-    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content [role=switch]")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
+    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content .orbit-checkbox input")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
     const all = await switches();
-    assert.deepEqual([all.length, new Set(all.map(({ right }) => right)).size, all.every(({ on }) => on === "true")], [2, 1, true]);
+    assert.deepEqual([all.length, new Set(all.map(({ left }) => left)).size, all.every(({ on }) => on)], [2, 1, true]);
     await pane.picture("features");
   });
   step("switched off, its command goes, its view and its page say so", async () => {
@@ -372,7 +372,7 @@ if (scenario === "first") {
     await pane.until("what goes with it is named", shows, "Without Link cards, these stop too: Thumbnails.");
     await pane.picture("takes");
     await pane.press("yes", "Switch off");
-    await pane.until("it is off", said, "Its notes and records are still there.");
+    await pane.until("it is off", said, "Switched off; its notes and records are still there.");
     await pane.until("the other one says why", said, "Needs Link cards, which is off.");
     assert.equal(await hand.run(command), false);
     await pane.picture("off");
@@ -386,8 +386,8 @@ if (scenario === "first") {
     await pane.until("the features stand", said, "Needs Link cards");
     await turn(0);
     await hand.until("the command is back", command);
-    await pane.until("the focus is back on the switch", () => document.activeElement?.getAttribute("role") === "switch");
-    assert.deepEqual((await switches()).map(({ on }) => on), ["true", "true"]);
+    await pane.until("the focus is back on the box", () => document.activeElement?.matches(".orbit-checkbox input"));
+    assert.deepEqual((await switches()).map(({ on }) => on), [true, true]);
     await close();
     await hand.until("the view is back", shows, "cards stand here");
   });

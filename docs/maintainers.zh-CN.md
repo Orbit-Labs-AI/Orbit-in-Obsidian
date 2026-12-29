@@ -11,6 +11,7 @@
 | --- | --- |
 | [建立团队空间](guide/lead-start.zh-CN.md) | 怎样为团队建立仓库，并让大家加入？ |
 | [规定谁可以修改什么](guide/lead-rules.zh-CN.md) | 怎样保护文件夹和文件，哪些事防不住？ |
+| [维护团队空间](guide/lead-care.zh-CN.md) | 怎样让所有人更新，怎样修好出问题的地方？ |
 
 ## 维护者
 
@@ -19,6 +20,7 @@
 | [建立团队空间](guide/lead-start.zh-CN.md) | 怎样为团队建立仓库，并让大家加入？ |
 | [规定谁可以修改什么](guide/lead-rules.zh-CN.md) | 怎样保护文件夹和文件，哪些事防不住？ |
 | [为所有人统一设置](guide/lead-settings.zh-CN.md) | 怎样把设置、外观和插件分享给团队，或者锁定？ |
+| [维护团队空间](guide/lead-care.zh-CN.md) | 怎样让所有人更新，怎样修好出问题的地方？ |
 
 ## 团队指南页面
 
@@ -29,9 +31,11 @@
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
 | [和其他人讨论](guide/talk.zh-CN.md) | 怎样找到某个人，在哪里看到回答？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
+| [在同一个仓库里写作](guide/together.zh-CN.md) | 两个人改了同一篇笔记会怎样，为什么这一篇我不能改？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 | [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
+| [查看团队做了什么](guide/team-done.zh-CN.md) | 我不在的时候发生了什么？ |
 <!-- guide:end -->
 
 ## 治理与项目规范

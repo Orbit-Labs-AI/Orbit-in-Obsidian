@@ -5,7 +5,15 @@ import { keptSource, personOnlyKeptSource } from "./kept.ts";
 import { obsidianSyncSource } from "./obsidian-sync.ts";
 import { recoverySource } from "./recovery.ts";
 
+export async function desktopBackups() {
+  const { BackupHistory } = await import("../desktop/history/backup.ts");
+  return new BackupHistory();
+}
+
+type BackupHistory = Awaited<ReturnType<typeof desktopBackups>>;
+
 export interface NoteVersionsOptions {
+  readonly backupHistory?: BackupHistory | undefined;
   readonly app: unknown;
   readonly desktop: boolean;
   readonly root?: string | undefined;
@@ -17,6 +25,7 @@ export interface NoteVersionsOptions {
 }
 
 export interface NoteVersionsController {
+  readonly backupHistory?: BackupHistory | undefined;
   readonly provider: Provider<NoteVersions>;
   dispose(): Promise<void>;
 }
@@ -46,7 +55,7 @@ function unavailableGit(state: SourceState): DisposableSource {
   };
 }
 
-function lazyDesktopGit(root: string, options: { readonly gitPath?: string; readonly deviceDir?: string }): DisposableSource {
+function lazyDesktopGit(root: string, options: { readonly gitPath?: string; readonly deviceDir?: string; readonly backupHistory?: BackupHistory | undefined }): DisposableSource {
   let loaded: Promise<DisposableSource> | null = null;
   let instance: DisposableSource | null = null;
   let disposed = false;
@@ -107,6 +116,7 @@ export function createNoteVersions(options: NoteVersionsOptions): NoteVersionsCo
     ? unavailableGit("not-here")
     : options.root
       ? lazyDesktopGit(options.root, {
+        backupHistory: options.backupHistory,
         ...(options.gitPath !== undefined ? { gitPath: options.gitPath } : {}),
         ...(options.deviceDir !== undefined ? { deviceDir: options.deviceDir } : {}),
       })
@@ -122,6 +132,7 @@ export function createNoteVersions(options: NoteVersionsOptions): NoteVersionsCo
   const agentView: NoteVersions = onArrival ? { sources: agentSources, onArrival } : { sources: agentSources };
 
   return {
+    backupHistory: options.backupHistory,
     provider: {
       for({ by }) {
         return by.agent ? agentView : personView;

@@ -1,11 +1,12 @@
 import { decisions, standing, turned } from "../../contracts/decision.ts";
 import type { PartCode, Row } from "../../contracts/detail.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import type { ProjectKey } from "../../contracts/project.ts";
 import { deletedPlaces, tasks, type DeletedPlace, type Task } from "../../contracts/task.ts";
 import type { Context, Day, Key, Name, Stay, Stop } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
-import { poll } from "./poll.ts";
+import { poll, type Who } from "./poll.ts";
 import { answer, links } from "./read.ts";
 
 const until = { zh: "{day}截止", en: "due {day}" }, chosen = { zh: "{answer}", en: "{answer}" };
@@ -17,13 +18,13 @@ function words(open: number, made: number): Name | null {
 }
 
 /** What the tasks of a project wait for or relate to, whichever of the two names the other. */
-export function ofProject(context: Context): PartCode {
+export function ofProject(context: Context, who?: Who): PartCode {
   const team = context.workspace.kind === "team";
   const read = (project: ProjectKey, stay: Stay, gone: ReadonlyMap<string, DeletedPlace>) => {
     const index = new TaskIndex<Task, DeletedPlace>(stay.all(tasks), { today: localDay(context.now()), deleted: key => gone.get(key) }), named = new Set<string>(), all = [...stay.all(decisions)], replaced = links(all);
     for (const { key, prerequisites, related } of index.rows.values()) if (index.project(key) === project) for (const one of [key, ...prerequisites, ...related]) named.add(one);
     return all.filter(row => !row.archived && !replaced.has(row.key) && (named.has(row.key) || row.related.some(key => named.has(key)))).map(row => {
-      const current = team ? poll(row, stay, context.now()) : null, outcome = current ? current.outcome : standing(row), closes = current?.closes ?? row.closes;
+      const current = team ? poll(row, stay, context.now(), who) : null, outcome = current ? current.outcome : standing(row), closes = current?.closes ?? row.closes;
       return { row, outcome, day: closes ? localDay(closes) as Day : null };
     }).sort((a, b) => Number(!!a.outcome) - Number(!!b.outcome) || (a.day ?? "~").localeCompare(b.day ?? "~") || (a.row.key < b.row.key ? -1 : 1));
   };
@@ -50,6 +51,7 @@ export function ofProject(context: Context): PartCode {
         });
       };
       stay.on(turned, tell);
+      stay.on(identityChanged, tell);
       const stop = [stay.live(decisions, {}, tell), stay.live(tasks, {}, tell), stay.answer(deletedPlaces, {}, ({ places }) => {
         const next = new Map(places.map(one => [one.key, one]));
         if (next.size || gone.size) { gone = next; tell(); }

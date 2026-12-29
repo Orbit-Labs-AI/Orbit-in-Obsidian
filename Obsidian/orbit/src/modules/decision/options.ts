@@ -6,13 +6,13 @@ import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
   AlertBar, Answers, asWritten, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
-  type Answer, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { managesDecision, poll, showPoll } from "./poll.ts";
+import { managesDecision, poll, showPoll, type Who } from "./poll.ts";
 import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
@@ -25,16 +25,13 @@ const words = {
 const OTHER = "other", OWN = "own:";
 type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 
-export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
+export const options = (context: Context, people: People, receipts: ProposalReads, who?: Who): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item, at } = screen.input as { item: DecisionKey; at?: string | null }, { ground, life } = surface, team = stay.workspace.kind === "team";
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = at === "options/edit";
     const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(at === "options/own"), resumingReason = state(at === "options/reason"), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
-    const keep = (id: string): Keep => ({
-      read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
-      write: (key, value) => ground.host.keep.write(`${prefix}:${id}:${key}`, value),
-    });
+    const keep = (id: string): Keep => keepWords(ground.host, ["decision", "option", prefix, id], { legacy: `${prefix}:${id}:draft:plain` });
     const entries = new Map<string, State<string>>(), nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     const current = () => nearby.value.find(one => one.key === item);
     const write = ballotWriter(stay, send), follows = effects(stay, life, people, current, keep("follow-up"));
@@ -68,7 +65,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     life.effect(() => {
       void tick.value;
       const row = current(), incoming = available.value[0], last = prepared.peek();
-      const now = row && team ? poll(row, stay, context.now()) : null;
+      const now = row && team ? poll(row, stay, context.now(), who) : null;
       const mayUse = row && !nearby.value.some(one => one.key !== item) && turn(row, now, stay.me);
       if (last && (!incoming || !mayUse || !receipts.suggestion(row, now, stay, last))) clear();
       if (!mayUse || !incoming || incoming.$.revision === offered) return;
@@ -108,8 +105,8 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       void tick.value;
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
       const frozen = row.archived || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
-      const now = team ? poll(row, stay, context.now()) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
-      const owner = !info || managesDecision(row, stay), draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
+      const now = team ? poll(row, stay, context.now(), who) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
+      const owner = !info || managesDecision(info.owner, stay), draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
       const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
       const source = deciding && prepared.value, preparedBy = source ? { agent: source.answer.by.agent } : undefined;
       const carries = owner && !frozen && now?.state === "decided" && now.count.decidedBy === "votes";

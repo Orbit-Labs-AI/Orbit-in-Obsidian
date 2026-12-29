@@ -8,8 +8,8 @@ Sums up errors and use on this device and sends the sums in the background, neve
 | --- | --- |
 | Module | `telemetry` |
 | Needs | [`config`](config.md), `events`, `host` |
-| Availability | — |
-| Platforms | 3 not stated |
+| Availability | Can be switched off |
+| Platforms | 2 all, 1 different ([details](platforms.md)) |
 
 ## Settings
 
@@ -19,7 +19,7 @@ Helps us find what fails and what is slow; switching it off stops it at once.
 
 | Property | Value |
 | --- | --- |
-| Normal | `true` |
+| Normal | `false` |
 | Type and limits | `boolean` |
 | Who may set it | Person (all devices) |
 | Level | Main |
@@ -28,3 +28,41 @@ Helps us find what fails and what is slow; switching it off stops it at once.
 | --- | --- |
 | `true` | Orbit sends its makers how often things are used and what failed, never text, titles, paths or names. |
 | `false` | Orbit sends no usage data. |
+
+## Operations
+
+### List usage data (`telemetry.list-messages`)
+
+Lists by day what was sent, what waits and what is being counted, word for word.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `telemetry.sent` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+`array<object> (<= 90)`
+
+### Keep usage data (`telemetry.save`)
+
+Called by Orbit itself: keeps the counts on this device; it sends nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `telemetry.send` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.

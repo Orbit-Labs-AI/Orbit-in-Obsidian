@@ -428,6 +428,12 @@ export function eraseRequestKeys(targets: readonly EraseRecordTarget[]): {
   return { exact, derivedRequests };
 }
 
+export function stepReferences(keys: ReadonlySet<string>, steps: readonly { readonly input: unknown; readonly out?: unknown }[]): boolean {
+  const refers = (value: unknown): boolean => typeof value === "string" ? keys.has(value)
+    : value !== null && typeof value === "object" && Object.values(value).some(refers);
+  return steps.some(step => refers(step.input) || refers(step.out));
+}
+
 export function eraseRows<Row>(context: Context, spec: {
   all(): Iterable<Row>;
   current(row: Row): Row | undefined;

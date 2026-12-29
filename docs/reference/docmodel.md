@@ -57,7 +57,7 @@ Quote the whole blocks touching the requested lines. A shortened quotation close
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | Where the note is |
-| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as since |
+| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as `since` |
 | `passage` | `object \| null` | Yes | — |
 
 #### Refusals
@@ -80,7 +80,7 @@ Quote the whole blocks touching the requested lines. A shortened quotation close
 
 ### Read blocks of a note (`docmodel.get`)
 
-Gives the blocks of a note or of one section, each with the place by which docmodel.patch changes it. What is open in the editor counts, also when it is not saved yet. If more is left, call again with next as after.
+Gives the blocks of a note or of one section, each with the place by which docmodel.patch changes it. What is open in the editor counts, also when it is not saved yet. If more is left, call again with `next` as `after`.
 
 | Property | Value |
 | --- | --- |
@@ -94,21 +94,21 @@ Gives the blocks of a note or of one section, each with the place by which docmo
 | --- | --- | --- | --- |
 | `file` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
 | `at` | `string (<= 2000)` | No | Only this section or block; left out: the whole note |
-| `since` | `string (<= 40)` | No | The version in which at was named |
+| `since` | `string (<= 40)` | No | The version in which `at` was named |
 | `words` | `string (<= 1000)` | No | Only blocks in which these letters stand |
 | `budget` | `integer (200..200000)` | No | Characters in one answer, 12,000 unless said otherwise |
-| `after` | `string (<= 2080)` | No | next of the answer before |
+| `after` | `string (<= 2080)` | No | `next` of the answer before |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | Where the note is |
-| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as since |
+| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as `since` |
 | `section` | `string (<= 2000)` | No | Use this place for the whole section. Only given when all of it was shown. |
 | `blocks` | `array<object> (<= 100000)` | Yes | The blocks in order |
 | `left` | `object` | Yes | — |
-| `next` | `string (<= 2080) \| null` | Yes | Pass it as after to read on; null at the end |
+| `next` | `string (<= 2080) \| null` | Yes | Pass it as `after` to read on; null at the end |
 
 #### Refusals
 
@@ -152,7 +152,7 @@ Gives the headings of a note with the size of each section. Read it first when a
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | Where the note is |
-| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as since |
+| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as `since` |
 | `characters` | `integer (0..100000000)` | Yes | Characters of the whole note |
 | `headings` | `array<object> (<= 100000)` | Yes | Headings in order |
 
@@ -174,7 +174,7 @@ Gives the headings of a note with the size of each section. Read it first when a
 
 ### Change blocks of a note (`docmodel.patch`)
 
-Changes, adds, removes or moves only the blocks that are named, all of them or none, as one step of undo. Read the note with docmodel.get first, and pass its version as since and the places it gave as at. If a block may be another one than was read, nothing is written, and the refusal says what stands there now and what to pass next.
+Changes, adds, removes or moves only the blocks that are named, all of them or none, as one step of undo. Read the note with docmodel.get first, and pass its `version` as `since` and the places it gave as `at`. If a block may be another one than was read, nothing is written, and the refusal says what stands there now and what to pass next.
 
 | Property | Value |
 | --- | --- |
@@ -187,21 +187,21 @@ Changes, adds, removes or moves only the blocks that are named, all of them or n
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `file` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
-| `since` | `string (<= 40)` | No | version of the reading from which the places come. Only blocks with an author's ^id can do without it |
+| `since` | `string (<= 40)` | No | `version` of the reading from which the places come. Only blocks with an author's ^id can do without it |
 | `edits` | `array<object> (<= 200)` | Yes | The changes; all places count from the note as it was read |
 | `key` | `string (<= 200)` | No | A name for this piece of work, if it may be asked twice: the same call with the same key never writes twice |
-| `dryRun` | `boolean` | No | Check everything and write nothing. With a key it also tells what became of the write that had this key |
+| `dryRun` | `boolean` | No | Check everything and write nothing. With a `key` it also tells what became of the write that had this key |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | Where the note is |
-| `version` | `string (<= 40)` | Yes | The note as it is now; pass it as since of the next change |
+| `version` | `string (<= 40)` | Yes | The note as it is now; pass it as `since` of the next change |
 | `back` | `array<object> (<= 1000)` | Yes | The edits that take this change back; new blocks are named here. Empty if the note was changed after an earlier write |
 | `saved` | `boolean` | Yes | Whether it got into the file; false: it stands in the open note and is saved with it |
 | `already` | `boolean` | Yes | Whether it was written before this call. It was written once; somebody may have changed or undone it since |
-| `wrote` | `string (<= 40)` | No | With already: the version right after that write. Another one than version means that the note has changed since |
+| `wrote` | `string (<= 40)` | No | With `already`: the version right after that write. Another one than `version` means that the note has changed since |
 | `kept` | `enum: meant \| pending \| saved` | No | How far it got |
 
 #### Refusals

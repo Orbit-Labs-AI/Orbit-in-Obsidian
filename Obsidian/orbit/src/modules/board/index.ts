@@ -4,10 +4,11 @@ import { boardLink, boardMain, boardModule, kinds, listBoard, looks, oldViewWrit
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
-import { implement, Refusal, type Eye, type Json, type Of } from "../../kernel/index.ts"
+import { files, implement, Refusal, type Eye, type Json, type Of } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { openTasks } from "./card.ts"
+import { placed } from "./belongs.ts"
 import { tasksKindCode } from "./blocks.ts"
 import { drawKindBoard, type KindEntry } from "./kind.ts"
 import { listBoardRows } from "./list.ts"
@@ -15,10 +16,11 @@ import { forWorkspace } from "./looks.ts"
 import { runCreateMemberNote } from "./member-note.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
+import { noteFiles, placeAt } from "./notes.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
-const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"] } as const satisfies Record<string, Words>
+const words = { fresh: ["看板已是最新", "The board is up to date"], offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"], omitted: ["已复制视图链接，未包含私有筛选条件", "View link copied without private filters"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
@@ -47,28 +49,32 @@ export default implement(boardModule, context => {
     const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(), stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject)
     try { return await promise } finally { stop() }
   }
-  const read = async (eye: Eye, input: Of<typeof listBoard.input>) => listBoardRows(eye, { ...info(), now: context.now(), ties, places: await deleted(), kinds: kindsNow }, input)
+  const read = async (eye: Eye, input: Of<typeof listBoard.input>) => {
+    const [places] = await Promise.all([deleted(), ties.ready()])
+    return listBoardRows(eye, { ...info(), now: context.now(), ties, places, kinds: kindsNow }, input)
+  }
   return {
     operations: {
       copyViewLink: {
         async run(input, turn) {
-          const payload = viewLinkInput(turn, info(), input, knownKinds())
+          await ties.ready()
+          let omitted = false
+          const payload = viewLinkInput(turn, { ...info(), notes: noteFiles(ties.register, turn), omitted: () => { omitted = true } }, input, knownKinds())
           const link = linkAddress(boardLink, payload, context.workspace.name)
           if (!turn.by.agent) {
             await context.use(clipboard).write({ text: link })
             const here = context.has(screens) ? context.use(screens).here : undefined
-            if (here?.host) toast(here, { key: "board.copy-link", text: words.copied })
+            if (here?.host) toast(here, { key: "board.copy-link", text: omitted ? words.omitted : words.copied })
           }
           return { link }
         },
       },
-      async openBoard(input, { by }) {
+      async openBoard({ path, person, ...input }, eye) {
         ofTasks(input.of, knownKinds())
-        const { person, ...rest } = input
-        const base = context.workspace.kind === "team" && person !== undefined ? { ...rest, person } : rest
-        const shown = base.view ? { ...base, view: forWorkspace(base.view, context.workspace.kind) } : base
+        const view = path === undefined ? input.view : placed(input.view ?? {}, placeAt(path, (await ties.ready(), noteFiles(ties.register, eye)), eye, context.has(files) ? context.use(files) : undefined))
+        const shown = { ...input, ...view && { view: forWorkspace(view, context.workspace.kind) }, ...person !== undefined && context.workspace.kind === "team" && { person } }
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
-        if (!by.agent) { await open(); return { shown: "here" } }
+        if (!eye.by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
         return { shown: "offered" }
       },
@@ -82,6 +88,12 @@ export default implement(boardModule, context => {
         for (const { by, input } of calls) tx.do(by, input)
         return { task }
       },
+      async refreshBoard(_, eye) {
+        await context.reread()
+        if (!eye.by.agent && context.has(screens)) toast(context.use(screens).here, { key: "board.refresh", text: words.fresh })
+        cache.invalidate()
+        return { refreshed: true, at: context.now() }
+      },
       updateLook(tx, { start, ...look }) {
         const place = start === undefined ? tx.by.person : `${tx.by.person}/${start}`, patch = look as { opened?: string | null; changed?: Json; base?: Json }
         if (tx.get(looks, place)) tx.change(looks, place, patch)
@@ -89,10 +101,10 @@ export default implement(boardModule, context => {
       },
       importTeamViews: oldViewWriter.take, importSoloViews: oldViewWriter.take,
       createView(tx, input) {
-        return createSavedView(tx, info(), input, knownKinds())
+        return createSavedView(tx, { ...info(), notes: noteFiles(ties.register, tx) }, input, knownKinds())
       },
       updateView(tx, input) {
-        return updateSavedView(tx, info(), input)
+        return updateSavedView(tx, { ...info(), notes: noteFiles(ties.register, tx) }, input)
       },
       deleteView(tx, input) {
         return deleteSavedView(tx, info(), input, views)
@@ -106,11 +118,6 @@ export default implement(boardModule, context => {
         return { views: listViewsOf(eye, info(), info().say, of, kindsNow.get(of)?.data) }
       },
       listBoard: (input, eye) => read(eye, input),
-      refreshBoard(_input, eye) {
-        for (const _row of eye.all(taskRecords)) break
-        cache.invalidate()
-        return { refreshed: true, at: context.now() }
-      },
       createMemberNote: {
         async run(input, eye) {
           return runCreateMemberNote(context, input, eye)

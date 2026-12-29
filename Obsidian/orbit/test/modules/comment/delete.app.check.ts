@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
+import { chooseStatus, pressCommentAction, replyField, tabTo, useCommentDialog } from "./surfaces.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const MOVED_NOTE_PATH = "Notes/Harbour-Moved.md";
@@ -32,12 +33,12 @@ interface UiSnapshot {
   readonly text: string;
   readonly entries: number;
   readonly threads: number;
-  readonly hasComposer: boolean;
+  readonly focused: boolean;
+  readonly status: string;
   readonly sideways: number;
   readonly overflowDetail: readonly string[];
   readonly toastText: string;
   readonly confirmText: string;
-  readonly menuText: string;
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -67,8 +68,6 @@ async function readUi(session: OrbitAppSession): Promise<UiSnapshot> {
     const confirmBox = dialogs.length > 1 ? dialogs.at(-1)! : (dialogs[0]?.getAttribute("role") === "alertdialog" ? dialogs[0] : null);
     const toastCards = [...document.querySelectorAll<HTMLElement>("[data-note]")];
     const toastText = toastCards.map(el => el.innerText?.trim() ?? "").filter(Boolean).join("\n");
-    const menuEl = document.querySelector<HTMLElement>('[role="menu"]');
-    const menuText = menuEl?.innerText?.trim() ?? "";
 
     if (!box) {
       return {
@@ -76,12 +75,12 @@ async function readUi(session: OrbitAppSession): Promise<UiSnapshot> {
         text: "",
         entries: 0,
         threads: 0,
-        hasComposer: false,
+        focused: false,
+        status: "",
         sideways: 0,
         overflowDetail: [],
         toastText,
         confirmText: confirmBox?.innerText ?? "",
-        menuText,
       };
     }
     const rect = box.getBoundingClientRect();
@@ -103,12 +102,12 @@ async function readUi(session: OrbitAppSession): Promise<UiSnapshot> {
       text: box.innerText ?? "",
       entries: box.querySelectorAll("[data-entry]").length,
       threads: box.querySelectorAll('.orbit-list-line[data-kind="row"]').length,
-      hasComposer: Boolean(box.querySelector(".orbit-composer")),
+      focused: Boolean(box.querySelector(".orbit-composer")?.contains(document.activeElement)),
+      status: box.querySelector<HTMLElement>('.orbit-action-row button[role="radio"][aria-checked="true"]')?.innerText.trim() ?? "",
       sideways,
       overflowDetail,
       toastText,
       confirmText: confirmBox?.innerText ?? "",
-      menuText,
     };
   });
 }
@@ -164,17 +163,18 @@ async function clickCenter(session: OrbitAppSession, point: { readonly x: number
   }
 }
 
-async function hoverEntry(session: OrbitAppSession, index: number): Promise<void> {
-  const point = await session.host.eval((idx: number) => {
-    const entry = document.querySelectorAll<HTMLElement>("[data-entry]")[idx];
-    if (!entry) return null;
-    entry.scrollIntoView({ block: "nearest" });
-    const r = entry.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + Math.min(20, r.height / 2) };
-  }, index);
-  assert.ok(point, "Entry not found to hover at index " + index);
+async function hoverEntry(session: OrbitAppSession, id: string) {
+  const selector = `.orbit-dialog [data-entry="${id}"]`;
+  const point = await session.host.eval((selector: string) => {
+    const header = document.querySelector<HTMLElement>(selector + " .orbit-thread-entry-head");
+    if (!header) return null;
+    header.scrollIntoView({ block: "center" });
+    const r = header.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, selector);
+  assert.ok(point, "Entry not found to hover: " + id);
   await movePointer(session, point);
-  await sleep(240);
+  return selector;
 }
 
 async function clickMatching(
@@ -213,19 +213,6 @@ async function clickMatching(
   await clickCenter(session, point);
 }
 
-async function focusComposer(session: OrbitAppSession): Promise<void> {
-  const point = await session.host.eval(() => {
-    const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content, [role="dialog"] .orbit-composer textarea');
-    if (!el) return null;
-    el.scrollIntoView({ block: "nearest" });
-    el.focus();
-    const r = el.getBoundingClientRect();
-    return { x: r.left + Math.min(20, r.width / 2), y: r.top + Math.min(16, r.height / 2) };
-  });
-  assert.ok(point, "Composer not found");
-  await clickCenter(session, point);
-}
-
 async function captureShot(session: OrbitAppSession, shotsDir: string | undefined, name: string): Promise<void> {
   if (!shotsDir) return;
   const cdp = session.host.cdp;
@@ -237,18 +224,8 @@ async function captureShot(session: OrbitAppSession, shotsDir: string | undefine
   }
 }
 
-async function pressEntryAct(session: OrbitAppSession, index: number, act: readonly [zh: string, en: string]): Promise<void> {
-  const finger = await session.host.eval((at: number) => {
-    for (const one of document.querySelectorAll("[data-check-here]")) one.removeAttribute("data-check-here");
-    document.querySelectorAll("[data-entry]")[at]?.setAttribute("data-check-here", "");
-    return matchMedia("(hover: none)").matches;
-  }, index);
-  if (!finger) return clickMatching(session, "[data-check-here] button", act);
-  await clickMatching(session, "[data-check-here] button", ["更多操作", "More actions"]);
-  await waitUi(session, "the menu opens with " + act[1], snap => snap.menuText.includes(act[0]));
-  await clickMatching(session, '[role="menu"] [role="menuitem"]', act);
-}
-const DELETE_COMMENT = ["删除评论", "Delete comment"] as const;
+const DELETE_COMMENT = ["删除评论", "Delete comment"];
+const DELETE_THREAD = ["删除整段讨论", "Delete thread"];
 
 async function setViewportAndTheme(
   session: OrbitAppSession,
@@ -332,20 +309,20 @@ export async function runCommentDeleteAppCheck() {
     const zhBoot = await session.relaunch({ enableOrbit: false });
     assert.notEqual(zhBoot.launch.pid, launch1.pid);
     const hostInfo = await waitOrbitReady(session);
+    await useCommentDialog(session);
     assert.equal(hostInfo.lang, "zh", "real Chinese restart must boot Orbit in zh");
     assert.equal(hostInfo.personName, "我", "real Chinese restart must set person name to 我");
 
     await setViewportAndTheme(session, 360, 740, false, "zh");
     await openNoteAndRunCommand(session, NOTE_PATH);
-    await waitUi(session, "open-new dialog ready in zh 360px", snap => snap.open && snap.hasComposer);
+    await waitUi(session, "open-new dialog focuses the composer in zh 360px", snap => snap.open && snap.focused);
 
-    await focusComposer(session);
     await session.host.type(ROOT_TEXT);
     await sendModEnter(session);
     const afterRoot = await waitUi(session, "root comment posted in zh", snap => snap.entries === 1 && snap.text.includes("anchor"));
     assert.ok(afterRoot.text.includes("我"), "Chinese byline must show 我 after real Chinese restart: " + afterRoot.text);
 
-    await focusComposer(session);
+    await tabTo(session, replyField);
     await session.host.type(REPLY_TEXT);
     await sendModEnter(session);
     await waitUi(session, "reply posted", snap => snap.entries === 2 && snap.text.includes("12m"));
@@ -379,7 +356,7 @@ export async function runCommentDeleteAppCheck() {
           },
         ],
       });
-      return { threadId: threadRow.thread as string, rootId: rootRow.comment as string, rootAct: rootRow.$.made.act as string };
+      return { agentCommentId: commentId, threadId: threadRow.thread as string, rootId: rootRow.comment as string, rootAct: rootRow.$.made.act as string };
     }, hostInfo.person, SECRET_AGENT_ID, AGENT_TEXT);
 
     const withAgent = await waitUi(session, "agent reply appears", snap => snap.entries === 3 && snap.text.includes("clearance"));
@@ -423,7 +400,7 @@ export async function runCommentDeleteAppCheck() {
       }
     }
 
-    const dangerInHeader = await session.host.eval(() => document.querySelectorAll('.orbit-action-row [data-tone="danger"]').length);
+    const dangerInHeader = await session.host.eval(() => document.querySelectorAll('.orbit-dialog :is(.orbit-dialog-head, .orbit-thread-head) [data-tone="danger"]').length);
     assert.equal(dangerInHeader, 0, "no red danger button at top of thread");
 
     await setViewportAndTheme(session, 1100, 800, false, "en");
@@ -435,13 +412,13 @@ export async function runCommentDeleteAppCheck() {
     await setViewportAndTheme(session, 360, 740, true, "zh");
     await captureShot(session, shotsDir, "thread-360-dark-zh");
 
-    await hoverEntry(session, 0);
-    const acts = await session.host.eval(() => [...document.querySelector("[data-entry]")!.querySelectorAll("button")].map(one => one.textContent).join(" "));
+    const root = await hoverEntry(session, ids.rootId);
+    const acts = await session.host.eval((selector: string) => [...document.querySelector(selector)!.querySelectorAll("button")].map(one => one.textContent).join(" "), root);
     assert.match(acts, /删除评论/);
     assert.equal(FORBIDDEN_SOLO.test(acts), false);
     await captureShot(session, shotsDir, "acts-360-dark-zh");
 
-    await pressEntryAct(session, 0, DELETE_COMMENT);
+    await pressCommentAction(session, DELETE_COMMENT, root);
     const deletedZh = await waitUi(
       session,
       "root comment hidden, placeholder shown above reply, toast shows single log sentence + Undo",
@@ -471,28 +448,26 @@ export async function runCommentDeleteAppCheck() {
     assert.equal(undoRecorded, true, "clicking Undo in Toast must execute ops.undo via real Gesture");
 
     await dismissToasts(session);
-    await hoverEntry(session, 2);
-    await pressEntryAct(session, 2, DELETE_COMMENT);
+    await pressCommentAction(session, DELETE_COMMENT, await hoverEntry(session, ids.agentCommentId));
     await waitUi(session, "agent comment deleted with placeholder and Undo toast", snap => !snap.text.includes("clearance") && snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
     await waitUi(session, "agent comment restored via Undo toast", snap => snap.text.includes("clearance") && !snap.text.includes("评论已删除"));
 
     await dismissToasts(session);
-    await hoverEntry(session, 0);
-    await pressEntryAct(session, 0, DELETE_COMMENT);
+    await pressCommentAction(session, DELETE_COMMENT, await hoverEntry(session, ids.rootId));
     await waitUi(session, "root deleted before opening Deleted list", snap => snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
     await clickMatching(session, '[role="dialog"] button', ["全部讨论", "All threads"]);
-    await waitUi(session, "notePage shows 已删除 disclosure", snap => snap.text.includes("已删除"));
-    await clickMatching(session, '[role="dialog"] button', ["已删除", "Deleted"]);
-    const trashZh360 = await waitUi(session, "已删除 expands with deleted comment and 恢复 at 360px", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
+    await waitUi(session, "Deleted and Open are separate views", snap => snap.text.includes("已删除 1") && snap.status === "未解决 1");
+    await chooseStatus(session, ".orbit-dialog", ["已删除 1"]);
+    const trashZh360 = await waitUi(session, "Deleted lists the comment and Restore at 360px", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
     assert.equal(trashZh360.sideways, 0, "trash overflow at 360px: " + trashZh360.overflowDetail.join(", "));
     await captureShot(session, shotsDir, "trash-360-light-zh");
     await setViewportAndTheme(session, 360, 740, true, "zh");
     await captureShot(session, shotsDir, "trash-360-dark-zh");
     await setViewportAndTheme(session, 1100, 800, false, "en");
-    await waitUi(session, "Deleted disclosure in English 1100px", snap => snap.text.includes("Deleted") && snap.text.includes("Restore"));
+    await waitUi(session, "Deleted view in English 1100px", snap => snap.status === "Deleted 1" && snap.text.includes("Restore"));
     await captureShot(session, shotsDir, "trash-1100-light-en");
 
     await setViewportAndTheme(session, 360, 740, false, "zh");
@@ -503,8 +478,7 @@ export async function runCommentDeleteAppCheck() {
     await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "back inside thread with all 3 comments", snap => snap.entries === 3 && snap.text.includes("anchor"));
 
-    await hoverEntry(session, 0);
-    await pressEntryAct(session, 0, DELETE_COMMENT);
+    await pressCommentAction(session, DELETE_COMMENT, await hoverEntry(session, ids.rootId));
     await waitUi(session, "root comment deleted before concurrent reply arrives", snap => snap.text.includes("评论已删除") && !snap.text.includes("anchor"));
     await dismissToasts(session);
 
@@ -545,8 +519,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "inline Restore brings comment back", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
-    await hoverEntry(session, 0);
-    await pressEntryAct(session, 0, DELETE_COMMENT);
+    await pressCommentAction(session, DELETE_COMMENT, await hoverEntry(session, ids.rootId));
     await waitUi(session, "toast with Undo appears before moving note", snap => snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
 
     await session.host.eval(async (fromPath: string, toPath: string) => {
@@ -566,9 +539,7 @@ export async function runCommentDeleteAppCheck() {
     await captureShot(session, shotsDir, "undo-moved-360-light-zh");
     await dismissToasts(session);
 
-    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
-    await waitUi(session, "thread ... menu opens with Delete thread", snap => snap.menuText.includes("删除整段讨论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await pressCommentAction(session, DELETE_THREAD);
     await waitUi(
       session,
       "thread deleted immediately without confirm, navigated back, Undo toast visible",
@@ -581,9 +552,7 @@ export async function runCommentDeleteAppCheck() {
     await dismissToasts(session);
     await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "re-entered thread before restart delete test", snap => snap.entries === 4);
-    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
-    await waitUi(session, "thread ... menu opens second time", snap => snap.menuText.includes("删除整段讨论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await pressCommentAction(session, DELETE_THREAD);
     await waitUi(session, "thread deleted before restart without confirm", snap => snap.confirmText === "" && snap.text.includes("已删除"));
 
     const relaunch = await session.relaunch({ enableOrbit: false });
@@ -595,16 +564,14 @@ export async function runCommentDeleteAppCheck() {
 
     await setViewportAndTheme(session, 360, 740, false, "zh");
     await openNoteAndRunCommand(session, MOVED_NOTE_PATH);
-    await waitUi(session, "after restart 已删除 still lists deleted thread", snap => snap.open && snap.text.includes("已删除") && snap.threads === 0);
-    await waitUi(session, "Deleted stays open as left before restarting", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
+    await waitUi(session, "after restart the sole Deleted view is selected", snap => snap.open && snap.status === "已删除 1" && snap.threads === 0);
+    await waitUi(session, "the deleted thread can be restored", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
     await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
     await waitUi(session, "thread restored from trash after restart", snap => snap.threads > 0 && !snap.text.includes("已删除"));
     await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "restored thread still has all 4 comments after restart", snap => snap.entries === 4 && snap.text.includes("anchor") && snap.text.includes("12m") && snap.text.includes("clearance"));
 
-    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
-    await waitUi(session, "thread menu", snap => snap.menuText.includes("删除整段讨论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await pressCommentAction(session, DELETE_THREAD);
     await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && snap.threads === 0);
     await arrive("comment:laterreply02");
     await waitUi(session, "new comment brings the thread back", snap => snap.threads > 0 && !snap.text.includes("已删除"));
@@ -615,9 +582,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "the returned reply stays without a deletion notice", snap => snap.entries === 5 && !snap.text.includes("因之后的修改而保留"));
     const undone = (await readLogActs(session.vault)).slice(beforeUndo.length);
     assert.ok(undone.some(act => act.op === "comment.delete-thread" && typeof act.undoes === "string"), JSON.stringify(undone.map(({ op, undoes }) => ({ op, undoes }))));
-    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
-    await waitUi(session, "thread menu after undo", snap => snap.menuText.includes("删除整段讨论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await pressCommentAction(session, DELETE_THREAD);
     await waitUi(session, "hidden again before another reply", snap => snap.text.includes("已删除") && snap.threads === 0);
     await arrive("comment:laterreply03");
     await waitUi(session, "another reply returns the thread", snap => snap.threads > 0 && !snap.text.includes("已删除"));

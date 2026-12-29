@@ -4,7 +4,7 @@ import type { Draw, Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import {
-  ActionRow, asWritten, Button, Checkbox, h, mount, NoteList, PickerList, screens, Segmented, state,
+  ActionRow, asWritten, Button, Checkbox, fill, h, mount, NoteList, PickerList, screens, Segmented, sentence, SettingSheet, state,
   type Child, type Life, type PickerOption, type Words,
 } from "../../ui/index.ts";
 import { choice, reorder } from "./menu.ts";
@@ -20,13 +20,11 @@ function sections(note: NoteText, stay: Stay, close: () => void) {
   return () => {
     const shown = rows.filter(row => row.block.level === Number(level.value));
     const only = shown.filter(row => row.checked.value).map(row => row.at);
-    return [
-      levels.length > 1 && h(Segmented, { label: ["小标题级别", "Heading level"], value: level, options: levels.map(n => ({ id: String(n), label: asWritten("H" + n) })) }),
-      ...shown.map(row => h(Checkbox, { key: row.at, checked: row.checked, label: asWritten(row.block.title) })),
-      h(Button, { label: ["拆分", "Split"], tone: "main", ...!only.length && { blocked: ["请选择章节。", "Choose a section."] as Words },
-        onPress: async () => { await stay.call(splitNote, { file: note.path, since: note.version, level: Number(level.peek()), only }); close(); },
-      }),
-    ];
+    return h(SettingSheet, { act: h(Button, { label: fill(["拆成 {n} 篇笔记", "Split into {n} notes"], { n: only.length }), tone: "main", ...!only.length && { blocked: ["请选择章节。", "Choose a section."] as Words },
+      onPress: async () => { await stay.call(splitNote, { file: note.path, since: note.version, level: Number(level.peek()), only }); close(); },
+    }) },
+    levels.length > 1 && h(Segmented, { label: ["小标题级别", "Heading level"], value: level, options: levels.map(n => ({ id: String(n), label: asWritten("H" + n) })) }),
+    ...shown.map(row => h(Checkbox, { key: row.at, checked: row.checked, label: asWritten(row.block.title) })));
   };
 }
 
@@ -51,21 +49,17 @@ function picker(list: NoteList, life: Life, label: Words, choose: (id: string) =
   } });
 }
 
-function order(stay: Stay, start: string[], close: () => void) {
+function order(start: string[]) {
   const paths = state(start);
   return {
+    paths,
     add(path: string) { if (!paths.peek().includes(path)) paths.value = [...paths.peek(), path]; },
     draw(): Child {
       const rows = paths.value;
-      return [
-        ...rows.map((path, i) => h(ActionRow, { key: path, label: asWritten(path), end: [
-          i > 0 && h(Button, { label: ["上移", "Up"], icon: "arrow-up", onPress: () => { paths.value = reorder(rows, i, -1); } }),
-          i + 1 < rows.length && h(Button, { label: ["下移", "Down"], icon: "arrow-down", onPress: () => { paths.value = reorder(rows, i, 1); } }),
-        ] }, h(Button, { label: asWritten(path), icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } }))),
-        h(Button, { label: ["合并", "Join"], tone: "main", ...rows.length < 2 && { blocked: ["请再选一篇笔记。", "Choose another note."] as Words },
-          onPress: async () => { await stay.call(joinNotes, { files: rows }); close(); },
-        }),
-      ];
+      return rows.map((path, i) => h(ActionRow, { key: path, label: asWritten(path), end: [
+        i > 0 && h(Button, { label: ["上移", "Up"], icon: "arrow-up", onPress: () => { paths.value = reorder(rows, i, -1); } }),
+        i + 1 < rows.length && h(Button, { label: ["下移", "Down"], icon: "arrow-down", onPress: () => { paths.value = reorder(rows, i, 1); } }),
+      ] }, sentence(asWritten("{path}"), { path: asWritten(path) }), h(Button, { label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } })));
     },
   };
 }
@@ -85,8 +79,9 @@ export function windowFor(journal: Journal): Draw {
     }
     const selected = join ? null : choice(source, picked, caret);
     if (action === "show" && selected?.blocks.length !== 1) refused("unsure");
-    const files = order(stay, input.paths?.length ? [...input.paths] : [path], close);
-    const mode = state("live"), label: Words = join ? ["加入笔记", "Add a note"] : ["放到哪里？", "Where to?"];
+    const files = order(input.paths?.length ? [...input.paths] : [path]);
+    const mode = state("live");
+    const label: Words = join ? ["加入笔记", "Add a note"] : action === "show" ? ["显示到哪篇笔记？", "Show in which note?"] : ["放到哪里？", "Where to?"];
     const latest = [...journal.context.own.all(works)].reverse().find(row => row.state === "done" && (row.does === "move" || row.does === "take-out"));
     const last = latest?.steps[0]?.path;
     const list = new NoteList(ui.host.notes?.() ?? [], {
@@ -110,12 +105,20 @@ export function windowFor(journal: Journal): Draw {
     mount(screen, stay, surface => {
       surface.title(join ? ["合并笔记", "Join notes"] : label);
       const search = picker(list, surface.life, label, id => { void send(id).catch(error => ui.host.report(error, surface.ground)); }, close, action === "move");
-      return () => [
-        action === "show" && h(Segmented, { label: ["显示方式", "Show as"], value: mode, options: [
-          { id: "live", label: ["实时引用", "Live embed"] }, { id: "copy", label: ["带日期的副本", "Dated copy"] },
-        ] }),
-        search, join && files.draw(),
-      ];
+      return () => {
+        const rows = files.paths.value;
+        const act = h(Button, { label: fill(["合并 {n} 篇笔记", "Join {n} notes"], { n: rows.length }), tone: "main", ...rows.length < 2 && { blocked: ["请再选一篇笔记。", "Choose another note."] as Words },
+          onPress: async () => { await stay.call(joinNotes, { files: rows }); close(); },
+        });
+        const inside = [
+          action === "show" && h(Segmented, { label: ["显示方式", "Show as"], value: mode, options: [
+            { id: "live", label: ["实时嵌入", "Live embed"] }, { id: "copy", label: ["带日期的副本", "Dated copy"] },
+          ] }),
+          join && files.draw(),
+          search,
+        ];
+        return join ? h(SettingSheet, { act }, ...inside) : inside;
+      };
     });
   };
 }

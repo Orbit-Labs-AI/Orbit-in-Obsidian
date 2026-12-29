@@ -8,13 +8,14 @@ const start = { title: "Old", text: "" };
 type Value = string | number | boolean | null;
 const EMPTY: readonly Value[] = ["", null, 0, false];
 
-test("typed words are kept without a save, at most one write in 400 ms, and come back", () => {
+test("typed words are sent to the device immediately without waiting for a timer and come back", () => {
   const clock = fakeClock(), keep = fakeKeep();
   const draft = new Draft("task:1", start, keep, clock);
-  for (const title of ["N", "Ne", "New"]) { draft.fields.title.value = title; clock.pass(100); }
-  assert.equal(keep.writes, 0);
-  clock.pass(100);
-  assert.equal(keep.writes, 1);
+  for (const title of ["N", "Ne", "New"]) {
+    draft.fields.title.value = title;
+    assert.equal(new Draft("task:1", start, keep, clock).fields.title.peek(), title);
+  }
+  assert.equal(clock.waiting(), 0);
   const again = new Draft("task:1", start, keep, clock);
   assert.deepEqual([again.restored, again.values.value], [true, { title: "New", text: "" }]);
   again.discard();
@@ -298,16 +299,14 @@ test("two windows on the same matter: each keeps what it typed, the later words 
   const start = { a: "a0", b: "b0", c: "c0" }, names = ["a", "b", "c"] as const, never = { a: "never", b: "never", c: "never" };
   for (let seed = 1; seed <= 1000; seed += 1) {
     const { below, one, of } = chance(seed), clock = fakeClock(), keep = fakeKeep(), trace: string[] = [];
-    const windows = [0, 1].map(() => ({ draft: new Draft("x", start, keep, clock), typed: {} as Partial<Record<keyof typeof start, string>> }));
+    const windows = [0, 1].map(() => new Draft("x", start, keep, clock));
     const held: Partial<Record<keyof typeof start, { word: string; by: number }>> = {};
     for (let step = 0; step < 25; step += 1) {
-      const by = below(2), { draft, typed } = windows[by]!, name = one(names);
-      const flushed = () => { for (const [field, word] of Object.entries(typed)) { held[field as typeof name] = { word, by }; delete typed[field as typeof name]; } };
-      if (of(0.6)) { const word = `${name}${seed}-${step}`; draft.fields[name].value = word; typed[name] = word; trace.push(`${by} types ${word}`); }
-      else if (of(0.5)) { draft.flush(); flushed(); trace.push(`${by} keeps`); }
+      const by = below(2), draft = windows[by]!, name = one(names);
+      if (of(0.6)) { const word = `${name}${seed}-${step}`; draft.fields[name].value = word; held[name] = { word, by }; trace.push(`${by} types ${word}`); }
+      else if (of(0.5)) { draft.flush(); trace.push(`${by} keeps`); }
       else {
         const works = of(0.5), sent = draft.changes(), outcome = await draft.save(works ? async () => {} : () => Promise.reject(new Error("offline")));
-        flushed();
         assert.equal(outcome, works ? "stored" : "failed");
         if (works) for (const field of Object.keys(sent) as (typeof name)[]) if (held[field]?.by === by) delete held[field];
         trace.push(`${by} ${outcome}`);

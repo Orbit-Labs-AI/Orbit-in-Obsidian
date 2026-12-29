@@ -13,7 +13,7 @@ import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTe
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
-const LINUX_PARTS = Array.from({ length: 12 }, (_, i) => String(i + 1));
+const LINUX_PARTS = Array.from({ length: 18 }, (_, i) => String(i + 1));
 const legacyGroup = /^legacy-([1-9]\d*)$/;
 const commandTimeout = 300_000;
 
@@ -241,15 +241,6 @@ export function verify(ref, io = {}) {
 
   if (!["all", "fast", "changed", "windows", "daily", "coverage", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
-  }
-
-  if (push && phase === "fast" && env.GITHUB_REF === "refs/heads/ci/next") {
-    const newest = execGit("rev-parse", "--verify", "refs/remotes/origin/next").trim();
-    if (newest !== execGit("rev-parse", "HEAD").trim()) {
-      log("A newer next has superseded this marker; no checks started.");
-      writeOutput("stale", "true");
-      return;
-    }
   }
 
   if (phase === "coverage") {

@@ -25,7 +25,7 @@ async function enable(host) {
     return {
       form: host.form, keeps: host.disk.keeps, id: host.device.id, key: host.device.key,
       person: orbit.person, author: host.person.id, name: host.person.name,
-      stored: orbit.me.get(settings, "orbit@me")?.values ?? {},
+      stored: orbit.me.get(settings, "orbit@" + (orbit.me.workspace.kind === "solo" ? "me" : orbit.person))?.values ?? {},
       problems: orbit.problems.map(problem => problem.where),
     };
   });
@@ -115,7 +115,7 @@ async function writeFailures(host) {
   const failures = await host.eval(async () => {
     const fs = require("node:fs/promises"), rename = fs.rename;
     const { orbit } = window.app.plugins.plugins.orbit.running;
-    const errors = [];
+    const errors = [], shown = [];
     try {
       for (const code of ["ENOSPC", "EACCES"]) {
         fs.rename = async (from, to) => {
@@ -125,9 +125,10 @@ async function writeFailures(host) {
         try {
           await orbit.me.call(orbit.named("runtime.switch-module"), { module: code, on: false, for: "person" }, { press: orbit.press() });
         } catch (error) { errors.push(error.message); }
+        shown.push([...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" "), ...errors);
       }
     } finally { fs.rename = rename; }
-    return { errors, notices: [...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" ") };
+    return { errors, notices: shown.join(" ") };
   });
   assert.equal(failures.errors.length, 2);
   assert.match(failures.notices, /Free space|腾出空间/);
@@ -149,6 +150,9 @@ async function interrupt(host) {
     return staged.promise;
   });
   assert.ok(hidden);
+  const copies = await host.eval(async () => await window.app.plugins.plugins.orbit.running.host.local.keys("recover/"));
+  assert.equal(copies.length, 1);
+  assert.match(copies[0], /^recover\/log\/[^/]+\/[^/]+\.jsonl$/);
   assert.ok(host.pid > 0);
   process.kill(host.pid, "SIGKILL");
 }
@@ -213,7 +217,7 @@ async function refused(host, expected) {
     const running = window.app.plugins.plugins.orbit.running;
     if (running?.orbit.person !== person || !running.host.device.key) return;
     const settings = running.orbit.part("orbit").of.collections[0];
-    return { id: running.host.device.id, key: running.host.device.key, stored: running.orbit.me.get(settings, "orbit@me")?.values ?? {} };
+    return { id: running.host.device.id, key: running.host.device.key, stored: running.orbit.me.get(settings, "orbit@" + (running.orbit.me.workspace.kind === "solo" ? "me" : person))?.values ?? {} };
   }, [expected.person], { timeout: 10000, label: "explicit author recovery" });
   assert.notEqual(recovered.key, expected.key);
   assert.notEqual(recovered.id, expected.id);
@@ -248,6 +252,14 @@ try {
     assert.equal(initial.keeps, "power");
     assert.equal(initial.form, "computer");
     assert.deepEqual(initial.problems, []);
+    const started = await host.eval(async () => {
+      const { orbit } = window.app.plugins.plugins.orbit.running;
+      await orbit.still();
+      const { out } = await orbit.me.call(orbit.named("lifecycle.list-finds"), { of: "loose", limit: 1 });
+      return { kind: orbit.me.workspace.kind, waits: out.waits, problems: orbit.problems.map(problem => problem.where) };
+    });
+    assert.deepEqual(started, { kind: "team", waits: null, problems: [] });
+    console.log("Team startup: lifecycle checked references after attachment without errors");
     await storage(host);
     await contend(host);
     await secondWindow(host);
@@ -263,13 +275,17 @@ try {
     console.log("Desktop: two windows, transactional rollback, non-exportable signing key, act and reload");
     await interrupt(host);
   });
+  const expectedStored = { ...first.stored, "on.killed": false };
   const moved = { ...device, vault: join(device.dir, "vault-moved") };
   await rename(device.vault, moved.vault);
   await session(moved, async (host, current) => {
-    assert.deepEqual(current, first);
+    assert.deepEqual(
+      [current.form, current.keeps, current.id, current.key, current.person, current.author, current.name],
+      [first.form, first.keeps, first.id, first.key, first.person, first.author, first.name]);
+    assert.deepEqual(current.stored, expectedStored);
     assert.equal(await host.eval(async () => (await window.app.plugins.plugins.orbit.running.host.local.read(["proof/a"])).get("proof/a")), "old");
     await disable(host);
-    console.log("A kill at rename and a moved vault preserve the last complete act, local data and key");
+    console.log("A kill after the recovery copy and at rename, and a moved vault, preserve the last complete act, local data and key");
   });
   const copy = { ...device, vault: join(device.dir, "vault-copy") };
   await cp(moved.vault, copy.vault, { recursive: true });
@@ -277,7 +293,7 @@ try {
     assert.notEqual(current.id, first.id);
     assert.notEqual(current.person, first.person);
     assert.notEqual(current.key, first.key);
-    assert.deepEqual(current.stored, first.stored);
+    assert.deepEqual(current.stored, expectedStored);
     await confirmMove(host, first);
     const recovered = await refused(host, first);
     assert.notEqual(recovered.id, current.id);
