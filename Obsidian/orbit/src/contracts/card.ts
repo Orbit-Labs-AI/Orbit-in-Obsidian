@@ -459,7 +459,7 @@ export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
   collections: [cardCache, cardFailures], operations: { copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, refreshCards, setCache, setOnline, statusCard, takeOver },
-  gives: [give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } })],
+  gives: [refreshCommand, onlineCommand, give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } })],
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,

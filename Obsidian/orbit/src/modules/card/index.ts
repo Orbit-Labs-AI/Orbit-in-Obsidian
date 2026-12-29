@@ -390,6 +390,7 @@ export default implement(cardModule, context => {
           const note = await policy.read(path, turn, "no-note");
           return refresh(note.links, async ref => {
             const result = await load(ref, true, note.current);
+            if (result.state === "press") view.finish(ref, result);
             if (result.state === "ok" && (!webBridge.online || store.recentFailure(ref.id))) return { state: "offline" };
             return result;
           });

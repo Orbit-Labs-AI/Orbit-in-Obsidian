@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { resolveObjectURL } from "node:buffer";
+import { Pictures } from "../../../src/modules/card/pictures.ts";
 import { getCard, loadCard, fetchCard, setCache, setOnline, refreshCards } from "../../../src/contracts/card.ts";
 import { noteMoments, type NoteMoments } from "../../../src/contracts/docmodel.ts";
 import { web } from "../../../src/contracts/services.ts";
@@ -13,6 +15,21 @@ import { createFakeWeb } from "./fixtures.ts";
 const card = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
 const enc = (s: string) => new TextEncoder().encode(s);
 const guide = { url: "https://manual.example/guide", titled: true, path: "Guide.md" };
+
+test("only the 50 MiB most recently used pictures live in memory and module end revokes them", { tags: ["card.cache", "card.safe-fetch"] }, async () => {
+  const cache = new Pictures();
+  const fake = createFakeWeb({ handler: async () => ({ status: 200, headers: { "content-type": "image/png" }, body: new Uint8Array(8 * 1024 * 1024) }) });
+  const urls = Array.from({ length: 7 }, (_, i) => `https://media.example/${i}.png`);
+  for (const url of urls.slice(0, 6)) await cache.load(url, fake.service);
+  const first = cache.view(urls[0]!).peek();
+  assert.equal(first.is, "shown");
+  await cache.load(urls[6]!, fake.service);
+  assert.equal(cache.view(urls[1]!).peek().is, "press");
+  assert.equal(cache.view(urls[0]!).peek().is, "shown");
+  assert.ok(fake.requests.every(req => req.kind === "picture"));
+  cache.dispose();
+  if (first.is === "shown") assert.equal(resolveObjectURL(first.src) === undefined, true);
+});
 
 test("passing a card costs no request, rest loads it once, measurements wait and batch until leaving", { tags: ["card.load-policy", "card.cache", "card.refresh"] }, async t => {
   const world = new World(), device = new Device(world, [card], "ada");
@@ -168,6 +185,12 @@ test("only a checked note link may leave through an agent, and private notes, mi
   assert.equal(current.is === "card" && current.data.title, "Updated");
   assert.deepEqual(refreshed.out, { cards: 100, renewed: 100, kept: 0, waiting: 0 });
   assert.equal(fake.requests.length, 102);
+  fake.setNeedsPress(true);
+  const marked = await world.finish(orbit.me.call(refreshCards, { path: guide.path }));
+  assert.equal(marked.out.waiting, 100);
+  const markedFace = live.peek();
+  assert.ok(markedFace.is === "card" && markedFace.isOld && !markedFace.isRenewing);
+  fake.setNeedsPress(false);
   await world.finish(orbit.me.call(setOnline, { online: false }));
   assert.equal((await world.finish(orbit.me.call(getCard, { ...guide, url: guide.url + "/new" }))).out.state, "press");
   assert.equal(fake.requests.length, 102);

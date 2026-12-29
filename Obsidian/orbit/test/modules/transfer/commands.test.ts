@@ -17,6 +17,7 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(personalKeys.length, 48);
     assert.equal(allOldKeys.length, 113);
     assert.equal(LEGACY_COMMAND_ENTRIES.length, 91);
+    assert.equal(LEGACY_COMMAND_MAP.get("orbit-tweet-card:toggle-offline")?.newFullId, "orbit:card.set-online");
 
     for (const key of allOldKeys) {
       const [edition, plugin, _kind, cmd] = key.split("/");
