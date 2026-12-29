@@ -185,6 +185,22 @@ test("long comment thread under tight budget keeps root, focal comment, and newe
   }
 });
 
+test("a known shared team note reaches its packet without a private mark", { tags: ["context.privacy"] }, async () => {
+  const env = await openHarness({ person: "alice", workspace: "team", shared: true });
+  try {
+    const file = await env.addNote("Team/Shared.md", "# Draft\n\nTeam draft note.");
+    const ask = makeAsk("@AlphainO read draft", [
+      { on: { to: "file", file }, seen: null, words: null, why: "here" },
+    ], { asker: "alice", toPerson: "alice" });
+    const packet = await env.pack(ask, 4_000, env.orbit.as({ person: "alice", agent: { id: "alphaino" } }, "agent"));
+    assertInvariants(packet);
+    assert.equal(packet.hasPrivate, false);
+    assert.equal(packet.sources[0]!.private, false);
+  } finally {
+    await env.close();
+  }
+});
+
 test("team workspace defaults unknown note visibility to private and hides forbidden parents or projects of a visible task", { tags: ["context.privacy"] }, async () => {
   const hiddenParentTitle = "SecretExecutiveParent";
   const hiddenProjectName = "SecretExecutiveProject";
@@ -194,8 +210,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
   const env = await openHarness({
     person: "alice",
     workspace: "team",
-    shared: true,
-    classify: () => "unknown",
+    shared: "without classifier",
     guard: {
       may: () => ({ yes: true }),
       sees: (by, of, id) => {

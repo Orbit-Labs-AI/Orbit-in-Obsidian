@@ -22,13 +22,13 @@ export default implement(agentModule, async context => {
       const permit = remote ? allowed?.(request) : undefined;
       if (remote && !permit) throw cannot("not-trusted");
       admit(request, context.me, runs.session, context.now(), eye, permit);
-      return { terms: await runs.terms(request, eye.signal, permit), permit, request, looked: context.now() };
+      return { terms: await runs.terms(request, eye.signal, permit), permit, request, now: context.now() };
     },
-    do(tx: Tx, _input: Input, { terms, permit, request, looked }: { terms: Terms; permit?: Permit; request: NewRequest; looked: number }) {
+    do(tx: Tx, _input: Input, { terms, permit, request, now }: { terms: Terms; permit?: Permit; request: NewRequest; now: number }) {
       const { ask, until } = request;
-      admit(request, context.me, runs.session, context.now(), tx, permit);
+      admit(request, context.me, runs.session, now, tx, permit);
       tx.create(requests, {
-        state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(request, Date.parse(tx.now), looked, permit),
+        state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, permit),
         ...permit && { from: permit.from },
       }, { key: ask.request });
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };

@@ -8,13 +8,15 @@ import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewR
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { derived, mount, screens, state, toast, type Life, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, toast, type Life, type Live, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
+import { openCard } from "./buttons.ts";
 import { leftOn } from "./left.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
+import { Places } from "./places/index.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
@@ -42,7 +44,7 @@ function only<T>(context: Context, point: Point<any, T>, told: (code: T | undefi
   });
 }
 
-export function wireMention(context: Context): { readonly around: Around; readonly front?: Front } {
+export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly places: Places | undefined; readonly front?: Front } {
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
   only(context, identityReads, code => { identity.value = code; });
   only(context, fileRegister, code => { register.value = code; });
@@ -166,7 +168,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent));
     },
   };
-  if (!ui || !stay) return { around };
+  const places = context.has(files) ? new Places(context.use(files), () => names.peek(), () => register.peek(), () => context.work.breathe(), ui?.notes) : undefined;
+  if (places) context.hear(filesChanged, change => places.change(change));
+  if (!ui || !stay) return { around, names, places };
 
   const notes = context.has(files) ? new Notes(context.use(files)) : null;
   if (notes) {
@@ -184,6 +188,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
+    async register(path) {
+      return (await stay.call(ensureFile, { path })).out.file;
+    },
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
   });
   const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
@@ -242,7 +249,11 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
   });
   context.defer(ui.host.language.subscribe(() => waiting.again()));
-  return { around, front: {
+  return { around, names, places, front: {
+    everyone: () => ui.host.language.peek() === "zh" ? "所有人" : "Everyone",
+    card(target, event) {
+      openCard(ui, names.peek(), target, event ?? new (ui.here.win.peek().Event)("open"), context.signal);
+    },
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
     async openName(target) {
@@ -267,6 +278,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
 }
 
 export default (context: Context, caller: Speaker) => {
-  const { around, front } = wireMention(context);
-  return createMentionModule(around, front)(context, caller);
+  const { around, front, names, places } = wireMention(context);
+  return createMentionModule(around, front, names, places)(context, caller);
 };

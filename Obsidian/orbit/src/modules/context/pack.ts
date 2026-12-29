@@ -99,7 +99,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
   async function open(file: FileKey): Promise<{ readonly path: string; readonly hidden: boolean }> {
     if (!context.isOn(documentModule)) throw denied();
     const { out } = await call(getFile, { file });
-    if (out.is !== "here") throw new Refusal("missing", "Not found");
+    if (out.is !== "here" || !out.key) throw new Refusal("missing", "Not found");
     const hidden = await privacy(out.key, out.path);
     if (hidden && !own) throw denied();
     return { path: out.path, hidden };
@@ -260,8 +260,8 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
     const hidden = fields.private || await classify(task);
     taskPrivacy.set(task, hidden);
     if (hidden && !own) throw denied();
-    let description = fields.description.text;
-    if (fields.description.more) {
+    let description = fields.description ?? "";
+    if (fields.description === null && fields.descriptionPreview) {
       try {
         const full = (await call(getDescription, { task })).out;
         if (full.revision !== out.revision) throw new Refusal("changed", "Description changed");
