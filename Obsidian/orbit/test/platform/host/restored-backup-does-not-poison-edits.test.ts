@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import fs, { cp, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import fs, { cp, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { memoryProfile } from "./profile.ts";
 import { tmpdir } from "node:os";
@@ -17,20 +17,39 @@ import { changeTask, createTask, tasks } from "../../kit/world/contracts/tasks.t
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; reuseInode?: boolean }) {
-  const { inPlace, reuseInode = false } = options;
+async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; reuseInode?: boolean; noBirthtime?: boolean; reusedWithoutBirthtime?: boolean }) {
+  const { inPlace, reuseInode = false, noBirthtime = false, reusedWithoutBirthtime = false } = options;
   const root = await mkdtemp(join(tmpdir(), "orbit-restore-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const vault = join(root, "Vault"), backup = join(root, "Backup");
   await mkdir(vault, { recursive: true });
   const originalStat = await stat(vault, { bigint: true });
   let forcedBirth = originalStat.birthtimeNs > 0n ? originalStat.birthtimeNs : 1_000_000_000_000_000_000n;
-  if (reuseInode) {
+  if (reuseInode || noBirthtime || reusedWithoutBirthtime) {
     const realStat = fs.stat;
     fs.stat = (async (target: Parameters<typeof fs.stat>[0], opts?: Parameters<typeof fs.stat>[1]) => {
       const info = await realStat(target, opts as never);
       if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint && String(target) === vault) {
-        return Object.assign(Object.create(Object.getPrototypeOf(info)), info, { dev: originalStat.dev, ino: originalStat.ino, birthtimeNs: forcedBirth });
+        if (reuseInode) {
+          return Object.assign(Object.create(Object.getPrototypeOf(info)), info, { dev: originalStat.dev, ino: originalStat.ino, birthtimeNs: forcedBirth });
+        }
+        if (reusedWithoutBirthtime) {
+          return Object.assign(Object.create(Object.getPrototypeOf(info)), info, { dev: originalStat.dev, ino: originalStat.ino, birthtimeNs: 0n });
+        }
+        const entries = await readdir(root);
+        let originalStillHeld = false;
+        for (const name of entries) {
+          const entry = await realStat(join(root, name), { bigint: true }).catch(() => undefined);
+          if (entry && entry.dev === originalStat.dev && entry.ino === originalStat.ino) {
+            originalStillHeld = true;
+            break;
+          }
+        }
+        return Object.assign(Object.create(Object.getPrototypeOf(info)), info, {
+          dev: originalStillHeld ? info.dev : originalStat.dev,
+          ino: originalStillHeld ? info.ino : originalStat.ino,
+          birthtimeNs: 0n,
+        });
       }
       return info;
     }) as typeof fs.stat;
@@ -73,7 +92,11 @@ async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; r
   await second.orbit.store.saveNow();
   await second.orbit.close();
 
-  await rm(inPlace ? join(vault, "Orbit") : vault, { recursive: true, force: true });
+  if (inPlace) {
+    await rm(join(vault, "Orbit"), { recursive: true, force: true });
+  } else {
+    await rename(vault, join(root, "Replaced"));
+  }
   await cp(backup, vault, { recursive: true });
   if (reuseInode) {
     const realRestored = await fs.lstat(vault, { bigint: true });
@@ -81,7 +104,7 @@ async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; r
       ? realRestored.birthtimeNs
       : forcedBirth + 1_000_000n;
   }
-  if (!inPlace) {
+  if (!inPlace && !reusedWithoutBirthtime) {
     const prompted = await openVault(vault);
     assert.equal(prompted.reg.offer?.samePath, true);
     await prompted.orbit.close();
@@ -113,3 +136,9 @@ for (const inPlace of [false, true]) {
 
 test("restoring a vault over a reused inode still asks and keeps drafts and key without poisoning later edits", t =>
   runRestoreScenario(t, { inPlace: false, reuseInode: true }));
+
+test("restoring a vault on a filesystem without birthtimeNs keeps the old inode allocated so replacement prompts", t =>
+  runRestoreScenario(t, { inPlace: false, noBirthtime: true }));
+
+test("restoring a vault over a reused inode without birthtimeNs still keeps drafts and key without poisoning later edits", t =>
+  runRestoreScenario(t, { inPlace: false, reusedWithoutBirthtime: true }));

@@ -9,7 +9,7 @@ export type ExportOmissionKind =
   | "embed-cycle"
   | "embed-depth"
   | "picture-missing"
-  | "mermaid-fallback"
+  | "diagram-fallback"
   | "orbit-block-fallback"
   | "footnote-unused"
   | "html-omitted";
@@ -86,10 +86,10 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
         zh: `未能读取图片（${count} 张）${sampleTail}`,
         en: `Pictures could not be loaded (${count})${sampleTailEn}`,
       };
-    case "mermaid-fallback":
+    case "diagram-fallback":
       return {
-        zh: `Mermaid 图表无法渲染，已保留源码（${count} 处）`,
-        en: `Mermaid diagrams could not be rendered and were kept as code (${count})`,
+        zh: `示意图画不出来，已保留源码（${count} 处）`,
+        en: `Diagrams that could not be drawn were kept as code (${count})`,
       };
     case "orbit-block-fallback":
       return {

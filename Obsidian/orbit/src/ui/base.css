@@ -90,6 +90,8 @@
     /* A control is 32 px high, 40 under a finger; what can be hit there is never below 44. */
     --orbit-control: calc(var(--orbit-text) * 2.2857);
     --orbit-target: var(--orbit-control);
+    /* A sign alone hangs this far into the margin, so that the sign itself ends at the edge. */
+    --orbit-hang: max(-12px, calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2));
     /* In a toolbar and in a row of a list it is 28. */
     --orbit-bar: calc(var(--orbit-text) * 2);
     --orbit-quick: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -108,8 +110,12 @@
     }
   }
 
-  :is(.mod-sidedock, .workspace-drawer) .orbit-root {
+  .mod-sidedock .orbit-root {
     --orbit-ground: var(--background-secondary);
+  }
+
+  .workspace-drawer .orbit-root {
+    --orbit-ground: var(--mobile-sidebar-background, var(--background-secondary));
   }
 
   .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {

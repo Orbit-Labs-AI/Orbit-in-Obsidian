@@ -9,6 +9,15 @@ import type { Screens } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
 
+const DIAGRAMS = "\n\n```mermaid\nflowchart LR\n```\n\n```heatmap\ncolumns [Mon]\n```\n\n```mermaid\nbroken\n```\n";
+async function drawDiagram(language: string, source: string) {
+  if (source === "broken") return null;
+  const canvas = document.createElement("canvas"), on = canvas.getContext("2d")!;
+  [canvas.width, canvas.height, on.fillStyle] = [480, 120, language === "heatmap" ? "#2a78d6" : "#e6e6e6"];
+  on.fillRect(0, 0, 480, 120);
+  const blob = await new Promise<Blob | null>(done => canvas.toBlob(done));
+  return { png: new Uint8Array(await blob!.arrayBuffer()), title: language === "heatmap" ? "Week" : "", width: 480, height: 120 };
+}
 const GUIDE = `---
 author: Lin
 ---
@@ -59,7 +68,7 @@ export function start() {
   const adapter = {
     paperLocale: () => lang,
     isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
-    getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : GUIDE; },
+    getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : asked.has("diagrams") ? GUIDE + DIAGRAMS : GUIDE; },
     resolveLink: () => null, parseFrontmatter: () => ({ author: "Lin" }), formatDateNow: () => ({ date: "2026-12-29", time: "10:00" }), readOldChoices: async () => ({}),
     formulas: async () => (latex: string) => { const drawn = document.createElement("i"); drawn.textContent = latex.replace("\\cdot", "·"); return drawn; },
     loadPdfJs: async () => ({ getDocument: ({ data }: { data: Uint8Array }) => {
@@ -75,7 +84,7 @@ export function start() {
       }) }) };
     } }),
   } as unknown as ExportHostAdapter;
-  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
+  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
   const say = module.say.bind(module);
   module.say = (text, tone) => { said.push(module.inLanguage(text)); say(text, tone); };
   module.pdf.settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries([...asked].filter(([key]) => key in DEFAULT_SETTINGS)) };

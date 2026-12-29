@@ -1,32 +1,152 @@
 [
-  {"name": "zone: core", "color": "D7EDFF", "description": "Kernel, storage, migrations, synchronization and packaging"},
-  {"name": "zone: content", "color": "D7EDFF", "description": "Editing, rich content and export"},
-  {"name": "zone: work", "color": "D7EDFF", "description": "Tasks, projects, boards, calendar and flows"},
-  {"name": "zone: talk", "color": "D7EDFF", "description": "Identity, rights, mentions, comments, messages and notifications"},
-  {"name": "zone: ui", "color": "D7EDFF", "description": "Views, settings and shared controls"},
-  {"name": "zone: agent", "color": "D7EDFF", "description": "Agents, model access, retrieval and memory"},
-  {"name": "zone: quality", "color": "D7EDFF", "description": "Tests, performance, telemetry and regressions"},
-  {"name": "zone: docs", "color": "D7EDFF", "description": "Guides, design and feature registry"},
-  {"name": "zone: repo", "color": "D7EDFF", "description": "Repository, contribution and release process"},
-  {"name": "kind: feature", "color": "D9F4E4", "description": "New or improved behavior"},
-  {"name": "kind: fix", "color": "D9F4E4", "description": "Defect or regression"},
-  {"name": "kind: refactor", "color": "D9F4E4", "description": "Implementation change with no intended behavior change"},
-  {"name": "kind: docs", "color": "D9F4E4", "description": "Documentation or design"},
-  {"name": "kind: test", "color": "D9F4E4", "description": "Coverage, fixtures or measurements"},
-  {"name": "kind: maintenance", "color": "D9F4E4", "description": "Tooling, dependencies or automation"},
-  {"name": "risk: low", "color": "BEEDC3", "description": "Local, easily reversible change"},
-  {"name": "risk: medium", "color": "FFF1B8", "description": "Affects several paths or a public contract"},
-  {"name": "risk: high", "color": "F99494", "description": "Data, compatibility, permissions or release safety"},
-  {"name": "size: XS", "color": "E9DDF9", "description": "Up to 30 lines added and removed"},
-  {"name": "size: S", "color": "E9DDF9", "description": "31 to 100 lines added and removed"},
-  {"name": "size: M", "color": "E9DDF9", "description": "101 to 300 lines added and removed"},
-  {"name": "size: L", "color": "E9DDF9", "description": "301 to 800 lines added and removed"},
-  {"name": "size: XL", "color": "E9DDF9", "description": "More than 800 lines; consider splitting"},
-  {"name": "state: planned", "color": "D8F1F1", "description": "Accepted scope, not yet complete"},
-  {"name": "state: review", "color": "D8F1F1", "description": "Ready for independent review"},
-  {"name": "state: changes", "color": "FFCF9F", "description": "Changes requested by a reviewer"},
-  {"name": "state: ready", "color": "94E2BC", "description": "Ready for the merge queue"},
-  {"name": "state: merged", "color": "D8F1F1", "description": "Integrated into the target branch"},
-  {"name": "state: dropped", "color": "D8F1F1", "description": "Closed without merging"},
-  {"name": "ci: cross-platform", "color": "C0D6FF", "description": "Also verify this pull request on Windows and macOS"}
+  {
+    "name": "zone: core",
+    "color": "D7EDFF",
+    "description": "Use for kernel, storage, migrations, synchronization, or packaging changes."
+  },
+  {
+    "name": "zone: content",
+    "color": "D7EDFF",
+    "description": "Use for editing, rich content, diagrams, cards, or export changes."
+  },
+  {
+    "name": "zone: work",
+    "color": "D7EDFF",
+    "description": "Use for tasks, projects, boards, calendar, decisions, or workflow changes."
+  },
+  {
+    "name": "zone: talk",
+    "color": "D7EDFF",
+    "description": "Use for identity, rights, mentions, comments, messages, or notifications."
+  },
+  {
+    "name": "zone: ui",
+    "color": "D7EDFF",
+    "description": "Use for views, settings, themes, layouts, or shared UI controls."
+  },
+  {
+    "name": "zone: agent",
+    "color": "D7EDFF",
+    "description": "Use for AlphainO, model access, search, retrieval, or memory changes."
+  },
+  {
+    "name": "zone: quality",
+    "color": "D7EDFF",
+    "description": "Use for test infrastructure, performance, telemetry, or regression checks."
+  },
+  {
+    "name": "zone: docs",
+    "color": "D7EDFF",
+    "description": "Use for guides, architecture pages, design docs, or the feature registry."
+  },
+  {
+    "name": "zone: repo",
+    "color": "D7EDFF",
+    "description": "Use for repository rules, templates, labels, CI, or release tooling."
+  },
+  {
+    "name": "kind: feature",
+    "color": "D9F4E4",
+    "description": "Use when adding new behavior or improving an existing user capability."
+  },
+  {
+    "name": "kind: fix",
+    "color": "D9F4E4",
+    "description": "Use when fixing a bug, error, or unintended regression."
+  },
+  {
+    "name": "kind: refactor",
+    "color": "D9F4E4",
+    "description": "Use when restructuring code with no intended change in behavior."
+  },
+  {
+    "name": "kind: docs",
+    "color": "D9F4E4",
+    "description": "Use when changing documentation, guides, READMEs, or design records."
+  },
+  {
+    "name": "kind: test",
+    "color": "D9F4E4",
+    "description": "Use when adding or updating tests, fixtures, or benchmark harnesses."
+  },
+  {
+    "name": "kind: maintenance",
+    "color": "D9F4E4",
+    "description": "Use for tooling, dependency updates, scripts, or automation upkeep."
+  },
+  {
+    "name": "risk: low",
+    "color": "BEEDC3",
+    "description": "Use for isolated, easily reversible changes with minimal blast radius."
+  },
+  {
+    "name": "risk: medium",
+    "color": "FFF1B8",
+    "description": "Use when a change affects multiple code paths or a shared contract."
+  },
+  {
+    "name": "risk: high",
+    "color": "F99494",
+    "description": "Use for changes affecting user data, sync, rights, privacy, or releases."
+  },
+  {
+    "name": "size: XS",
+    "color": "E9DDF9",
+    "description": "Use for pull requests with up to 30 lines changed (excluding bundles/locks)."
+  },
+  {
+    "name": "size: S",
+    "color": "E9DDF9",
+    "description": "Use for pull requests with 31 to 100 lines changed (excluding bundles/locks)."
+  },
+  {
+    "name": "size: M",
+    "color": "E9DDF9",
+    "description": "Use for pull requests with 101 to 300 lines changed (excluding bundles/locks)."
+  },
+  {
+    "name": "size: L",
+    "color": "E9DDF9",
+    "description": "Use for pull requests with 301 to 800 lines changed (excluding bundles/locks)."
+  },
+  {
+    "name": "size: XL",
+    "color": "E9DDF9",
+    "description": "Use when over 800 lines change (excluding bundles/locks); consider splitting."
+  },
+  {
+    "name": "state: planned",
+    "color": "D8F1F1",
+    "description": "Use for accepted scope that is queued and not yet complete."
+  },
+  {
+    "name": "state: review",
+    "color": "D8F1F1",
+    "description": "Use when a pull request is ready for independent review."
+  },
+  {
+    "name": "state: changes",
+    "color": "FFCF9F",
+    "description": "Use when a reviewer requested fixes before the change can merge."
+  },
+  {
+    "name": "state: ready",
+    "color": "94E2BC",
+    "description": "Use when checks and review pass and the pull request is ready to merge."
+  },
+  {
+    "name": "state: merged",
+    "color": "D8F1F1",
+    "description": "Use for tracked work that has been integrated into the target branch."
+  },
+  {
+    "name": "state: dropped",
+    "color": "D8F1F1",
+    "description": "Use when an issue or pull request is closed without merging."
+  },
+  {
+    "name": "ci: cross-platform",
+    "color": "C0D6FF",
+    "description": "Add when a pull request needs extra Windows and macOS CI verification."
+  }
 ]
