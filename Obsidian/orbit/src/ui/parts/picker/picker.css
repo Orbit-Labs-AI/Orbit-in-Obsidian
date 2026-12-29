@@ -95,7 +95,6 @@
     border-radius: var(--orbit-round);
     color: var(--orbit-here);
     font-size: var(--orbit-text);
-    font-weight: 500;
     cursor: pointer;
   }
 

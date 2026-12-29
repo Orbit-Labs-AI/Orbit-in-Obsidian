@@ -11,7 +11,6 @@
     border-radius: var(--orbit-round);
     color: var(--orbit-here);
     font-size: var(--orbit-text);
-    font-weight: 500;
     line-height: var(--orbit-lead);
     text-align: start;
     cursor: pointer;
