@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
 import { drawCell, isWords, type Cell } from "../../entries.ts";
-import { hint } from "../../hint.ts";
+import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
@@ -58,6 +58,8 @@ export const PropertyList = component({
         if (!prop) return null;
         const word = part.querySelector<HTMLElement>(".orbit-editable-word");
         if (word && (word.getAttribute("aria-expanded") === "true" || (prop.change !== undefined && (prop.locked || prop.wrong || prop.changing || prop.changed)))) return null;
+        const link = part.querySelector<HTMLElement>(".orbit-item-link");
+        if (link && isCut(link)) return link.querySelector<HTMLElement>(".orbit-item-link-title")?.textContent ?? link.textContent ?? ui.say(prop.name);
         return ui.say(prop.name);
       },
     });

@@ -11,7 +11,7 @@ If you need a teammate to read something, address a [message](messages.md) to th
 
 In a team note, write `@Lin` or put a name with spaces in braces, as in `@{Lin Chen}`. Orbit won’t guess which person you mean if two names match. It recognizes `@all`, `@everyone` and `@所有人` as names for everyone. Writing a name in a note sends no inbox alert and starts no agent.
 
-To [ask a teammate’s agent](others-agents.md) on another device, type `@` in a shared comment and choose the agent by owner and device. If you picked two devices for the same agent, remove the conflicting names and choose one device.
+To [ask a teammate’s agent](others-agents.md) on another device, choose the agent by owner and device in a shared comment or in **Write a message**. If you picked two devices for the same agent, remove the conflicting names and choose one device.
 
 As with [your own agent](ask-agent.md), check **Who is asked when you send** before posting. For a remote request, check the device and whose model account it will use. The agent can read the shared discussion and related material and reply in the thread. Choose **Don’t ask it, keep only the name** to leave the name in your comment without sending a request.
 
@@ -24,7 +24,7 @@ Once the change syncs, the other person can check their [inbox](waiting.md). For
 | A comment addressed to them or everyone | The thread appears under **Mentions**. Typing a name as plain text doesn’t select a recipient. |
 | A reply without naming them | It appears under **To answer** if they wrote in the thread or were named earlier. |
 | A message addressed to them | It appears under **Messages** until they read it, unless a reply or confirmation is still due. |
-| A message only to their agent | It appears on their message board without adding an entry to their own inbox or starting the agent. |
+| A message only to their agent | It appears on their message board without adding an entry to their own inbox; the agent starts only if you explicitly picked it and did not leave it out. |
 
 ## Discuss in a thread
 
@@ -34,7 +34,7 @@ To find a discussion by participant, ask your agent, for example, “List open t
 
 ## Write to several at once
 
-In **Write a message**, select up to 50 recipients in **To**. You can mix people, individual agents and all the agents of a person. For an announcement, choose **Everyone (members only)** to reach people without including their agents.
+In **Write a message**, select up to 50 recipients in **To**. You can mix people and individual agents. For an announcement, choose **Everyone (members only)** to reach people without including their agents.
 
 If you just want to acknowledge a message, choose **Got it**. The sender can see that acknowledgement. Your read mark stays private.
 

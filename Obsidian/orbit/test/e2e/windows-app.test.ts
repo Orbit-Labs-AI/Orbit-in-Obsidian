@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import {
   OBSIDIAN_WINDOWS_SHA256,
   OBSIDIAN_WINDOWS_URL,
   selectWindowsArchive,
+  unpackLinuxInstaller,
   verifySha256,
 } from "./windows-app.mjs";
 
@@ -102,15 +103,53 @@ test("selectWindowsArchive picks x64 app payload over arm64 from NSIS listing", 
   assert.equal(selectWindowsArchive("no archives here", "x64"), null);
 });
 
-test("hosted installers pin each x64 desktop release and reject unsupported machines", async () => {
+test("hosted installers pin each desktop release and reject unsupported machines", async () => {
   const { desktopInstaller } = await import("./windows-app.mjs");
   assert.deepEqual(desktopInstaller("win32", "x64"), { url: OBSIDIAN_WINDOWS_URL, sha256: OBSIDIAN_WINDOWS_SHA256 });
   assert.deepEqual(desktopInstaller("linux", "x64"), {
     url: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb",
     sha256: "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf",
   });
-  assert.throws(() => desktopInstaller("linux", "arm64"), /unsupported/i);
+  assert.deepEqual(desktopInstaller("linux", "arm64"), {
+    url: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2-arm64.AppImage",
+    sha256: "c51b0cc379c66987be663c8fd0e6bb6a7555cabe9051f290dc7a6b2e2cf5975d",
+  });
+  assert.throws(() => desktopInstaller("darwin", "arm64"), /unsupported/i);
   assert.throws(() => desktopInstaller("darwin", "x64"), /unsupported/i);
+});
+
+test("a Linux .deb is extracted to its bundled Obsidian executable", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-deb-"));
+  const oldPath = process.env.PATH;
+  try {
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const script = "#!/bin/sh\nif [ \"$1\" = \"--extract\" ]; then\n  mkdir -p \"$3/opt/Obsidian\"\n  printf '#!/bin/sh\\n' > \"$3/opt/Obsidian/obsidian\"\n  exit 0\nfi\nexit 1\n";
+    await writeFile(join(bin, "dpkg-deb"), script, { mode: 0o755 });
+    const deb = join(dir, "obsidian_1.16.2_amd64.deb");
+    await writeFile(deb, "synthetic deb");
+    process.env.PATH = bin + ":" + (oldPath ?? "");
+    const binary = await unpackLinuxInstaller(deb, join(dir, "extract"));
+    assert.equal(binary, join(dir, "extract", "opt", "Obsidian", "obsidian"));
+    assert.equal(existsSync(binary), true);
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Linux arm64 AppImage is extracted to its bundled Obsidian executable", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-appimage-"));
+  try {
+    const appImage = join(dir, "Obsidian-1.16.2-arm64.AppImage");
+    await writeFile(appImage, "#!/bin/sh\nmkdir -p squashfs-root\nprintf '#!/bin/sh\\n' > squashfs-root/obsidian\nchmod +x squashfs-root/obsidian\n");
+    const binary = await unpackLinuxInstaller(appImage, join(dir, "extract"));
+    assert.equal(binary, join(dir, "extract", "squashfs-root", "obsidian"));
+    assert.equal(existsSync(binary), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("windows-app workflow uses read-only permissions, pinned GitHub actions, and bounded runtime", async () => {
@@ -121,17 +160,26 @@ test("windows-app workflow uses read-only permissions, pinned GitHub actions, an
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(workflow, /^permissions:\n  contents: read$/m);
   assert.match(workflow, /runs-on: \$\{\{ matrix\.os \}\}/);
-  assert.match(workflow, /os: \[windows-latest, ubuntu-latest\]/);
+  assert.match(workflow, /os: \$\{\{ fromJSON\(inputs\.installer_os\) \}\}/);
   assert.match(workflow, /fail-fast: false/);
-  assert.match(workflow, /shard: \[1, 2, 3, 4, 5\]/);
-  assert.match(workflow, /SHARD: \$\{\{ matrix\.shard \}\}\/5/);
+  assert.match(workflow, /app_jobs:\n        required: true\n        type: string/);
+  assert.match(workflow, /installer_os:\n        required: true\n        type: string/);
+  assert.match(workflow, /include: \$\{\{ fromJSON\(inputs\.app_jobs\) \}\}/);
+  assert.match(workflow, /SHARD: \$\{\{ matrix\.index \}\}\/\$\{\{ matrix\.of \}\}/);
   assert.match(workflow, /xvfb-run -a/);
   assert.match(workflow, /npm run test:apps -- --shard "\$SHARD" --package-dir "\$RUNNER_TEMP\/orbit" --json/);
+  assert.match(workflow, /^  installer:\n/m);
+  assert.match(workflow, /name: Run the installer on synthetic vaults\n        timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_step_timeout\) \}\}/);
+  assert.match(workflow, /timeout-minutes: \$\{\{ fromJSON\(inputs\.app_job_timeout\) \}\}/);
+  assert.match(workflow, /timeout-minutes: \$\{\{ fromJSON\(inputs\.app_step_timeout\) \}\}/);
+  assert.match(workflow, /ORBIT_PACKAGE_ONLY: '1'/);
+  assert.match(workflow, /name: Verify and unpack the staged Orbit package\n/);
+  assert.match(workflow, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_job_timeout\) \}\}/);
+  assert.doesNotMatch(workflow, /concurrency:/);
   assert.doesNotMatch(workflow, /npm run build|continue-on-error/);
   assert.match(workflow, /if: always\(\)/);
-  assert.match(workflow, /name: orbit-app-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.shard \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /name: orbit-app-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.index \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /if-no-files-found: error/);
-  assert.match(workflow, /timeout-minutes: 10/);
   assert.match(workflow, /fetch-depth: 0/);
   assert.match(workflow, /persist-credentials: false/);
 });
