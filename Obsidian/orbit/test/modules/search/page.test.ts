@@ -3,11 +3,13 @@ import { test } from "node:test";
 import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
 import { fileKinds } from "../../../src/contracts/search.ts";
 import { chips, filters } from "../../../src/modules/search/page/chips.ts";
-import { start, hasTerms } from "../../../src/modules/search/page/field.ts";
+import type { Screen } from "../../../src/kernel/index.ts";
+import { hasTerms, keys, start, title } from "../../../src/modules/search/page/field.ts";
 import { findRows, finds, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
 import { coverage, foot, meaningLabel, meaningNote, nothing } from "../../../src/modules/search/page/foot.ts";
 import { chooseKind } from "./picker.ts";
-import type { Entries, Words } from "../../../src/ui/index.ts";
+import { h, mount, Page, state, type Entries, type Words } from "../../../src/ui/index.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const first: Place = { at: "/one", under: ["Quay"], in: "text", excerpt: "At the harbour", marks: [{ from: 7, to: 14 }] };
 const second: Place = { ...first, at: "/two", excerpt: "旧港口", marks: [{ from: 1, to: 3 }] };
@@ -159,4 +161,40 @@ test("the foot line says how the search was made and opens the same coverage", {
   assert.deepEqual(status!.props.label, ["字词 + 语义 · 本机", "Words + meaning · Local"]);
   assert.equal(status!.props.onPress, searched!.props.onPress);
   assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
+});
+
+test("Escape from the results list unfolds a folded search field and returns focus to it", { tags: ["search.find"] }, async t => {
+  const env = domHost(), doc = env.win.document, root = doc.createElement("div");
+  root.className = "orbit-search";
+  doc.body.append(root);
+  const words = state("港口");
+  const mounted = mount(env.host, root, () => h(Page, {
+    title,
+    find: { label: title, value: words, stays: true },
+  }, finds(findRows([note]), () => {}, kinds)));
+  t.after(() => { mounted.end(); env.dispose(); });
+  keys({ el: root } as unknown as Screen, env.life, () => {});
+  env.flushFrames();
+
+  const top = root.querySelector<HTMLElement>(".orbit-page-top")!;
+  const input = root.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+  const row = root.querySelector<HTMLElement>(".orbit-list-line")!;
+  top.dataset.fold = "1";
+  top.removeAttribute("data-finding");
+  row.focus();
+  assert.equal(doc.activeElement, row);
+  assert.equal(top.hasAttribute("data-finding"), false);
+
+  const escape = new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  row.dispatchEvent(escape);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(top.hasAttribute("data-finding"), true);
+  assert.equal(doc.activeElement, input);
+
+  input.blur();
+  top.removeAttribute("data-finding");
+  words.value = "灯塔";
+  await new Promise(setImmediate);
+  env.flushFrames();
+  assert.equal(input.value, "灯塔");
 });
