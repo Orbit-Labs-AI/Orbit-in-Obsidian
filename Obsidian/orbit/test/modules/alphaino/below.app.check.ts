@@ -7,6 +7,7 @@ import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/plac
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { VIEW } from "../comment/side-walk.ts";
 
 const [shots] = process.argv.slice(2);
 const providers = new StandInProviders();
@@ -37,6 +38,27 @@ const session = await openOrbitApp({
 const workers = Object.fromEntries(Object.entries((await buildWorkers()).sources).map(([id, source]) => [id, packWorker(source)]));
 await installWith(session.pluginDir, resolve(import.meta.dirname, "below-walk.ts"), "modules", true, workers);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "below-"));
+
+const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
+const COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
+const composerReady = (surface: string) => {
+  const box = document.querySelector<HTMLElement>(surface + " .orbit-composer .cm-content");
+  return !!box && box.getClientRects().length > 0;
+};
+const entryActionShown = (words: readonly string[]) => hand.run((all: readonly string[]) => {
+  const entry = document.querySelector<HTMLElement>('[data-entry="a1"]');
+  return !!entry && [...entry.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && getComputedStyle(one).visibility !== "hidden" && one.dataset.words !== "folded" && (all.includes(one.innerText.trim()) || all.some(word => one.getAttribute("aria-label") === word)));
+}, words);
+const pressEntryAction = async (label: string, words: readonly string[]) => {
+  if (!await entryActionShown(words)) {
+    await hand.reach("open the entry actions", () => {
+      const entry = document.querySelector<HTMLElement>('[data-entry="a1"]');
+      return entry ? [...entry.querySelectorAll<HTMLElement>(".orbit-thread-entry-actions button")].find(one => one.getClientRects().length && getComputedStyle(one).visibility !== "hidden" && one.dataset.words !== "folded" && ["More", "更多"].some(word => one.innerText.trim() === word || one.getAttribute("aria-label") === word)) ?? null : null;
+    });
+    await hand.until("the entry actions menu", () => Boolean(document.querySelector(".orbit-menu")));
+  }
+  await hand.press(label, words[0]!).catch(() => hand.press(label, words[1]!));
+};
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const ready = async () => {
@@ -81,12 +103,12 @@ const steps: [string, () => Promise<void>][] = [
       await new Promise(done => setTimeout(done, 300));
       app.commands.executeCommandById("orbit:comment.open-new");
     });
-    await hand.until("composer opens", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
-    await hand.until("composer focused", () => {
-      const box = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content')!;
+    await hand.until("composer opens", composerReady, SURFACE);
+    await hand.until("composer focused", (selector: string) => {
+      const box = document.querySelector<HTMLElement>(selector)!;
       box.scrollIntoView({ block: "nearest" });
       return document.activeElement === box || (box.focus(), false);
-    });
+    }, COMMENT_BOX);
     for (const ch of "@al") await hand.type(ch);
     await hand.until("mention list", () => [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")][0]?.innerText.includes("AlphainO"));
     await hand.key("Enter", "Enter", 13);
@@ -135,8 +157,13 @@ const steps: [string, () => Promise<void>][] = [
       const col = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
       return [...orbit.me.all(col)].some((row: any) => row.state === "answered");
     });
-    await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
-    await hand.until("dialog closed", () => !document.querySelector('[role="dialog"]'));
+    if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
+      await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
+      await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+    } else {
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
+    }
 
     harbourAfterEdit = await hand.run(async (args: { req: string; fileO: string; cited: string }) => {
       const { app } = window as any;
@@ -161,7 +188,7 @@ const steps: [string, () => Promise<void>][] = [
       const toggle = below.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
       const entry = below.closest<HTMLElement>('[data-entry="a1"]')!;
       const body = entry.querySelector<HTMLElement>(".orbit-thread-entry-body")!;
-      const actions = [...entry.querySelectorAll<HTMLElement>(".orbit-thread-entry-actions button")];
+      const actions = [...entry.querySelectorAll<HTMLElement>(".orbit-thread-entry-actions button")].filter(one => one.getClientRects().length && getComputedStyle(one).visibility !== "hidden" && one.dataset.words !== "folded");
       const belowRect = below.getBoundingClientRect();
       const toggleRect = toggle.getBoundingClientRect();
       const bodyRect = body.getBoundingClientRect();
@@ -229,7 +256,7 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal(cursorPos?.path, "Notes/Harbour.md");
     assert.equal(typeof cursorPos?.offset, "number");
 
-    await hand.press("put into note", "放进笔记").catch(() => hand.press("put into note", "Put into the note"));
+    await pressEntryAction("put into note", ["Put into the note", "放进笔记"]);
     await hand.until("answer inserted between paragraph 1 and 2", () => {
       const leaf = (window as any).app.workspace.getLeavesOfType("markdown").find((one: any) => one.view?.file?.path === "Notes/Harbour.md");
       const text: string = leaf?.view?.editor?.getValue() ?? "";
@@ -263,8 +290,7 @@ const steps: [string, () => Promise<void>][] = [
     });
     await wait(150);
 
-    await hand.press("more actions", "更多操作").catch(() => hand.press("more actions", "More actions"));
-    await hand.press("as a comment", "发表为评论").catch(() => hand.press("as a comment", "As a comment"));
+    await pressEntryAction("as a comment", ["As a comment", "发表为评论"]);
     await hand.until("anchored comment created", () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       const col = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.threads");
