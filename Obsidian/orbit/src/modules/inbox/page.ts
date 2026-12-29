@@ -1,7 +1,9 @@
 import { openItem, sends, type Act } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { kinds, limits, listWaiting, updateEntries, waiting, type Kind, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
 import { Refusal, type Context, type Draw, type Item, type Of } from "../../kernel/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
   AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Native, Page, PlainField, Segmented, sentence, state, Time,
   type Child, type Fact, type From, type Group, type Life, type Line, type ToolbarAction, type Words,
@@ -30,6 +32,16 @@ export const page = (context: Context): Draw => (screen, stay) => {
     const { life, ground } = surface, { language, clock } = ground.host, { el } = screen;
     surface.title(words.title);
     const of = state("waiting"), search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
+    const identityNow = state<IdentityReads | undefined>(undefined), identityTick = state(0);
+    if (typeof stay.items === "function") {
+      life.own(stay.items(identityReads, items => {
+        const item = items[0];
+        if (!item) { identityNow.value = undefined; return; }
+        if (item.code) { identityNow.value = item.code; return; }
+        void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
+      }));
+    }
+    if (typeof stay.on === "function") stay.on(identityChanged, () => { identityTick.value += 1; });
     const send = sends(stay, screen.pressed), sources = surface.items<Item<Record<never, never>, WaitingSource>>(waiting);
     const asked = () => ({ of: of.value as "waiting" | "away", ...search.value.trim() && { search: search.value.trim() } });
     const result = surface.answer<Answer>(listWaiting, () => { turn.value; return { ...asked(), limit: limit.value }; });
@@ -96,7 +108,17 @@ export const page = (context: Context): Draw => (screen, stay) => {
     });
 
     const time = (at: string) => new Intl.DateTimeFormat(language.value === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
-    const from = ({ from: who }: Listed) => who ? asWritten(who.agent ?? stay.nameOf(who.person)) : null;
+    const from = ({ from: who }: Listed) => {
+      void identityTick.value;
+      if (!who) return null;
+      return authorLabel(nameAuthor({ person: who.person, agent: who.agent }, {
+        me: stay.me,
+        workspace: stay.workspace.kind,
+        device: context.device,
+        identity: identityNow.value,
+        nameOf: id => stay.nameOf(id),
+      }));
+    };
     const facts: readonly Fact<Listed>[] = [
       { id: "where", name: words.where, width: 160, draw: one => one.where && asWritten(one.where) },
       { id: "from", name: words.from, width: 120, draw: from },
