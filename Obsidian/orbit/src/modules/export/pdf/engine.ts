@@ -692,21 +692,3 @@ export class PrintDocument {
     this.patches = [];
   }
 }
-
-export async function printRenderedPageToBytes(
-  pages: RenderedPageInput | readonly RenderedPageInput[],
-  options: PdfPrintOptions,
-  host: PdfEngineHost,
-): Promise<Uint8Array> {
-  const list = Array.isArray(pages) ? (pages as readonly RenderedPageInput[]) : [pages as RenderedPageInput];
-  if (!list.length) throw new Error("There are no notes to export.");
-  const title = list.length === 1 ? list[0]!.title : host.t("{n} notes", { n: list.length });
-  const job = new PrintDocument(host, list, title);
-  try {
-    await job.build(options);
-    await job.apply(options);
-    return await job.printToBytes(options);
-  } finally {
-    job.destroy();
-  }
-}

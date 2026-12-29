@@ -2,20 +2,21 @@ import { Refusal } from "../kernel/index.ts";
 import type { StandIn, StandIns, StandWhere, TextLink } from "./host.ts";
 import type { End } from "./life.ts";
 
-const rendering = new WeakMap<Element, Array<() => void> | null>();
+const pendingDraws = Symbol("orbit.pending-draws");
+type CleaningTarget = HTMLElement & { [pendingDraws]?: Array<() => void> | null };
 
-export function beforeCleaning(container: HTMLElement, strict: boolean): () => void {
+export function beforeCleaning(container: CleaningTarget, strict: boolean): () => void {
   const pending: Array<() => void> = [];
-  rendering.set(container, strict ? null : pending);
+  container[pendingDraws] = strict ? null : pending;
   return () => {
-    rendering.delete(container);
+    delete container[pendingDraws];
     for (const draw of pending) draw();
   };
 }
 
 export function afterCleaning(section: HTMLElement, draw: () => void): boolean {
-  for (let node: Element | null = section; node; node = node.parentElement) {
-    const queue = rendering.get(node);
+  for (let node: CleaningTarget | null = section; node; node = node.parentElement) {
+    const queue = node[pendingDraws];
     if (queue === undefined) continue;
     queue?.push(draw);
     return true;

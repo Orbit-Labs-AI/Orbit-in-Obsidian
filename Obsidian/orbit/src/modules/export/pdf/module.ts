@@ -1,10 +1,28 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { MOBILE_PAPER_CHOICES } from "../options.ts";
-import { PrintDocument, type PdfEngineHost } from "./engine.ts";
+import { PrintDocument, type PdfEngineHost, type RenderedPageInput } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../../../shared/word-themes.ts";
 import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
+
+export async function printRenderedPageToBytes(
+  pages: RenderedPageInput | readonly RenderedPageInput[],
+  options: PdfPrintOptions,
+  host: PdfEngineHost,
+): Promise<Uint8Array> {
+  const list = Array.isArray(pages) ? (pages as readonly RenderedPageInput[]) : [pages as RenderedPageInput];
+  if (!list.length) throw new Error("There are no notes to export.");
+  const title = list.length === 1 ? list[0]!.title : host.t("{n} notes", { n: list.length });
+  const job = new PrintDocument(host, list, title);
+  try {
+    await job.build(options);
+    await job.apply(options);
+    return await job.printToBytes(options);
+  } finally {
+    job.destroy();
+  }
+}
 
 export interface ExportFileResult {
   readonly path: string;

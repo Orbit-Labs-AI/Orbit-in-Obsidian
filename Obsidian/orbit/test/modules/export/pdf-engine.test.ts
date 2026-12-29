@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PrintDocument, printRenderedPageToBytes } from "../../../src/modules/export/pdf/engine.ts";
+import { PrintDocument } from "../../../src/modules/export/pdf/engine.ts";
+import { printRenderedPageToBytes } from "../../../src/modules/export/pdf/module.ts";
 import { noteLanguage } from "../../../src/modules/export/note.ts";
 import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
 import { createGate, createMockPdfWorld } from "./helpers/pdf-host.ts";
