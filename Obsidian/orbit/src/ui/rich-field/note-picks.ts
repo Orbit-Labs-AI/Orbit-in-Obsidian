@@ -1,6 +1,7 @@
 import { Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { NotePaneId, NotePickAction, NoteParagraph, PicksChangeReason } from "../../contracts/editor.ts";
+import { digest } from "../../kernel/index.ts";
 import type { Life } from "../life.ts";
 import { isComposingKey } from "./core.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
@@ -150,7 +151,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     runtime.triggers().find(trigger => trigger.id === id);
   const paneRefreshes = new WeakMap<EditorView, () => void>();
   const liveViews = new Set<EditorView>();
-  const left = new WeakMap<object, readonly Picked[]>();
+  const left = new WeakMap<object, readonly { pick: Picked; question: string }[]>();
 
   const buildDecorations = (
     view: EditorView,
@@ -175,8 +176,11 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     for (const pick of sorted) {
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
-      const paragraph = paragraphFor(pick.from);
-      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({ note, pane, pick, paragraph, text: () => view.state.doc.toString() }));
+      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({
+        note, pane, pick,
+        get paragraph() { return paragraphFor(pick.from); },
+        text: () => view.state.doc.toString(),
+      }));
       if (!action) continue;
       ranges.push(
         Decoration.widget({
@@ -220,20 +224,27 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         });
       }
 
-      #leave(): void {
+      #leave(doc = this.#view.state.doc): void {
         if (!this.#file || !this.#lastPicks.length) return;
-        left.set(this.#file, this.#lastPicks);
+        left.set(this.#file, this.#lastPicks.map(pick => ({
+          pick, question: digest(paragraphAt(doc, pick.from).text),
+        })));
         this.#tellTriggers(this.#lastPicks, [], "closed", this.#note);
       }
 
       #return(stale: readonly Picked[]): void {
         const file = this.#file;
-        if (!file || (!stale.length && !left.has(file))) return;
+        if (!file) return;
+        const saved = left.get(file);
+        if (!stale.length && !saved) return;
+        left.delete(file);
+        const snapshot = this.#view.state.doc;
         Promise.resolve().then(() => {
           if (!this.#alive || this.#file !== file) return;
           const { state } = this.#view;
-          const back = (left.get(file) ?? []).filter(pick => pickStands(state.doc, pick));
-          if (back.length) left.delete(file);
+          const back = saved && state.doc === snapshot ? saved
+            .filter(({ pick, question }) => pickStands(snapshot, pick) && digest(paragraphAt(snapshot, pick.from).text) === question)
+            .map(({ pick }) => pick) : [];
           const still = picksOf(state).filter(pick => stale.some(({ id }) => id === pick.id));
           if (!still.length && !back.length) return;
           this.#view.dispatch({
@@ -293,7 +304,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
           return;
         }
         if (info.file !== this.#file) {
-          this.#leave();
+          this.#leave(update.startState.doc);
           this.#file = info.file;
           this.#note = info.note;
           this.#lastPicks = [];
@@ -303,7 +314,6 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         }
         const renamed = info.note !== this.#note;
         this.#note = info.note;
-        if (update.docChanged) this.#return([]);
         const forced = update.transactions.some(tr =>
           tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
         );
