@@ -36,7 +36,7 @@ const demoModule: Module = {
   })) }),
 };
 
-const folderGit = (): NonNullable<Host["carrier"]> => new GitCarrier({
+const folderGit = (): GitCarrier => new GitCarrier({
   root: "/nonexistent-orbit-vault",
   configDir: ".obsidian",
   deviceDir: async () => "/nonexistent-orbit-device",
