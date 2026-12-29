@@ -394,7 +394,7 @@ test("the template dialog names its empty state and save fields in both language
   assert.match(el.textContent ?? "", /模板名称/);
   assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
   assert.match(el.textContent ?? "", /填空的名称/);
-  assert.match(el.textContent ?? "", /添加一处填空/);
+  assert.match(el.textContent ?? "", /添加一处空/);
   closeSave();
   (ui.host.language as { value: "zh" | "en" }).value = "en";
   const empty = ui.win.document.createElement("div");

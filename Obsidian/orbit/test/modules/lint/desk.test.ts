@@ -285,7 +285,7 @@ test("the note-checks page names both finding groups clearly in both languages",
   await settle();
   assert.deepEqual(ui.errors, []);
   assert.match(el.textContent ?? "", /Note checks/);
-  assert.match(el.textContent ?? "", /Needs attention/);
+  assert.match(el.textContent ?? "", /Broken/);
   assert.match(el.textContent ?? "", /Suggestions/);
   assert.match(el.textContent ?? "", /Line 3/);
   (ui.host.language as { value: "zh" | "en" }).value = "zh";
