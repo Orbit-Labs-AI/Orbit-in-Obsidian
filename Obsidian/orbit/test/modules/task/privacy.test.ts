@@ -168,23 +168,23 @@ test("deletedPlaces strips hidden parent, project and beforeMove while keeping v
   const bob = orbit.as({ person: "bob" }, "window");
   const secretProject = (await world.finish(orbit.me.call(createProject, { name: "Secret P" }))).out.project;
   const openProject = (await world.finish(orbit.me.call(createProject, { name: "Open P" }))).out.project;
-  const [secretParent] = (await world.finish(orbit.me.call(createTask, { title: "Secret Parent", project: secretProject }))).out.tasks;
-  const [visibleParent] = (await world.finish(orbit.me.call(createTask, { title: "Open Parent", project: openProject }))).out.tasks;
-  const [hiddenRefs] = (await world.finish(orbit.me.call(createTask, { title: "Child of hidden", parent: secretParent, project: secretProject }))).out.tasks;
-  const [visibleRefs] = (await world.finish(orbit.me.call(createTask, { title: "Child of open", parent: visibleParent, project: openProject }))).out.tasks;
+  const secretParent = (await world.finish(orbit.me.call(createTask, { title: "Secret Parent", project: secretProject }))).out.tasks[0]!;
+  const visibleParent = (await world.finish(orbit.me.call(createTask, { title: "Open Parent", project: openProject }))).out.tasks[0]!;
+  const hiddenRefs = (await world.finish(orbit.me.call(createTask, { title: "Child of hidden", parent: secretParent, project: secretProject }))).out.tasks[0]!;
+  const visibleRefs = (await world.finish(orbit.me.call(createTask, { title: "Child of open", parent: visibleParent, project: openProject }))).out.tasks[0]!;
   await world.finish(orbit.me.call(createTask, { title: "Watcher A", parent: hiddenRefs }));
   await world.finish(orbit.me.call(createTask, { title: "Watcher B", parent: visibleRefs }));
   await world.finish(orbit.store.commit({
     by: { person: "ada" }, via: "window", op: "task.update",
     do: [
-      orbit.store.table(tasks).change(hiddenRefs!, { beforeMove: secretProject }),
-      orbit.store.table(tasks).change(visibleRefs!, { beforeMove: openProject }),
+      orbit.store.table(tasks).change(hiddenRefs, { beforeMove: secretProject }),
+      orbit.store.table(tasks).change(visibleRefs, { beforeMove: openProject }),
     ],
   }));
-  await world.finish(orbit.me.call(deleteTask, { tasks: [hiddenRefs!, visibleRefs!] }, {
-    expect: [orbit.me.get(tasks, hiddenRefs!)!.$.revision, orbit.me.get(tasks, visibleRefs!)!.$.revision],
+  await world.finish(orbit.me.call(deleteTask, { tasks: [hiddenRefs, visibleRefs] }, {
+    expect: [orbit.me.get(tasks, hiddenRefs)!.$.revision, orbit.me.get(tasks, visibleRefs)!.$.revision],
   }));
-  hidden.add(secretParent!);
+  hidden.add(secretParent);
   hidden.add(secretProject);
   for (const caller of [bob, agent]) {
     const { out } = await world.finish(caller.call(deletedPlaces, {}));
