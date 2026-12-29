@@ -319,7 +319,7 @@ test("attachFieldScope prepends an app.scope guard for open popovers, ignores ot
   assert.equal(extraKeys[1], first);
 });
 
-test("field scope hotkeys and palette shortcut do not run while composing and run when not composing", async () => {
+test("field scope hotkeys and palette shortcut do not run while composing and run when not composing", { tags: ["editor.submit-keys"] }, async () => {
   const { Scope } = await import("obsidian");
   const executed: string[] = [];
   const bold: EditorCommand = {

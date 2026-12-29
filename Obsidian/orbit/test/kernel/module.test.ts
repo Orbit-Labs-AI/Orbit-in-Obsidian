@@ -9,7 +9,7 @@ import { Device, World } from "../kit/world/world.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
 
-test("a part starts on first need, and switched off it leaves nothing behind", async () => {
+test("a part starts on first need, and switched off it leaves nothing behind", { tags: ["runtime.local-readiness"] }, async () => {
   const world = new World(3), mac = new Device(world, modules), orbit = await mac.open();
   await world.finish(orbit.me.call(createTask, { title: "Before" }));
   await world.finish(orbit.part("orbit").start());
@@ -60,7 +60,7 @@ const part = contract({ id: "notes", words: { en: "Notes", zh: "笔记" }, colle
 const notesPart = (code: Module["load"]): Module => ({ of: part, load: code });
 const works = implement(part, () => ({ operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } }));
 
-test("a part that throws, forgets an operation or never ends does not touch the others", async () => {
+test("a part that throws, forgets an operation or never ends does not touch the others", { tags: ["runtime.local-readiness"] }, async () => {
   for (const [code, says] of [
     [() => { throw new Error("no such thing"); }, /could not start: no such thing/],
     [() => ({}), /notes\.write is declared, but nothing does it/],
@@ -140,7 +140,7 @@ test("the first condition that does not hold here is said, and none where all ho
   strictEqual(orbit.unmet({ module: { id: "place" } }), "module");
 });
 
-test("contributions and signals end with their part, and a dead part cannot act", async () => {
+test("contributions and signals end with their part, and a dead part cannot act", { tags: ["runtime.service-registry"] }, async () => {
   const bell = signal<number>("bell"), seen: string[][] = [], heard: number[] = [];
   let late: (() => void) | undefined;
   const world = new World(9), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {

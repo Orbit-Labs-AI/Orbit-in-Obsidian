@@ -6,7 +6,7 @@ import { readLine, type Act } from "../../../src/kernel/store/act.ts";
 import { hash } from "./disk.ts";
 import { open } from "./adapter.ts";
 
-test("the frozen log keeps every line, group, request and signature, also on a device that sees the last file first", async () => {
+test("the frozen log keeps every line, group, request and signature, also on a device that sees the last file first", { tags: ["store.task-event-log"] }, async () => {
   const root = new URL("./golden/", import.meta.url);
   const lines: Act[] = [], files: [string, string][] = [];
   let signed = 0;
