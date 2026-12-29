@@ -25,10 +25,11 @@ export function rolesOf(row: Project, wrote: Stamp | null, person: string, who: 
 }
 export const lets = (action: Action, roles: ReadonlySet<string>): boolean => projectRights[action].roles.some(role => roles.has(role));
 
+export const maintainerRequired = { zh: "只有维护者可以设置项目文件夹", en: "Only a maintainer can set project folders." };
 const refused: May = { yes: false, code: "not-allowed", says: { zh: "无法更改这个项目", en: "You cannot change this project." } };
 
 function allowed(row: Project, action: Action, roles: ReadonlySet<string>, deleted: boolean): May {
-  if (!lets(action, roles)) return refused;
+  if (!lets(action, roles)) return action === "connect" ? { yes: false, code: "not-allowed", says: maintainerRequired } : refused;
   const required = projectRights[action].state, state = deleted ? "deleted" : row.archived ? "archived" : "live";
   if (required !== "any" && required !== state) return { yes: false, code: "unavailable", says: { zh: "当前状态下不能执行此操作", en: "Not available in this state" } };
   return { yes: true };

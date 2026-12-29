@@ -4,7 +4,7 @@ import { connectProject, moveFolder, projectLimits, projects, type Project, type
 import { digest, files, filesChanged, Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { cleaned, folderKey, Homes, movedFolder, whyNoProject } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
-import { projectPermission } from "./rights.ts";
+import { maintainerRequired, projectPermission } from "./rights.ts";
 
 type Folders = Readonly<Record<string, string>>;
 type Change = NonNullable<Of<typeof connectProject.input>["folders"]>;
@@ -31,16 +31,27 @@ function inferred(folder: string, moves: RegisterChange["moved"]): string | unde
   return found;
 }
 
+function writeFolders(tx: Tx, row: Project, edits: Record<string, string | null>) {
+  tx.change(projects, row.key, { folders: edits });
+  for (const [key, next] of Object.entries(edits)) {
+    const path = "folders/" + key, current = row.folders[key];
+    if (current === undefined) continue;
+    const rivals = row.$.open.flatMap(one => one.is === "other-value" && one.field === path ? [one.value] : []);
+    if (rivals.length && rivals.every(value => typeof value === "string" && folderKey(value) === folderKey(current))) {
+      tx.restore(projects, row.key, path, next);
+    }
+  }
+}
+
 export function bindings(context: Context) {
   const vault = context.has(files) ? context.use(files) : undefined;
   const register = watchPoint(context, fileRegister);
   let cache: { scope: string; homes: Homes } | undefined;
   const forget = () => { cache = undefined; };
-  context.live(projects, {}, forget);
   context.rights(forget);
   const exists = (path: string) => path === "" || vault?.get(path)?.folder === true;
   const forbidden = (path: string, look: Look) => whyNoProject(path, context.workspace.kind)
-    ?? (path && register.now?.privacy(path, look) === "private" && context.workspace.kind === "team" ? "private" : null);
+    ?? (path && register.now?.privacy(path + "/index.md", look) === "private" && context.workspace.kind === "team" ? "private" : null);
   function home(path: string, eye: Look) {
     const scope = JSON.stringify([eye.by, eye.readPrivate()]);
     if (cache?.scope !== scope) cache = { scope, homes: new Homes(eye.all(projects)) };
@@ -50,7 +61,7 @@ export function bindings(context: Context) {
   }
   function additions(tx: Tx, paths: readonly string[], current: Folders, item?: ProjectKey) {
     if (!paths.length) return {};
-    if (!localRights(context, tx.by).maintains) throw new Refusal("not-allowed", { zh: "只有维护者可以设置项目文件夹", en: "Only a maintainer can set project folders." });
+    if (!localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
     const taken = new Set<string>();
     for (const row of tx.visible.all(projects)) if (!row.archived && row.key !== item) {
       for (const path of Object.values(row.folders)) taken.add(folderKey(path));
@@ -61,9 +72,10 @@ export function bindings(context: Context) {
       if (why) throw new Refusal(why, connectProject.refuses![why]!);
       if (taken.has(key)) throw new Refusal("folder-taken", connectProject.refuses!["folder-taken"]!);
       if (seen.has(key)) continue;
-      if (!exists(path)) throw new Refusal("no-folder", connectProject.refuses!["no-folder"]!);
+      const present = exists(path) ? path : [...vault?.all() ?? []].find(one => one.folder && folderKey(one.path) === key)?.path;
+      if (present === undefined) throw new Refusal("no-folder", connectProject.refuses!["no-folder"]!);
       if (seen.size >= projectLimits.folders) throw new Refusal("too-many", connectProject.refuses!["too-many"]!);
-      add[folderId(path, { ...current, ...add })] = path;
+      add[folderId(path, { ...current, ...add })] = present;
       seen.add(key);
     }
     return add;
@@ -75,7 +87,7 @@ export function bindings(context: Context) {
       else kept[id] = path;
     }
     Object.assign(edits, additions(tx, add, kept, row.key));
-    if (Object.keys(edits).length) tx.change(projects, row.key, { folders: edits });
+    if (Object.keys(edits).length) writeFolders(tx, row, edits);
   }
   function move(tx: Tx, { from, to }: Of<typeof moveFolder.input>) {
     const changed: ProjectKey[] = [];
@@ -88,7 +100,7 @@ export function bindings(context: Context) {
         if (path !== null && !forbidden(path, tx.visible) && exists(path)) edits[key] = path;
       }
       if (!Object.keys(edits).length) continue;
-      tx.change(projects, row.key, { folders: edits });
+      writeFolders(tx, row, edits);
       changed.push(row.key);
     }
     return { projects: changed };
@@ -110,7 +122,7 @@ export function bindings(context: Context) {
   context.hear(filesChanged, ({ moved }) => {
     for (const entry of moved) if (entry.folder) follow(entry.from, entry.to);
   });
-  context.hear(registerChanged, ({ moved }) => {
+  function reconcile(moved: RegisterChange["moved"]) {
     if (!moved.length || !vault) return;
     for (const row of context.all(projects)) for (const path of Object.values(row.folders)) {
       if (!path || exists(path)) continue;
@@ -118,6 +130,32 @@ export function bindings(context: Context) {
       if (!to || !exists(to)) continue;
       const prefix = folderKey(path) + "/";
       if (![...context.all(registeredFiles)].some(file => !file.gone && folderKey(file.path).startsWith(prefix))) follow(path, to);
+    }
+  }
+  context.hear(registerChanged, ({ moved }) => reconcile(moved));
+  context.work.once("project:startup", "now", async () => {
+    await register.ready;
+    if (!context.signal.aborted) reconcile(register.now?.startupMoves?.(context) ?? []);
+  });
+  context.live(projects, {}, rows => {
+    forget();
+    if (!vault || !localRights(context, context.by).maintains) return;
+    const moved = new Map<string, string>();
+    for (const row of rows) if (!row.archived) for (const [id, path] of Object.entries(row.folders)) {
+      if (digest(folderKey(path)) !== id) moved.set(id, path);
+    }
+    if (!moved.size) return;
+    for (const row of rows) if (!row.archived) for (const path of Object.values(row.folders)) {
+      if (exists(path)) continue;
+      let at = path.lastIndexOf("/");
+      while (at > 0) {
+        const old = path.slice(0, at), next = moved.get(digest(folderKey(old)));
+        if (next && !exists(old) && exists(next + path.slice(at))) {
+          follow(old, next);
+          break;
+        }
+        at = path.lastIndexOf("/", at - 1);
+      }
     }
   });
   return { home, additions, connect, move };

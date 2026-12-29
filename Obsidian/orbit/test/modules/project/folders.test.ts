@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { archiveProject, connectProject, createProject, getHome, moveFolder, projects, type ProjectKey } from "../../../src/contracts/project.ts";
+import type { OldSource } from "../../../src/contracts/old-records.ts";
+import { oldProjects } from "../../../src/modules/project/old/import.ts";
 import { tasks } from "../../../src/contracts/task.ts";
 import { digest, undo } from "../../../src/kernel/index.ts";
 import { folderKey } from "../../../src/shared/home.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { World } from "../../kit/world/world.ts";
 import { open, type Here } from "./fixture.ts";
 
 const folders = (at: Here, project: ProjectKey) => Object.values(at.me.get(projects, project)!.folders).sort();
@@ -66,4 +70,85 @@ test("a move keeps each folder key, follows a second rename and never changes a 
   assert.deepEqual(keyOf(), before);
   await at.call(connectProject, { project: key, folders: { remove: ["Final/Log"] } });
   assert.deepEqual([one, two, three, sub].map(k => at.me.get(tasks, k)?.project), [key, key, other, null]);
+});
+
+for (const kind of ["git", "sync"] as const) {
+  test(`${kind}: two disconnected devices give a folder one key and retain a child added during its move`, { tags: ["project.fresh-table", "project.follow-folder"] }, async t => {
+    const world = new World(62), hub = new Hub(world);
+    const notes = { "Notes/": 0, "Notes/Été/": 0 };
+    const a = await open({ world, notes }), b = await open({ world, notes });
+    t.after(async () => { await a.device.close(); await b.device.close(); });
+    const sync = async () => {
+      for (const at of [a, b, a, b]) { await world.finish(hub.meet(at.device, kind)); await world.run(); }
+    };
+    const key = await project(a, "Field"), child = await project(a, "Child");
+    await sync();
+    await a.call(connectProject, { project: key, folders: { add: ["Notes"] } });
+    await b.call(connectProject, { project: key, folders: { add: ["NOTES"] } });
+    await sync();
+    assert.equal(folders(a, key).length, 1);
+    a.vault.moveFolder("Notes", "Summer");
+    await world.run();
+    await b.call(connectProject, { project: child, folders: { add: ["Notes\\Été"] } });
+    b.vault.moveFolderSilent("Notes", "Summer");
+    await sync();
+    for (const at of [a, b]) {
+      assert.deepEqual(folders(at, key), ["Summer"]);
+      assert.deepEqual(folders(at, child), ["Summer/Été"]);
+      assert.equal(await home(at, "Summer/Été/Log.md"), child);
+    }
+  });
+}
+
+test("after a closed-device move all registered notes have to agree on the same new parent", { tags: ["project.follow-folder"] }, async t => {
+  const at = await open({ notes: { "Work/": 0, "Work/A.md": 100, "Work/B.md": 200 } });
+  const key = await project(at, "Work", "Work");
+  for (const path of ["Work/A.md", "Work/B.md"]) await at.call(ensureFile, { path });
+  await at.world.finish(at.orbit.still());
+  await at.device.close();
+  at.vault.moveFolderSilent("Work", "Later");
+  const orbit = await at.device.open();
+  t.after(() => at.device.close());
+  for (const id of ["access", "project", "document"]) await at.world.finish(orbit.part(id).start());
+  await at.world.run();
+  await at.world.finish(orbit.still());
+  assert.deepEqual(Object.values(orbit.me.get(projects, key)!.folders), ["Later"]);
+  assert.equal(at.vault.counts.reads, 0);
+});
+
+test("the 51st folder fails without touching any existing folder, and 10,000 notes need no file reads", { tags: ["project.binding", "project.of-file"] }, async t => {
+  const at = await open();
+  t.after(() => at.device.close());
+  const paths = Array.from({ length: 50 }, (_, n) => "Book" + n);
+  for (const path of [...paths, "OneMore"]) at.vault.seedFolder(path);
+  for (let n = 0; n < 10_000; n++) at.vault.seed("Book0/" + n + ".md", "");
+  const key = await project(at, "Book", ...paths);
+  await assert.rejects(at.call(connectProject, { project: key, folders: { add: ["OneMore"] } }), { code: "too-many" });
+  assert.equal(folders(at, key).length, 50);
+  for (const path of paths) assert.equal(await home(at, path + "/Note.md"), key);
+  assert.equal(at.vault.counts.reads, 0);
+});
+
+test("legacy folder assignments keep their key while a private or contested claim stays in the import remarks", { tags: ["project.legacy-records", "project.safe-folders"] }, async t => {
+  const at = await open({ team: true });
+  t.after(() => at.device.close());
+  const reader = oldProjects(at.me);
+  const source: OldSource = {
+    edition: "team", roster: [], async pause() {}, file: () => null, project: () => null, person: () => null, isHere: () => true, private: path => path.startsWith("Journals/"),
+    async *files() {
+      yield { path: "Tools/obsidian/projects.json", text: JSON.stringify({ schema: 1, projects: {
+        one: { name: "One", folder: "Docs" }, two: { name: "Two", folder: "Other" },
+        three: { name: "Three", folder: "other" }, four: { name: "Four", folder: "Journals" },
+      } }) };
+    },
+  };
+  const lookup = await reader.projects!(source, new Set());
+  const claims = new Map<string, string[]>(), remarks: string[] = [];
+  for await (const item of reader.read({ ...source, project: lookup })) {
+    if ("remark" in item) { if (item.remark.field === "folder") remarks.push(item.remark.words!); continue; }
+    claims.set(item.key, Object.values(item.record.values?.folders ?? {}));
+  }
+  assert.deepEqual(claims.get("project:one"), ["Docs"]);
+  for (const id of ["two", "three", "four"]) assert.deepEqual(claims.get("project:" + id), []);
+  assert.ok(remarks.includes("Journals") && remarks.some(word => word.toLowerCase() === "other"));
 });
