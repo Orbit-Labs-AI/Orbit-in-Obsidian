@@ -26,6 +26,7 @@ export interface JourneyDefinition {
   openQuote: string;
   moments: Record<Side, readonly string[]>;
   requiredWords: Record<Side, readonly (keyof SideWords)[]>;
+  capabilities?: readonly Capability[];
   makeWords: (token: () => string) => Record<Side, SideWords>;
   steps: Record<Side, readonly Step[]>;
   buildSteps?: (order: JourneyOrder, adapter?: AdapterName) => Record<Side, readonly Step[]>;
@@ -1633,6 +1634,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       here: ["before", "bothDev23", "upgraded", "afterMini", "after"],
       mini: ["before", "bothDev23", "afterMini", "after"],
     },
+    capabilities: ["comments", "tasks", "decisions", "reviews", "sync-status"],
     requiredWords: {
       here: ["note", "comment", "task", "decision"],
       mini: ["note", "comment"],

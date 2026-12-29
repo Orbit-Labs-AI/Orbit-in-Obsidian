@@ -1,4 +1,4 @@
-import type { MayChange } from "../../contracts/access.ts";
+import { localRights, type MayChange } from "../../contracts/access.ts";
 import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, defaultTieBreaker, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type NoteOperation, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
@@ -8,6 +8,7 @@ import { members } from "../../contracts/identity.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, updateSettings, type By, type Context, type FieldOf, type May, type Implementation, type Of, type OldRecord, type Stamp, type Tx } from "../../kernel/index.ts";
+import { screens, toast } from "../../ui/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, personOf, poll, settled, type Who } from "./poll.ts";
@@ -241,13 +242,22 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
 export function writes(context: Context, receipts: ProposalReads, who?: Who): Writes {
   const { device } = context, team = context.workspace.kind === "team";
   const roster = team ? watchPoint(context, members) : undefined;
-  const confirmed = (id: string) => {
+  const holds = (id: string) => {
     const people = roster?.now;
-    if (!people || !known(id) || id === "me" || id.trim() !== id || id.includes("/")) return refuse("voting-rules");
+    if (!people || !known(id) || id === "me" || id.trim() !== id || id.includes("/")) return false;
     const member = people.of(id);
-    if (!member || member.key !== id || member.left || member.stands !== "confirmed"
-      || people.list().filter(one => one.key === id || one.ids.includes(id)).length !== 1) refuse("voting-rules");
-    return id;
+    return !!member && member.key === id && !member.left && member.stands === "confirmed"
+      && people.list().filter(one => one.key === id || one.ids.includes(id)).length === 1;
+  };
+  const confirmed = (id: string) => holds(id) ? id : refuse("voting-rules");
+  const told = new Set<string>();
+  const stale = (id: string, by: By) => {
+    if (told.has(id) || by.agent || !localRights(context, by).maintains || !context.has(screens)) return;
+    told.add(id);
+    toast(context.use(screens).here, { key: `decision.tie-breaker:${id}`, tone: "warn", text: [
+      `默认平票拍板人“${id}”已不是已确认成员，新决策由发起人拍板；请在团队设置里更正。`,
+      `The default tie-breaker “${id}” is no longer a confirmed member, so new decisions leave ties to their owner. Please correct it in team settings.`,
+    ] });
   };
   const owned = (tx: Tx, row: Decision) => {
     if (team && !managesDecision(ownerOf(row, who), context, tx.by)) refuse("not-owner");
@@ -344,7 +354,8 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
       const added = alternatives(device, options ? { options: { add: options } } : {});
       if (team && rest.tieBreaker === undefined) {
         const id = context.setting(defaultTieBreaker);
-        if (id) rest.tieBreaker = confirmed(id);
+        if (id && holds(id)) rest.tieBreaker = id;
+        else if (id) stale(id, tx.by);
       }
       const key = tx.create(decisions, {
         several: false, own: false, majority: false, ...rest,

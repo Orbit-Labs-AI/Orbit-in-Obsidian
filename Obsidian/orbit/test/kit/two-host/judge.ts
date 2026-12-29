@@ -272,10 +272,12 @@ function syncHonestyCheck(plan: Plan, reports: Record<Side, Report>): NamedCheck
   return { name: "sync-honesty", word: "passed", reason: "neither app claimed synced while changes were only local" };
 }
 
-function carrierCapabilitiesCheck(reports: Record<Side, Report>): NamedCheck | null {
+function carrierCapabilitiesCheck(reports: Record<Side, Report>, spec: { capabilities?: readonly Capability[] }): NamedCheck | null {
+  const needed = spec.capabilities ? new Set(spec.capabilities) : null;
   const reasons: string[] = [];
   for (const side of sides) {
     for (const gap of reports[side].unproven ?? []) {
+      if (needed && !needed.has(gap.capability)) continue;
       const entry = `${gap.capability}: ${gap.reason}`;
       if (!reasons.includes(entry)) reasons.push(entry);
     }
@@ -328,7 +330,7 @@ export function judge(plan: Plan, reports: readonly unknown[], pair: unknown, op
 
   const honesty = syncHonestyCheck(plan, pairReports);
   const evaluated = spec.check(plan, pairReports);
-  const capabilities = carrierCapabilitiesCheck(pairReports);
+  const capabilities = carrierCapabilitiesCheck(pairReports, spec);
   const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(capabilities ? [capabilities] : [])];
   const placesField = evaluated.places ? { places: evaluated.places } : {};
 

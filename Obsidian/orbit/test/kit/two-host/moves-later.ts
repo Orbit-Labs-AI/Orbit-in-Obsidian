@@ -232,7 +232,7 @@ export function buildMovesLaterSteps(order: JourneyOrder): Record<Side, Step[]> 
   const readPaths = MOVES_READ_PATHS;
   const here: Step[] = [
     { do: "lookVault", moment: "before", readPaths },
-    { do: "appendNote", path: MOVES_HERE_NOTE, text: `\n${hereWords.note ?? ""}\n` },
+    { do: "appendNote", path: MOVES_HERE_NOTE, text: hereWords.note ?? "" },
     { do: "commentText", note: MOVES_TARGET_NOTE, anchor: MOVES_COMMENT_ANCHOR, text: hereWords.comment ?? "" },
     { do: "createTask", title: hereWords.task },
     { do: "createDecision", question: hereWords.decision, options: [...MOVES_HERE_OPTIONS] },
@@ -260,7 +260,7 @@ export function buildMovesLaterSteps(order: JourneyOrder): Record<Side, Step[]> 
   ];
   const mini: Step[] = [
     { do: "lookVault", moment: "before", readPaths },
-    { do: "appendNote", path: MOVES_MINI_NOTE, text: `\n${miniWords.note ?? ""}\n` },
+    { do: "appendNote", path: MOVES_MINI_NOTE, text: miniWords.note ?? "" },
     { do: "pull", goal: { vaultWide: true } },
     { do: "say", cue: "miniWritten" },
     { do: "hear", cue: "hereWritten" },

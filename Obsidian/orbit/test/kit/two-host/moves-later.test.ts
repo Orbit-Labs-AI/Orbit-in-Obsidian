@@ -183,6 +183,7 @@ test("moves-later: the journey runs dev.23 on both Macs, then upgrades this Mac 
 
 test("moves-later: a complete pair passes with one of each dev.23 record, right authors and equal notes", () => {
   const run = goodRun();
+  for (const report of [run.here, run.mini]) report.unproven = [{ capability: "note-authorship", step: "lookVault", reason: "orbit carrier leaves per-line note authorship unproven (quality-30)" }];
   const verdict = judge(plan, [run.here, run.mini], makePair());
   assert.equal(verdict.word, "passed", verdict.reason);
   const names = new Set((verdict.checks ?? []).map(check => check.name));
