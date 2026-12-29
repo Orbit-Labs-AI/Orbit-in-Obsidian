@@ -1,6 +1,8 @@
 import { Refusal } from "../../kernel/index.ts";
 import { vaultPathInput } from "../../shared/path.ts";
 
+export { vaultPathInput as normalizeVaultPath };
+
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
 const CONTROL_CHARS = /\p{Cc}/u;
 const WINDOWS_FORBIDDEN = /[\\/:*?"<>|\p{Cc}]/gu;
