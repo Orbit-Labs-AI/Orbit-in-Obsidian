@@ -22,11 +22,25 @@ const stale = () => new Refusal("stale", conflictHelp.changed);
 const waiting = () => new Refusal("waiting", conflictHelp.waiting);
 const shared = (key: ConflictKey): key is Key<"conflict"> => key.startsWith("conflict:");
 const sameActor = (a: By, b: By) => a.person === b.person && same(a.agent, b.agent);
-const approved = new WeakMap<ConflictChoice, (actor: Actor, before: Row) => boolean>();
+class ChoiceApprovals {
+  readonly #checks = new WeakMap<ConflictChoice, (actor: Actor, before: Row) => boolean>();
+
+  grant(choice: ConflictChoice, check: (actor: Actor, before: Row) => boolean): void {
+    this.#checks.set(choice, check);
+  }
+
+  allows(choice: ConflictChoice, actor: Actor, before: Row): boolean {
+    return this.#checks.get(choice)?.(actor, before) === true;
+  }
+
+  revoke(choice: ConflictChoice): void { this.#checks.delete(choice); }
+}
+
+const approvals = new ChoiceApprovals();
 export const conflictRule = recordRule(conflicts, (change, actor) => {
   if (change.is === "create" && !change.set.choice && change.set.path && change.set.issue) return { yes: true };
   if (change.is === "change" && change.field === "choice" && change.new &&
-      approved.get(change.new)?.(actor, change.before)) return { yes: true };
+      approvals.allows(change.new, actor, change.before)) return { yes: true };
   return { yes: false, code: "denied", says: conflictHelp.denied };
 });
 
@@ -60,8 +74,8 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
   const solo = context.workspace.kind === "solo";
   const vault = context.has(files) ? context.use(files) : undefined;
   let guard: Guard | undefined, register: FileRegister | undefined;
-  context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
-  context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; });
+  context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
+  context.defer(context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; }));
 
   function place(row: Pick<Row, "path" | "issue">, eye: Look, personal: boolean) {
     const { file, first, second } = row.issue;
@@ -176,7 +190,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
     const receipt = tx.visible.get(conflictReceipts, receiptKey(row.key));
     if (!receipt || receipt.stage !== "saved" || receipt.binding !== view.entry.round ||
         !same(receipt.intent.choice, update.choice) || receipt.actor !== digest(canonical(tx.by))) throw stale();
-    approved.set(update.choice, (actor, before) => !context.signal.aborted && actor.device === context.device &&
+    approvals.grant(update.choice, (actor, before) => !context.signal.aborted && actor.device === context.device &&
       sameActor(actor, tx.by) && before.key === row.key && before.$.revision === update.revision);
     tx.expect(update.revision);
     if (row.$.open.length) tx.resolve(conflicts, row.key, "choice", update.choice, update.revision);
@@ -214,7 +228,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
       pending.set(input, { by, proposal });
       try { await caller.call(recordConflict, input, { signal, ...("revision" in proposal && { expect: proposal.revision }) }); }
       finally {
-        if ("choice" in proposal) approved.delete(proposal.choice);
+        if ("choice" in proposal) approvals.revoke(proposal.choice);
         pending.delete(input);
       }
     }
