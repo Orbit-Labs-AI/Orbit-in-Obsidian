@@ -9,6 +9,9 @@ export const MARKER = "orbit-member-folder.json";
 
 const called = (key: PersonId, name: string) => { const username = usernameOf(key); return username ? `${name} (@${username})` : name; };
 export const below = (path: string, folder: string) => path.startsWith(`${folder}/`);
+/** Folders are compared as places, in a spelling that no file system tells apart. */
+export const inside = (path: string, folder: string) => below(folded(path), folded(folder));
+export const overlap = (one: string, other: string) => folded(one) === folded(other) || inside(one, other) || inside(other, one);
 const splitAt = (path: string) => { const at = path.lastIndexOf("/") + 1; return [path.slice(0, at), path.slice(at)] as const; };
 
 /** `stands` is where his own folder is already; a weekly folder inside it belongs there. */

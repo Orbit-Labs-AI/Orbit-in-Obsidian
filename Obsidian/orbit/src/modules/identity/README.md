@@ -43,6 +43,7 @@ Who has joined gets a place for his own pages and one for his weekly reports. Th
 
 - With a new name both folders move, and Obsidian updates the links. Only the devices of the person himself move them. Both destinations are checked before anything moves. A folder that he has renamed himself, or a name that differs only in upper and lower case, stays as it is.
 - If a folder with pages stands at his place already, Orbit doesn’t take it. The page “Identity and devices” asks him once whether it is his. An empty folder, or one that an earlier Orbit had made for him, is taken without a question.
+- Folders of two people never overlap: one that lies in somebody else’s, or has his inside, can’t be taken or moved. Upper and lower case and the ways to write an accent make no difference.
 - Before a move this device writes down what it is about to do. If Orbit ends in the middle, the next start finishes the move or sees that it has happened. Nothing is copied or deleted.
 - When somebody moves such a folder by hand, the new place is noted for everybody. If that happened while Orbit was closed, the pages in it tell where it went, if they all agree.
 - A move that can’t be made shows in the status bar with its reason. The folder stays where it is until then.

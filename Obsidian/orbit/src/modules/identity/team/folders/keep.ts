@@ -3,20 +3,21 @@ import {
   folderMoves, keepFolders, memberFolder, memberFolders, planFolder, updateFolders, weeklyFolder, type Member, takeFolder, type PersonId, type WhichFolder,
 } from "../../../../contracts/identity.ts";
 import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Look, type Of, type Speaker, type Tx, type Words as Said } from "../../../../kernel/index.ts";
-import { folded, usernameOf } from "../members/naming.ts";
-import { below, carried, followed, foldersFor, KINDS, MARKER, renamed, standing } from "./place.ts";
+import { usernameOf } from "../members/naming.ts";
+import { below, carried, followed, foldersFor, inside, KINDS, MARKER, overlap, renamed, standing } from "./place.ts";
 
 export interface Waiting {
-  readonly is: "occupied" | "taken" | "blocked" | "arriving";
+  readonly is: "occupied" | "taken" | "overlaps" | "blocked" | "arriving";
   readonly which: WhichFolder;
   readonly path: string;
   readonly why?: Said;
 }
 type Turn = Eye & Speaker;
 
-/** Whether this place is noted for somebody else: two people of one name never share a folder. */
-const isTheirs = (look: Pick<Look, "all">, me: PersonId, path: string) =>
-  [...look.all(memberFolders)].some(row => row.person !== me && KINDS.some(which => { const his = row[which]; return his && folded(his) === folded(path); }));
+const theirs = (look: Pick<Look, "all">, me: PersonId) =>
+  [...look.all(memberFolders)].flatMap(row => row.person === me ? [] : KINDS.flatMap(which => row[which] ?? []));
+/** Whether this place is noted for somebody else, lies in his or has his inside: two people never share a folder. */
+const isTheirs = (look: Pick<Look, "all">, me: PersonId, path: string) => theirs(look, me).some(his => overlap(his, path));
 
 export function planned(tx: Tx, { which, person, from, to }: Of<typeof planFolder.input>) {
   const values = { person, from: from ?? null, to: to ?? null };
@@ -64,7 +65,7 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
 
   for (const { which, from, to } of [...turn.all(folderMoves)]) {
     if (!from || !to) continue;
-    if (!vault.get(from) && vault.get(to)) await note(from, to);
+    if (!vault.get(from) && vault.get(to) && !isTheirs(turn, me.key, to)) await note(from, to);
     await turn.call(planFolder, { which, person: me.key });
   }
 
@@ -74,7 +75,11 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
       if (row()?.[which]) continue;
       const wished = foldersFor(me.key, me.name, places.root, places.weekly, row()?.own)[which];
       let path = before[which] ?? wished;
-      for (let n = 2; isTheirs(turn, me.key, path); n += 1) path = `${wished} ${n}`;
+      if (isTheirs(turn, me.key, path)) {
+        if (theirs(turn, me.key).some(his => inside(wished, his))) return { is: "overlaps", which, path: wished };
+        path = wished;
+        for (let n = 2; isTheirs(turn, me.key, path); n += 1) path = `${wished} ${n}`;
+      }
       const there = path === before[which] ? null : standing(vault.all(), path);
       if (there?.files) return { is: "occupied", which, path: there.path };
       await turn.call(updateFolders, { folders: [{ person: me.key, [which]: there?.path ?? path }] });
@@ -83,10 +88,17 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
 
   /** Both places are looked at before anything moves. */
   const goes = KINDS.flatMap(which => { const from = row()![which]!, to = renamed(from, me.key, me.name, me.also); return from === to ? [] : [{ which, from, to }]; });
-  for (const { which, to } of goes) { const there = standing(vault.all(), to); if (there || isTheirs(turn, me.key, to)) return { is: "taken", which, path: there?.path ?? to }; }
+  const shared = (from: string, to: string) => [from, to].find(path => isTheirs(turn, me.key, path));
+  for (const { which, from, to } of goes) {
+    const there = standing(vault.all(), to), path = shared(from, to);
+    if (path) return { is: "overlaps", which, path };
+    if (there) return { is: "taken", which, path: there.path };
+  }
   for (const { which } of goes) {
     const from = row()![which]!, to = renamed(from, me.key, me.name, me.also);
     if (from === to) continue;
+    const path = shared(from, to);
+    if (path) return { is: "overlaps", which, path };
     if (!vault.get(from)) {
       if ([...turn.all(registeredFiles)].some(one => !one.gone && below(one.path, from))) return { is: "arriving", which, path: from };
       await note(from, to);

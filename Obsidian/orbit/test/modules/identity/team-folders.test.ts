@@ -149,6 +149,55 @@ test("two people of one name never share a folder", { tags: ["identity.member-fo
   assert.equal(one.list.folder("p-other", "own"), `${ROOT}/Ada`);
 });
 
+const records = async (one: Home, person: string, places: { own?: string; weekly?: string }) => {
+  await one.world.finish(one.orbit.me.call(updateFolders, { folders: [{ person, ...places }] }));
+  await one.world.run();
+};
+
+test("a folder in somebody else’s, or with his inside, is his as well, in every spelling: it can’t be taken", { tags: ["identity.member-folders"] }, async () => {
+  const one = await new Home().start({ "Other/Café/plan.md": "his" });
+  await one.named("Alice");
+  await records(one, "gh-ben", { own: "Other/Café", weekly: "Reports/Ben" });
+  for (const path of ["Other", "other/cafe\u0301/deeper", "OTHER/CAFÉ", "Reports", "reports/ben/2026"])
+    await assert.rejects(one.world.finish(one.orbit.me.call(takeFolder, { which: "own", path }, { press: one.orbit.press() })), { code: "theirs" }, path);
+  await one.world.finish(one.orbit.me.call(takeFolder, { which: "own", path: "Other/Café 2" }, { press: one.orbit.press() }));
+});
+
+test("where my place lies in somebody else’s folder I get none, and nothing is searched for ever", { tags: ["identity.member-folders"] }, async () => {
+  const one = await new Home().start();
+  await records(one, "gh-ben", { own: "团队" });
+  await one.named("Alice");
+  assert.deepEqual([one.folders, one.vault.moves], [[null, null], []]);
+});
+
+test("a new name moves nothing of somebody else’s: neither a folder in his nor one with his inside", { tags: ["identity.member-folders"] }, async () => {
+  const [own, weekly] = both("Alice (@alice)");
+  for (const his of [`${own}/Ben`, "团队", `${weekly}/BEN`, `${both("Alicia (@alice)")[0]}/Ben`]) {
+    const one = await new Home().start();
+    await one.named("Alice");
+    one.vault.texts.set(`${own}/plan.md`, "own");
+    one.vault.texts.set(`${weekly}/week.md`, "weekly");
+    await records(one, "gh-ben", { own: his });
+    await one.call("Alicia");
+    assert.deepEqual([one.vault.moves, one.folders, one.pending], [[], [own, weekly], 0], his);
+  }
+});
+
+test("a move that was cut off is not taken up again where somebody else’s folder stands meanwhile", { tags: ["identity.member-folders"] }, async () => {
+  const [own] = both("Alice (@alice)"), [next] = both("Alicia (@alice)");
+  const one = await new Home().start();
+  await one.named("Alice");
+  one.vault.texts.set(`${own}/plan.md`, "own");
+  one.vault.before = () => { throw new Error("cut"); };
+  await one.call("Alicia");
+  assert.equal(one.pending, 1);
+  await records(one, "gh-ben", { own: `${next}/Ben` });
+  one.vault.texts.delete(`${own}/plan.md`);
+  one.vault.texts.set(`${next}/Ben/his.md`, "his");
+  await one.crashed();
+  assert.deepEqual([one.vault.moves, one.folders[0]], [[], own]);
+});
+
 test("a new name moves both folders with all that is in them, beside where they stand", { tags: ["identity.member-folders"] }, async () => {
   const one = await (await new Home().start()).named("Alice Chen"), [own, weekly] = both("Alice Chen (@alice)"), next = both("阿青 同学 (@alice)");
   one.vault.texts.set(`${own}/任务与待办.md`, "Hand-edited").set(`${weekly}/W1.md`, "Week");
