@@ -8,6 +8,8 @@
 
 | 文件 | 权利方与来源 | 说明 |
 | --- | --- | --- |
+| `orbit-o-icon.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/01-app-icon/orbit-o-icon.svg` | 官方俯视正 O 应用图标（浅色主题），在 README 页首以等宽正方形展示。SHA-256：`dee9c9d34a7fbc1405d2a35873a3a3a348e736904c8f13ee6f57b12967daf8c5`。 |
+| `orbit-o-icon-night.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/01-app-icon/orbit-o-icon-night.svg` | 官方俯视正 O 应用图标（深色主题），在 README 页首以等宽正方形展示。SHA-256：`c6b45da51a026fafaff5f7d81eb5b41642d5f71467ac302fbb9cc49b0865c24a`。 |
 | `orbit-mark-ink.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/03-mark/orbit-mark-ink.svg` | 未改动的石板灰标志（`#5f6b6f`），用于浅色背景。SHA-256：`cf447793c5a58da316b8cbd724bebfe8a42746e91364c6ad8de95cd71a0c7c40`。 |
 | `orbit-mark-paper.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/03-mark/orbit-mark-paper.svg` | 未改动的纸白标志（`#f5f4f0`），用于深色背景。SHA-256：`e5207f047c50ae9e241e2e786af4194e6f701dcf7f961b746ac8b145163b8f72`。 |
 | `orbit-mark-product.svg` | Orbit Labs，`Orbit Brand`（`feat/orbit-in-obsidian` `37a17d9`），`products/orbit-in-obsidian/icons/mark.svg` | 未改动的产品图标，在 Obsidian 内注册为 `orbit-mark`。16 px 时笔画较细（0.2 到 0.7 单位）；小尺寸加粗版在 `Orbit Brand` 中等待审阅。SHA-256：`1281c2c09a7b26ef6c7028b47966ec358fe054d40665c00c86d57c378c1c6a1d`。 |

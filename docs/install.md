@@ -55,7 +55,7 @@ After you enable Orbit and create data, Orbit writes its own records inside `Orb
 3. Beside Installed plugins, click the folder icon (Open plugins folder). Finder opens `.obsidian/plugins/` inside `Orbit Test`. If you navigate there manually in Finder, press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> to show dot-prefixed folders.
 4. Copy the whole unpacked `orbit` folder into `.obsidian/plugins/`, so `.obsidian/plugins/orbit/manifest.json` exists.
 5. Return to Obsidian, click the circular reload icon beside Installed plugins, find Orbit in Obsidian, and turn its toggle on. Close Settings.
-6. You will see a small opening dialog titled Orbit is ready (“Orbit 可以用了” in Chinese). Choose light or dark appearance and click Start (“开始使用”). The dialog appears once; press <kbd>Esc</kbd> to keep your current appearance.
+6. You will see a small opening dialog titled Orbit is ready (“Orbit 可以用了” in Chinese). Choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). The dialog appears once; press <kbd>Esc</kbd> to keep your current appearance.
 
 To check the archive hash on macOS before unpacking, run:
 
@@ -70,7 +70,7 @@ shasum -a 256 orbit-<version>-b845c33c1.zip
 3. Beside Installed plugins, click the folder icon to open `.obsidian\plugins\` in File Explorer. If you browse manually, turn on View → Show → Hidden items in File Explorer so `.obsidian` is visible.
 4. Copy the unpacked `orbit` folder into `.obsidian\plugins\`. Confirm that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian\plugins\orbit\`.
 5. Return to Obsidian, click the reload icon beside Installed plugins, and turn on Orbit in Obsidian. Close Settings.
-6. When Orbit is ready (“Orbit 可以用了”) opens, choose an appearance and click Start (“开始使用”). On Windows, shortcuts use <kbd>Ctrl</kbd> instead of <kbd>Cmd</kbd> (for example, <kbd>Ctrl</kbd>+<kbd>P</kbd> for the command palette and <kbd>Ctrl</kbd>+<kbd>Z</kbd> for undo).
+6. When Orbit is ready (“Orbit 可以用了”) opens, choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). On Windows, shortcuts use <kbd>Ctrl</kbd> instead of <kbd>Cmd</kbd> (for example, <kbd>Ctrl</kbd>+<kbd>P</kbd> for the command palette and <kbd>Ctrl</kbd>+<kbd>Z</kbd> for undo).
 
 To check the archive hash in PowerShell before unpacking, run:
 
