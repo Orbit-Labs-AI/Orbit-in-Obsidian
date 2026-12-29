@@ -230,7 +230,6 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("", "and who else?");
     await waits(1);
-    await lined();
     await enter(COMMAND);
     await hand.until("the reason", shows, "Another request is being worked on");
     await waits(1);

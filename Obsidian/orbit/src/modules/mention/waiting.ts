@@ -1,7 +1,7 @@
 import { whyNot } from "../../contracts/agent.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { NotePaneId, NotePanelHost, NotePanelSpec, NotePanelsCode, NotePickQuery, NotePickRun, PickedItem, PicksUpdate, TriggerCode } from "../../contracts/editor.ts";
-import { aboutOf, addressKey, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Handle, type RequestKey, type TermsShown } from "../../contracts/mention.ts";
+import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type RequestKey, type TermsShown } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
@@ -33,10 +33,11 @@ export interface Ground {
   lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
   look(going: readonly Going[]): void;
 }
-/** `tree` is the note as it was last looked at, `at` the place in it where a question went that is still open, and `lined` the names whose terms its boxes show. */
+/** `tree` is the note as it was last looked at, `at` the place in it where a question went that is still open, and `lined` the names in its boxes, each with the choice that stands there. */
 interface Pane { lined: ReadonlySet<string>; note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null; tree: MarkdownTree | null; at: number; left: AllLeft }
 const CLOSED = { picks: [], text: null, refresh: (): void => undefined, tree: null, at: 0, lined: new Set<string>() } as const satisfies Partial<Pane>;
 const NONE: AllLeft = new Map();
+const lineOf = (id: string, { wish }: Choice): string => `${id} ${canonical(wish)}`;
 const timerOf = (pane: NotePaneId): string => `note:${pane}`, firstOf = (pane: NotePaneId): string => `note:${pane}:new`;
 
 /** Where a place of the old text is in the new one, as if one stretch had changed; within that stretch, at its start. */
@@ -96,7 +97,7 @@ export class Waiting {
   readonly panels: NotePanelsCode = {
     watch: host => {
       const id = host.pane, one = this.#paneOf({ pane: id, note: host.note });
-      one.panels = host;
+      Object.assign(one, { panels: host, lined: CLOSED.lined });
       const stop = this.#ground.left(host.note, left => { one.left = left; this.#later(id, one); });
       return () => {
         stop();
@@ -191,11 +192,16 @@ export class Waiting {
     this.#drawn.value += 1;
     const { panels, tree, left } = one;
     if (!panels) return;
-    one.lined = new Set(tree ? one.picks.filter(pick => this.#waits(pick)).map(({ id }) => id) : []);
+    const lined = new Set<string>();
     const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#requestOf(one, pick) || this.#waits(pick));
     const below = [...Map.groupBy(shown, pick => tree?.blockAt(pick.from)).values()].map((picks): NotePanelSpec => {
       const [{ id, to }] = picks as [PickedItem, ...PickedItem[]], ids = new Set(picks.map(({ id }) => id));
-      if (tree) this.#ground.look(this.#going(picks, tree));
+      const going = tree ? this.#going(picks, tree) : [];
+      this.#ground.look(going);
+      for (const { choice, picks } of going) for (const { id, value } of picks) {
+        lined.add(lineOf(id, choice));
+        if (lineOf(id, choiceOf(value)!) !== lineOf(id, choice)) this.#values.set(id, JSON.stringify(choice));
+      }
       return { id, pickId: id, at: to, key: [...ids].join("+"), render: this.#box(() => this.#lines(one, one.picks.filter(pick => ids.has(pick.id)))) };
     });
     const standing = new Set(this.#on(one.note).flatMap(([, { picks }]) => picks.flatMap(({ id }) => this.#asked.get(id) ?? [])));
@@ -207,6 +213,7 @@ export class Waiting {
         return [!!passage && sentence(words.passage, { passage: asWritten(inShort(passage)) }, "side"), this.#request(one, request)];
       })),
     });
+    one.lined = lined;
     panels.set(below);
   }
   #box(lines: () => Child): NotePanelSpec["render"] {
@@ -231,7 +238,7 @@ export class Waiting {
     return [
       ...[...asked].map(request => this.#request(one, request)),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.zh, said.en] }),
-      one.tree && this.#ground.lines(this.#going(picks, one.tree), (id, value) => { this.#values.set(id, value); this.#look(one); }, words.asked),
+      one.tree && this.#ground.lines(this.#going(picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, words.asked),
     ];
   }
 
@@ -247,7 +254,7 @@ export class Waiting {
       for (const { id } of picks) this.#said.set(id, whyNot("unavailable"));
       return this.#look(one);
     }
-    const terms: TermsShown = one.panels && picks.every(({ id }) => one.lined.has(id)) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(this.#going(picks, tree).map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
+    const terms: TermsShown = one.panels && this.#going(picks, tree).every(({ choice, picks }) => picks.every(({ id }) => one.lined.has(lineOf(id, choice)))) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(this.#going(picks, tree).map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
     for (const pick of picks) { this.#taken.add(pick.id); this.#said.delete(pick.id); this.#asked.set(pick.id, requests.get(agentKey(pick))!); }
     for (const request of requests.values()) this.#leaving.add(request);
     one.refresh();

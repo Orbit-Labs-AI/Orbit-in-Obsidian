@@ -139,6 +139,30 @@ test("the box stands while the question is still being typed, so one press right
   assert.equal(note.asked.length, 1);
 });
 
+test("a model that the box shows holds for each name of the agent, also when the first one is deleted and the press comes before the next look", { tags: ["mention.ask-here", "mention.wish"] }, async () => {
+  const note = await new Open(around(`${NAME} and ${NAME} why?`)).open(), { terms } = note.program;
+  note.program.terms = async (request, as) => ({ ...await terms(request, as), model: request.ask.wish.model ?? "small-1" });
+  const first = await note.pick("a");
+  note.picks[0] = { ...first, value: JSON.stringify({ ...JSON.parse(first.value), wish: { model: "large-1", thinking: null } }) };
+  await note.pick("b", 1);
+  const pane = note.notes.panes(NOTE)[0]!, from = pane.text.indexOf(NAME);
+  pane.type({ from, to: from + `${NAME} and `.length, insert: "" });
+  note.picks = [{ ...note.picks[1]!, from, to: from + NAME.length }];
+  note.hear();
+  await note.press(from);
+  assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
+});
+
+test("a box that is attached anew has shown nothing yet", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open().open(), { from } = await note.pick(), panels = await note.given(notePanels as Point<any, NotePanelsCode>);
+  note.unwatch();
+  note.unwatch = panels.watch({ note: NOTE, pane: "p1", mode: "live", set: all => { note.panels = all; } });
+  await note.press(from);
+  assert.equal(note.asked.length, 0);
+  await note.press(from);
+  assert.equal(note.asked.length, 1);
+});
+
 test("terms that changed since the box was drawn ask nobody until they were shown", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
   const note = await new Open().open(), { from } = await note.pick(), { terms } = note.program;
   note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
@@ -237,7 +261,8 @@ test("a name that was taken out of the request is only named, and one with anoth
   await note.press(pick.from);
   assert.equal(note.asked.length, 0);
   choose({ wish: { model: "small-1", thinking: null } });
-  await note.pass();
+  await note.press(pick.from);
+  assert.equal(note.asked.length, 0, "the box still showed the old choice");
   await note.press(pick.from);
   assert.deepEqual(note.asked.map(({ wish }) => wish.model), ["small-1"]);
 });
