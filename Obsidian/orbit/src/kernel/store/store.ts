@@ -269,11 +269,20 @@ export class Store {
     return this.log.privacy.getBytes(name, hash => this.#ownsPrivateFileOnDisk(hash));
   }
 
+  #rowKeepsFiles(table: Table, row: Row, now: number): boolean {
+    if (table.fate(row.id) !== "deleted" || row.holes?.size) return true;
+    const gone = row.heads.get(GONE) ?? [];
+    const times = gone.map(h => h.stamp.at ? Date.parse(h.stamp.at) : NaN);
+    return !times.length || times.some(t => !Number.isFinite(t)) || now - Math.max(...times) < PRIVATE_FILE_RETENTION_MS;
+  }
+
   async #ownsPrivateFileOnDisk(name: string): Promise<boolean> {
+    const now = this.#host.clock.now();
     for (const { of, fields } of this.#privateFileCols.values()) {
       const table = this.#tables.get(of.id);
       if (!table) continue;
       for (const row of table.rows.values()) {
+        if (!this.#rowKeepsFiles(table, row, now)) continue;
         const found = new Set<string>();
         collectRowPrivateFiles(table, row, fields, found);
         if (found.has(name)) return true;
@@ -288,6 +297,7 @@ export class Store {
         const table = this.#tables.get(of.id);
         if (!table) continue;
         for (const row of table.rows.values()) {
+          if (!this.#rowKeepsFiles(table, row, now)) continue;
           const found = new Set<string>();
           collectRowPrivateFiles(table, row, fields, found);
           if (found.has(name)) return true;
@@ -877,7 +887,9 @@ export class Store {
   }
 
   async #sweepPrivateFiles(): Promise<void> {
-    if (!this.#privateFileCols.size || this.#hasUnloadedPrivateWork()) return;
+    if (!this.#privateFileCols.size || this.#stop.aborted) return;
+    await this.log.settle();
+    if (this.#hasUnloadedPrivateWork()) return;
     const now = this.#host.clock.now();
     if (!await this.log.privacy.hasExpiredFiles(now)) return;
     const loaded: AnyCollection[] = [];
@@ -898,18 +910,8 @@ export class Store {
           const refs = new Set<string>();
           collectRowPrivateFiles(table, row, fields, refs);
           if (!refs.size) continue;
-          const fate = table.fate(row.id);
-          if (fate !== "deleted" || row.holes?.size) {
-            for (const name of refs) keep.add(name);
-            continue;
-          }
-          const gone = row.heads.get(GONE) ?? [];
-          const times = gone.map(h => h.stamp.at ? Date.parse(h.stamp.at) : NaN);
-          if (!times.length || times.some(t => !Number.isFinite(t)) || now - Math.max(...times) < PRIVATE_FILE_RETENTION_MS) {
-            for (const name of refs) keep.add(name);
-          } else {
-            for (const name of refs) ownedExpired.add(name);
-          }
+          const target = this.#rowKeepsFiles(table, row, now) ? keep : ownedExpired;
+          for (const name of refs) target.add(name);
         }
       }
       const foreignPrivateLogs = [...this.log.unread.values()].some(why => why.startsWith("not-allowed:"));
