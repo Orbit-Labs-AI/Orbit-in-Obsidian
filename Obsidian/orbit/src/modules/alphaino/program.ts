@@ -238,7 +238,7 @@ export class Program implements Driver {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
     if (!handoff) return false;
     return this.#context.work.run({ lane: "now", signal: part.signal }, async me =>
-      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input).yes).catch(() => false);
+      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input, this.#context.workspace.kind === "solo" ? "permission" : undefined).yes).catch(() => false);
   }
 
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */

@@ -23,7 +23,7 @@ import { projection } from "../../../src/platform/host/storage.ts";
 import { decode } from "../../kernel/store/adapter.ts";
 import { Disk, hash, random, Time, type File } from "../../kernel/store/disk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { Device } from "../../kit/world/world.ts";
 import { fakeGuardGit, stubIdentityModule } from "./team-fixtures.ts";
 

@@ -6,6 +6,7 @@ import {
 import { privateFolder } from "../../contracts/guard.ts";
 import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { gitCarries } from "../../contracts/sync.ts";
 import {
   TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
@@ -253,6 +254,7 @@ export function createMaintainersPart(
       recompute();
     }));
     if (context.has(guardGit)) void refreshGit();
+    context.defer(context.settings([gitCarries], () => { if (context.setting(gitCarries)) void refreshGit(); }));
   }
 
   const resolveCanonical = (person: string): string => {

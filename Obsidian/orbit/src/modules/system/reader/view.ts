@@ -1,4 +1,4 @@
-import { switchModule, updateSettings, type Draw, type Item, type ModuleState, type Screen, type Stay } from "../../../kernel/index.ts";
+import { switchModule, type Draw, type Item, type ModuleState, type Screen, type Stay } from "../../../kernel/index.ts";
 import { guideTop, type GuideOpenInput, type GuideTopData } from "../../../contracts/system-reader.ts";
 import {
   adaptGuideMarkdown,
@@ -78,11 +78,11 @@ const words = {
   loadFailed: ["指南内容未能打开。", "The guide could not be loaded."],
 } satisfies Record<string, Words>;
 
-export function envFromStay(stay: Pick<Stay, "workspace" | "may">): GuideWhenEnv {
+export function envFromStay(stay: Pick<Stay, "workspace" | "role">): GuideWhenEnv {
   const team = stay.workspace.kind === "team";
   return {
     workspace: stay.workspace.kind,
-    role: team && stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+    role: team && stay.role() === "maintainer" ? "maintainer" : undefined,
   };
 }
 

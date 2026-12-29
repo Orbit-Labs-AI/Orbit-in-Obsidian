@@ -2,9 +2,6 @@
 
 English | [简体中文](find.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 You remember discussing the ferry fare last week. Was it in a note, a task or a comment? Start with the words you remember, then narrow the search by date.
 
 ## Search while you type

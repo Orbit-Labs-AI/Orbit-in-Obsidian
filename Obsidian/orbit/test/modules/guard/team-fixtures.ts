@@ -1,7 +1,7 @@
 import { guardGit, type GitMaintainerSnapshot, type GuardGit } from "../../../src/contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { contract, give, implement, offer, type Module } from "../../../src/kernel/index.ts";
-import type { SigningWorld } from "../../kit/world/platform/keys.ts";
+import type { SigningWorld } from "../../kit/world/signing-world.ts";
 
 export function stubIdentityModule(world: SigningWorld): Module {
   const of = contract({

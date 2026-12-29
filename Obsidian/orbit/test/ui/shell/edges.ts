@@ -40,11 +40,23 @@ const itemsModule: Module = { of: items, load: async () => ({ default: implement
 })) }) };
 
 const keeper = contract({ id: "keeper", name: { zh: "守卫", en: "Keeper" }, guards: true });
-const tabs = () => { seen().early.push(...[...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title, .view-header-title, .orbit-empty-state-reason, .orbit-failed-state")].map(one => one.innerText || one.textContent!)); };
+const tabs = () => {
+  const early = seen().early;
+  for (const one of [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title, .view-header-title, .orbit-empty-state-reason, .orbit-failed-state")]) {
+    const text = one.innerText || one.textContent || "";
+    if (text && !early.includes(text)) early.push(text);
+  }
+};
 const keeperModule: Module = { of: keeper, load: async () => {
   tabs();
   await new Promise(done => setTimeout(done, 200));
   tabs();
+  void (async () => {
+    for (let turn = 0; turn < 80 && !document.querySelector(".orbit-empty-state-reason"); turn += 1) {
+      await new Promise(done => setTimeout(done, 25));
+      tabs();
+    }
+  })();
   return { default: implement(keeper, () => ({ guard: {
   may: ({ operation, input }) => seen().denied.some(one => one === operation.id || one === operation.id + ":" + (input as { path?: string } | undefined)?.path)
     ? { yes: false, code: "not-allowed", says: { zh: "守卫不允许。", en: "The keeper does not allow this." } } : { yes: true },

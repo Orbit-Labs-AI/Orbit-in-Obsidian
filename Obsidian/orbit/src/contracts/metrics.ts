@@ -208,6 +208,7 @@ export interface MetricsRequests {
   move: [{ from: string; to: string; title: string; day: Day; apart: boolean }, boolean];
   attach: [{ day: Day; apart: boolean; count: number }, boolean];
   begin: [{ day: Day; at: Moment; apart: boolean }, void];
+  sharing: [{ shared: boolean; at: number; cutoff?: number }, boolean];
   pending: [{}, { rows: Daily[]; mark: number }];
   kept: [{ mark: number; shared: boolean }, void];
   read: [{ from: Day; to: Day }, DeviceReading];
@@ -315,7 +316,7 @@ const personRow = shape({
 
 export const histories = {
   none: { zh: "没有 Git 历史", en: "No history in Git" }, unread: { zh: "还没有从 Git 统计", en: "Git’s history hasn’t been counted" }, reading: { zh: "正在从 Git 统计", en: "Git’s history is being counted" },
-  read: { zh: "已从 Git 统计", en: "Git’s history has been counted" }, elsewhere: { zh: "由电脑统计", en: "Counted by a computer" }, failed: { zh: "暂时读不了 Git 历史，已有的数字保持不变。", en: "Git’s history can’t be read right now. The numbers stay as they are." },
+  read: { zh: "已从 Git 统计", en: "Git’s history has been counted" }, elsewhere: { zh: "由电脑统计", en: "Counted by a computer" }, failed: { zh: "暂时无法读取 Git 历史，已有统计数据保持不变。", en: "Git history cannot be read right now. The existing figures stay unchanged." },
 } as const satisfies Record<string, Name>;
 export type History = keyof typeof histories;
 const coverage = shape({

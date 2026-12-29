@@ -467,7 +467,7 @@ try {
       { page: "activity", owner: "talk", commands: ["orbit:activity.open"] },
       { page: "calendar", owner: "work", commands: ["orbit:calendar.open"] },
       { page: "statistics", owner: "work", commands: ["orbit:metrics.open"] },
-      { page: "agents", owner: "agent", commands: ["orbit:agent.open", "orbit:agents.open", "orbit:chat.open"] },
+      { page: "agents", owner: "agent", commands: ["orbit:alphaino.open"] },
     ];
     for (const opt of optionalPages) {
       let matched: string | null = null;
@@ -485,7 +485,6 @@ try {
     }
 
     await clear();
-    await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
     await call("config.open", {});
     await hand.until("settings home stands", () => {
       const box = document.querySelector<HTMLElement>(".modal-container .vertical-tab-content");

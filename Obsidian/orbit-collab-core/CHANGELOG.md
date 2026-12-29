@@ -66,7 +66,7 @@ This build comes from a deep review of the whole suite, which repaired 1,020 def
 - Sync no longer stays stuck after a quit, a full disk, a hidden sign-in window or a file that another program holds.
 - The inbox no longer loses mentions, edits and review requests when Git is busy or when another page takes over a name.
 
-You install nothing. When your inbox names the new version, restart Obsidian once; until then, archiving, deleting or restoring a page may be refused. [When a new version arrives](../../docs/human/en-US/orbit-collab/updates.md) says how you see that it worked. In the lists below, each plugin begins with what could lose, revert or reveal somebody's work.
+You install nothing. When your inbox names the new version, restart Obsidian once; until then, archiving, deleting or restoring a page may be refused. [When a new version arrives](../../docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/updates.md) says how you see that it worked. In the lists below, each plugin begins with what could lose, revert or reveal somebody's work.
 
 #### Major changes
 

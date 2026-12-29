@@ -17,7 +17,7 @@ import {
 } from "../../../src/modules/guard/authority.ts";
 import { createMaintainersPart } from "../../../src/modules/guard/maintainers.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { Device, World, seeded } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";

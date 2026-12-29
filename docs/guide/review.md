@@ -2,9 +2,6 @@
 
 English | [简体中文](review.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 An approval covers one version of a note. In a team, the review also records who was asked, who answered and whose turn it is. If you work alone, see [Review what an agent wrote](agent-notes.md).
 
 ## Ask for a review

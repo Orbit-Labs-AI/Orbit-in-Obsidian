@@ -7,12 +7,15 @@ updated: 2026-12-23
 
 English | [简体中文](README.zh-CN.md)
 
+> Archived — Superseded by [`Obsidian/orbit/`](../orbit/README.md) (0.1.0-dev.24).
+> This retired multi-plugin package is kept for historical reference only. Active documentation: [Obsidian/orbit/README.md](../orbit/README.md), the documentation wiki `docs/wiki/`, and the [documentation index](../../docs/README.md).
+
 An Obsidian plugin that gives the diagrams in your notes the colours of your theme, opens them in a large window and copies them as pictures. It also draws heatmaps and folder maps. It works alone in any vault, from Obsidian 1.14.0 on, and uses no network.
 
 Together with the other plugins of Orbit in Obsidian Team it does more: Orbit Split View groups the folder map by its panes, Orbit Identity sets the language, and Orbit Sync shares the settings.
 
-- [Guide](../../docs/human/en-US/orbit-collab/cards-and-diagrams.md#diagrams): diagrams, heatmaps, folder maps, commands and settings
-- [Contract](../../docs/agent/orbit-collab/contract/cards-and-diagrams.md#who-draws-a-diagram): what the plugin changes in Obsidian, every line of the 2 blocks, and `api.check`, which tests the diagrams of a note
+- [Guide](../../docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/cards-and-diagrams.md#diagrams): diagrams, heatmaps, folder maps, commands and settings
+- [Contract](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/cards-and-diagrams.md#who-draws-a-diagram): what the plugin changes in Obsidian, every line of the 2 blocks, and `api.check`, which tests the diagrams of a note
 - [Changelog](CHANGELOG.md)
 
 ## Build, install and test

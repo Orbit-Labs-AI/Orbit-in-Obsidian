@@ -78,7 +78,7 @@ No output.
 
 ### Ask an agent on another device (`delivery.send`)
 
-Confirms the device and payer, then sends a request about a shared comment or message, without note text.
+Confirms the receiving device and the payer, then sends a request about a shared comment or message without note text.
 
 | Property | Value |
 | --- | --- |
