@@ -22,6 +22,8 @@ const pages = {
   views: "/test/modules/board/page/index.html?data=solo&lang=en&view=" + encodeURIComponent(JSON.stringify({ layout: "list" })),
 };
 const started = Date.now();
+const commit = process.env.ORBIT_COMMIT ?? (await run("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+if (!/^[0-9a-f]{40}$/.test(commit)) throw Error("Expected the full fixture checkout SHA");
 const scratch = await mkdtemp(join(tmpdir(), "orbit-webkit-"));
 const binary = join(scratch, "WebView");
 const server = await serve();
@@ -43,7 +45,7 @@ try {
     summary.push({ name, ...record });
   }
   const seconds = (Date.now() - started) / 1000;
-  await writeFile(join(output, "summary.json"), JSON.stringify({ seconds, summary }, null, 2));
+  await writeFile(join(output, "summary.json"), JSON.stringify({ schema: 1, platform: "macos-webkit", fixtures: commit, state: process.exitCode ? "failed" : "passed", seconds, summary }, null, 2));
   console.log(summary.length, "WebKit pictures in", seconds, "seconds");
 } finally {
   server.close();
