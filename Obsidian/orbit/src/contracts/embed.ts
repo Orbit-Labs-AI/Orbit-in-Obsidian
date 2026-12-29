@@ -35,7 +35,7 @@ export const linkedKinds = point<LinkedKind, LinkedCode>({
 export const forms = {
   link: { zh: "句子里的链接：现在的标题和状态", en: "A link in the sentence, with its present title and state" },
   card: { zh: "单独一行的卡片：再加一句说明和下一步", en: "A card on a line of its own, with one sentence and the next step" },
-  block: { zh: "实时块：可以直接投票、勾选", en: "A live block in which one votes or ticks" },
+  block: { zh: "实时块：可以直接投票、勾选", en: "A live block in which you can vote or check items" },
 } as const satisfies Record<string, Words>;
 export type LinkForm = keyof typeof forms;
 
@@ -84,7 +84,7 @@ export const getLink = operation({
 export const updateLink = operation({
   id: "embed.update", feature: "embed.form", does: "reach", agent: "may",
   name: { zh: "改变条目的显示", en: "Change how an item stands in a note" },
-  what: { zh: "把笔记里的一个条目换成链接、卡片或实时块，其他文字不动，撤销一次即可撤回。", en: "Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo takes it back." },
+  what: { zh: "把笔记里的一个条目换成链接、卡片或实时块，其他文字不动，撤销一次即可撤回。", en: "Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo reverts it." },
   input: shape({ file, since: maybe(since), at: place, item, as: form }),
   output: shape({ since, at: place }),
   says: ({ item: which, as }, language, nameOf) => language === "zh"
