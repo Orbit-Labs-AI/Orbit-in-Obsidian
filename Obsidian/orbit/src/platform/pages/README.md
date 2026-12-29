@@ -24,11 +24,18 @@ English | [简体中文](README.zh-CN.md)
 - What counts as gone: only a file that doesn't exist. Any other failed read rejects the turn and keeps what is known.
 - `host.pageChanged` comes once the text rests. Orbit's words are told as Orbit's when the editors get them, and marked as saved after the file is written. `typed` never contains a letter from Orbit, a paste, another plugin or the disk, and a word that is being composed is told once, after its end. `carrier` comes from the tracker of the file service. The text of a closed note isn't kept, so its next change from outside has `before: null`.
 
+Before rewriting a note, Pages saves its path, file timestamps and both versions in this device’s IndexedDB under `private/pages-recovery/<id>.json`. Pages reads the record back before touching the note. There is no temporary file for Git or Sync to pick up, but Obsidian’s `vault.process` can still leave the file briefly empty.
+
+A successful read must show the intended bytes. If another plugin also edited the note, Pages accepts its version only when merging the intended change into it adds nothing and finds no conflict. A refused write leaves no pending record. After an exact read-back, Pages keeps a copy under `private/pages-confirmed/<id>.json` until the next startup check, in case the operating system had buffered the write. This covers up to 512 recent notes and 16,777,216 UTF-16 code units of text or Base64, retaining the newest copy even when it alone exceeds the limit.
+
+At startup, Pages waits for the [guard](../../modules/guard/README.md) before repairing interrupted writes. It restores the former bytes of an empty or truncated note, or the confirmed bytes if both file timestamps still match a buffered write. A complete version, including an intentional empty result, is left alone. A missing or replaced file with a recorded identity, or a newer edit that looks like a cut, is not overwritten. An unreadable or protected file waits for a later start without blocking other notes.
+
 ## Where things are
 
 | File | Holds |
 | --- | --- |
 | `engine.ts` | One state for each note; turns, saves and what comes from outside |
+| `journal.ts` | Device-only recovery records and byte comparisons for interrupted writes |
 | `join.ts` | Joining by lines, words and properties, with the place of each clash. The seam for the new merge library |
 | `clash.ts` | The record of a clash, its storage and the operation that shows it |
 | `rest.ts` | `pageChanged` with an honest origin |
@@ -41,3 +48,5 @@ The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`,
 ## Tests
 
 `test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=`, followed by the names of cases.
+
+Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after killing the isolated app during ten batches and two streamed answers, one in a closed note and one in an open note.
