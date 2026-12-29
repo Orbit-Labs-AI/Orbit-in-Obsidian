@@ -18,7 +18,7 @@ const pages = {
   identity: "/test/modules/identity/page/index.html?lang=zh",
   export: "/test/modules/export/page/index.html?lang=en&phone",
   document: "/test/modules/document/page/index.html?lang=zh",
-  graph: "/test/modules/graph/page/index.html?data=ugly",
+  graph: "/test/modules/graph/page/index.html?data=ugly&team",
   views: "/test/modules/board/page/index.html?data=solo&lang=en&view=" + encodeURIComponent(JSON.stringify({ layout: "list" })),
 };
 const started = Date.now();
