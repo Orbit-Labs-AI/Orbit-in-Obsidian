@@ -16,6 +16,7 @@ import { TextCache, textVersionOf } from "../../../src/modules/history/texts.ts"
 import { createSignalBridge } from "../../../src/platform/services/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -246,16 +247,13 @@ test("open-history mounts the note timeline with the current note and restore co
   });
   const h = await startHistory({ sources: [git], noteFiles: { [path]: "Current" } });
   const ui = domHost();
-  const stop = new AbortController();
-  t.after(async () => { stop.abort(); await h.close(); ui.dispose(); });
-  const orbit = h.device.orbit;
+  const orbit = h.device.orbit, pages = new Pages(orbit, ui.host);
+  t.after(async () => { pages.end(); await h.close(); ui.dispose(); });
   await h.world.finish(orbit.me.call(openHistory, { path, version: "git:shown" }));
   assert.equal(h.opened[0]?.view, historyView.id);
   const el = ui.win.document.createElement("div");
   ui.win.document.body.appendChild(el);
-  await h.world.finish(orbit.show(historyView, {
-    el, host: ui.host, input: h.opened[0]!.input, signal: stop.signal, title() {}, close: () => stop.abort(), pressed: () => orbit.press(),
-  }));
+  pages.open(el, historyModule, historyView, { input: h.opened[0]!.input });
   await h.world.run();
   ui.flushFrames();
   assert.equal(ui.errors.length, 0, String(ui.errors[0]));

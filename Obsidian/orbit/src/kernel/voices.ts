@@ -115,10 +115,10 @@ export class Voices {
     finally { if (before) this.#handling.set(owner, before); else this.#handling.delete(owner); }
   }
 
-  draw(owner: Caller, part: Part | undefined, scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act, local = false): void {
+  draw(owner: Caller, part: Part | undefined, scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act | Caller, local = false): void {
     if (scope.aborted) return;
     const end = new AbortController(), signal = AbortSignal.any([scope, end.signal]);
-    const from = act ? { by: local || this.#origin(act) || act.by.person === this.#person ? act.by : owner.by, ...(!local && { cause: act }), hops: act.hops ?? 0 } : this.source(owner);
+    const from = act && "signal" in act ? act : act ? { by: local || this.#origin(act) || act.by.person === this.#person ? act.by : owner.by, ...(!local && { cause: act }), hops: act.hops ?? 0 } : this.source(owner);
     const before = this.#picture;
     const narrow = local && act?.via === "module" || "own" in from && from.own || owner.own;
     this.#picture = this.bind(owner.signal, narrow ? this.voice(signal, part, from.hops) : { ...from, via: "automatic", signal });

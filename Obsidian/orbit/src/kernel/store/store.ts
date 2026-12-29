@@ -7,7 +7,7 @@ import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
-import { hasPrivateFile, Refusal, type Fields, type Type } from "./schema.ts";
+import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
 import { GONE, Table, type DeviceAnswer, type Recovery } from "./table.ts";
 import type { Work } from "../work.ts";

@@ -128,6 +128,7 @@ export interface Context extends Watch {
   use<T>(service: Service<T>, from?: Speaker | Eye): T;
   index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I, changed: () => void): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
+  give<Data, Code>(point: Point<Data, Code>, item: Item<Data, Code>, from?: Speaker): void;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
   defer(undo: () => void | Promise<void>): void;
@@ -794,7 +795,7 @@ export class Orbit {
 
   #watch(owner: Caller, part?: Part, observe = owner.run && this.#gate.moduleReads(() => [owner]).observe): Watch {
     const { by, signal } = owner;
-    const draw = (scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act, local = false) => this.#voices.draw(owner, part, scope, name, show, act, local);
+    const draw = (scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act | Caller, local = false) => this.#voices.draw(owner, part, scope, name, show, act, local);
     const watch = (start: (scope: AbortSignal) => void): Stop => {
       const end = new AbortController();
       if (!signal.aborted) start(AbortSignal.any([signal, end.signal]));
@@ -832,8 +833,8 @@ export class Orbit {
         void this.#gate.openForSight(of).catch(error => this.report(of.id, error));
       }),
       items: (point, show) => watch(scope => {
-        const present = () => draw(scope, point.id, caller => show(this.#points.items(point), caller));
-        const tell = (): void => this.work.frame(tell, present);
+        const present = (from?: Caller) => draw(scope, point.id, caller => show(this.#points.items(point), caller), from);
+        const tell = (from?: Caller): void => this.work.frame(tell, () => present(from));
         this.#points.watch(point, tell, scope);
         if (point.eager) for (const part of this.#parts.values()) if (part.on && !part.living && part.of.gives?.some(g => g.to === point && this.#when(g.when))) void part.start().catch(() => undefined);
         present();
@@ -1064,6 +1065,12 @@ export class Orbit {
           hear(value, this.#speaker(this.#voices.heard(signal, from, turn, part))));
         all.add(tell);
         end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
+      },
+      give: (point, item, from) => {
+        living();
+        const cause = source(from), token = { to: point };
+        this.#points.place(token, item, { ...cause, hops: this.#voices.step(cause) });
+        end.defer(() => this.#points.take(token));
       },
       defer: undo => { living(); end.defer(undo); },
     };

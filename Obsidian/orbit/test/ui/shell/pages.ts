@@ -26,7 +26,7 @@ export class Pages {
   open(place: HTMLElement, { id: module }: Contract, what: Declared["what"], seat: Partial<Pick<Seat, "input" | "close" | "heading">> = {}): () => void {
     const tab = new AbortController();
     stage(this.#host, this.#kernel, () => this.#orbit.press(), place, { module, what }, {
-      input: undefined, title() {}, close() {}, ...seat, signal: tab.signal, draw: (code, screen, stay) => code(screen, stay),
+      input: undefined, title() {}, close: () => tab.abort(), ...seat, signal: AbortSignal.any([tab.signal, this.#closing.signal]), draw: (code, screen, stay) => code(screen, stay),
     });
     return () => { tab.abort(); };
   }
