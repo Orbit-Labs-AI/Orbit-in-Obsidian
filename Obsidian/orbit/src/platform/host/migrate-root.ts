@@ -179,7 +179,12 @@ export function rootMigration(access: Access) {
       const held = new Map<string, Set<string>>();
       const isHeld = async (path: string, bytes: Uint8Array, record: Awaited<ReturnType<typeof identified>>) => {
         const target = orbitFolder + path;
-        if (await destination(access, target) === "file" && sameBytes(await access.read(target), bytes)) return true;
+        const type = await destination(access, target);
+        if (type === "file") {
+          const existing = await access.read(target);
+          if (sameBytes(existing, bytes)) return true;
+          if (path === "README.md" || path === "Tasks.md") return await identified(path, existing) === true;
+        } else if (!type && (path === "README.md" || path === "Tasks.md")) return true;
         if (record !== true || !logChecksum(path)) return false;
         const { acts, warning } = await decodeLog(path, looseDecode.decode(bytes), hash);
         if (warning || !acts.length) return false;

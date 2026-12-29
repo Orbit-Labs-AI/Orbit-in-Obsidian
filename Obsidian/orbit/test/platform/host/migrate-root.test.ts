@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderStoreReadme } from "../../../src/contracts/store-pages.ts";
+import { digest } from "../../../src/kernel/store/act.ts";
 import { hash } from "../../../src/platform/host/device.ts";
 import { phone } from "../../../src/platform/host/disk.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -435,4 +436,57 @@ test("a sleeping device moves its new lines across whether colleagues upgraded b
     await phone(carol).migrateRoot(projection(), () => {}, () => {}, () => false);
     assert.equal(carol.files.get("Orbit-Ob/" + fresh.path), fresh.log, mode);
   }
+});
+
+test("an earlier build backfill counts regenerated or deleted generated pages as held, never colliding user files", { tags: ["store.locate-folder"] }, async () => {
+  const tasksPage = (body: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(body + "\n") + " -->\n" + body + "\n\n<!-- orbit-readable:end -->\n";
+  const log = await logOf("ann1", "aaaaaaaaaaaa", "task-act", "ann");
+  const joined = await joinedOf("ann1", log.log);
+  const oldPage = tasksPage("## Todo\n- **First** · 进行中");
+  const newPage = tasksPage("## Todo\n- **First** · 进行中\n- **Second** · 进行中");
+
+  const regenAnn = vault(new Map([
+    ["Orbit/" + log.path, log.log],
+    ["Orbit-Ob/" + joined, log.log],
+    ["Orbit/Tasks.md", oldPage],
+    ["Orbit-Ob/Tasks.md", newPage],
+    ["Orbit/README.md", renderStoreReadme("solo")],
+    ["Orbit-Ob/README.md", renderStoreReadme("team")],
+  ]));
+  const earlierRegen = projection();
+  await earlierRegen.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await phone(regenAnn).migrateRoot(earlierRegen, () => assert.fail("unexpected notice"), () => {}, () => false);
+  assert.deepEqual(receiptPaths(regenAnn.files, "Orbit-Ob/migration/orbit-ob/"), ["README.md", "Tasks.md", log.path].sort());
+  const bobRegen = vault(new Map(regenAnn.files));
+  const bobRegenSaid: string[] = [];
+  await phone(bobRegen).migrateRoot(projection(), words => bobRegenSaid.push(words.en), () => {}, () => false);
+  assert.deepEqual(bobRegenSaid, []);
+  assert.equal(bobRegen.files.get("Orbit-Ob/Tasks.md"), newPage);
+  assert.equal(bobRegen.files.get("Orbit-Ob/README.md"), renderStoreReadme("team"));
+
+  const deletedAnn = vault(new Map([
+    ["Orbit/" + log.path, log.log],
+    ["Orbit-Ob/" + joined, log.log],
+    ["Orbit/Tasks.md", oldPage],
+    ["Orbit/README.md", renderStoreReadme("solo")],
+  ]));
+  const earlierDeleted = projection();
+  await earlierDeleted.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await phone(deletedAnn).migrateRoot(earlierDeleted, () => assert.fail("unexpected notice"), () => {}, () => false);
+  assert.deepEqual(receiptPaths(deletedAnn.files, "Orbit-Ob/migration/orbit-ob/"), ["README.md", "Tasks.md", log.path].sort());
+  const bobDeleted = vault(new Map(deletedAnn.files));
+  const bobDeletedSaid: string[] = [];
+  await phone(bobDeleted).migrateRoot(projection(), words => bobDeletedSaid.push(words.en), () => {}, () => false);
+  assert.equal(bobDeleted.files.has("Orbit-Ob/Tasks.md"), false);
+  assert.equal(bobDeleted.files.has("Orbit-Ob/README.md"), false);
+  assert.deepEqual(bobDeletedSaid, []);
+
+  const clashAnn = vault(new Map([
+    ["Orbit/README.md", renderStoreReadme("team")],
+    ["Orbit-Ob/README.md", "my own readme"],
+  ]));
+  const earlierClash = projection();
+  await earlierClash.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await phone(clashAnn).migrateRoot(earlierClash, () => assert.fail("unexpected notice"), () => {}, () => false);
+  assert.deepEqual(receiptPaths(clashAnn.files, "Orbit-Ob/migration/orbit-ob/"), []);
 });
