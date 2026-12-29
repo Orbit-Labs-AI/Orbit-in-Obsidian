@@ -23,7 +23,7 @@ In **The year**, darker days have more of the selected activity. Check the unit:
 
 ## What is counted, and what isn't
 
-Orbit keeps writing counts private until the team’s private folder setting is settled. Opening or restarting an untouched vault does not add an empty day to the team log.
+Opening or restarting a vault without making edits does not add an empty day to the log.
 
 - Added words include text you paste. Net change subtracts words removed. Replacing a paragraph with another of the same length can add words without increasing the net count. Chinese counts by character. Properties and formatting marks don’t count.
 - **Writing sources** separates your edits from agent and outside changes. A note’s author information can identify an agent. An outside edit alone can’t. An otherwise unidentified outside change that adds or removes more than 200 words in one note at once counts as a bulk change.
