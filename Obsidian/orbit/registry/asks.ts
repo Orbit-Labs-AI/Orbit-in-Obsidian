@@ -75,6 +75,8 @@ export const stays = [
   { kind: "operation", id: "agent.keep-answer", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may save the text it is currently recording on this device." },
   { kind: "operation", id: "agent.move-request", gate: "never", zone: "agent", rule: "internal", why: "Only the running request may record its own progress on this device." },
   { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
+  { kind: "operation", id: "agent.purge-answers", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local answers that refer to an erased record." },
+  { kind: "operation", id: "agent.purge-requests", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local requests that refer to an erased record." },
   { kind: "operation", id: "agent.settle-request", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may mark a request answered after it verifies the write." },
   { kind: "operation", id: "anchor.import-passages", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "anchor.import-passages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
@@ -172,6 +174,8 @@ export const stays = [
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
   { kind: "operation", id: "logs.record-incident", gate: "never", zone: "agent", rule: "internal", why: "Keeps errors and refusals in this device's bounded log." },
+  { kind: "operation", id: "logs.scrub-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local incidents that refer to an erased record." },
+  { kind: "operation", id: "logs.scrub-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local run traces that refer to an erased record." },
   { kind: "operation", id: "logs.record-run", gate: "never", zone: "agent", rule: "internal", why: "Keeps the trace of an agent run in this device's bounded log." },
   { kind: "operation", id: "mention.ask", gate: "asks", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
   { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Only the sender can discard a pending request and remove the local record needed to retry it." },
@@ -230,6 +234,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
+  { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
