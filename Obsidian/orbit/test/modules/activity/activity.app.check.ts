@@ -84,11 +84,13 @@ await walk(session, hand, "activity", ready, [
     await hand.run(() => (window as any).app.workspace.openLinkText("Harbour guide.md", "", "tab"));
     await hand.until("the editor", () => { const { activeEditor } = (window as any).app.workspace; activeEditor?.editor?.focus(); activeEditor?.editor?.setCursor(activeEditor.editor.lastLine(), 0); return activeEditor?.editor?.hasFocus(); });
     await hand.type("High water at noon. ");
-    await hand.until("the file is saved", async () => (await (window as any).app.vault.adapter.read("Harbour guide.md")).includes("High water at noon"));
-    await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.leaving());
     await open();
     const edited = say("修改了笔记", "Edited");
-    await hand.until("the edited note", (selector, title, words) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.startsWith(title) && el.innerText.includes(words)), row, "Harbour guide", edited);
+    // Orbit gathers what happens to files for a moment; leaving writes down what it has heard without the pause of 30 seconds.
+    await hand.until("the edited note", async (selector, title, words) => {
+      await (window as any).app.plugins.plugins.orbit.running.orbit.leaving();
+      return [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.startsWith(title) && el.innerText.includes(words));
+    }, row, "Harbour guide", edited);
     await hand.picture("note");
     const { lines } = await call("me", "activity.list", { what: ["document"] });
     assert.deepEqual(lines.map((one: { path: string; from: string; times: number }) => [one.path, one.from]), [["Harbour guide.md", "here"]]);
@@ -100,6 +102,7 @@ await walk(session, hand, "activity", ready, [
   ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));
     await hand.until("no mark is left", selector => !document.querySelector(selector), row + "[data-unread]");
+    assert.deepEqual(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.problems.map((one: { where: string; error: unknown }) => one.where + ": " + String(one.error))), [], "Orbit has reported no error");
     await session.relaunch(); await ready();
     await hand.until("the tab that was open", selector => !!document.querySelector(selector), view);
   }],
