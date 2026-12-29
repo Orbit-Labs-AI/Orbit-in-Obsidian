@@ -235,7 +235,7 @@ test("the default 16,000-token answer limit works at the highest thinking level 
   }
   const smallCat = {
     ...catalogue,
-    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => m.type === "chat" ? { ...m, maxTokens: 8_192 } : m) })),
+    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => ({ ...m, maxTokens: 8_192 })) })),
   };
   strictEqual(planned({ catalogue: smallCat, longest: 16_000 }).answer, 8_192);
 });

@@ -1,7 +1,7 @@
+import type { Catalogue, ChatModel, ThinkingLevel } from "../../contracts/door.ts";
 import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
 import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
-import { isChatModel, type CatalogueSnapshot, type PiChatModel, type PiModelCost, type PiThinkingLevel } from "../../shared/model/catalogue.ts";
 import type { ProviderRoute } from "../../shared/model/routes.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
@@ -9,7 +9,7 @@ export interface Payer { readonly provider: string; readonly account: AccountFac
 export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
   readonly form: Surroundings["form"];
-  readonly catalogue: CatalogueSnapshot;
+  readonly catalogue: Catalogue;
   readonly routes: readonly ProviderRoute[];
   readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
@@ -17,9 +17,9 @@ export interface Facts {
   readonly longest: number;
 }
 export interface Plan {
-  readonly model: PiChatModel;
+  readonly model: ChatModel;
   readonly route: ProviderRoute;
-  readonly level: PiThinkingLevel;
+  readonly level: ThinkingLevel;
   /** The most tokens of one answer with its thinking, or null where the model decides. */
   readonly answer: number | null;
   readonly payer: AccountFacts;
@@ -74,14 +74,14 @@ const beyond = {
 const lacks = (why: keyof typeof beyond): Blocked => ({ why, says: beyond[why] });
 
 /** What a model can't take of one message with so many pictures and bytes. */
-function tooMuch({ input, inputLimits: { images, maxRequestBytes = Infinity } = {} }: PiChatModel, pictures: number, bytes: number): Blocked | null {
+function tooMuch({ input, inputLimits: { images, maxRequestBytes = Infinity } = {} }: ChatModel, pictures: number, bytes: number): Blocked | null {
   if (pictures > 0 && !input.includes("image")) return lacks("image-attachment-unsupported");
   if (pictures > (images?.maxPerMessage ?? Infinity)) return lacks("too-many-images-per-message");
   if (pictures > (images?.maxPerRequest ?? Infinity)) return lacks("too-many-images-per-request");
   return bytes > maxRequestBytes ? lacks("request-bytes-exceeded") : null;
 }
 
-export const idOf = ({ provider, id }: Pick<PiChatModel, "provider" | "id">) => `${provider}/${id}`;
+export const idOf = ({ provider, id }: Pick<ChatModel, "provider" | "id">) => `${provider}/${id}`;
 
 const stateOf = ({ state, label }: AccountFacts): Blocked | null => {
   if (state === "ready") return null;
@@ -97,7 +97,7 @@ export function accountsOf(accounts: readonly AccountFacts[], payers: readonly P
   }));
 }
 
-export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
+export function dearestOf({ tiers = [], ...cost }: ChatModel["cost"]) {
   const rates = [cost, ...tiers];
   return {
     read: Math.max(...rates.flatMap(({ input, cacheRead, cacheWrite }) => [input, cacheRead, cacheWrite])),
@@ -107,7 +107,7 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
 
 export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
   const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
-  const offered = catalogue.providers.flatMap(({ models }) => models.filter(isChatModel)).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
+  const offered = catalogue.providers.flatMap(({ models }) => models).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
   const names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
@@ -124,7 +124,7 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
   };
 
-  const planFor = (model: PiChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
+  const planFor = (model: ChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
     const route = routes.find(one => one.provider === model.provider && one.api === model.api), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
     if (!route || !model.maxTokens) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);

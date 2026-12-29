@@ -52,7 +52,7 @@ function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
     case "account-unchecked": return line(says, check(used!.account), retype(used!.account), ...others);
     case "consent": return line(blocked.says, { opens: reading, input: {}, name: { zh: "查看并决定", en: "Read and decide" } });
     case "month-limit": return line(blocked.says, settingOf(monthLimit), pick);
-    case "hard-output-limit-unsupported": case "output-token-limit-exceeded": return line(blocked.says, settingOf(longestAnswer), pick);
+    case "hard-output-limit-unsupported": return line(blocked.says, settingOf(longestAnswer), pick);
     case "accounts-off": case "accounts-unreadable": case "catalogue-off": case "usage-off": return line(blocked.says);
     default: return line(blocked.says, pick);
   }

@@ -1,13 +1,13 @@
-import type { WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
-import type { PiChatModel } from "./catalogue.ts";
+import type { ChatModel, WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
 
 type Part = Readonly<Record<string, unknown>>;
-type Thinker = Pick<PiChatModel, "reasoning" | "supportedThinkingLevels">;
+type Thinker = Pick<ChatModel, "reasoning" | "supportedThinkingLevels">;
 interface Asked { readonly asked: number; readonly least: number }
 
 /** How requests go to one provider. The door and the worker both read it here, so whatever one lets out the other takes. */
 export interface ProviderRoute {
   readonly provider: string;
+  readonly name: string;
   readonly api: WorkerModelApi;
   readonly methods: readonly WorkerModelMethod[];
   /** The only headers of the worker that go along. */
@@ -35,7 +35,7 @@ const thinkingOf = (how: Part) => {
   return typeof thinkingBudget === "number" ? thinkingBudget : 0;
 };
 export const google: ProviderRoute = {
-  provider: "google", api: "google-generative-ai", methods: ["api-key"], headers: [], query: "?alt=sse",
+  provider: "google", name: "Google", api: "google-generative-ai", methods: ["api-key"], headers: [], query: "?alt=sse",
   address: model => `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent`,
   least: (_, level) => thinks(level) ? WORDS_BESIDE_THINKING + SHORTEST_THINKING : 1,
   read(body) {
@@ -64,7 +64,7 @@ const anthropicBlock = (part: unknown): boolean => {
   return part.type !== "tool_addition" || anthropicTool(part.tool);
 };
 export const anthropic: ProviderRoute = {
-  provider: "anthropic", api: "anthropic-messages", methods: ["api-key"], headers: ["anthropic-version", "anthropic-beta"], query: "?beta=true",
+  provider: "anthropic", name: "Anthropic", api: "anthropic-messages", methods: ["api-key"], headers: ["anthropic-version", "anthropic-beta"], query: "?beta=true",
   address: () => "https://api.anthropic.com/v1/messages",
   least: ({ reasoning, supportedThinkingLevels }, level) => thinks(level) && reasoning && !supportedThinkingLevels.includes("max") ? LEAST_BUDGET + 1 : 1,
   read(body, id) {
@@ -92,7 +92,7 @@ const openaiItem = (one: unknown): boolean => isPart(one)
   && (one.type !== "additional_tools" && one.type !== "tool_search_output" || listOf(one.tools, openaiTool))
   && [one.content, one.output].every(parts => !Array.isArray(parts) || listOf(parts, openaiPart));
 export const openai: ProviderRoute = {
-  provider: "openai", api: "openai-responses", methods: ["api-key"], headers: [], query: "",
+  provider: "openai", name: "OpenAI", api: "openai-responses", methods: ["api-key"], headers: [], query: "",
   address: () => "https://api.openai.com/v1/responses",
   least: () => LEAST_OPENAI,
   read(body, id) {
@@ -106,7 +106,7 @@ export const openai: ProviderRoute = {
 
 export const routes: readonly ProviderRoute[] = [anthropic, google, openai];
 
-export const mostBytes = ({ inputLimits }: Pick<PiChatModel, "inputLimits">): number => inputLimits?.maxRequestBytes ?? 20_971_520;
+export const mostBytes = ({ inputLimits }: { readonly inputLimits?: { readonly maxRequestBytes?: number | undefined } | undefined }): number => inputLimits?.maxRequestBytes ?? 20_971_520;
 
 export interface Outgoing extends Asked { within(longest: number): string }
 

@@ -7,9 +7,9 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { listing } from "../../../src/contracts/door.ts";
 import type { AccountFacts } from "../../../src/contracts/model.ts";
 import { selection, type Wanted } from "../../../src/modules/model/selection.ts";
-import { isChatModel, projectCatalogue } from "../../../src/shared/model/catalogue.ts";
 import { routes } from "../../../src/shared/model/routes.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
@@ -50,27 +50,13 @@ test("the bundled worker lists what Pi's own providers offer without storage, ne
   assert.deepEqual(missing, []);
   assert.equal(snapshot.revision, getBuiltinModelDataGeneratedAt());
   const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider()];
-  assert.deepEqual(snapshot.providers.map(({ models: _, ...provider }) => provider), providers.map(({ id, name, auth }) => ({
-    id, name,
-    auth: {
-      ...(auth.apiKey ? { apiKey: { name: auth.apiKey.name, interactiveLogin: !!auth.apiKey.login } } : {}),
-      ...(auth.oauth ? { oauth: {
-        name: auth.oauth.name, isSubscription: !!auth.oauth.isSubscription,
-        ...(auth.oauth.loginLabel ? { loginLabel: auth.oauth.loginLabel } : {}),
-        ...(auth.oauth.signedInLabel ? { signedInLabel: auth.oauth.signedInLabel } : {}),
-      } } : {}),
-    },
-  })));
+  assert.deepEqual(snapshot.providers.map(({ id, name }) => [id, name]), providers.map(({ id, name }) => [id, name]));
   for (const provider of providers) {
-    const expected = (provider.getAllModels?.() ?? provider.getModels()).map(model => {
-      const chat = isModelType(model, "chat") ? model : undefined;
-      return {
-        id: model.id, name: model.name, provider: provider.id, api: model.api, type: model.type ?? "chat",
-        input: model.input, ...(model.inputLimits ? { inputLimits: model.inputLimits } : {}),
-        ...(chat ? { reasoning: chat.reasoning, supportedThinkingLevels: getSupportedThinkingLevels(chat), maxTokens: chat.maxTokens } : {}),
-        ...("contextWindow" in model ? { contextWindow: model.contextWindow } : {}), cost: model.cost,
-      };
-    });
+    const expected = provider.getModels().filter(model => isModelType(model, "chat")).map(model => ({
+      id: model.id, name: model.name, provider: provider.id, api: model.api, input: model.input, reasoning: model.reasoning,
+      supportedThinkingLevels: getSupportedThinkingLevels(model), contextWindow: model.contextWindow, maxTokens: model.maxTokens, cost: model.cost,
+      inputLimits: { maxRequestBytes: model.inputLimits?.maxRequestBytes, images: { maxPerRequest: model.inputLimits?.images?.maxPerRequest } },
+    }));
     assert.ok(expected.length > 0);
     assert.deepEqual(snapshot.providers.find(({ id }) => id === provider.id)!.models, expected);
   }
@@ -90,10 +76,8 @@ test("the catalogue message holds plain facts only", async () => {
   }
   visit(snapshot);
   assert.deepEqual([...keys].sort(), [
-    "api", "apiKey", "auth", "cacheRead", "cacheWrite", "contextWindow", "cost", "id", "images", "input", "inputLimits",
-    "inputTokensAbove", "interactiveLogin", "isSubscription", "jpegQuality", "loginLabel", "maxBytes", "maxHeight",
-    "maxPerRequest", "maxRequestBytes", "maxTokens", "maxWidth", "models", "name", "oauth", "output", "provider",
-    "providers", "reasoning", "resize", "revision", "supportedThinkingLevels", "tiers", "type",
+    "api", "cacheRead", "cacheWrite", "contextWindow", "cost", "id", "images", "input", "inputLimits", "inputTokensAbove", "maxPerRequest",
+    "maxRequestBytes", "maxTokens", "models", "name", "output", "provider", "providers", "reasoning", "revision", "supportedThinkingLevels", "tiers",
   ]);
 });
 
@@ -113,7 +97,7 @@ test("the worker's list carries the levels, pictures and answer limit of a real 
   const { snapshot } = await ask({ kind: "list" });
   const accounts = ["anthropic", "google", "openai"].map((provider): AccountFacts =>
     ({ account: `account:${provider}`, provider, label: "Own key", method: "api-key", state: "ready", revision: 1 }));
-  const model = snapshot.providers.find(({ id }) => id === "anthropic")!.models.filter(isChatModel).find(({ supportedThinkingLevels, inputLimits }) =>
+  const model = snapshot.providers.find(({ id }) => id === "anthropic")!.models.find(({ supportedThinkingLevels, inputLimits }) =>
     !supportedThinkingLevels.includes("off") && inputLimits?.images?.maxPerRequest);
   assert.ok(model);
   const plan = (wanted: Wanted, longest = 0) =>
@@ -131,20 +115,11 @@ test("the worker's list carries the levels, pictures and answer limit of a real 
   assert.equal(answer(model.maxTokens + 1), model.maxTokens);
 });
 
-test("levels cross to the host as plain data and an address with its secrets stays in the worker", () => {
-  const workerModel = {
-    id: "worker-chat", name: "Worker Chat", api: "openai-responses", provider: "openai",
-    baseUrl: "https://user:pass@proxy.example.invalid/v1?api_key=SYNTHETIC-URL-SECRET#frag",
-    reasoning: true, supportedThinkingLevels: ["low", "high"] as const, input: ["text"] as const,
-    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 16_384,
-  };
-  const snapshot = projectCatalogue({ revision: 3, providers: [
-    { id: "openai", name: "OpenAI", auth: { apiKey: { name: "OpenAI API key", interactiveLogin: true } }, models: [workerModel], defaultModelId: "withdrawn" },
-  ] });
-  const [openai] = snapshot.providers, [model] = openai!.models;
-  assert.equal(openai!.defaultModelId, undefined);
-  assert.deepEqual(model && isChatModel(model) && model.supportedThinkingLevels, ["low", "high"]);
-  assert.doesNotMatch(JSON.stringify(snapshot), /SYNTHETIC-URL-SECRET|proxy\.example\.invalid|user:pass|baseUrl/);
+test("the host takes no list that carries an address or anything else that it doesn't know", async () => {
+  const said = await ask({ kind: "list" }), [first, ...others] = said.snapshot.providers, [model, ...models] = first!.models;
+  assert.equal(listing.check(said).ok, true);
+  const leaking = [{ ...first, models: [{ ...model, baseUrl: "https://user:pass@proxy.example.invalid/v1" }, ...models] }, ...others];
+  assert.equal(listing.check({ ...said, snapshot: { ...said.snapshot, providers: leaking } }).ok, false);
 });
 
 test("the worker carries all three supported provider APIs via shims and none of the vendor SDKs or sign-in clients", () => {

@@ -1,3 +1,4 @@
+import type { Catalogue } from "../../contracts/door.ts";
 import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Words } from "../../kernel/index.ts";
@@ -6,7 +7,6 @@ import { spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import { drawAccounts } from "./page.ts";
-import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
 import { routes } from "../../shared/model/routes.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
 
@@ -23,7 +23,7 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
-  const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes, form: context.use(surroundings).form });
+  const catalogueFacts = (catalogue: Catalogue) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], longest: 0 }).models()).ok);
 
@@ -52,7 +52,7 @@ export default implement(modelModule, async context => {
     }
     return readAccounts(raw);
   };
-  const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: CatalogueSnapshot) => {
+  const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: Catalogue) => {
     for (const row of ["model", personSettings("model", context.workspace.kind === "solo", context.me)]) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
     return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, theChoice)) ?? undefined, payers: [...look.all(payers)], longest: context.setting(longestAnswer) };

@@ -34,12 +34,12 @@ function driver<A extends WorkerModelApi>(
 }
 
 export const drivers: ReadonlyMap<string, Driver> = new Map([
-  driver(google, GOOGLE_MODELS, "orbit-host-injected", GoogleUsage, googleGenerativeAIApi()),
-  driver(openai, OPENAI_MODELS, "sk-orbit-host-injected", OpenAIUsage, openAIResponsesApi()),
   driver(anthropic, ANTHROPIC_MODELS, "sk-ant-api03-orbit-host-injected", AnthropicUsage, anthropicMessagesApi(), ({ fallbacks: _, betas, ...body }) => {
     const kept = Array.isArray(betas) ? betas.filter(beta => typeof beta === "string" && !beta.startsWith("server-side-fallback-")) : [];
     return { ...body, ...(kept.length > 0 && { betas: kept }) };
   }),
+  driver(google, GOOGLE_MODELS, "orbit-host-injected", GoogleUsage, googleGenerativeAIApi()),
+  driver(openai, OPENAI_MODELS, "sk-orbit-host-injected", OpenAIUsage, openAIResponsesApi()),
 ].map(one => [one.route.provider, one]));
 
 export function resolveRouteModel(provider: string, modelId: string): Model<Api> | undefined {

@@ -95,9 +95,9 @@ test("changing destination, route api, cached read price or tier step invalidate
   notStrictEqual(otherCacheRead.notice, base.notice);
   strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
 
-  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.type === "chat" && m.cost.tiers?.length)!;
+  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.cost.tiers?.length)!;
   const tieredAccount = { ...work, provider: tieredModel.p.id };
-  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.type === "chat" ? tieredModel.m.supportedThinkingLevels[0] : undefined });
+  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.supportedThinkingLevels[0] });
   if ("why" in tieredPlan) throw new Error(tieredPlan.says.en);
   const tieredBase = termsOf(tieredPlan, month);
   const movedStep = termsOf({
