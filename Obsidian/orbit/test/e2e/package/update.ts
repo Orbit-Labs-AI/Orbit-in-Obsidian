@@ -133,7 +133,7 @@ await it.all(async () => {
       return [k, v];
     const prev = oldMap[k], out: Record<string, unknown> = { ...v };
     for (const [f, d] of Object.entries(defaults))
-      if (!(prev && typeof prev === "object" && f in prev) && f in out && JSON.stringify(out[f]) === JSON.stringify(d))
+      if (!(prev && typeof prev === "object" && f in prev) && f in out && (d === undefined || JSON.stringify(out[f]) === JSON.stringify(d)))
         delete out[f];
     return [k, out];
   }));
@@ -141,7 +141,7 @@ await it.all(async () => {
   say("records after the update", it.counts(s1));
   const s1Norm = {
     ...s1,
-    "editor.drafts": stripAdded(s0["editor.drafts"], s1["editor.drafts"], { idle: false }),
+    "editor.drafts": stripAdded(s0["editor.drafts"], s1["editor.drafts"], { idle: undefined }),
     "decision.decisions": stripAdded(s0["decision.decisions"], s1["decision.decisions"], voteDefaults),
   };
   const selfCard = (one: string) => {

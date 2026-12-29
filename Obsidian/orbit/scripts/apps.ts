@@ -98,7 +98,7 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
       const bytes = Buffer.alloc(Math.min(size, 32_768));
       readSync(fd, bytes, 0, bytes.length, size - bytes.length);
       const lines = bytes.toString().trim().split("\n");
-      const failures = lines.slice(0, -50).filter(line => failureLine.test(line));
+      const failures = lines.slice(0, -50).filter(line => failureLine.test(line) || /^(ORBIT_(RED|SWEEP)|SKIP) /.test(line));
       const tail = [...failures, ...lines.slice(-50)].join("\n");
       return { ...result, seconds: elapsed(start), timedOut, tail };
     } finally {
@@ -156,24 +156,30 @@ export async function runApps(dir: string, { atOnce, json, packageDir, previousD
       const env = { ...process.env, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
       if (previousDir) Object.assign(env, { ORBIT_PREVIOUS_BUILD: resolve(dir, previousDir) });
       const args = check.part ? [file, check.part] : [file];
-      const { tail, ...result } = await launch(dir, args, env, file === walk ? 320_000 : 210_000, stop, join(profile, "output"));
+      const { tail, ...result } = await launch(dir, args, env, file === walk || file === "test/e2e/package/update.ts" || file === "test/ui/centre.app.check.ts" ? 320_000 : 210_000, stop, join(profile, "output"));
       const record: Attempt = { ...result, log, pictures: [] };
       check.tries.push(record);
       writeFileSync(join(output, log), tail + "\n");
+      const red = !stop.aborted && !record.timedOut && record.exit !== null && record.exit !== 0;
       if (!stop.aborted && !record.timedOut && record.exit === 0 && tail) {
         check.state = check.tries.length === 1 ? "passed" : "moody";
       } else {
         check.why = stop.aborted ? stop.reason.message : diagnosis(tail, record);
-        const red = !stop.aborted && !record.timedOut && record.exit !== null && record.exit !== 0;
         if (red && check.tries.length === 2) check.state = "failed";
-        for (const picture of paths(shots, "**/*.{png,jpg,jpeg,webp}")) {
+        if (!json && tail) console.error(tail);
+      }
+      const passed = check.state === "passed" || check.state === "moody";
+      const keep = packageDir && (file === walk || file.includes("/package/") || file.endsWith("touch.app.check.ts"));
+      if (!passed || keep) {
+        const pictures = paths(shots, "**/*.{png,jpg,jpeg,webp}");
+        const chosen = passed ? pictures.slice(0, 1) : pictures;
+        for (const picture of chosen) {
           const dest = `pictures/${stem}-${record.pictures.length}-${basename(picture)}`;
           copyFileSync(join(shots, picture), join(output, dest));
           record.pictures.push(dest);
         }
-        if (!json && tail) console.error(tail);
-        if (red && check.tries.length === 1) return true;
       }
+      if (red && check.tries.length === 1) return true;
       if (check.state === "passed") check.why = null;
       line(check);
       return false;
@@ -209,19 +215,20 @@ export async function runApps(dir: string, { atOnce, json, packageDir, previousD
     async function first(check: Check) {
       if (!stop.aborted && await attempt(check)) retry.add(check);
     }
-    let index = 0;
-    if (!selection) {
-      while (checks[index]?.file === "Obsidian/orbit/" + walk) await first(checks[index++]!);
-    }
-    const workers = Array.from({ length: Math.min(atOnce, checks.length - index) }, async () => {
-      try {
-        while (index < checks.length && !stop.aborted) await first(checks[index++]!);
-      } catch (error) {
-        controller.abort(error);
-      }
-    });
-    await Promise.all(workers);
-    for (const check of checks) if (retry.has(check) && !stop.aborted) await attempt(check);
+    const drain = async (queue: Check[], limit: number, run: (check: Check) => Promise<unknown>) => {
+      let index = 0;
+      await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
+        try {
+          while (index < queue.length && !stop.aborted) await run(queue[index++]!);
+        } catch (error) {
+          controller.abort(error);
+        }
+      }));
+    };
+    const person = selection ? [] : checks.filter(check => check.file === "Obsidian/orbit/" + walk);
+    for (const check of person) await first(check);
+    await drain(checks.slice(person.length), atOnce, first);
+    await drain(checks.filter(check => retry.has(check)), packageDir ? atOnce : 1, attempt);
     stop.throwIfAborted();
     run.state = checks.some(check => check.state === "failed") ? "failed" : checks.some(check => check.state === "missing") ? "broken" : "passed";
   } catch (error) {

@@ -1,7 +1,7 @@
 import { discoverApps, type AppCase, type Check } from "./apps.ts";
 import { selectTests } from "./test.ts";
 
-export const phone: AppCase = { file: "test/e2e/touch.app.check.ts", part: "phone" };
+const touch = "test/e2e/touch.app.check.ts";
 export const pair: AppCase = { file: "test/kit/two-host/run.ts", part: "full" };
 export type Result = Pick<Check, "file" | "part" | "state" | "why"> & {
   durationMs: number; host?: string; tries?: Check["tries"]; evidence?: Evidence;
@@ -13,10 +13,11 @@ export type Evidence = {
 
 export function planPackage(dir: string, files: string[]) {
   const all = discoverApps(dir);
-  const relevant = files.filter(file => file.startsWith("src/") || file.startsWith("test/") && !file.endsWith(".test.ts"));
+  const relevant = files.filter(file => /\.(?:[cm]?[jt]s|css|json)$/.test(file) &&
+    (file.startsWith("src/") || file.endsWith(".app.check.ts") || file.startsWith("test/modules/") && !file.endsWith(".test.ts")));
   const selected = selectTests(dir, relevant, [...new Set(all.map(one => one.file))]);
   const changed = all.filter(one => selected.tests.includes(one.file));
-  const always = new Set([phone.file, "test/e2e/person.app.check.ts", "test/ui/centre.app.check.ts"]);
+  const always = new Set([touch, "test/e2e/person.app.check.ts", "test/ui/centre.app.check.ts"]);
   const unchanged = all.filter(one => !changed.includes(one) && !always.has(one.file));
   const walks: AppCase[] = [
     ...all.filter(one => !changed.includes(one) && always.has(one.file)),

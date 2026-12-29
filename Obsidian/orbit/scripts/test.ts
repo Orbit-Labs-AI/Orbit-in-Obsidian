@@ -105,7 +105,7 @@ export function selectTests(dir: string, changed: string[], candidates?: string[
           dependencies.push(edge.target);
         }
       }
-      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
+      if (!candidates && file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());

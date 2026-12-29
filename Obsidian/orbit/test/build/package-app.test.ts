@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planPackage, summarize } from "../../scripts/package-plan.ts";
+import { evidenceFromLog } from "../../scripts/package-report.ts";
 import { fixture } from "./fixture.ts";
 
 test("edited views, including an imported helper, lead the plan once; unchanged modules wait for their round", t => {
@@ -19,6 +20,17 @@ test("edited views, including an imported helper, lead the plan once; unchanged 
   assert.deepEqual(plan.walks.filter(item => item.file.endsWith("/look.ts")).map(item => item.part).sort(), [
     "en-desktop", "en-phone", "en-tablet", "zh-desktop", "zh-phone", "zh-tablet",
   ]);
+});
+
+test("a stale expectation reports the actual buttons and test location, not an unrelated trailing message", () => {
+  const detail = {
+    expected: "Open the board", actual: { view: "orbit-inbox.main", buttons: ["Start"] },
+    at: "test/e2e/package/look.ts:50:3", name: "wrong-board",
+  };
+  assert.deepEqual(evidenceFromLog("FAIL no board\nORBIT_RED " + JSON.stringify(detail) + "\nshutdown"), detail);
+  assert.equal(evidenceFromLog("✖ phone\n  the title is cut off\n  at test/modules/detail/touch.ts:34")?.at,
+    "test/modules/detail/touch.ts:34");
+  assert.equal(evidenceFromLog("✔ good\n"), undefined);
 });
 
 test("missing, repeated red and moody remain distinct for the board and the file coverage map", () => {
