@@ -15,7 +15,7 @@ export const engine: Anchors = {
   async read(at, since, span) {
     if (since !== SINCE) throw new Refusal("stale", { zh: "已变", en: "Changed" });
     const file = at.split("/")[0] as Key<"file">;
-    return { file, read: read(`words ${span?.from ?? 0}`, span?.from ?? 0) };
+    return { file, read: { ...read(`words ${span?.from ?? 0}`, span?.from ?? 0), place: `${file}/p/abc` } };
   },
   watch(file, show) {
     const all = watched.get(file) ?? new Set();

@@ -6,6 +6,7 @@ import {
   restoreThread, restored as commentRestoredEvent, threadOf, threads, visibleComment, visibleThread,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
+import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
 import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
@@ -290,6 +291,27 @@ test("private roots, receipts, replies and state changes survive a restart witho
   assert.deepEqual([...me.all(comments, "shared")].map(row => row.comment), [common.out.comment]);
   assert.equal(log("log/"), before);
   for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
+});
+
+test("a private agent reply never enters the shared inbox or prevents marking all its public replies read", { tags: ["comment.reply", "inbox.comment-relevance"] }, async () => {
+  const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  let moved = false;
+  const { one } = await start(["me"], { extraModules: [inbox], moduleOptions: {
+    privacy: on => on === PRIVATE_NOTE || moved && on === NOTE_B ? "private" : "shared",
+    nameOf: on => on === NOTE_A ? "Harbour" : "Private diary",
+  } });
+  const agent = one.as({ person: "me", agent: { id: "writer" } });
+  for (const item of [PRIVATE_NOTE, NOTE_B, NOTE_A]) {
+    const { out: { thread } } = await one.call(createComment, { on: { item }, text: "Please check" });
+    await agent(replyTo, { thread, text: item === NOTE_A ? "Common answer" : "Personal answer" });
+  }
+  moved = true;
+  const list = async () => (await one.call(listWaiting, { of: "waiting" })).out.entries;
+  const entries = await list();
+  assert.deepEqual(entries.map(({ title, where }) => [title, where]), [["Common answer", "Harbour"]]);
+  await one.call(updateEntries, { entries: entries.map(({ entry, round }) => ({ entry, round })), set: { read: true } }, { press: one.device.orbit.press() });
+  assert.deepEqual((await list()).map(row => row.read), [true]);
+  assert.equal(one.allComments().length, 6);
 });
 
 test("private comment and thread deletion, restoration and undo stay in their own log after restart", { tags: ["comment.delete"] }, async () => {
@@ -1358,6 +1380,69 @@ const bringBack = (who: Peer, comment: CommentKey) =>
 const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { thread }, { expect: who.thread(thread)!.$.revision });
 const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
 async function restart(who: Peer) { await who.device.close(); await who.open(); }
+
+test("undo observes the rights of the reverse comment action, including across solo devices", { tags: ["comment.delete", "comment.authorship"] }, async () => {
+  for (const pair of [["gh-ann", "gh-bo"], ["me", "me"]]) {
+    const { one, two, meet } = await start(pair);
+    const root = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+    const { thread, comment } = root.out;
+    await meet();
+    const denied = async (act: string) => {
+      const before = committedActs(two.device).length;
+      await assert.rejects(two.call(undo, { act }), refused("not-yours"));
+      assert.equal(committedActs(two.device).length, before);
+    };
+    await denied(root.act!);
+    const answer = await one.call(replyTo, { thread, text: "Second" });
+    await meet();
+    await denied(answer.act!);
+    const removed = await hide(one, thread, comment);
+    await meet();
+    await denied(removed.act!);
+    const restored = await bringBack(one, comment);
+    await meet();
+    await denied(restored.act!);
+    const hidden = await hideThread(one, thread);
+    await meet();
+    const opened = await two.call(undo, { act: hidden.act! });
+    assert.ok(viewOf(two, thread).thread);
+    await denied(opened.act!);
+    await meet();
+    await hideThread(one, thread);
+    await meet();
+    const allowed = await bringBackThread(two, thread);
+    await denied(allowed.act!);
+    await meet();
+    assert.deepEqual(viewOf(one, thread).visible.map(row => row.said.text), ["First", "Second"]);
+  }
+});
+
+test("a writer cannot undo a thread restore over a new reply from somebody else", { tags: ["comment.delete"] }, async () => {
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  await hideThread(one, thread);
+  const opened = await bringBackThread(one, thread);
+  await meet();
+  const { out: { comment } } = await two.call(replyTo, { thread, text: "Keep this" });
+  await meet();
+  await assert.rejects(one.call(undo, { act: opened.act! }), refused("not-yours"));
+  await hide(two, thread, comment);
+  await meet();
+  assert.ok(viewOf(one, thread).thread);
+  assert.equal(viewOf(one, thread).deletedBeforeReply, null);
+});
+
+test("an empty coverage list announces no deletion when a first comment arrives", { tags: ["comment.delete"] }, async () => {
+  const { one, world } = await start(["gh-ann"]);
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  const row = one.thread(thread)!;
+  await world.finish(one.device.orbit.store.commit({
+    by: { person: "gh-ann" }, via: "window", op: deleteThread.id,
+    do: [{ in: threads.id, id: thread, seen: [row.$.made.act], set: { "covered/device": [] } }],
+  }));
+  assert.ok(viewOf(one, thread).thread);
+  assert.equal(viewOf(one, thread).deletedBeforeReply, null);
+});
 
 test("individual deletions survive offline and later replies; resolve alone cannot reopen deleted threads", { tags: ["comment.delete"] }, async () => {
   for (const action of ["resolve", "delete", "answer", "hide-answer", "hide-root"]) {
