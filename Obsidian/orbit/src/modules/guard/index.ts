@@ -265,7 +265,7 @@ export default implement(guardModule, context => {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
           clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part)) ||
-          rules.excluded.some(folder => clean.startsWith(folder + "/"));
+          rules.excluded.some(folder => clean === folder || clean.startsWith(folder + "/"));
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },

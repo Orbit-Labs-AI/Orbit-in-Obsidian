@@ -1,7 +1,7 @@
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
-import { assertVaultPath, isProtectedVaultPath, nameKey, normalizeVaultPath } from "../host/names.ts";
+import { assertVaultPath, isProtectedVaultPath, nameKey, normalizeVaultPath, physicalVaultCheck } from "../host/names.ts";
 
 export { normalizeVaultPath };
 
@@ -257,15 +257,17 @@ export function fileAccess(
     }
   }
   const provider: FileProvider = {
-    for({ by, module, signal }) {
+    for({ by, module, signal, via, localOperation }) {
       const writer: Writer = {
-        origin: { is: "orbit", by, module },
+        origin: { is: "orbit", by, module, ...(via && { via }) },
         check() {
           if (signal.aborted || options.signal.aborted) {
             throw new Refusal("stopped", { en: "This file operation was stopped.", zh: "文件操作已停止。" });
           }
         },
       };
+      const effect = (operation: string): Writer => module === "lifecycle" && localOperation === operation
+        ? { ...writer, origin: { ...writer.origin, via: "window" } } : writer;
       const change = <T>(paths: string[], work: () => Promise<T>) => locks.run(paths, () => {
         writer.check();
         return work();
@@ -295,11 +297,11 @@ export function fileAccess(
           const source = assertVaultPath(from, pathOptions);
           const target = assertVaultPath(to, pathOptions);
           if (source === target) return false;
-          return change([source, target], () => backend.move(source, target, writer));
+          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive")));
         },
         async trash(path) {
           const clean = assertVaultPath(path, pathOptions);
-          await change([clean], () => backend.trash(clean, writer));
+          await change([clean], () => backend.trash(clean, effect("lifecycle.delete")));
         },
       };
     },
@@ -455,30 +457,7 @@ export function createObsidianFiles(options: {
   };
 
   const configDir = app.vault?.configDir || ".obsidian";
-  const adapter = app.vault?.adapter as { getBasePath?: () => unknown } | undefined;
-  const hasBasePath = typeof adapter?.getBasePath === "function";
-  const needsPhysical = hasBasePath || options.desktop === true;
-  let desktopPaths: Promise<{ verifyPhysicalPath(root: string, path: string, options?: { readonly configDir?: string }): Promise<string> }> | undefined;
-
-  const checkPhysical = async (clean: string) => {
-    if (!needsPhysical) return;
-    if (!hasBasePath) {
-      throw new Refusal("forbidden", {
-        en: "Cannot verify vault path boundaries without a base path.",
-        zh: "缺少仓库根目录，无法校验路径边界。",
-      });
-    }
-    const base = adapter!.getBasePath!();
-    if (typeof base !== "string" || !base) {
-      throw new Refusal("forbidden", {
-        en: "Cannot verify vault path boundaries without a base path.",
-        zh: "缺少仓库根目录，无法校验路径边界。",
-      });
-    }
-    desktopPaths ??= import("../desktop/paths.ts");
-    const mod = await desktopPaths;
-    await mod.verifyPhysicalPath(base, clean, { configDir });
-  };
+  const checkPhysical = physicalVaultCheck(app.vault?.adapter, configDir, options.desktop);
 
   const occupied = (path: string) => app.vault.getAbstractFileByPath(path) || app.vault.adapter.exists(path);
 
@@ -503,11 +482,11 @@ export function createObsidianFiles(options: {
   };
 
   const { protection } = options;
-  const save = async (file: TFile, path: string) => {
-    protection.check(path);
+  const save = async (file: TFile, path: string, writer: Writer) => {
+    protection.check(path, writer.origin);
     const before = new Uint8Array(await app.vault.readBinary(file));
     await protection.keep(path, before, "module");
-    protection.check(path);
+    protection.check(path, writer.origin);
     return before;
   };
   const access = fileAccess({ ...options, configDir }, {
@@ -529,12 +508,14 @@ export function createObsidianFiles(options: {
     },
     async write(clean, seen, text, writer) {
       await checkPhysical(clean);
+      protection.check(clean, writer.origin);
       const existing = app.vault.getAbstractFileByPath(clean);
       if (seen === null) {
         if (existing || await app.vault.adapter.exists(clean)) return false;
         await ensureParent(clean, writer);
         await checkPhysical(clean);
         if (await occupied(clean)) return false;
+        protection.check(clean, writer.origin);
         const retire = mark(writer, clean, "created");
         try {
           const created = await app.vault.create(clean, text);
@@ -552,7 +533,7 @@ export function createObsidianFiles(options: {
       if (typeof app.vault.process !== "function") {
         throw new Refusal("off", { en: "This device cannot safely replace files.", zh: "此设备无法安全替换文件。" });
       }
-      const previous = await save(existing, clean);
+      const previous = await save(existing, clean, writer);
       const saved = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(previous);
       await checkPhysical(clean);
       const changed = new Error("File changed");
@@ -579,14 +560,14 @@ export function createObsidianFiles(options: {
       const source = app.vault.getAbstractFileByPath(cleanFrom);
       if (!source) return false;
       if (await occupied(cleanTo)) return false;
-      protection.check(cleanFrom);
-      protection.check(cleanTo);
+      protection.check(cleanFrom, writer.origin);
+      protection.check(cleanTo, writer.origin);
       await ensureParent(cleanTo, writer);
       await checkPhysical(cleanFrom);
       await checkPhysical(cleanTo);
       if (await occupied(cleanTo)) return false;
-      protection.check(cleanFrom);
-      protection.check(cleanTo);
+      protection.check(cleanFrom, writer.origin);
+      protection.check(cleanTo, writer.origin);
       if (source.path !== cleanFrom) return false;
       const retire = mark(writer, cleanTo, "moved");
       try { await app.fileManager.renameFile(source, cleanTo); }
@@ -600,12 +581,13 @@ export function createObsidianFiles(options: {
     },
     async trash(clean, writer) {
       await checkPhysical(clean);
+      protection.check(clean, writer.origin);
       const target = app.vault.getAbstractFileByPath(clean);
       if (!target) return;
       if (isVaultFile(target)) {
-        const before = await save(target, clean);
+        const before = await save(target, clean, writer);
         const found = new Uint8Array(await app.vault.readBinary(target));
-        protection.check(clean);
+        protection.check(clean, writer.origin);
         if (target.path !== clean || found.length !== before.length || !found.every((value, i) => value === before[i]))
           throw new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已变化，请检查后重试。" });
       } else if (!isVaultFolder(target) || target.children.length) {

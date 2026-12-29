@@ -51,7 +51,7 @@ test("agents see counts by reason, not held paths or the files awaiting a decisi
   strictEqual(JSON.stringify(summary).includes("Private/"), false);
 });
 
-test("hidden, private, archived and chosen paths are read-only for Orbit, not excluded from receipt", { tags: ["guard.excluded-folders"] }, async t => {
+test("automatic edits skip hidden, private, archived and chosen paths without stopping receipt", { tags: ["guard.excluded-folders"] }, async t => {
   const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
   const orbit = await device.open();
   t.after(() => device.close());
@@ -59,7 +59,7 @@ test("hidden, private, archived and chosen paths are read-only for Orbit, not ex
   orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
   await world.finish(orbit.still());
   ok(guard);
-  for (const path of ["A/.meta/Q.md", "A/ARCHIVED/Q.md", "A/Archives/Q.md", "归档/Q.md", "Private/Q.md", "A/私有/Q.md", "Templates/Q.md"])
+  for (const path of ["A/.meta/Q.md", "A/ARCHIVED/Q.md", "A/Archives/Q.md", "归档/Q.md", "Private/Q.md", "A/私有/Q.md", "Templates", "Templates/Q.md"])
     strictEqual(guard.excluded(path), true, path);
   strictEqual(guard.excluded("A/Archive report.md"), false);
   const set = (layer: "device" | "team", names: string[]) => world.finish(orbit.me.call(updateSettings, {

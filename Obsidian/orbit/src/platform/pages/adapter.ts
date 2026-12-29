@@ -171,7 +171,7 @@ export function createObsidianPages(options: {
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
   readonly journal?: WriteJournal;
-  readonly protection: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly protection: Pick<Protection, "excluded" | "check" | "keep" | "verify">;
   readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
@@ -387,14 +387,16 @@ export function createObsidianPages(options: {
     process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
-      options.protection.check(path);
+      options.protection.check(path, origin);
+      await options.protection.verify?.(path);
       const before = new Uint8Array(await app.vault.readBinary(file));
       const saved = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before);
       if (ownBase === undefined || plain(ownBase) !== plain(saved)) await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
       let retire: (() => void) | undefined;
       try {
+        await options.protection.verify?.(path);
         await app.vault.process(file, found => {
-          options.protection.check(path);
+          options.protection.check(path, origin);
           if (file.path !== path || origin.is !== "orbit" && saved !== found)
             throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           const wanted = work(found);
@@ -569,7 +571,7 @@ export function createObsidianPages(options: {
   const saveThroughPages = (textOf: (owner: Saves) => string) => async (owner: Saves, native: Native, args: unknown[]) => {
     const [file, data, before] = args as [TFile | undefined, string, string];
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
-    if (options.protection.excluded(file.path)) return await native.apply(owner, args);
+    if (options.protection.excluded(file.path, { is: "typed" })) return await native.apply(owner, args);
     owner.lastSavedData = before;
     const modify = async () => {
       if (isGone(file)) return;
@@ -605,10 +607,8 @@ export function createObsidianPages(options: {
       departing.add(view);
       try {
         return await native.apply(view, args);
-      } catch (error) {
-        leaving.delete(view);
-        throw error;
       } finally {
+        leaving.delete(view);
         departing.delete(view);
         if (view.file) engine.onPaneClosed(view.file.path);
       }
@@ -617,7 +617,7 @@ export function createObsidianPages(options: {
     wrap<InternalMarkdownView>(proto, "loadFileInternal", async (view, native, args) => {
       const [file, clear] = args as [TFile | undefined, boolean];
       if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
-      if (options.protection.excluded(file.path)) return await native.apply(view, args);
+      if (options.protection.excluded(file.path, { is: "typed" })) return await native.apply(view, args);
       if (!clear) return view.file === file ? await noticed(file.path) : await native.apply(view, args);
       leaving.add(view);
       try {

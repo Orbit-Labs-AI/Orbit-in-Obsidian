@@ -242,9 +242,10 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed" }
-  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 

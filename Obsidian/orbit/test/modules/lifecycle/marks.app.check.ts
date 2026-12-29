@@ -122,13 +122,8 @@ try {
 
   await call(session, "document.ensure-key", { path: "Plans/Old.md" });
   await call(session, "document.ensure-key", { path: "Plans/Gone.md" });
-  await session.host.eval(async () => {
-    const { vault } = (window as any).app;
-    if (!vault.getAbstractFileByPath("Archive")) await vault.createFolder("Archive");
-    if (!vault.getAbstractFileByPath("Archive/Plans")) await vault.createFolder("Archive/Plans");
-    const oldFile = vault.getFileByPath("Plans/Old.md");
-    if (oldFile) await vault.rename(oldFile, "Archive/Plans/Old.md");
-  });
+  const archivePreview = await call(session, "lifecycle.impact", { path: "Plans/Old.md", action: "archive" });
+  await call(session, "lifecycle.archive", { path: "Plans/Old.md", stamp: archivePreview.stamp });
   const delPreview = await call(session, "lifecycle.impact", { path: "Plans/Gone.md", action: "delete" });
   await call(session, "lifecycle.delete", { path: "Plans/Gone.md", stamp: delPreview.stamp });
 
@@ -136,6 +131,10 @@ try {
     "archived and deleted files settled on disk",
     () => session.host.eval(() => {
       const { vault } = (window as any).app;
+      const prompt = document.querySelector(".modal");
+      if (/^(Update links|更新链接)$/.test(prompt?.querySelector(".modal-title")?.textContent?.trim() ?? "")) {
+        [...prompt!.querySelectorAll("button")].find(button => /^(Do not update|不更新)$/.test(button.innerText.trim()))?.click();
+      }
       return {
         archivedExists: Boolean(vault.getFileByPath("Archive/Plans/Old.md")),
         oldGone: !vault.getFileByPath("Plans/Old.md"),

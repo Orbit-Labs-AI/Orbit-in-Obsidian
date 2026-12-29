@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "obsidian";
 import { clock } from "../../kit/world/platform/desktop/node.ts";
+import { protection } from "../../../src/platform/host/protection.ts";
 
-async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?: string) {
+async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?: string, guarded = false) {
   const home = await mkdtemp(join(process.env.ORBIT_GATE_OUT ?? tmpdir(), "orbit-files-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const root = join(home, "vault");
@@ -29,6 +30,7 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
   };
   const app = {
     workspace: { onLayoutReady() {} },
+    metadataCache: { isUserIgnored: (path: string) => path.startsWith("Ignored/") },
     vault: {
       adapter: {
         ...(device === "desktop" ? { getBasePath() { calls.push("base"); return root; } } : {}),
@@ -40,6 +42,7 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
         return index.get(path) ?? null;
       },
       read: (file: { path: string }) => read(file.path),
+      readBinary: async (file: { path: string }) => new TextEncoder().encode(await read(file.path)).buffer,
       create: seed,
       async createFolder(path: string) {
         await mkdir(join(root, path));
@@ -47,6 +50,7 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
       },
     },
     fileManager: {
+      async trashFile(file: { path: string }) { await rm(join(root, file.path)); index.delete(file.path); },
       async renameFile(file: { path: string; stat: { size: number; mtime: number } }, to: string) {
         if (fault.code) throw Object.assign(new Error(fault.code), { code: fault.code });
         await rename(join(root, file.path), join(root, to));
@@ -57,12 +61,14 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
     },
   };
   const { createObsidianFiles } = await import("../../../src/platform/services/files.ts");
+  const kept: string[] = [];
+  const policy = protection(app as unknown as App, () => undefined, () => 0, path => /^(?:Private|Archive|Templates|Memory|Guides|Tools)\//.test(path));
   const files = createObsidianFiles({
     app: app as unknown as App, clock, signal: t.signal, emit() {}, desktop: device === "desktop",
-    protection: { check() {}, async keep() {} },
+    protection: { check: guarded ? policy.check : () => {}, async keep(_path, bytes) { kept.push(new TextDecoder().decode(bytes)); } },
   });
   t.after(() => files.dispose());
-  return { root, calls, seed, onDisk, fault, ...files.service };
+  return { root, calls, seed, onDisk, fault, kept, for: files.provider.for, ...files.service };
 }
 
 test("normal notes remain readable but invalid and reserved names never reach vault I/O", async t => {
@@ -87,6 +93,31 @@ test("normal notes remain readable but invalid and reserved names never reach va
       hook?.deregister();
     }
   }
+});
+
+test("a requested move into the archive and back is not a permit for a pull, job, or hidden path", { tags: ["guard.excluded-folders", "lifecycle.archive"] }, async t => {
+  const v = await fixture(t, "desktop", undefined, true);
+  const person = v.for({ by: { person: "ada" }, module: "lifecycle", signal: t.signal, via: "window" });
+  const create = v.for({ by: { person: "ada" }, module: "docmodel", signal: t.signal, via: "note" });
+  const job = v.for({ by: { person: "ada" }, module: "docmodel", signal: t.signal });
+  await v.seed("Plan.md", "keep");
+  for (const folder of ["Archive", "Private", "Guides", "Memory", "Tools", "Templates", "Ignored"]) {
+    const target = folder + "/Plan.md";
+    await assert.rejects(v.move("Plan.md", target), { code: "forbidden" });
+    await assert.rejects(job.write(target, null, "not asked"), { code: "forbidden" });
+    assert.equal(await person.move("Plan.md", target), true);
+    await assert.rejects(job.trash(target), { code: "forbidden" });
+    assert.equal(await person.move(target, "Plan.md"), true);
+    assert.equal(await v.read("Plan.md"), "keep");
+  }
+  for (const target of [".obsidian/x.md", ".git/x.md", ".trash/x.md", "A/.hidden/x.md"]) {
+    await assert.rejects(person.move("Plan.md", target), { code: "forbidden" });
+    await assert.rejects(create.write(target, null, "hidden"), { code: "forbidden" });
+  }
+  assert.equal(await create.write("Private/Added.md", null, "kept version"), true);
+  await person.trash("Private/Added.md");
+  assert.equal(v.kept.at(-1), "kept version");
+  assert.equal(v.onDisk("Private/Added.md"), false);
 });
 
 test("a linked archive outside the desktop vault is not a destination for a note", async t => {

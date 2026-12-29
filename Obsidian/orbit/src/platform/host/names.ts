@@ -121,13 +121,14 @@ export function isProtectedVaultPath(cleanPath: string, configDir = ".obsidian",
   if (configParts.length > 0 && parts.length >= configParts.length && configParts.every((seg, idx) => nameKey(parts[idx]!) === seg)) {
     return true;
   }
+  if (parts.slice(0, -1).some(part => nameKey(part).startsWith("."))) return true;
   const first = parts[0]!;
   const firstKey = nameKey(first);
   if (firstKey === "orbit") return target !== "Orbit/Tasks.md" || (cleanPath !== "Orbit" && cleanPath !== target);
   if (shortNameTwin(first, [configDir, ".obsidian", ".git"])) return true;
   for (const part of parts) {
     const key = nameKey(part);
-    if (key === ".git" || key === ".obsidian") return true;
+    if (key === ".git" || key === ".obsidian" || key === ".trash") return true;
   }
   return false;
 }
@@ -153,6 +154,20 @@ export function assertVaultPath(path: string, options: VaultPathOptions = {}): s
     });
   }
   return clean;
+}
+
+export function physicalVaultCheck(raw: unknown, configDir: string, desktop = false) {
+  const adapter = raw as { getBasePath?: () => unknown } | undefined;
+  return async (clean: string) => {
+    if (!desktop && typeof adapter?.getBasePath !== "function") return;
+    const base = adapter?.getBasePath?.();
+    if (typeof base !== "string" || !base) throw new Refusal("forbidden", {
+      en: "Cannot verify vault path boundaries without a base path.",
+      zh: "缺少仓库根目录，无法校验路径边界。",
+    });
+    const { verifyPhysicalPath } = await import("../desktop/paths.ts");
+    await verifyPhysicalPath(base, clean, { configDir });
+  };
 }
 
 export function pathClashes(

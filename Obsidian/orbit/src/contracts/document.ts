@@ -248,11 +248,11 @@ export const excludedFolders = setting({
   }, folderHint),
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不在这些文件夹里创建或修改笔记。仍可阅读和评论。", en: "Orbit does not create or change notes here. You can still read and comment." },
+  what: { zh: "Orbit 不会自动改动这些文件夹里的笔记。你仍可直接编辑，或请自己的智能体在私密对话中修改。", en: "Orbit skips automatic edits in these folders. You can still edit a note yourself or ask your agent to change it in a private chat." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
-    one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },
-    some: { zh: "Orbit 不写入{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit leaves notes in {<first> and <more|other folder|other folders>} unchanged." },
+    one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
+    some: { zh: "Orbit 不会自动修改{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit skips automatic edits in {<first> and <more|other folder|other folders>}." },
   },
   replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
 });

@@ -1,6 +1,6 @@
 import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
-import { normalizeVaultPath } from "../services/files.ts";
+import { assertVaultPath, normalizeVaultPath } from "../host/names.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
 import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
@@ -35,7 +35,7 @@ export interface PagesHostAdapter {
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
   readonly journal?: WriteJournal;
-  readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly protection?: Pick<Protection, "excluded" | "check" | "keep" | "verify">;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -107,12 +107,8 @@ const TYPED: Origin = { is: "typed" };
 const CARRIER: Origin = { is: "carrier" };
 
 function isValidPagePath(path: string): string | null {
-  const clean = normalizeVaultPath(path);
-  if (!clean) return null;
-  for (const part of clean.split("/")) {
-    if (!part || part === "." || part === ".." || /\0/.test(part)) return null;
-  }
-  return clean;
+  try { return assertVaultPath(path); }
+  catch { return null; }
 }
 
 function isTorn(found: string, cut: TornWrite): boolean {
@@ -418,6 +414,7 @@ export class PagesEngine {
     if (!clean || signal.aborted || this.#adapter.signal.aborted) return null;
     return await this.#on(clean, async page => {
       const ended = () => page.gone || signal.aborted || this.#adapter.signal.aborted;
+      await this.#adapter.protection?.verify?.(page.path);
       for (let round = 0; round < MAX_ROUNDS && !ended(); round++) {
         if (!this.#adapter.panesOf(page.path).length) {
           if (this.#wordsOf(page).length && !await this.#save(page)) return null;
@@ -427,10 +424,10 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
-        if (this.#adapter.protection?.excluded(page.path)) {
+        if (this.#adapter.protection?.excluded(page.path, origin)) {
           const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
           const step = work({ raw, panes: [] });
-          if (step.write !== null) this.#adapter.protection.check(page.path);
+          if (step.write !== null) this.#adapter.protection.check(page.path, origin);
           return step.then(false);
         }
         const done = panes.length
@@ -697,7 +694,7 @@ export class PagesEngine {
       let open: [string, Clash][] = [];
       let text = "";
       let retry = false;
-      const isThere = await this.#process(page, OTHER, found => {
+      const isThere = await this.#process(page, TYPED, found => {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         const plan = this.#plan(page, disk, panes);
@@ -917,7 +914,7 @@ export class PagesEngine {
     let wrote = false;
     try {
       if (journal && expected && expected.was !== expected.wanted) {
-        this.#adapter.protection?.check(page.path);
+        this.#adapter.protection?.check(page.path, origin);
         journalWas = expected.was;
         journalWanted = expected.wanted;
         entryId = await journal.begin({
@@ -951,7 +948,7 @@ export class PagesEngine {
         wrote = true;
         page.torn = { bom, was: trueWas, wanted };
         return rawWanted;
-      }, origin === OTHER && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
+      }, origin === TYPED && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
       if (entryId) {
         if (!wrote || page.gone) {
           await journal!.clear(entryId);
