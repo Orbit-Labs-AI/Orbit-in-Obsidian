@@ -10,7 +10,9 @@ const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
 export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-export type NetTransport = (request: NetOpening, signal: AbortSignal, follow: boolean, model?: true) => Promise<NetAnswer>;
+type NetTransportRequest = NetOpening & Pick<NetRequest, "redirect">;
+
+export type NetTransport = (request: NetTransportRequest, signal: AbortSignal, follow: boolean, model?: true) => Promise<NetAnswer>;
 
 export function requestNow({ body, ...request }: NetOpening): NetRequest {
   const value = typeof body === "function" ? body() : body;
@@ -154,7 +156,7 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const start = async ({ body: given, ...request }: NetOpening, stop: AbortSignal, follow: boolean, model?: true): Promise<NetAnswer & { readonly bare: boolean }> => {
+  const start = async ({ body: given, ...request }: NetTransportRequest, stop: AbortSignal, follow: boolean, model?: true): Promise<NetAnswer & { readonly bare: boolean }> => {
     const off = AbortSignal.any([options.signal, switchStop.signal]);
     const limit = new AbortController();
     const scope = AbortSignal.any([off, stop, limit.signal]);
