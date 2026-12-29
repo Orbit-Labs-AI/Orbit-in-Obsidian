@@ -214,7 +214,7 @@ export async function createObsidianProcesses(options: {
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
   readonly vault?: string;
-}): Promise<ProcessesController | undefined> {
+}) {
   if (!options.desktop) return undefined;
   const mod = await import("../desktop/processes.ts");
   return mod.createDesktopProcesses({

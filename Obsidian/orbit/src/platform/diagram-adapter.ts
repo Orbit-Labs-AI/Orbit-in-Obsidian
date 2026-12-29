@@ -1,22 +1,18 @@
-import { normalizeVaultPath as fallbackVaultPath } from "../shared/path.ts";
 import * as obsidian from "obsidian";
-import { Component, MarkdownRenderer, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
-const normalizeVaultPath = (p: string): string => {
-  const fn = (obsidian as { normalizePath?: (s: string) => string }).normalizePath;
-  return typeof fn === "function" ? fn(p) : fallbackVaultPath(p);
-};
+import { Notice, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
 const loadObsidianMermaid = async (): Promise<unknown> => {
   const fn = (obsidian as { loadMermaid?: () => Promise<unknown> }).loadMermaid;
   return typeof fn === "function" ? fn() : null;
 };
-import { diagramFitWidth, diagramFullSizeButton, diagramModule, diagramOrbitTheme, type DiagramCheckReport, type DiagramFolderSections, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../contracts/diagram.ts";
+import { diagramFitWidth, diagramFullSizeButton, diagramModule, diagramOrbitTheme, type DiagramCheckReport, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../contracts/diagram.ts";
 import type { Clipboard } from "../contracts/services.ts";
 import { Refusal, type Language, type Orbit } from "../kernel/index.ts";
 import { createDiagramChecker } from "../shared/diagram/check.ts";
-import { findFolderByPath, folderMapMermaid, parseFolderMap, renderFolderMapSvg, type FolderMapLabels, type FolderNode, type FolderVaultLike, type SplitViewLike } from "../shared/diagram/folder-map.ts";
-import { buildHeatmapPalette, detectHeatmapSource, PRINT_THEME, parseColor, parseHeatmap, renderHeatmapSvg, type HeatmapPalette } from "../shared/diagram/heatmap.ts";
+import type { FolderNode, FolderVaultLike, SplitViewLike } from "../shared/diagram/folder-map.ts";
+import { detectHeatmapSource } from "../shared/diagram/heatmap.ts";
 import { isPeleEngine, peleCacheKey, peleErrorDetails, probePele, watchPeleGlobal, wrapPeleGlobal, type PeleEngine, type PeleHandle, type PeleProbe, type PeleRenderResult } from "../shared/diagram/pele.ts";
-import { ByteLruCache, hashDiagramKey, isolateSvgIds } from "../shared/diagram/svg.ts";
+import { ByteLruCache, isolateSvgIds } from "../shared/diagram/svg.ts";
+import { createLiveDiagrams, type DiagramLive } from "./diagram-live.ts";
 import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy.ts";
 
 /** A hand that has moved this far was selecting or dragging, not pressing. */
@@ -32,63 +28,33 @@ export interface DiagramDiagnosticHost extends DiagramHost { watchDiagnostics(li
 export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly language: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly now?: () => number; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
 export type DiagramOrbit = Pick<Orbit, "me" | "part" | "report">;
 export interface ObsidianDiagramRuntime { readonly host: DiagramDiagnosticHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; connect(orbit: DiagramOrbit): () => void; dispose(): void }
+type MountedDiagramHandle = PeleHandle & { refresh(force?: boolean, measured?: number): void };
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
 const distFromView = (r: DOMRectReadOnly | undefined, h: number) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
-const roomWidth = (el: HTMLElement): number => { const cs = winOf(el).getComputedStyle?.(el); return Math.max(0, el.clientWidth - (Number.parseFloat(cs?.paddingLeft || "0") || 0) - (Number.parseFloat(cs?.paddingRight || "0") || 0)); };
 const parseSvgNode = (doc: Document, html: string): SVGSVGElement | null => {
   if (typeof DOMParser === "undefined" || !doc.importNode) return null;
   const n = new DOMParser().parseFromString(html, "text/html").body?.firstElementChild;
   return n ? (doc.importNode(n, true) as unknown as SVGSVGElement) : null;
 };
 
-function readDocumentPalette(doc: Document): HeatmapPalette {
-  const p = doc.createElement("div"); p.className = "markdown-rendered orbit-diagrams-probe"; doc.body.appendChild(p);
-  try {
-    const cs = doc.defaultView?.getComputedStyle(p), dark = doc.body.classList.contains("theme-dark");
-    p.style.fontFamily = "var(--font-text)";
-    const rd = (v: string, fb: string) => { p.style.color = fb; p.style.color = `var(${v},${fb})`; return parseColor(cs?.color || fb); };
-    return buildHeatmapPalette({ dark, font: cs?.fontFamily || "sans-serif", bg: rd("--background-primary", dark ? "#1e1e1e" : "#ffffff"), text: rd("--text-normal", dark ? "#dadada" : "#222222"), muted: rd("--text-muted", dark ? "#b3b3b3" : "#5c5c5c"), faint: rd("--text-faint", dark ? "#666666" : "#ababab"), accent: rd("--interactive-accent", "#7852ee") });
-  } finally { p.remove(); }
-}
-
-/** What goes into a file stands on white, in whatever look the app is. */
-const PAPER = { epoch: 0, palette: buildHeatmapPalette(PRINT_THEME), key: "paper" };
-
-function makeCanvasMeasurer(doc: Document) {
-  let ctx: CanvasRenderingContext2D | null = null;
-  const cache = new Map<string, number>();
-  return {
-    measure(text: string, font: string) {
-      if (!text) return 0;
-      const key = `${font}\0${text}`, hit = cache.get(key);
-      if (hit !== undefined) return hit;
-      ctx ??= doc.createElement("canvas")?.getContext?.("2d") ?? null;
-      const w = ctx ? (ctx.font = font, ctx.measureText(text).width) : text.length * 7.2;
-      if (ctx && doc.fonts?.status !== "loading") { cache.set(key, w); if (cache.size > 2048) cache.delete(cache.keys().next().value!); }
-      return w;
-    },
-    clear: () => cache.clear(),
-  };
-}
-
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
   const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>);
   const readLanguage = options.language, now = options.now ?? (() => performance.now());
   let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, active = false, unloaded = false, startedOnce = false, sawMermaid = false, cycle = 0, shownLang: Language = readLanguage();
-  let folderSections: DiagramFolderSections | null = null;
   let fullViewHandler: ((svg: SVGSVGElement) => void) | null = null;
   let copyFeedback: ((ok: boolean) => void) | null = null;
   let wakeModule: (() => Promise<void> | null) | null = null, startingModule: Promise<void> | null = null;
   let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
-  let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0;
+  let styleVersion = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
 
-  const svgLru = new ByteLruCache<PeleRenderResult>(), palettes = new WeakMap<Document, { readonly epoch: number; readonly palette: HeatmapPalette; readonly key: string }>();
-  const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>(), fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>(), pressable = new WeakSet<HTMLElement>();
+  const svgLru = new ByteLruCache<PeleRenderResult>();
+  const handles = new WeakMap<HTMLElement, ManagedHandle>(), pressable = new WeakSet<HTMLElement>();
   const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>(), domObservers = new Map<Document, MutationObserver>();
-  const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
+  const eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
   const listeners = new Set<(entry: DiagramDiagnostic) => void>(), pendingDiagnostics: DiagramDiagnostic[] = [];
+  let live: DiagramLive;
 
   const words = () => WORDS[shownLang];
   const ensureModule = (): Promise<void> => {
@@ -126,22 +92,6 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     return [...docs];
   };
   const markBody = (doc: Document) => [true, settings.orbitTheme, settings.fitWidth, true, settings.fullSizeButton].forEach((on, i) => doc.body?.classList?.toggle(BODY_CLASSES[i]!, on));
-  const paletteFor = (el: HTMLElement) => {
-    if (el.closest(".orbit-diagrams-paper")) return PAPER;
-    const doc = el.ownerDocument;
-    const cached = palettes.get(doc);
-    if (cached && cached.epoch === themeEpoch) return cached;
-    const palette = readDocumentPalette(doc), entry = { epoch: themeEpoch, palette, key: JSON.stringify(palette) };
-    palettes.set(doc, entry); return entry;
-  };
-  const watchFonts = (doc: Document) => {
-    if (!doc.fonts || doc.fonts.status !== "loading" || fontsWatched.has(doc)) return;
-    fontsWatched.add(doc);
-    Promise.resolve(doc.fonts.ready).then(() => {
-      fontsWatched.delete(doc); if (unloaded || !active) return; fontEpoch += 1; measurers.get(doc)?.clear();
-      for (const hm of [...heatmaps]) if (hm.el.ownerDocument === doc) hm.refresh(true);
-    }).catch(() => fontsWatched.delete(doc));
-  };
   const copyDiagram = (svg: SVGSVGElement, notify: boolean): Promise<boolean> => unloaded ? Promise.resolve(false) : copySvgElementAsPng(svg, {
     doc: svg.ownerDocument ?? document,
     win: winOf(svg),
@@ -230,8 +180,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   };
   const hasTrackedInDoc = (doc: Document): boolean => {
     for (const h of mountedHandles) if (h.el.ownerDocument === doc) return true;
-    for (const hm of heatmaps) if (hm.el.ownerDocument === doc) return true;
-    for (const fm of folderMaps) if (fm.el.ownerDocument === doc) return true;
+    if (live.trackedIn(doc)) return true;
     for (const el of deferred.keys()) if (el.ownerDocument === doc) return true;
     return false;
   };
@@ -256,8 +205,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const pruneDisconnected = (onlyDoc?: Document) => {
     for (const h of [...mountedHandles]) if ((!onlyDoc || h.el.ownerDocument === onlyDoc) && !h.el.isConnected) h.destroy();
     for (const h of [...deferred.values()]) if ((!onlyDoc || h.el.ownerDocument === onlyDoc) && !h.el.isConnected) h.destroy();
-    for (const hm of [...heatmaps]) if ((!onlyDoc || hm.el.ownerDocument === onlyDoc) && !hm.el.isConnected) hm.destroy();
-    for (const fm of [...folderMaps]) if ((!onlyDoc || fm.el.ownerDocument === onlyDoc) && !fm.el.isConnected) fm.destroy();
+    live.destroyDisconnected(onlyDoc);
     cleanupObservers(onlyDoc, onlyDoc?.defaultView ?? undefined);
   };
   const watchDocument = (doc: Document | null | undefined) => {
@@ -300,76 +248,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     deferred.set(h.el, h); obs?.observe(h.el);
   };
 
-  class LiveHeatmap {
-    readonly el: HTMLElement; readonly #reqHead: boolean; readonly #onRender?: (r: PeleRenderResult) => void;
-    readonly #signal?: AbortSignal; #onAbort: (() => void) | null = null;
-    source: string; result: PeleRenderResult | undefined; error: unknown;
-    #id = `orbit-diagrams-heat-${++hmSeq}`; #drawn: { readonly width: number; readonly key: string } | null = null; #obs: ResizeObserver | null = null; #dead = false;
-
-    constructor(el: HTMLElement, source: string, reqHead: boolean, onRender?: (r: PeleRenderResult) => void, signal?: AbortSignal) {
-      this.el = el; this.source = source; this.#reqHead = reqHead; if (onRender) this.#onRender = onRender;
-      if (signal) {
-        this.#signal = signal;
-        if (signal.aborted) { this.#dead = true; return; }
-        this.#onAbort = () => this.destroy();
-        signal.addEventListener("abort", this.#onAbort, { once: true });
-      }
-      this.draw(); this.observe();
-    }
-    observe(): void {
-      if (this.#dead || unloaded || !active || !this.el.isConnected) return;
-      heatmaps.add(this); watchFonts(this.el.ownerDocument); watchDocument(this.el.ownerDocument);
-      const win = winOf(this.el);
-      if (!this.#obs && win.ResizeObserver) { this.#obs = new win.ResizeObserver(es => this.refresh(false, es[es.length - 1]?.contentRect?.width)); this.#obs.observe(this.el); }
-    }
-    draw(): void {
-      if (this.#dead) return;
-      const width = roomWidth(this.el) || 640, doc = this.el.ownerDocument, t0 = now(), { palette, key } = paletteFor(this.el);
-      const cacheKey = hashDiagramKey(`hm\0${fontEpoch}\0${key}\0${Math.max(200, Math.round(width))}\0${this.source}\0${Number(this.#reqHead)}`);
-      const finish = (svg: SVGSVGElement, w: number, h: number) => {
-        svg.style.maxWidth = "100%"; svg.style.height = "auto"; this.el.replaceChildren(svg); decorate(this.el);
-        this.error = undefined; this.#drawn = { width, key };
-        this.#onRender?.(this.result = { width: w, height: h, type: "heatmap", mermaidType: "heatmap", links: [], svg: svg.outerHTML });
-      };
-      const hit = doc.fonts?.status !== "loading" ? svgLru.get(cacheKey) : undefined, cached = hit?.svg ? parseSvgNode(doc, isolateSvgIds(hit.svg, this.#id)) : null;
-      if (cached) return finish(cached, hit?.width ?? width, hit?.height ?? 120);
-      try {
-        let m = measurers.get(doc); if (!m) measurers.set(doc, m = makeCanvasMeasurer(doc));
-        const model = parseHeatmap(this.source, { requireHeader: this.#reqHead }), rendered = renderHeatmapSvg(model, { palette, width: Math.max(200, width), idPrefix: this.#id, measureText: m.measure });
-        const node = parseSvgNode(doc, rendered.svg);
-        if (!node) throw new Error("Failed to parse heatmap SVG.");
-        finish(node, rendered.width, rendered.height);
-        if (doc.fonts?.status !== "loading") svgLru.put(cacheKey, { svg: rendered.svg, width: rendered.width, height: rendered.height, type: "heatmap" }, rendered.svg.length);
-        perf("heatmap", t0, { rows: model.rows.length, columns: model.columns.length });
-      } catch (err) { diag("warn", "heatmap-error", undefined, { engine: "pele" }); this.error = err; this.#drawn = null; tellWrong(this.el, err, this.source); }
-    }
-    refresh(force = false, measured?: number): void {
-      if (this.#dead || unloaded || !active) return;
-      if (!this.el.isConnected) { this.destroy(); return; }
-      const width = Number.isFinite(measured) && measured! > 0 ? measured! : roomWidth(this.el);
-      if (!width) return;
-      const moved = this.#drawn !== null && (Math.abs(width - this.#drawn.width) / this.#drawn.width > 0.06 || paletteFor(this.el).key !== this.#drawn.key);
-      if (force || (!this.#drawn && this.error === undefined) || moved) this.draw();
-    }
-    update(next: string): void {
-      if (this.#dead) return;
-      if (!this.el.isConnected) { this.destroy(); return; }
-      if (next !== this.source || !this.#drawn) { this.source = next; this.draw(); }
-    }
-    destroy(): void {
-      if (this.#dead) return;
-      this.#dead = true;
-      if (this.#signal && this.#onAbort) this.#signal.removeEventListener("abort", this.#onAbort);
-      this.#onAbort = null;
-      this.#obs?.disconnect(); this.#obs = null;
-      heatmaps.delete(this);
-      cleanupObservers(this.el.ownerDocument, winOf(this.el));
-    }
-  }
-
   class ManagedHandle implements PeleHandle {
     readonly el: HTMLElement; #given: Record<string, unknown>; #opts: Record<string, unknown>;
-    #inner: PeleHandle | LiveHeatmap | null = null; #pending: string | undefined; #failure: unknown; #hm = false; #dead = false; #released = false;
+    #inner: MountedDiagramHandle | null = null; #pending: string | undefined; #failure: unknown; #hm = false; #dead = false; #released = false;
 
     constructor(el: HTMLElement, text: string, opts: Record<string, unknown> = {}) {
       this.el = el; this.#given = opts; this.#opts = this.#wrap(opts);
@@ -387,7 +268,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (unloaded || !active) { this.#hm = false; this.#inner = peleOriginal.mount(this.el, text, this.#given); this.#pending = undefined; return; }
       void ensureModule();
       const t0 = now(), hm = Boolean(detectHeatmapSource(text));
-      if (hm) this.#inner = new LiveHeatmap(this.el, text, true, this.#opts["onRender"] as ((r: PeleRenderResult) => void) | undefined);
+      if (hm) this.#inner = live.heatmap(this.el, text, true, this.#opts["onRender"] as ((r: PeleRenderResult) => void) | undefined);
       else {
         const opts = mountOptions(this.#opts), { onRender, ...drawing } = opts, key = opts["zoom"] === false ? peleCacheKey(settings.orbitTheme, text, drawing) : null;
         const hit = key ? svgLru.get(key) : undefined, node = hit?.svg ? parseSvgNode(this.el.ownerDocument, isolateSvgIds(hit.svg)) : null;
@@ -433,7 +314,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
         return;
       }
       if ((this.#hm && off) || (!off && Boolean(detectHeatmapSource(text)) !== this.#hm)) { this.#inner.destroy(); if (off) this.#nativeMount(text); else this.#begin(text); return; }
-      if (this.#inner instanceof LiveHeatmap) this.#inner.update(text); else { this.#inner.update(text, off ? this.#given : mountOptions(this.#opts)); this.#told(text); }
+      if (this.#hm) this.#inner.update(text); else { this.#inner.update(text, off ? this.#given : mountOptions(this.#opts)); this.#told(text); }
     }
     /** Pele writes its own message into the place; ours says it in the words of the person. */
     #told(text: string): void { if (!unloaded && active && this.#inner?.error) { diag("warn", "render-refused"); tellWrong(this.el, this.#inner.error, text); } }
@@ -448,7 +329,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (!off && !this.el.isConnected) { this.destroy(); return; }
       if (!off && this.el.isConnected) { mountedHandles.add(this); watchDocument(this.el.ownerDocument); }
       if (!this.#inner) { if (this.#failure === undefined) { if (off && this.#pending !== undefined) this.#nativeMount(this.#pending); else if (!off) defer(this); } return; }
-      if (this.#inner instanceof LiveHeatmap) this.#inner.refresh(false); else this.#inner.refresh();
+      if (this.#hm) this.#inner.refresh(false); else this.#inner.refresh();
     }
     release(): void {
       const source = this.#inner?.source ?? this.#pending;
@@ -489,50 +370,6 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
   }
 
-  const vaultLookup = (): FolderVaultLike => { const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null; return { name: app.vault?.getName?.() ?? "Vault", root, get: p => { const n = normalizeVaultPath(p); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); } }; };
-  const splitApi = (): SplitViewLike | null => folderSections ?? options.getSplit?.() ?? null;
-  const mapLabels = (): FolderMapLabels => { const t = words(); return { upper: t.mapUpper, middle: t.mapMiddle, agent: t.mapAgent }; };
-
-  class LiveFolderMap {
-    readonly el: HTMLElement; readonly source: string; readonly #signal: AbortSignal; #onAbort: (() => void) | null = null;
-    #text: string | null = null; #drawn: Component | null = null; #ver = 0; #dead = false;
-    constructor(el: HTMLElement, source: string, signal: AbortSignal) {
-      this.el = el; this.source = source; this.#signal = signal;
-      if (signal.aborted || unloaded || !active) { this.#dead = true; return; }
-      el.classList.add("orbit-folder-map"); folderMaps.add(this); watchDocument(el.ownerDocument);
-      this.#onAbort = () => this.destroy();
-      signal.addEventListener("abort", this.#onAbort, { once: true }); void this.draw();
-    }
-    changed(): void { if (this.#dead || unloaded || !active) return; if (!this.el.isConnected) { this.destroy(); return; } void this.draw(); }
-    async draw(): Promise<void> {
-      if (this.#dead || unloaded || !active) return;
-      const t0 = now(), vault = vaultLookup(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
-      if (text === this.#text) return;
-      const ver = ++this.#ver, existing = this.el.querySelector(".mermaid") as HTMLElement | null, handle = existing ? handles.get(existing) : undefined;
-      if (this.#drawn && handle) { try { handle.update(text); if (!handle.error) { this.#text = text; perf("folder-map", t0); return; } } catch {} }
-      if (typeof MarkdownRenderer?.render === "function") {
-        const body = this.el.ownerDocument.createElement("div"), comp = new Component();
-        body.className = "orbit-folder-map-body"; comp.load();
-        try {
-          await MarkdownRenderer.render(app, `\`\`\`mermaid\n${text}\n\`\`\``, body, "", comp);
-          if (this.#dead || unloaded || !active || ver !== this.#ver) { comp.unload(); return; }
-          this.#drawn?.unload(); this.#drawn = comp; this.#text = text; this.el.replaceChildren(body); perf("folder-map", t0); return;
-        } catch { comp.unload(); }
-      }
-      const svg = parseSvgNode(this.el.ownerDocument, renderFolderMapSvg(vault, opts, { theme: this.el.ownerDocument.body?.classList?.contains("theme-dark") ? "dark" : "light", split }).svg);
-      if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.#text = text; this.el.replaceChildren(frame); syncTools(frame, true); perf("folder-map", t0); }
-      else if (!this.#drawn) { diag("warn", "folder-map-error"); tellWrong(this.el, words().mapError); }
-    }
-    destroy(): void {
-      if (this.#dead) return;
-      this.#dead = true;
-      if (this.#onAbort) this.#signal.removeEventListener("abort", this.#onAbort);
-      this.#onAbort = null;
-      folderMaps.delete(this); this.#drawn?.unload(); this.#drawn = null;
-      cleanupObservers(this.el.ownerDocument, winOf(this.el));
-    }
-  }
-
   const renderPele = (candidate: PeleEngine, text: string, opts?: Record<string, unknown>): PeleRenderResult => {
     if (unloaded || !active) return candidate.render(text, opts);
     const t0 = now();
@@ -568,13 +405,23 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     catch (err) { diag("warn", "renderer-error", undefined, { name: err instanceof Error ? err.name : "Error" }); }
     return peleOriginal;
   };
+  const updateMermaid = (el: HTMLElement | null, text: string): boolean => {
+    const handle = el ? handles.get(el) : undefined;
+    if (!handle) return false;
+    try { handle.update(text); return !handle.error; } catch { return false; }
+  };
+  live = createLiveDiagrams({
+    app, cache: svgLru, words: () => WORDS[shownLang], isLive: () => !unloaded && active, report: { now, diag, perf },
+    parseSvgNode, decorate, syncTools, tellWrong, watchDocument, releaseObservers: cleanupObservers, updateMermaid,
+    ...(options.getSplit ? { getSplit: options.getSplit } : {}),
+  });
   const filterFolderNode = (node: FolderNode, allow: (path: string) => boolean): FolderNode => ({
     name: node.name,
     path: node.path,
     ...(node.children ? { children: node.children.filter(c => !Array.isArray(c.children) || allow(c.path)).map(c => Array.isArray(c.children) ? filterFolderNode(c, allow) : c) } : {}),
   });
   const filteredVault = (canSee: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean }): FolderVaultLike => {
-    const base = vaultLookup();
+    const base = live.vault();
     return {
       name: base.name,
       root: base.root ? filterFolderNode(base.root, canSee.list) : null,
@@ -586,10 +433,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     };
   };
   const checker = createDiagramChecker({
-    getVault: vaultLookup, getSplit: splitApi, getLabels: mapLabels, loadPele,
+    getVault: live.vault, getSplit: live.split, getLabels: live.labels, loadPele,
     mountOptions: () => mountOptions({}), styleVersion: () => styleVersion, themeOn: () => settings.orbitTheme, isUnloaded: () => unloaded,
   });
-  const redrawFolderMaps = debounce(() => { for (const map of [...folderMaps]) map.changed(); }, 400, true);
   const probe = probePele(globalObj, options.cssText);
 
   const host: DiagramDiagnosticHost = {
@@ -607,13 +453,12 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (active && !unloaded) {
         refreshAllTools();
         refreshWrongs();
-        for (const map of [...folderMaps]) map.changed();
+        live.redrawFolderMaps();
       }
       return true;
     },
     setFolderSections(sections) {
-      folderSections = sections;
-      redrawFolderMaps();
+      live.setFolderSections(sections);
     },
     setFullViewHandler(handler) {
       fullViewHandler = handler;
@@ -634,22 +479,21 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       return exportDiagramPng(svg);
     },
     refreshFolderMaps() {
-      redrawFolderMaps();
+      live.refreshFolderMaps();
     },
     redrawAll(all = false) {
       if (unloaded || !active) return;
       styleVersion += 1; pruneDisconnected(); refreshAllTools();
       for (const h of [...mountedHandles]) h.restyle();
-      for (const hm of [...heatmaps]) hm.refresh(true);
-      for (const map of [...folderMaps]) map.changed();
+      live.redrawAll();
       if (all) app.workspace?.trigger?.("post-processor-change");
     },
     check(target: string, readNote: (path: string) => Promise<DiagramNoteRead>, canSeeFolder?: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean }): Promise<DiagramCheckReport> {
       const run = () => checker.check(target, { readNote, ...(canSeeFolder ? { getVault: () => filteredVault(canSeeFolder) } : {}) });
       return (checkQueue = checkQueue.then(run, run));
     },
-    mountHeatmap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); el.classList.add("orbit-diagrams-frame"); new LiveHeatmap(el, source, false, undefined, signal); },
-    mountFolderMap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); new LiveFolderMap(el, source, signal); },
+    mountHeatmap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); live.mountHeatmap(el, source, signal); },
+    mountFolderMap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); live.mountFolderMap(el, source, signal); },
   };
 
   function start(): void {
@@ -665,7 +509,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     const ws = app.workspace;
     if (ws?.on) {
       eventRefs.push(
-        ws.on("css-change", () => { themeEpoch += 1; pruneDisconnected(); for (const hm of [...heatmaps]) hm.refresh(false); }),
+        ws.on("css-change", () => { pruneDisconnected(); live.themeChanged(); }),
         ws.on("layout-change", () => pruneDisconnected()),
         ws.on("active-leaf-change", () => pruneDisconnected()),
         ws.on("window-open" as never, ((win: { doc?: Document }, opened?: Window) => { const d = win?.doc ?? opened?.document; if (d && active && !unloaded) markBody(d); }) as never),
@@ -673,8 +517,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
           const w = win?.win ?? closed;
           if (!w) return;
           for (const h of [...mountedHandles]) if (winOf(h.el) === w) h.destroy();
-          for (const hm of [...heatmaps]) if (winOf(hm.el) === w) hm.destroy();
-          for (const fm of [...folderMaps]) if (winOf(fm.el) === w) fm.destroy();
+          live.destroyWindow(w);
           lazyObservers.get(w)?.disconnect(); lazyObservers.delete(w);
           const d = w.document;
           if (d) { domObservers.get(d)?.disconnect(); domObservers.delete(d); }
@@ -683,8 +526,8 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
     ws?.onLayoutReady?.(() => {
       if (unloaded || !active || gen !== cycle) return;
-      for (const ev of ["create", "delete", "rename"] as const) { const ref = app.vault?.on?.(ev as never, ((file: TAbstractFile) => { if (Array.isArray((file as TFolder)?.children)) redrawFolderMaps(); }) as never); if (ref) vaultRefs.push(ref); }
-      if (folderMaps.size) redrawFolderMaps();
+      for (const ev of ["create", "delete", "rename"] as const) { const ref = app.vault?.on?.(ev as never, ((file: TAbstractFile) => { if (Array.isArray((file as TFolder)?.children)) live.refreshFolderMaps(); }) as never); if (ref) vaultRefs.push(ref); }
+      if (live.hasFolderMaps()) live.refreshFolderMaps();
     });
     if (gen > 1) {
       for (const doc of documents()) for (const el of doc.querySelectorAll<HTMLElement>(".mermaid")) handles.get(el)?.reattach();
@@ -696,7 +539,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     const wasActive = active;
     if (!wasActive && !permanent) return;
     active = false; cycle += 1; sawMermaid = false; startingModule = null; pendingDiagnostics.length = 0;
-    fullViewHandler = null; copyFeedback = null; redrawFolderMaps.cancel?.();
+    fullViewHandler = null; copyFeedback = null;
     for (const ref of eventRefs.splice(0)) app.workspace?.offref?.(ref);
     for (const ref of vaultRefs.splice(0)) app.vault?.offref?.(ref);
     const hadPele = Boolean(restorePele);
@@ -704,7 +547,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     for (const obs of lazyObservers.values()) obs.disconnect();
     for (const obs of domObservers.values()) obs.disconnect();
     lazyObservers.clear(); domObservers.clear(); deferred.clear();
-    for (const item of [...heatmaps, ...folderMaps]) item.destroy();
+    live.destroyAll();
     const hadHandles = mountedHandles.size > 0;
     for (const h of [...mountedHandles]) h.release();
     peleOriginal = null;

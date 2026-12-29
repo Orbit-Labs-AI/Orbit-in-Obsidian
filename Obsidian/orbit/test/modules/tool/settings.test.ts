@@ -284,7 +284,7 @@ test("tool.approvals mentions private sharing only in a team workspace and place
         load: async () => render as never,
       }],
     });
-    const agentsPage = groups[0]?.rows.find(row => row.id === "agents");
+    const agentsPage = groups.flatMap(group => group.rows).find(row => row.id === "agents");
     assert.ok(agentsPage && "groups" in agentsPage);
     const starting = agentsPage.groups.find(group => group.id === "agents/starting");
     assert.ok(starting?.rows.some(row => row.id === "part:tool.approvals"));

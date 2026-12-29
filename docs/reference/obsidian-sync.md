@@ -9,7 +9,7 @@ Shows Obsidian Sync status and limits on this device.
 | Module | `obsidian-sync` |
 | Needs | `host`, [`sync`](sync.md) |
 | Availability | Can be switched off; Personal space |
-| Platforms | 4 not stated |
+| Platforms | 4 all |
 
 ## Operations
 

@@ -68,8 +68,8 @@ export const obsidianSyncState = settingsPart({
   feature: "obsidian-sync.settings-status",
   name: { zh: "Obsidian Sync 状态", en: "Obsidian Sync status" },
   icon: "refresh-cw",
-  at: "sync/method",
-  order: 20,
+  at: "sync",
+  order: 10,
 });
 
 export const obsidianSyncModule = contract({

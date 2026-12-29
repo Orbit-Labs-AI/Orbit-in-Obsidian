@@ -1,25 +1,23 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { FINDS } from "../../../src/modules/config/finds.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { test } from "node:test";
+import { FINDS } from "../../../src/modules/config/finds.ts";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 
-const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
 const loadRegister = (): { data: RegisterSetting; num: number }[] =>
-  fs.readFileSync(path.join(dataDir, "register.jsonl"), "utf8")
-    .trim().split(/\r?\n/).map((line, i) => ({ data: JSON.parse(line) as RegisterSetting, num: i + 1 }));
+  allSettings().map((data, i) => ({ data: structuredClone(data), num: i + 1 }));
 const loadFinds = (): any[] => structuredClone([...FINDS]);
 
 test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
   assert.deepEqual(result.errors, []);
-  assert.equal(result.summary.settings, loadRegister().length);
+  assert.equal(result.summary.settings, allSettings().length);
   assert.ok(result.summary.settings >= 77);
   assert.equal(result.summary.pages, PAGES.length);
   assert.ok(result.summary.pages >= 11);
   assert.ok(result.summary.sentences >= 380);
+  assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 
 test("ui-19: the device trust record is never offered as a single text setting", () => {
@@ -29,14 +27,14 @@ test("ui-19: the device trust record is never offered as a single text setting",
 test("a search word cannot name a team for someone working alone", () => {
   const register = loadRegister(), row = register.find(({ data }) => data.id === "split.default-move-scope")!;
   row.data = { ...row.data, words: [{ zh: "文件", en: "team files" }] };
-  assert.ok(checkSettings({ overrides: { register }, checkSources: false }).errors.some(e => e.includes("somebody who works alone")));
+  assert.ok(checkSettings({ overrides: { register, declared: [], tested: new Set() }, checkSources: false }).errors.some(e => e.includes("somebody who works alone")));
 });
 
 test("ten planted faults in the settings register are each caught", () => {
   const mutateRegister = (edit: (rows: { data: RegisterSetting; num: number }[]) => void) => {
     const rows = loadRegister();
     edit(rows);
-    return checkSettings({ overrides: { register: rows }, checkSources: false }).errors;
+    return checkSettings({ overrides: { register: rows, declared: [], tested: new Set() }, checkSources: false }).errors;
   };
 
   const f1 = mutateRegister(rows => {

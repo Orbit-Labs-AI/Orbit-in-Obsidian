@@ -15,7 +15,7 @@ export const replaceBuiltinPdf = setting({
   level: "main",
   agent: "may",
   name: { zh: "替换自带 PDF 导出", en: "Replace built-in PDF export" },
-  what: { zh: "Orbit 的导出可以选择版式、字体、页眉和页脚。", en: "Orbit's export offers layout, fonts, headers and footers." },
+  what: { zh: "让这台设备上的“导出为 PDF”命令打开 Orbit 的导出弹窗，以支持纸张版式、字体、页眉页脚与书签设置。停用后恢复使用 Obsidian 自带的 PDF 导出。", en: "Routes “Export to PDF” on this device to Orbit's export dialog, adding layout, font, header, footer, and bookmark options. Disable to use Obsidian's built-in PDF export instead." },
   words: [
     { zh: "导出 PDF 打印 排版 替换 菜单", en: "export pdf print replace builtin menu" },
     { zh: "导出 PDF 还是旧的样式 想用回自带导出", en: "pdf export uses obsidian default instead of orbit" },
@@ -38,7 +38,7 @@ export const pdfCustomCss = setting({
   level: "advanced",
   agent: "may",
   name: { zh: "PDF 导出附加样式", en: "Extra CSS for PDF export" },
-  what: { zh: "排在 Orbit 自己的样式之后，只影响导出的文件。", en: "It comes after Orbit's own styles and touches only the exported file." },
+  what: { zh: "添加仅在导出 PDF 时生效的自定义 CSS 规则，加载顺序位于 Orbit 默认打印样式之后。不影响 Obsidian 编辑器内的界面或笔记显示。", en: "Custom CSS rules applied after Orbit's built-in print styles when exporting PDFs. Affects exported files only and never alters Obsidian's interface." },
   words: [
     { zh: "CSS 样式 PDF 自定义 排版 字体 打印样式", en: "css custom style pdf print typography stylesheet" },
     { zh: "怎么改导出 PDF 的字体和间距", en: "customize exported pdf styling" },

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
 import { accept, add, added, base, deskModule, drive, erase, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
@@ -343,6 +343,96 @@ test("a nested write consumes only its own inspection once and never sees a diff
   await assert.rejects(world.finish(me.call(outer, { id: "twice" })), { code: "failed" });
   await world.finish(me.call(outer, { id: "once" }));
   assert.deepEqual(seen, ["checked twice", "checked once"]);
+});
+
+async function preparedWrites(t: TestContext, agent: "may" | "never" = "may") {
+  const inner = operation({ ...base("inner"), id: "writer.inner", does: "write", agent, input: given, writes: [], says: () => "inner" });
+  const outer = operation({ ...base("outer"), id: "batch.outer", does: "write", agent: "may", input: given, writes: [], with: [inner], says: () => "outer" });
+  const release = Promise.withResolvers<void>();
+  const looks: string[] = [], checks: string[] = [], decisions: string[] = [];
+  let permitted = true, reads = 0, held: AbortSignal | undefined;
+  const writer = drive(contract({ id: "writer", operations: { inner } }), () => ({ operations: { inner: {
+    async look({ id }: { id: string }, eye: kernel.Eye) {
+      looks.push(id);
+      if (id === "hold") {
+        held = eye.signal;
+        await release.promise;
+      }
+      return id;
+    },
+    do(_tx: kernel.Tx, _input: unknown, checked: string) { decisions.push(checked); },
+  } } }));
+  const batch = drive(contract({ id: "batch", operations: { outer } }), () => ({ operations: { outer: {
+    async look() {},
+    prepare(input: { id: string }) {
+      if (input.id === "broken") throw new Error("cannot prepare");
+      return { get operation() { reads++; return inner; }, input };
+    },
+    do(tx: kernel.Tx, input: { id: string }) { tx.do(inner, input); },
+  } } }));
+  const guard = drive(contract({ id: "access", guards: true }), () => ({ guard: {
+    sees: () => true,
+    may({ operation, input }: kernel.Asked) {
+      if (operation !== inner || !input) return allow();
+      checks.push((input as { id: string }).id);
+      return permitted ? allow() : { yes: false, code: "not-allowed", says: words("withdrawn") };
+    },
+  } }));
+  const desk = await start([writer, batch, guard]);
+  t.after(async () => { release.resolve(); await desk.device.close(); });
+  return { ...desk, inner, outer, looks, checks, decisions, held: () => held, release: release.resolve, revoke: () => { permitted = false; }, reads: () => reads };
+}
+
+test("a prepared dry run loses the outer instance when its module restarts during the inner inspection", { tags: ["ops.check-access"] }, async t => {
+  const { world, orbit, me, outer, release, looks, decisions, held } = await preparedWrites(t);
+  const preview = me.call(outer, { id: "hold" }, { dry: true });
+  assert.equal(await settle(world, preview), "pending");
+  assert.deepEqual(looks, ["hold"]);
+  for (const on of [false, true]) {
+    assert.equal(await settle(world, me.call(switchModule, { module: "batch", on, for: "person" }, { press: orbit.press() })), "done");
+  }
+  assert.equal(await settle(world, orbit.part("batch").start()), "done");
+  assert.equal(held()?.aborted, true);
+  release();
+  await assert.rejects(world.finish(preview), { code: "off" });
+  assert.deepEqual(decisions, []);
+});
+
+test("a prepared inspection rechecks the inner permission after waiting for a reader", { tags: ["ops.check-access"] }, async t => {
+  const { world, orbit, me, inner, outer, checks, looks, release, revoke } = await preparedWrites(t);
+  const reading = orbit.as({ person: "bea" }, "window").call(inner, { id: "hold" });
+  assert.equal(await settle(world, reading), "pending");
+  const writing = me.call(outer, { id: "waiting" });
+  assert.equal(await settle(world, writing), "pending");
+  assert.ok(checks.includes("waiting"));
+  assert.deepEqual(looks, ["hold"]);
+  revoke();
+  release();
+  await assert.rejects(world.finish(reading), { code: "not-allowed" });
+  await assert.rejects(world.finish(writing), { code: "not-allowed" });
+  assert.deepEqual(looks, ["hold"]);
+});
+
+test("a prepared person-only write must have a press before its inspection, except for previews", { tags: ["ops.check-access"] }, async t => {
+  const { world, orbit, me, outer, looks } = await preparedWrites(t, "never");
+  await assert.rejects(world.finish(me.call(outer, { id: "no-press" })), { code: "person-only" });
+  await world.finish(me.call(outer, { id: "preview" }, { dry: true }));
+  await world.finish(me.call(outer, { id: "pressed" }, { press: orbit.press() }));
+  assert.deepEqual(looks, ["preview", "pressed"]);
+});
+
+test("a prepared write reports preparation errors like decision errors", { tags: ["ops.check-access"] }, async t => {
+  const { world, orbit, me, outer, looks } = await preparedWrites(t);
+  await assert.rejects(world.finish(me.call(outer, { id: "broken" })), { code: "failed" });
+  assert.deepEqual(looks, []);
+  assert.deepEqual(orbit.problems.map(problem => String(problem.error)), ["Error: cannot prepare"]);
+});
+
+test("a prepared write reads the requested operation only once", { tags: ["ops.check-access"] }, async t => {
+  const { world, me, outer, reads, decisions } = await preparedWrites(t);
+  await world.finish(me.call(outer, { id: "checked" }));
+  assert.deepEqual(decisions, ["checked"]);
+  assert.equal(reads(), 1);
 });
 
 test("the module's voice cannot pass a private record on through a silent transaction or a job", { tags: ["ops.check-access"] }, async () => {

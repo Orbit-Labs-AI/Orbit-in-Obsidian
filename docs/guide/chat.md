@@ -10,9 +10,9 @@ Before asking AlphainO, set the model and spending limit in [Choose models and l
 
 Keep API keys and subscription credentials in your local sign-in settings, never in a message.
 
-Open **Find in settings** from the command palette, go to **Agents**, and look under **Answers**:
+Open **Find in settings** from the command palette, go to **Agents**, and look under **Answers and spending**:
 
-- Set **Length of answers** to **As needed**, **Short**, or **Thorough**. This is guidance for AlphainO; what you ask for in a question comes first.
+- Set **Answer length** to **As needed**, **Short**, or **Thorough**. This is guidance for AlphainO; what you ask for in a question comes first.
 - Write **Instructions for AlphainO** for private chats.
 
 AlphainO reads the latest version of what you asked about right before the request leaves, and continues from saved state if Orbit restarts while it is working. If a run reads a private record, Orbit keeps that answer out of shared places until you decide yourself.

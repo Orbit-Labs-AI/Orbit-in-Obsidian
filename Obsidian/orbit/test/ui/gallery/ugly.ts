@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Entries, Fact } from "../../../src/ui/entries.ts";
-import { Chip, ItemLink, PersonMark, StateMark, Time, asWritten, type ColumnsProps, type Lane, type Words } from "../../../src/ui/index.ts";
+import { Chip, ItemLink, PersonMark, StateMark, Time, asWritten, type ColumnsProps, type Lane, type ScheduleGroup, type ScheduleItem, type Words } from "../../../src/ui/index.ts";
 import data from "./ugly.json" with { type: "json" };
 
 export type Task = {
@@ -40,3 +40,28 @@ const lanes: readonly Lane[] = Object.entries(STATES).map(([id, name]) => ({ id,
 const laneOf = (task: Task) => task.status;
 /** The same rows in columns: what List has, and how they are divided. */
 export const uglyColumns = (place: string, rows: readonly Task[] = all.tasks): ColumnsProps<Task> => ({ ...uglyEntries(place, rows), lanes, lane: laneOf, by: "state" });
+
+/** The 200 ugly tasks mapped directly into Schedule items and project groups. */
+export const uglySchedule = (rows: readonly Task[] = all.tasks): { readonly today: string; readonly groups: readonly ScheduleGroup[]; readonly items: readonly ScheduleItem[] } => {
+  const projectNames = new Map(all.projects.map(p => [p.id, p.name]));
+  return {
+    today: all.today,
+    groups: all.projects.map(({ id, name }) => ({ id, name: asWritten(name) })),
+    items: rows.map(task => ({
+      id: task.id,
+      number: task.id,
+      title: task.title,
+      due: task.due ?? null,
+      state: task.status,
+      done: closed(task),
+      share: task.progress ? task.progress[0] / task.progress[1] : undefined,
+      group: task.project,
+      parent: task.parent,
+      under: task.project ? projectNames.get(task.project) : undefined,
+      dependsOn: task.blockedBy,
+      owner: task.owner && who.has(task.owner)
+        ? { name: who.get(task.owner)!, kind: task.owner === all.workspace.me ? "me" : agents.has(task.owner) ? "agent" : "person" }
+        : undefined,
+    })),
+  };
+};

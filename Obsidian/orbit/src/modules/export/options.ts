@@ -111,7 +111,7 @@ const typed = (value: PdfSettings[Key]) => typeof value === "number" ? String(va
 export const through = (read: () => string, write: (id: string) => void) => ({ peek: read, get value() { return read(); }, set value(id: string) { write(id); } }) as State<string>;
 
 export function control(narrow: boolean, key: string, label: Words, child: Child): Child {
-  return narrow ? h(SettingRow, { key, label }, child) : child;
+  return narrow ? h(SettingRow, { key, name: label }, child) : child;
 }
 
 export function select(key: string, label: Words, value: State<string>, options: readonly Option[], pick?: (id: string) => void): Child {
@@ -157,7 +157,7 @@ export class Options {
         const { key, name, what } = line;
         if (!("choices" in line || "unit" in line)) return h(Switch, { key, label: name, on: this.flag(line.key),
           ...what && { note: what }, ...now[key] !== DEFAULT_SETTINGS[key] && { onReset: () => { this.#restore(key); } } });
-        return [h(SettingRow, { key, label: name }, this.#control(line)), what && h(SettingIntro, { key: key + "-note", text: what })];
+        return h(SettingRow, { key, name, ...what && { what } }, this.#control(line));
       }),
     ];
   }
@@ -171,7 +171,7 @@ export class Options {
     return [
       select("choices", label, through(() => isOwn ? OWN : value.value, () => {}), all, id => {
         together(() => { this.#typing.value = id === OWN ? key : null; if (id !== OWN) value.value = id; });
-        if (id === OWN) this.#onFocus?.(".orbit-setting-line input[data-first]");
+        if (id === OWN) this.#onFocus?.(".orbit-setting-row input[data-first]");
       }),
       isOwn && h(PlainField, { key: "own", label, place: "cell", value, first: isAsked }),
     ];

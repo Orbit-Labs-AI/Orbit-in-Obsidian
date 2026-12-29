@@ -189,9 +189,9 @@ async function team(t: TestContext, kind: "solo" | "team" = "team", supported = 
     ...modules.filter(({ of }) => ["docmodel", "guard", "sync", "transfer"].includes(of.id)),
     { of: care, load: async () => ({ default: implement(care, careHandlers) }) },
   ], "gh-ada");
-  const local = { old: false, held: false, during: () => {}, rebuild: async () => 0 };
+  const local = { old: false, held: false, apart: null as Transport["state"]["says"], during: () => {}, rebuild: async () => 0 };
   const road: Transport = {
-    state: { phase: "settled", waiting: 0, since: null, says: null, cause: null },
+    get state() { return { phase: "settled" as const, waiting: 0, since: null, apart: !!local.apart, says: local.apart, cause: null }; },
     watch: () => () => {}, held: () => [], choices: () => null, place: () => null,
     choose: async () => false, keepBranch: async () => false, followAgain: async () => false,
     use() {}, nudge() {}, async now() {}, suspend(on) { local.held = on; }, async drained() { local.during(); },
@@ -249,6 +249,21 @@ test("personal vaults and unsupported transports have no shared action even for 
     await rejects(preview());
     equal(commits.length, 0);
   }
+});
+
+test("shared cleanup refuses a settled branch that is apart, even after preview", { tags: ["system.clean-shared"] }, async t => {
+  const { world, orbit, local, preview, migrate, accept, commits } = await team(t);
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  local.old = true;
+  await migrate();
+  const id = (await preview()).preview!;
+  const says = { en: "Incoming changes are pending.", zh: "有收到的修改尚待处理。" };
+  local.apart = says;
+  await rejects(accept(id), { code: "busy" });
+  equal(local.held, false);
+  await rejects(preview(), { code: "busy", says });
+  equal(commits.length, 0);
 });
 
 test("a concurrent agent rebuild cannot take over the maintainer's sync release after cleanup commits", { tags: ["system.clean-shared"] }, async t => {

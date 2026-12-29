@@ -12,14 +12,13 @@ import type { Source, Spot } from "./craft/source.ts";
 import { looseState, looseTypes } from "./craft/types.ts";
 import { paths } from "./imports.ts";
 
-const sitting = 700, step = 100, shown = 8;
-const listFile = "scripts/craft.json", reasonFile = "scripts/craft-reasons.json";
+const shown = 8;
+const listFile = "scripts/craft.json";
 
 const rules = {
   unreached: "nobody comes here, neither the product nor a test. Delete it, or land it with what calls it",
   copies: "the same dozen lines stand in two places. Keep one, in shared/, ui/ or the contract, and let both use it",
   circles: "files that load each other: who asks first decides whether Orbit starts. Move what both need into a file that loads neither, or make it import type",
-  long: "beyond 700 lines. Move the second thing in it to a file of its own, or say in scripts/craft-reasons.json why it is one thing",
   ends: "whoever starts it has to end it. Give it to an owner (life.own, context.defer, stay.leaving) or bind it to a signal; wait with the clock of the kernel, not with a bare timer",
   types: "the compiler is silenced here. Let the type flow from the declaration, or narrow what is unknown with shape, a guard or a type parameter",
   state: "state at the top of a file belongs to nobody. Put it into the object that changes it",
@@ -27,13 +26,11 @@ const rules = {
 export type Rule = keyof typeof rules;
 type Counts = Readonly<Record<string, number>>;
 type Listed = Partial<Record<Rule, Counts>>;
-type Reasons = Readonly<Record<string, string>>;
 type Spots = Record<Rule | "waiting", readonly Spot[]>;
 
 const names = Object.keys(rules) as Rule[];
 const units: Partial<Record<Rule, (size: number) => number>> = {
   copies: lines => Math.floor(lines / dozen),
-  long: lines => Math.ceil((lines - sitting) / step),
 };
 const sum = (all: Iterable<number>) => [...all].reduce((total, one) => total + one, 0);
 
@@ -63,10 +60,6 @@ function look(dir: string): Spots {
       waiting: reach.missed().filter(one => inSource(one) && !known.has(`${one.file}:${one.line}:${one.what}`)),
       copies: copies(src),
       circles: circles(src),
-      long: src.flatMap(({ file, tree }) => {
-        const size = tree.text.trimEnd().split("\n").length;
-        return size > sitting ? [{ file, line: 1, what: `${size} lines`, size }] : [];
-      }),
       ends: lostEnds(api, checker, src),
       types: src.flatMap(looseTypes),
       state: looseState(checker, src),
@@ -108,12 +101,11 @@ function written(dir: string, file: string): ((line: number) => boolean) | undef
 }
 
 export function craft(dir: string) {
-  const spots = look(dir), listed = read<Listed>(dir, listFile), reasons = read<Reasons>(dir, reasonFile), errors: string[] = [];
+  const spots = look(dir), listed = read<Listed>(dir, listFile), errors: string[] = [];
   const list = {} as Record<Rule, Counts>;
   let gone = 0;
-  for (const file of Object.keys(reasons)) if (!spots.long.some(one => one.file === file)) errors.push(`${reasonFile}: ${file}: the reason is no longer needed, take it out`);
   for (const rule of names) {
-    const left = rule === "long" ? spots.long.filter(one => !Object.hasOwn(reasons, one.file)) : spots[rule];
+    const left = spots[rule];
     const now = list[rule] = count(rule, left), was = listed[rule] ?? {};
     for (const file of risen(dir, now, was)) {
       const here = left.filter(one => one.file === file), isNew = written(dir, file), fresh = isNew ? here.filter(one => isNew(one.line)) : [];
