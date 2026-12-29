@@ -62,7 +62,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
       const mine = authorOf(change.wrote(field))?.person === by.person, noted = ["reason", "again", "applied"].includes(field);
       if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
       const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
-      if (by.restores && mine && (noted || field === "outcome" && !apart)) return yes;
+      if (by.restores && mine && (noted || field === "outcome" && !apart && (row.outcome?.tie ? breaks : owns))) return yes;
       if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
         !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
       if (by.restores && counted.includes(field)) {
