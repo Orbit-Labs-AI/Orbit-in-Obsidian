@@ -374,8 +374,10 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     await assert.rejects(one.call(replyTo, { thread, text: "Do not cross" }), refused("private"));
     await assert.rejects(one.call(reopenThread, { thread }), refused("private"));
     await assert.rejects(one.call(undo, { act: closed.act! }), refused("private"));
-    await assert.rejects(hide(one, thread, input.comment), refused("private"));
-    await assert.rejects(hideThread(one, thread), refused("private"));
+    if (initial === "private") {
+      await assert.rejects(hide(one, thread, input.comment), refused("private"));
+      await assert.rejects(hideThread(one, thread), refused("private"));
+    }
     assert.deepEqual(committedActs(one.device).map(line => line.act), before);
     assert.equal(one.comment(input.comment)?.said.text, input.text);
     assert.equal(one.thread(thread)?.resolved, true);
@@ -385,11 +387,30 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     const removed = await hide(one, thread, input.comment);
     const hidden = await hideThread(one, thread);
     scope = initial === "shared" ? "private" : "shared";
+    if (initial === "shared") {
+      await bringBack(one, input.comment);
+      await bringBackThread(one, thread);
+      assert.equal(viewOf(one, thread).visible[0]?.said.text, input.text);
+      continue;
+    }
     await assert.rejects(bringBack(one, input.comment), refused("private"));
     await assert.rejects(bringBackThread(one, thread), refused("private"));
     await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
     await assert.rejects(one.call(undo, { act: hidden.act! }), refused("private"));
   }
+});
+
+test("a private-page lookup cannot authorize an earlier shared deletion once the live answer becomes unknown", { tags: ["comment.delete"] }, async () => {
+  let moved = false;
+  const { one } = await start(["me"], { moduleOptions: {
+    privacy: () => moved ? "private" : "shared",
+    currentPrivacy: () => moved ? "unknown" : "shared",
+  } });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Original" });
+  moved = true;
+  await assert.rejects(hide(one, thread, comment), refused("private"));
+  await assert.rejects(hideThread(one, thread), refused("private"));
+  assert.equal(viewOf(one, thread).visible[0]?.said.text, "Original");
 });
 
 test("unresolved targets and the default unclassified module fail closed without writing", { tags: ["comment.write"] }, async () => {
@@ -917,15 +938,15 @@ test("undo rechecks the thread before taking back a reply or a new discussion", 
 });
 
 test("undo of a comment-only deletion or restore checks the privacy of the note behind the thread", { tags: ["comment.delete"] }, async () => {
-  let shared = true;
-  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  let visible = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => visible ? "shared" : "unknown" } });
   const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Mine" });
   const removed = await hide(one, thread, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
-  shared = true;
+  visible = true;
   const restored = await bringBack(one, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: restored.act! }), refused("private"));
   assert.equal(one.comment(comment)?.said.text, "Mine");
 });
@@ -1279,7 +1300,11 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     refused("unknown-author"),
   );
 
-  for (visibility of ["private", "unknown"] as const) {
+  visibility = "private";
+  await assert.rejects(hide(two, thread, first.out.comment), refused("not-yours"));
+  await assert.rejects(hideThread(two, thread), refused("not-yours"));
+  visibility = "unknown";
+  {
     const actsBefore = committedActs(one.device).length;
     await assert.rejects(
       one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) }),
@@ -1294,7 +1319,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   visibility = "shared";
   await one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) });
   const deletedFirst = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
-  visibility = "private";
+  visibility = "unknown";
   await assert.rejects(
     one.call(restoreComment, { comment: first.out.comment }, { expect: deletedFirst.$.revision }),
     refused("private"),

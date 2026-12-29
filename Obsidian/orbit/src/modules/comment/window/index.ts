@@ -10,8 +10,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
-import type { TargetPrivacy } from "../../../shared/privacy.ts";
-import { matchesScope } from "../privacy.ts";
+import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, standingOf,
   type CommentIdentity,
@@ -47,7 +46,7 @@ export interface Around {
   readonly host: Host;
   readonly fields: FieldsService;
   about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
-  privacy(on: Key): TargetPrivacy;
+  readonly privacy: CurrentPrivacy;
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
   readonly trash?: TrashReads;
@@ -113,10 +112,11 @@ function windowOf(
   });
 
   const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
-  const canWrite = (row: ThreadRow) => matchesScope(privacy(about(row.on)?.key ?? row.on), row) && matchesScope(privacy(row.on), row);
+  const canWrite = (row: ThreadRow, change: DiscussionChange = "content") =>
+    matchesScope(privacy(about(row.on)?.key ?? row.on, change), row, change) && matchesScope(privacy(row.on, change), row, change);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
-    return parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value);
+    return parent && row.$.private === parent.$.private && canWrite(parent, "visibility") && canRestoreComment(row, stay.by, credit.value);
   };
   const note = derived(() => on.value && about(on.value));
   const name = derived(() => note.value?.name ?? "");
@@ -184,7 +184,7 @@ function windowOf(
 
   const undoDelete = async (kind: "comment" | "thread", id: CommentKey | ThreadKey, act: ActId | undefined, parent: ThreadRow, pathThen: string | null, from: From) => {
     try {
-      if (!canWrite(parent) || (pathThen !== null && (about(parent.on)?.path ?? null) !== pathThen)) {
+      if (!canWrite(parent, "visibility") || (pathThen !== null && (about(parent.on)?.path ?? null) !== pathThen)) {
         problem.value = words.undoUnavailable;
         toast(ground, { key: "comment-undo-refused:" + id, text: words.undoUnavailable });
         return;
@@ -249,7 +249,7 @@ function windowOf(
       onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
     }];
     const problemRight = checkDeleteRight(row, stay.by, credit.value);
-    if (canWrite(threadRow) && problemRight !== "not-yours") {
+    if (canWrite(threadRow, "visibility") && problemRight !== "not-yours") {
       actions.push({
         id: "delete", icon: "trash-2", label: words.deleteComment, danger: true, section: "danger",
         ...(problemRight ? { blocked: both(commentRefusals[problemRight]), onPress: () => {} } : { onPress: () => doDelete("comment", threadRow, row) }),
@@ -348,7 +348,7 @@ function windowOf(
       const first = view.visible.find(one => one.after === null) ?? view.visible[0];
       if (view.deletedThread) {
         goneThreads.push(trashRow("del-thread:" + row.thread, first ? previewOf(first.said.text) : say(words.deleted),
-          () => show(row.thread), canWrite(row) ? () => doRestore("thread", row) : undefined));
+          () => show(row.thread), canWrite(row, "visibility") ? () => doRestore("thread", row) : undefined));
       } else {
         goneComments.push(...view.deleted);
         if (first) visibleThreads.push({ row, first });
@@ -397,7 +397,7 @@ function windowOf(
         h(EmptyState, {
           key: "absent",
           reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
-          ...goneThread && canWrite(goneThread)
+          ...goneThread && canWrite(goneThread, "visibility")
             ? { exits: [{ label: words.restoreThread, onPress: () => doRestore("thread", goneThread) }] } : {},
         }),
       ];
@@ -408,8 +408,8 @@ function windowOf(
     const canPoint = writable && scope === "shared";
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
-    const endActions: Child[] = !writable ? [] : [
-      ...(standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
+    const endActions: Child[] = !canWrite(row, "visibility") ? [] : [
+      ...(writable && standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
       ...(checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null ? [h(UnfoldingAction, {
         key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
         onPress: menu([{

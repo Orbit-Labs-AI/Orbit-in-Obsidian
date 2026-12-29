@@ -4,9 +4,10 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../c
 import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
-import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
+import { classifyTarget } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
+import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -93,14 +94,14 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const currentPrivacy = (target: Key): TargetPrivacy => {
+  const currentPrivacy: CurrentPrivacy = (target, change) => {
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target);
     if (scope === "unknown" || !target.startsWith("file:")) return scope;
     const row = context.get(registeredFiles, target as FileKey);
-    return row?.$.private === (scope === "private") ? scope : "unknown";
+    return row && (change === "visibility" || row.$.private === (scope === "private")) ? scope : "unknown";
   };
-  const privacy = (target: Key) => register.known ? currentPrivacy(target) : register.ready.then(() => currentPrivacy(target));
+  const privacy: PrivacyCheck = (target, _, change) => register.known ? currentPrivacy(target, change) : register.ready.then(() => currentPrivacy(target, change));
 
   const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
     await register.ready;
@@ -183,7 +184,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
       const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && asking?.open && same(meant.on, on) ? meant : null;
-      if (!picked || await privacy(on) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
+      if (!picked || currentPrivacy(on) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();
       if (!engine || !picked.spans.length) return { on, selected: true };
       const { version } = engine.see(on, picked.text);
@@ -212,7 +213,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version);
   };
   const choose = async (next: Meant) => {
-    if (await privacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
+    if (currentPrivacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
     await show(next.on, null);
     stopMeaning();
     meant = next;

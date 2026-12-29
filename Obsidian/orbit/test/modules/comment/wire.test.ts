@@ -423,6 +423,49 @@ for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregi
   for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
 });
 
+test("after moving a note into Private only deletion, restoration and their undo may touch the earlier shared discussion", { tags: ["comment.delete", "comment.follow-note"] }, async t => {
+  const h = await createHarness(), path = "Private/Sealed plans.md";
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit, register = await h.getRegister(), { disk } = h.device;
+  const file = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out.file;
+  const body = "A shared remark before the move";
+  const { out: { thread, comment } } = await h.world.finish(me.call(createComment, { on: { item: file }, text: body }));
+  h.services.files.rename(NOTE_A, path, { is: "other" });
+  h.services.files.flush();
+  await h.world.run();
+  const mine = (await h.world.finish(me.call(ensureFile, { path }))).out.file;
+  assert.notEqual(mine, file);
+  assert.equal(register.keysOf(mine)[0], mine);
+  assert.ok(register.keysOf(mine).includes(file));
+  const secret = (await h.world.finish(me.call(createComment, { on: { item: mine }, text: "A private word" }))).out;
+  const log = (prefix: string) => disk.names(prefix).map(name => disk.peek(name)).join("\n");
+  const common = new Set(log("log/").split("\n")), personal = log("private/log/");
+  const threadRevision = () => me.get(threads, thread)!.$.revision;
+  const hide = () => h.world.finish(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, threadRevision()] }));
+  await assert.rejects(h.world.finish(me.call(replyTo, { thread, text: "A private word" })), { code: "private" });
+  await assert.rejects(h.world.finish(me.call(resolveThread, { thread }, { expect: threadRevision() })), { code: "private" });
+  await assert.rejects(h.world.finish(me.call(createComment, { on: { item: file }, text: "Do not use an old key" })), { code: "private" });
+  const hidden = await hide();
+  await h.world.finish(me.call(undo, { act: hidden.act! }));
+  assert.equal(me.get(comments, comment)?.said.text, body);
+  await hide();
+  await h.world.finish(me.call(restoreComment, { comment }, { expect: h.device.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+  const hideAll = () => h.world.finish(me.call(deleteThread, { thread }, { expect: threadRevision() }));
+  const removed = await hideAll();
+  await h.world.finish(me.call(undo, { act: removed.act! }));
+  await hideAll();
+  await h.world.finish(me.call(restoreThread, { thread }, { expect: threadRevision() }));
+  assert.equal(readThread(h.device.orbit.store.lookUp, thread).visible[0]?.said.text, body);
+  assert.equal(me.get(comments, secret.comment)?.said.text, "A private word");
+  assert.equal(log("private/log/"), personal);
+  const changes = log("log/").split("\n").filter(line => !common.has(line)).join("\n");
+  assert.ok(changes.includes(comment) && changes.includes(thread) && changes.includes(hidden.act!) && changes.includes(removed.act!));
+  for (const token of [path, "Sealed plans", body, "A private word", NOTE_BODY, mine, secret.comment, secret.thread]) assert.ok(!changes.includes(token));
+});
+
 test("solo registered note supports rapid double-send, reply, resolve, reopen, restart, @ text isolation, and leaves note untouched", async () => {
   const h = await createHarness({ seed: 23, initialNote: { path: NOTE_A, selected: false } });
   h.services.files.put(NOTE_A, NOTE_BODY);

@@ -2,11 +2,14 @@ import { commentRefusals, comments, threads, visibleThread, type CommentKey, typ
 import { Refusal, type Act, type Eye, type Key, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 
-export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
+export type DiscussionChange = "content" | "visibility";
+export type CurrentPrivacy = (target: Key, change?: DiscussionChange) => TargetPrivacy;
+export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
 export type Destination = { readonly on: Key; readonly private: boolean };
 
-export function matchesScope(scope: TargetPrivacy, row: Thread): boolean {
-  return scope === (row.$.private ? "private" : "shared");
+export function matchesScope(scope: TargetPrivacy, row: Thread, change: DiscussionChange = "content"): boolean {
+  if (scope === (row.$.private ? "private" : "shared")) return true;
+  return change === "visibility" && scope === "private" && !row.$.private && row.on.startsWith("file:");
 }
 
 function refused(): never {
@@ -18,16 +21,20 @@ function destinationOf(row: Thread): Key {
   return row.on;
 }
 
-export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => TargetPrivacy) {
+export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content") {
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
-    const scope = await privacy?.(on, eye);
-    if (!scope || scope === "unknown" || row && !matchesScope(scope, row)) refused();
+    const scope = await privacy?.(on, eye, change);
+    if (!scope || scope === "unknown" || row && !matchesScope(scope, row, change)) refused();
+    if (current && row && row.$.private !== (scope === "private") && current(on, change) !== scope) refused();
     return { on, private: scope === "private" };
   };
 
   const verify = (plan: Destination | null, on: Key, row?: Thread): Destination => {
-    if (!plan || plan.on !== on || row && plan.private !== row.$.private) refused();
-    if (current && current(on) !== (plan.private ? "private" : "shared")) refused();
+    if (!plan || plan.on !== on) refused();
+    const scope = plan.private ? "private" : "shared";
+    if (row && !matchesScope(scope, row, change)) refused();
+    const sharedKeysOnly = row && row.$.private !== plan.private;
+    if (!sharedKeysOnly && current && current(on, change) !== scope) refused();
     return plan;
   };
 
