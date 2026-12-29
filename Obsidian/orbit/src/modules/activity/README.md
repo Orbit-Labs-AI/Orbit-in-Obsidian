@@ -13,7 +13,7 @@ Activity shows what has happened in the vault, newest first: to notes, tasks, co
 | `commits.ts` | What Git knows of the notes: in a team what others have committed, and for everybody what is older than the record of this device. It asks Git only while somebody reads that far |
 | `things.ts` | What a line is about: its title, its place, whether it is private, whether it concerns the person, and what a press opens |
 | `merge.ts` | One order for several sources, pages without a line twice or lost, one line for several changes, and what an open page has read so far |
-| `index.ts` | The operations `activity.list`, `activity.mark-seen`, `activity.open` (with command and `activity.link`), and optional `activity.open-on-start` after startup sync |
+| `index.ts` | The operations `activity.list`, `activity.mark-seen`, `activity.open` (with command and `activity.link`). A tab that was open when Obsidian closed comes back at the next start with its filters. |
 | `page.ts` | The page with its filters, its groups and the marks of the visit |
 
 To let a module take part, give a `HappenedSource`. `read` answers from a given place back, later `at` first and then `line` from z to a, and starts nothing before somebody asks. No other source may use the same `line` for something else. `since` says from when on nothing is missing. `reached` says how far the source has read when it found nothing on the way. A source that fails or is slow is named above the list and holds up none of the others; the page then asks again and waits for the slow one.

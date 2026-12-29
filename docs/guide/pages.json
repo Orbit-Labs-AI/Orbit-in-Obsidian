@@ -128,7 +128,8 @@
           "owns": [
             "system.getting-started-guide",
             "system.guide-reader",
-            "system.interface-tour"
+            "system.interface-tour",
+            "system.module-onboarding"
           ],
           "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
@@ -4423,6 +4424,15 @@
         "index"
       ],
       "sections": [
+        {
+          "id": "team-setup",
+          "en": "Start team setup",
+          "zh": "开始团队设置",
+          "for": "maintainer",
+          "from": [],
+          "owns": [],
+          "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
+        },
         {
           "id": "way",
           "en": "Choose how the vault is shared",

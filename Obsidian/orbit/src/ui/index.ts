@@ -20,6 +20,8 @@ export type { MarginCard, MarginContent } from "./parts/margin/margin.ts";
 export { Beside as LogBeside, Excerpt, Opened as LogOpened } from "./logs.ts";
 export { NoteList } from "./parts/notes/notes.ts";
 export { Native } from "./native.ts";
+export { written, writtenEach } from "./written.ts";
+export { withoutMarks } from "../shared/markdown/plain.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
@@ -96,6 +98,7 @@ export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-cha
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { WindowSample, type WindowColors } from "./parts/window-sample/window-sample.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+export { WritingField } from "./parts/writing-field/writing-field.ts";
 export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-sketch/window-sketch.ts";
 export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";

@@ -9,7 +9,7 @@ export async function chooseKind(ask: Question, kind?: string, items: Readonly<R
   const settle = async () => { for (let turn = 0; turn < 6; turn += 1) { env.flushFrames(); await new Promise(done => setImmediate(done)); } env.flushFrames(); };
   const applied: Question[] = [];
   try {
-    const { tool } = filters(ask, items, next => { applied.push(next); }, () => null);
+    const { tool } = filters(ask, items, next => { applied.push(next); });
     tool.onPress({ at: doc.body, ground: env.ground, life: env.life, event: new env.win.Event("click") });
     await settle();
     doc.querySelector<HTMLElement>(".orbit-picker-add")!.click();

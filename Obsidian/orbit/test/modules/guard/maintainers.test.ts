@@ -17,12 +17,18 @@ import {
 } from "../../../src/modules/guard/authority.ts";
 import { createMaintainersPart } from "../../../src/modules/guard/maintainers.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
+import { SigningWorld } from "../../kit/world/platform/keys.ts";
 import { Device, World, seeded } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { oldKinds } from "../../../src/contracts/old-records.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import * as rules from "../../../src/modules/identity/rules.ts";
+import type { Card, ThisDevice } from "../../../src/contracts/identity.ts";
+import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
+import { Judge } from "../../../src/modules/access/judge.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => {
   strictEqual((error as Refusal).reason, wanted, String(error));
@@ -40,7 +46,7 @@ class WorkspaceDevice extends Device {
     kind: "solo" | "team",
     options: { role?: When["role"]; services?: readonly (readonly [any, unknown])[] } = {},
   ) {
-    super(world, modules, person);
+    super(world, modules, person, world instanceof SigningWorld ? { keys: world.keys(person) } : {});
     this.#kind = kind;
     this.#role = options.role;
     this.#services = options.services ?? [];
@@ -89,7 +95,7 @@ function fakeIdentityModule(options: {
           isHere: () => false,
           answers: () => false,
           mayAsk: async () => ({ ok: false, why: "stub" } as never),
-          vouches: () => false,
+          vouches: key => !!key,
         };
         return { gives: { "identity.reads": reads } };
       }),
@@ -161,7 +167,10 @@ function makeGuardTestModule(options: {
     of: modContract,
     load: async () => ({
       default: implement(modContract, (context, caller) => {
-        const part = createMaintainersPart(context, caller, { knownPerson: options.knownPeople });
+        const part = createMaintainersPart({
+          ...context,
+          reviewTeamWrites: judge => context.reviewTeamWrites(write => (write.operation === seedRosterOp.id || write.operation === txProbeOp.id) ? write.local || !!write.signedBy : judge(write)),
+        }, caller, { knownPerson: options.knownPeople });
         api = part.maintainers;
         getSnap = part.snapshot;
         refresh = part.refreshGit;
@@ -435,7 +444,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
       last: { act: "d1.1", n: 1, device: "d1" },
     };
     const verified = resolveRoster({
-      roster: TEAM_ROSTER_KEY, administrator: null,
+      roster: TEAM_ROSTER_KEY, administrator: null, founding: null,
       members: ["alice"],
       written: ["alice"],
       terms: {},
@@ -482,7 +491,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     const maintActor = { person: "alice", device: "d1", maintains: true, solo: false, now: 1, restores: false };
     const soloActor = { person: "me", device: "d1", maintains: false, solo: true, now: 1, restores: false };
     const existing = {
-      roster: TEAM_ROSTER_KEY, administrator: null, members: ["alice"], written: ["alice"], terms: {}, logins: {}, genesis: null, source: "store" as const,
+      roster: TEAM_ROSTER_KEY, administrator: null, founding: null, members: ["alice"], written: ["alice"], terms: {}, logins: {}, genesis: null, source: "store" as const,
       $: {
         of: maintainerRoster.id,
         revision: "" as Revision,
@@ -658,7 +667,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     );
     strictEqual(api.maintains("alice"), true);
 
-    // Valid handover to dave succeeds and revokes alice's role
+    const read = orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!.$.last;
     const res = await world.finish(orbit.me.call(handOverMaintainers, { add: ["dave"], remove: ["alice"] }, { press: orbit.press() }));
     deepStrictEqual(res.out, { maintainers: ["dave"], diverged: false });
     await world.finish(orbit.still());
@@ -669,15 +678,13 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     // Historical maintained(wrote): alice's earlier act still counts as maintained, later act does not
     const firstAct = orbit.store.table(maintainerRoster).get(TEAM_ROSTER_KEY)!;
     ok(firstAct.members.includes("dave"));
-    const earlierStamp: Stamp = { act: "early.1", n: 1, at: "2026-12-28T00:00:00.000Z", device: "d1", by: { person: "alice" } };
+    const earlierStamp: Stamp = { act: read.act, n: read.n, device: "d1", by: { person: "alice" } };
     const laterStamp: Stamp = { act: "later.99", n: 99, at: "2026-12-30T00:00:00.000Z", device: "d1", by: { person: "alice" } };
-    // Persisted roster transition proves alice was a maintainer before handover, false after, and null when undated
     strictEqual(api.maintained(laterStamp), false);
     strictEqual(api.maintained(earlierStamp), true, "persisted transition proves former maintainer rule written before handover");
-    strictEqual(api.maintained({ act: "alice.undated", n: 1, device: "d1", by: { person: "alice" } }), null, "undated act across role change fails closed");
+    strictEqual(api.maintained({ act: "early.1", n: 1, at: "2026-12-28T00:00:00.000Z", device: "d1", by: { person: "alice" } }), false, "an act the handover did not pin counts as written after it, whatever its clock says");
 
-    // Dave became a maintainer at handover: undated stamp cannot be assumed post-handover, while post-handover stamp is true
-    strictEqual(api.maintained({ act: "dave.undated", n: 1, device: "d2", by: { person: "dave" } }), null);
+    strictEqual(api.maintained({ act: "dave.undated", n: 1, device: "d2", by: { person: "dave" } }), true, "an act the appointment did not pin counts as written after it");
     strictEqual(api.maintained({ act: "dave.after", n: 2, at: "2026-12-30T00:00:00.000Z", device: "d2", by: { person: "dave" } }), true);
 
     unwatch();
@@ -720,7 +727,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("one verified administrator appoints several maintainers; a peer cannot take over, even through the record rule", { tags: ["guard.hand-over-maintainers"] }, async () => {
-    const world = new World(206), hub = new Hub(world);
+    const world = await SigningWorld.withPeople(206, ["alice", "bob"]), hub = new Hub(world);
     const alice = makeGuardTestModule(), bob = makeGuardTestModule();
     const first = new WorkspaceDevice(world, [fakeIdentityModule().module, alice.module], "alice", "team");
     const second = new WorkspaceDevice(world, [fakeIdentityModule().module, bob.module], "bob", "team");
@@ -757,7 +764,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("legacy concurrent removals retain both maintainers on cold restart until the administrator confirms", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain"] }, async () => {
-    const world = new World(203);
+    const world = await SigningWorld.withPeople(203, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const makeDev = (person: string) => {
       const id = fakeIdentityModule();
@@ -840,7 +847,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("concurrent add + remove across offline devices converges to remaining + added with diverged flag, and shallow Git clone promotes after verification", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain", "guard.unverified-device"] }, async () => {
-    const world = new World(204);
+    const world = await SigningWorld.withPeople(204, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const makeDev = (person: string) => {
       const id = fakeIdentityModule();
@@ -926,12 +933,12 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("maintained(stamp) preserves former maintainer rules after cold restart and keeps post-switch Orbit acts valid beside Git history", { tags: ["guard.maintainer-chain", "guard.hand-over-maintainers"] }, async () => {
-    const world = new World(205);
+    const world = await SigningWorld.withPeople(205, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const gitSnap: GitMaintainerSnapshot = {
       verified: true,
       genesis: "1".repeat(40),
-      maintainers: ["alice", "bob"],
+      maintainers: [],
       diverged: false,
       terms: [{ commit: "2".repeat(40), roles: { bob: false } }],
     };
@@ -971,7 +978,6 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     );
 
     world.now += 60_000;
-    const tHandover = new Date(world.now).toISOString();
     await world.finish(oa.me.call(handOverMaintainers, { remove: ["bob"] }, { press: oa.press() }));
     await world.finish(hub.meet(alice.dev, "sync"));
     await world.finish(oa.still());
@@ -990,24 +996,14 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     strictEqual(api.maintains("alice"), true);
     strictEqual(api.maintains("bob"), false);
     strictEqual(
-      api.maintained({ act: "act.before", n: 1, at: tBefore, device: "d-bob", by: { person: "bob" } }),
-      true,
-      "rule Bob wrote while maintainer still holds after handover and cold restart",
-    );
-    strictEqual(
-      api.maintained({ act: "act.tie", n: 1, at: tHandover, device: "d-bob", by: { person: "bob" } }),
-      null,
-      "exact handover timestamp tie fails closed",
+      api.maintained({ act: "act.backdated", n: 1, at: tBefore, device: "d-bob", by: { person: "bob" } }),
+      false,
+      "an act the handover did not pin counts as written after it, whatever its clock says",
     );
     strictEqual(
       api.maintained({ act: "act.after", n: 1, at: tAfter, device: "d-bob", by: { person: "bob" } }),
       false,
       "act Bob wrote after leaving is refused",
-    );
-    strictEqual(
-      api.maintained({ act: "act.notime", n: 1, device: "d-bob", by: { person: "bob" } }),
-      null,
-      "act without timestamp across a role change fails closed",
     );
     strictEqual(
       api.maintained({ act: "act.never", n: 1, device: "d-dave", by: { person: "dave" } }),
@@ -1136,4 +1132,40 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     stop.abort();
     await dev.close();
   });
+});
+
+test("a maintainer who replaces her Mac and removes the old one keeps the folder rules she wrote on it", { tags: ["guard.maintainer-chain"] }, async () => {
+  const [newMac, oldMac] = (await Promise.all([thisDeviceOf(projection()), thisDeviceOf(projection())])) as [ThisDevice, ThisDevice];
+  const cardOf = (d: ThisDevice, person: string): Card => ({ n: 1, key: d.key!, device: d.id, person, name: person, form: "computer", called: "", agents: [], knows: [], gone: [] });
+  const me: rules.Me = { key: newMac.key!, device: newMac.id, person: "ann" };
+  const found = new Map([[oldMac.key!, (await rules.Proven.read(await oldMac.sign("identity", JSON.stringify(cardOf(oldMac, "ann")))))!]]);
+  let list: rules.List = rules.begin(me, { name: "Ann new Mac", form: "computer", called: "Ann" });
+  const put = (row: rules.Row | rules.No | null) => { if (typeof row === "string") throw new Error(row); if (row) list = new Map(list).set(row.source, row); };
+  put(rules.trust(list, me, oldMac.key!, found.get(oldMac.key!), "ann", []));
+  const world = new World(77), id = fakeIdentityModule({ mine: () => ["ann"], author: wrote => rules.author(list, me, wrote) }), guard = makeGuardTestModule();
+  const mac = new WorkspaceDevice(world, [id.module, guard.module], "ann", "team", { role: "maintainer" });
+  const orbit = await mac.open();
+  await world.finish(orbit.part("identity").start());
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.me.call(seedRosterOp, { administrator: "ann", members: ["ann"], written: ["ann"], logins: {}, source: "store" }));
+  await world.finish(orbit.still());
+  const api = guard.getApi()!;
+  const wrote: Stamp = { act: "oldmac.7", n: 7, at: "2026-12-01T09:00:00.000Z", device: oldMac.id, by: { person: "ann" } };
+  const look = () => {
+    const maintained = api.maintained(wrote), by = maintained === null ? null : { person: "ann", maintained };
+    const judge = new Judge([{ path: "Projects", folder: true, locked: false, agents: null, duty: "", priority: null, waits: false, owners: [], editors: [], edits: { is: "everyone", by, old: false } }],
+      { enforced: true, people: () => ({ owner: null, unclear: false, authors: [] }), maintainers: () => ["ann"], nameOf: p => ({ zh: p, en: p }) });
+    const may = judge.may({ does: "edit", path: "Projects/a.md" }, { person: "bob", solo: false, maintains: false } as never);
+    return { annMaintains: api.maintains("ann"), maintained, bobMayEdit: may.yes || may.code };
+  };
+  const before = look();
+  const seen = { acts: { oldmac: 7 }, sums: [] };
+  put(rules.remove(list, me, oldMac.key!, undefined, seen));
+
+  await world.finish(orbit.still());
+  const after = look();
+  deepStrictEqual(after, before);
+  strictEqual(api.maintained({ ...wrote, act: "oldmac.8", n: 8 }), null, "what the removed Mac writes afterwards has no author");
+  const unnamed = new Map(list).set(oldMac.key!, { ...list.get(oldMac.key!)!, until: null });
+  strictEqual(rules.author(unnamed, me, wrote), "ann", "a removal by an older Orbit names nothing and takes nothing away here");
 });

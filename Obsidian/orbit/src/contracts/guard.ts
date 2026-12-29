@@ -8,7 +8,7 @@ import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
+  approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
   handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
@@ -230,6 +230,7 @@ export const guardModule = contract({
   collections: [approvedBuilds, heldConfig, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
   operations: {
     approvePluginBuild,
+    beginTeam,
     decideDeletions,
     forgetHeldConfig,
     handOverMaintainers,
@@ -253,6 +254,7 @@ export const guardModule = contract({
   points: [maintainers, transferGuard],
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
+    beginTeamDialog,
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
     handOverDialog,
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },

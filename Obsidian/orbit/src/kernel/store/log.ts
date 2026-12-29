@@ -142,6 +142,9 @@ export class Log {
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
+  readonly signers = new WeakMap<Act, string>();
+  readonly justWritten = new WeakSet<Act>();
+  checkWriter?: (act: Act) => boolean;
   readonly #view: (act: Act, mine: boolean) => Act | undefined;
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
     this.#view = view;
@@ -238,6 +241,10 @@ export class Log {
         }
         const holds = new Seen();
         holds.add(writer.name, from, to);
+        for (const act of batch) {
+          this.justWritten.add(act);
+          if (keys) this.signers.set(act, keys.id);
+        }
         this.origins.add(writer.name, from, to);
         this.captured.add(sum);
         if (disk === local) this.#local.add(name);
@@ -296,7 +303,15 @@ export class Log {
   }
   async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed): Promise<Content> {
     const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
-    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
+    const checks = new Map<Seal, Promise<boolean>>(), pending: Promise<void>[] = [];
+    const content = await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
+      const keys = this.#host.keys;
+      if (learn && writer === this.shared && keys && seal.sig && this.checkWriter?.(entry)) {
+        const proof = { ...seal, sig: seal.sig };
+        const valid = (keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + group, proof) : keys.check(PURPOSE + group, proof, entry)).catch(() => false);
+        if (keys.authentic) checks.set(seal, valid);
+        pending.push(valid.then(ok => { if (ok) this.signers.set(entry, seal.seal); }));
+      }
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       const finish = (): undefined => {
         if (learn && seal.sum && this.#markers.has(seal.sum)) {
@@ -315,6 +330,8 @@ export class Log {
       }
       return finish();
     });
+    await Promise.all(pending);
+    return content;
   }
 
   #report(name: string, content: Content | string): void {
@@ -409,14 +426,29 @@ export class Log {
   }
 
   async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
+    for await (const [acts, mine] of this.#contents(failed)) yield acts.flatMap(act => this.#view(act, mine) ?? []);
+  }
+  /** What was written into one collection of the team, also twice under one ID, with who may answer for it: a private act needs nobody. */
+  async *written(collection: string, failed: () => void): AsyncIterable<readonly [act: Act, mine: boolean][]> {
+    for await (const [acts, mine] of this.#contents(failed, collection)) yield acts.flatMap(act => {
+      const shown = !act.do.some(change => change.in === collection) ? undefined : mine ? this.#view(act, true) : act;
+      return shown ? [[shown, mine] as [Act, boolean]] : [];
+    });
+  }
+  async *#contents(failed?: () => void, collection?: string): AsyncIterable<readonly [acts: readonly Act[], mine: boolean]> {
     for (const name of [...this.files.keys()]) {
+      const directory = this.files.get(name)?.directory;
+      if (collection && directory) {
+        const rows = await directory.select(this.#host.local, undefined, () => this.reindex(name));
+        if (!rows.some(([, records]) => records.some(([of]) => of === collection))) continue;
+      }
       const content = await this.#read(name);
       if (typeof content === "string") {
         if (this.files.has(name)) this.unread.set(name, content);
         failed?.();
       } else {
         if (!content.warning) this.unread.delete(name);
-        yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
+        yield [content.acts, this.#writer(name) === this.personal];
       }
     }
   }

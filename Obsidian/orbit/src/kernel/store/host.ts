@@ -29,6 +29,7 @@ export interface Clock {
 export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
+  authentic?(text: string, seal: Seal & { readonly sig: string }): Promise<boolean>;
   check(text: string, seal: Seal & { readonly sig: string }, act: Act, vouches?: (key: string, device: string, person: string) => boolean): Promise<boolean>;
 }
 
@@ -89,7 +90,7 @@ export interface Host {
   readonly keys?: Keys;
   readonly carrier?: Carrier;
   readonly privacy?: {
-    readonly git?: () => Promise<"excluded" | "tracked" | "history" | "missing">;
+    readonly git?: (() => Promise<"excluded" | "tracked" | "history" | "missing">) | undefined;
     readonly includeInBackup?: boolean;
     readonly sharedSync?: boolean;
     readonly tell?: (message: Words) => void;

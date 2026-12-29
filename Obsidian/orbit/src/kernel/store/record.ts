@@ -23,6 +23,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly quiet?: readonly (keyof F & string)[];
   /** Fields whose words hold by who says them: the same value written again is said anew, by its new author. */
   readonly signed?: readonly (keyof F & string)[];
+  readonly teamRight?: "roster" | "maintainer" | "setting";
   readonly authorOnly?: readonly ("$gone" | keyof F & string)[];
   readonly replaces?: readonly string[];
 }

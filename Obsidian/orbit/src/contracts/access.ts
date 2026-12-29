@@ -21,6 +21,7 @@ export interface Actor extends By {
   readonly solo: boolean;
   readonly now: number;
   readonly restores: boolean;
+  readonly beginning?: boolean;
 }
 
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
@@ -251,7 +252,7 @@ export const carryRules = operation({
 });
 
 export const enforceRules = setting({
-  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, when: { workspace: "team", role: "maintainer" },
+  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, unverified: true, when: { workspace: "team", role: "maintainer" },
   name: { zh: "强制执行编辑规则", en: "Enforce folder edit rules" },
   replaces: [{ key: "team/orbit-identity/setting/access.enforce", read: was => typeof was === "boolean" ? was : undefined }],
   what: { zh: "不让修改时，笔记以只读打开，同步也会拦下越权的修改。", en: "When edits are stopped, such notes open read-only and sync holds back edits against the rules." },

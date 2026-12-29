@@ -8,7 +8,7 @@ import type { NoteVersionsController } from "../history/index.ts";
 import { deviceCare, sharedCare } from "../services/system-care.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
+import { guardGit, installPreflightHost, teamOrigin } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { syncDevice, transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
@@ -21,7 +21,7 @@ import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
-import { monitor } from "./location.ts";
+import { markTeam, monitor, teamMarker } from "./location.ts";
 import { abortable, owner } from "./owner.ts";
 import {
   changePerson,
@@ -39,14 +39,18 @@ import {
 import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+import { vaultPrivacy } from "./privacy.ts";
 import { attachRole } from "./role.ts";
 import { guarded, offline, projection, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
+export function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
   renamed: (from: string, to: string, folder: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const brought = (path: string) => { if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length)); else arrived(path); };
+  const brought = (path: string) => {
+    if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length));
+    arrived(path);
+  };
   const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
@@ -314,6 +318,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
     const method = options.carrier ?? setup.environment?.carrier;
+    if (space.kind === "team" && !provisional && await markTeam(app.vault.adapter, tell)) git?.touched(orbitFolder + teamMarker);
     if (!provisional && memory.writable()) {
       let proof: Promise<boolean> | undefined;
       const excluded = async () => {
@@ -413,7 +418,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
-        privacy: { tell },
+        privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
         lacks: null, form: formBase, hash, random,
       };
       const opened = orbit = await open(host, {
@@ -527,7 +532,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
-      privacy: { tell },
+      privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };
@@ -554,19 +559,24 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         configured.push(offerService(gitDesk, backup));
       }
     }
-    if (git && method === "git" && space.kind === "team") {
-      configured.push(offerService(guardGit, git.team));
-      if (writable && memory.writable()) configured.push(sharedCare(git.cleanup));
+    if (git && space.kind === "team") {
+      configured.push(offerService(teamOrigin, { mayBegin: git.team.mayBegin.bind(git.team) }));
+      if (method === "git") {
+        configured.push(offerService(guardGit, git.team));
+        if (writable && memory.writable()) configured.push(sharedCare(git.cleanup));
+      }
     }
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured
       : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
-    let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
+    let aside = 0, update = false;
+    const asideWatchers = new Set<(count: number, newer: boolean) => void>();
+    lifetime.signal.addEventListener("abort", () => asideWatchers.clear(), { once: true });
     const health = offerService(recordHealth, { version: options.version, watch(show) {
-      changedAside = show;
+      if (!lifetime.signal.aborted) asideWatchers.add(show);
       show(aside, update);
-      return () => { changedAside = undefined; };
+      return () => { asideWatchers.delete(show); };
     } });
     const opened = orbit = await open(host, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
@@ -576,7 +586,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       onAside(count, newer) {
         aside = count;
         update = newer;
-        changedAside?.(count, newer);
+        for (const show of [...asideWatchers]) show(count, newer);
         setup.onAside?.(count, newer);
       },
     });
@@ -622,6 +632,7 @@ interface WindowRun {
   stop: AbortController;
   users: number;
   closing?: Promise<void>;
+  closed?: Promise<void>;
 }
 
 const windows = new WeakMap<App, WindowRun>();
@@ -630,7 +641,10 @@ export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "
   let home = windows.get(app);
   if (!home || home.closing) {
     const stop = new AbortController();
-    const ready = Promise.resolve(home?.closing).then(() => run(app, modules, setup, tell, options, stop.signal));
+    const ready = Promise.resolve(home?.closing).then(() => {
+      stop.signal.throwIfAborted();
+      return run(app, modules, setup, tell, options, stop.signal);
+    });
     ready.catch(() => {});
     home = { ready, stop, users: 0 };
     windows.set(app, home);
@@ -641,17 +655,19 @@ export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "
   return {
     ready: current.ready,
     async close() {
-      if (released) return current.closing;
+      if (released) return current.closed;
       released = true;
       if (--current.users) return;
       current.stop.abort();
-      const finish = current.ready.then(value => value.close(), () => {});
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); });
-      return current.closing = Promise.race([finish, limit]).finally(() => {
-        clearTimeout(timer);
-        if (windows.get(app) === current) windows.delete(app);
-      });
+      const finish = current.closing = current.ready
+        .then(value => value.close(), () => {})
+        .catch(() => {})
+        .finally(() => {
+          if (windows.get(app) === current) windows.delete(app);
+        });
+      const limitStop = new AbortController();
+      return current.closed = Promise.race([finish, options.clock.wait(5_000, limitStop.signal)])
+        .finally(() => { limitStop.abort(); });
     },
   };
 }
