@@ -70,7 +70,7 @@ export const Head = component({
               : (goal.asks ?? 0) > 0 && createElement("span", { ...at("together"), key: "asks" }, ui.say(WORDS.decisionFirst)),
           wrong > 0 && !narrow && leads(here, "wrong", fill(WORDS.contradict, { count: wrong }), doing.wrong, { tone: "warn" }),
           goal.steps > 0 && createElement("span", { ...at("quiet"), key: "steps" }, ui.say(counted(goal.steps, "步", "step", "steps"))),
-          ended !== undefined && leads(here, "ended", ended, doing.ended, { expanded: endedOpen }))),
+          ended !== undefined && leads(here, "ended", ended, doing.ended, { expanded: endedOpen === true }))),
       faults !== null && createElement("div", at("fault-says"), createElement(Icon, { name: "circle-alert" }), leads(here, "faults", faults, doing.faults, { expanded: told })));
   };
 });
