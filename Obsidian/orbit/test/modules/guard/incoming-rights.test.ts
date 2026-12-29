@@ -385,11 +385,18 @@ async function openTeamWorld(
   }
 
   async function connectAndTrust(members: readonly Seat[]): Promise<void> {
+    const founder = members[0];
+    if (founder) {
+      for (const seat of members.slice(1)) {
+        await seat.press(trustDevice, { key: founder.key, person: founder.person });
+        await seat.sync();
+      }
+    }
     for (const seat of members) await seat.sync();
     for (const seat of members) await seat.sync();
     for (const seat of members) {
       for (const peer of members) {
-        if (peer === seat) continue;
+        if (peer === seat || (seat !== founder && peer === founder)) continue;
         await seat.press(trustDevice, { key: peer.key, person: peer.person });
       }
       await seat.sync();
@@ -508,7 +515,6 @@ test("an arriving edit from a proven allowed editor lands without being held", {
   await carol.write("Finance/Budget.md", "Carol allowed edit\n");
   await carol.sync();
   await alice.sync();
-
   assert.equal(await alice.read("Finance/Budget.md"), "Carol allowed edit\n");
   assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "elsewhere");
   assert.deepEqual((await alice.press(syncHeld, {})).files, []);

@@ -6,6 +6,8 @@ import { diffOptions, Frames, oid, pathOf, raw, type Change } from "./format.ts"
 export interface HistoryOptions {
   after?: string;
   offset?: number;
+  limit?: number;
+  firstParent?: boolean;
   paths?: readonly string[];
   lines?: ReadonlyMap<string, readonly number[]>;
   signal?: AbortSignal | undefined;
@@ -109,13 +111,16 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
   };
 }
 
-async function* commits(git: GitProcess, head: string, { after, offset = 0, signal, paths, lines }: HistoryOptions) {
-  const args = ["--root", "--pretty=raw", "--topo-order", "--always", "--no-show-signature", "--no-decorate", "--no-notes",
-    "--encoding=UTF-8", "--diff-merges=separate", ...diffOptions, ...(paths || lines ? ["-M"] : ["-B", "-C50%"]),
+async function* commits(git: GitProcess, head: string, { after, offset = 0, limit, firstParent, signal, paths, lines }: HistoryOptions) {
+  const args = ["--root", "--pretty=raw", ...(firstParent ? ["--first-parent"] : ["--topo-order"]), "--always", "--no-show-signature", "--no-decorate", "--no-notes",
+    "--encoding=UTF-8", firstParent ? "--diff-merges=first-parent" : "--diff-merges=separate", ...diffOptions, ...(paths || lines ? ["-M"] : ["-B", "-C50%"]),
     after ? after + ".." + head : head, "--"];
-  for (let size = 20480; ; ) {
+  let yielded = 0;
+  for (let size = limit ? Math.min(20480, limit) : 20480; ; ) {
+    const batch = limit ? Math.min(size, limit - yielded) : size;
+    if (batch <= 0) return;
     let frames: Frames;
-    try { frames = new Frames(await git.read(["log", "--skip=" + offset, "-n" + size, ...args], { signal })); }
+    try { frames = new Frames(await git.read(["log", "--skip=" + offset, "-n" + batch, ...args], { signal })); }
     catch (error) {
       if (!(error instanceof GitError && error.kind === "output-limit" && size > 1)) throw error;
       size >>= 1;
@@ -145,7 +150,9 @@ async function* commits(git: GitProcess, head: string, { after, offset = 0, sign
     }
     git.check(signal);
     if (current) yield current;
-    if (count < size) return;
+    yielded += count;
+    if (limit && yielded >= limit) return;
+    if (count < batch) return;
     offset += count;
   }
 }
@@ -178,6 +185,20 @@ export async function* history(git: GitProcess, head: string, options: HistoryOp
     return yield* attributed(git, head, options.lines, false, options.signal);
   }
   if (!options.paths) return yield* commits(git, head, options);
+  if (options.firstParent) {
+    const targets = new Set(options.paths.map(path => pathOf(path)));
+    let yielded = 0;
+    for await (const commit of commits(git, head, { ...options, limit: undefined })) {
+      const diff = commit.diffs[0];
+      if (!diff) continue;
+      const matched = diff.changes.filter(change => targets.has(change.path) || (change.status === "R" && targets.has(change.oldPath)));
+      if (!matched.length) continue;
+      diff.changes = matched;
+      yield commit;
+      if (options.limit && ++yielded >= options.limit) return;
+    }
+    return;
+  }
   const pending = new Map([[head, new Set(options.paths.map(path => pathOf(path)))]]);
   for await (const commit of commits(git, head, options)) {
     const names = pending.get(commit.oid);

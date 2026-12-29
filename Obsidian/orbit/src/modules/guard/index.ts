@@ -314,6 +314,10 @@ export default implement(guardModule, (context, caller) => {
       const shared = files.filter(file => !held.has(file.path));
       for (const { path } of going ? await going.send(shared, signal) : shared) hold(path, "rights");
     }
+    if (direction === "coming" && expectsAccess && rules.team && going?.receive) {
+      const shared = files.filter(file => !held.has(file.path));
+      for (const { path } of await going.receive(shared, signal)) hold(path, "incoming-rights");
+    }
     for (const file of files) moves.consider(file, direction, held.get(file.path));
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已修改，请重新检查。" });
@@ -367,6 +371,8 @@ export default implement(guardModule, (context, caller) => {
           list.rows = [...list.index.values()];
         }
       },
+      attestOutgoing(batch, signal) { return going?.attest ? going.attest(batch, signal) : Promise.resolve(null); },
+      incomingInfo(path) { return going?.incomingInfo?.(path) ?? null; },
       going: check("going"), coming: check("coming"),
     } },
     operations: {

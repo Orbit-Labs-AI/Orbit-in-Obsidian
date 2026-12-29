@@ -1,11 +1,11 @@
-import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, attestPush, crossings, incomingApprovals, localRights, noteCrossings, oldPlaceWriter, places, pushAttestations, recordAccess, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
 import { beginTeam, maintainerRoster } from "../../contracts/guard-team.ts";
 import { taskChangeWriter } from "../../contracts/activity.ts";
 import { oldDecisionWriter } from "../../contracts/decision.ts";
 import { oldReviewWriter } from "../../contracts/review.ts";
 import { oldCountWriter } from "../../contracts/metrics.ts";
 import { oldMessageWriter } from "../../contracts/message.ts";
-import { files, implement, personSettings, resolveConflict, settings, undo, updateSettings, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
+import { digest, files, implement, personSettings, resolveConflict, settings, undo, updateSettings, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { accessBlock } from "./block.ts";
 import { changesOf } from "./change.ts";
@@ -35,7 +35,7 @@ function ownerRule(context: Context, owner: string, id: string): RecordRule["may
   };
 }
 
-function guard(context: Context, touched: (asked: Asked) => May): Guard {
+function guard(context: Context, touched: (asked: Asked) => May, isAttesting: () => boolean): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
   const sight = sightOf(context);
   let issue = 0;
@@ -114,6 +114,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       if (past) return yes;
       if (operation === noteCrossings && (asked.via !== "module" || by.agent))
         return { yes: false, code: "not-allowed", says: { zh: "仅由同步过程记录。", en: "Only sync records these changes." } };
+      if (operation === attestPush && (!isAttesting() || by.agent))
+        return { yes: false, code: "not-allowed", says: { zh: "仅由同步推送写入作者证明。", en: "Only sync push writes author attestations." } };
       if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const first = touched(asked);
@@ -136,12 +138,24 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 export default implement(accessModule, context => {
   const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context, vault), { may, refuses, operations } = changesOf(context, here, vault);
   const held = new Map<string, HeldBack>();
+  let attesting = 0;
+  const runAttest = async <T>(work: () => Promise<T>): Promise<T> => {
+    attesting++;
+    try { return await work(); }
+    finally { attesting--; }
+  };
+  const traffic = outgoing(context, here, held, runAttest);
   watchLocks(context, here);
   return {
-    guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
+    guard: guard(context, asked => refuses(asked) ?? here.asked(asked), () => attesting > 0),
     gives: {
       "access.block": accessBlock,
-      "access.going": outgoing(context, here, held),
+      "access.going": traffic.going,
+      "access.incoming-approvals": (change, by) => {
+        if (by.agent || change.is !== "create") return recordAccess(false);
+        const target = typeof change.set.target === "string" ? change.set.target : typeof change.set.path === "string" ? change.set.path : "";
+        return recordAccess(!!target && (by.maintains || here.sets(target, false, by).yes));
+      },
       "access.old": oldPlaces,
       "access.places": may,
       "access.reads": here.reads,
@@ -152,6 +166,17 @@ export default implement(accessModule, context => {
     operations: {
       ...operations, ...readsOf(context, here, vault),
       importTeamPlaces: oldPlaceWriter.take, importSoloPlaces: oldPlaceWriter.take,
+      attestPush(tx, { base, files: list }) {
+        const key = `attest:${digest(JSON.stringify([context.device, tx.now, base, list]))}` as const;
+        if (!tx.get(pushAttestations, key)) tx.create(pushAttestations, { base, files: list }, { key });
+      },
+      approveIncoming(tx, { entries }) {
+        for (const entry of entries) {
+          const key = `approve:${digest(JSON.stringify([entry.commit, entry.path, entry.after]))}` as const;
+          if (!tx.get(incomingApprovals, key)) tx.create(incomingApprovals, entry, { key });
+        }
+        tx.onSaved(() => traffic.notifyApproved());
+      },
       noteCrossings: remember,
       listCrossings(_, eye) {
         return { rows: [...eye.all(crossings)].flatMap(({ crossing, path, person, at, rule, commit, $ }) =>
