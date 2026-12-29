@@ -744,6 +744,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
               icon: look.icon,
               label: context.say(look.aria),
               tone: look.tone,
+              still: true,
             },
           });
         }

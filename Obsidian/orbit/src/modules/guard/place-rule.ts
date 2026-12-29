@@ -122,7 +122,7 @@ export function evaluatePlaceRule(input: PlaceRuleInput, compiledCache?: Compile
             path: target,
             ask: [],
             says: {
-              zh: "助手不能直接修改 .obsidian 配置目录中的文件。",
+              zh: "Agent 不能直接修改 .obsidian 配置目录中的文件。",
               en: "Agents cannot modify files inside the .obsidian configuration folder.",
             },
           };
@@ -166,7 +166,7 @@ export function evaluatePlaceRule(input: PlaceRuleInput, compiledCache?: Compile
           "unverified-device",
           blockedTop,
           input.maintainers,
-          "此设备尚未验证团队维护者，新的一级文件夹和根目录更改暂留本机。",
+          "这台设备尚未验证团队维护者，新的一级文件夹和根目录修改暂留在这台设备。",
           "This device has not verified the team's maintainers yet; top-level and vault-root changes wait on this device.",
         );
       }
@@ -192,7 +192,7 @@ export function evaluatePlaceRule(input: PlaceRuleInput, compiledCache?: Compile
           "unverified-device",
           target,
           input.maintainers,
-          "此设备尚未验证团队维护者，受保护路径的修改暂留本机，普通笔记照常同步。",
+          "这台设备尚未验证团队维护者，受保护路径的修改暂留在这台设备，普通笔记照常同步。",
           "This device has not verified the team's maintainers yet; edits to protected paths wait locally while ordinary notes sync.",
         );
       }
@@ -200,7 +200,7 @@ export function evaluatePlaceRule(input: PlaceRuleInput, compiledCache?: Compile
         "protected",
         target,
         input.maintainers,
-        "此路径受维护者保护，无法直接修改。",
+        "这个路径受维护者保护，无法直接修改。",
         "This path is protected by the team's maintainers.",
       );
     }

@@ -7,7 +7,7 @@ import { clip } from "./sanitize.ts";
 
 type Answer = Of<typeof getState.output>;
 
-const unread: Name = { zh: "现在读不到它的状态。", en: "Its state can't be read right now." };
+const unread: Name = { zh: "暂时无法读取它的状态。", en: "Its state can't be read right now." };
 const rank = new Map(Object.keys(stateBuckets).map((bucket, at) => [bucket, at]));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byUrgency = (a: StateEntry, b: StateEntry) =>

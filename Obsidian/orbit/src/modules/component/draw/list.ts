@@ -189,7 +189,7 @@ export function drawList(
   const more = part.more;
   const isBoard = more.act.does.startsWith("board.");
   const moreLabel: Words = isBoard
-    ? [`还有 ${more.count} 项，到看板里看`, `${more.count} more on the board`]
+    ? [`还有 ${more.count} 项，前往看板查看`, `${more.count} more on the board`]
     : [`还有 ${more.count} 项，查看全部`, `${more.count} more — view all`];
   return [
     listNode,

@@ -6,11 +6,11 @@ This folder holds the repository-owned data for `npm run check:registry`:
 
 - `modules.jsonl`: registered module IDs, bilingual names, duties, zones, waves, and default dependencies.
 - `words.jsonl`: shared glossary, forbidden terms, mixed pairs, plain exceptions, and team-only words.
-- `origins.txt`: frozen list of 1,270 legacy survey and inventory origin keys.
-- `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (504) and Personal (285) editions.
-- `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
+- `origins.txt`: frozen origin keys from the legacy survey and feature inventory.
+- `released-team.txt` and `released-personal.txt`: frozen keys for the nine [declaration kinds](../src/shared/registry.ts) in the previous Team and Personal editions.
+- `old/<module>.jsonl`: origin mappings and retirement records for each module, sorted by `old` key.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
-- `tools.jsonl`: optional declarations for external CLI, packaging, installer, and test-runner scripts (`id`, `feature`, `at`, `zh`, `en`, optional `replaces`). Multiple unique `id` entries may cite the same `at` path. Nothing in `src/` imports this file, so it adds 0 bytes to `main.js`.
+- `tools.jsonl`: optional declarations for external CLI, packaging, installer, and test-runner scripts (`id`, `feature`, `at`, `zh`, `en`, optional `replaces`). Multiple unique `id` entries may cite the same `at` path. Nothing in `src/` imports this file, so it stays out of `main.js`.
 - `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
 
 Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
@@ -19,9 +19,9 @@ Product feature lists live beside each module at `Obsidian/orbit/src/modules/<mo
 
 Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
 
-## Importing the next finished module list
+## Import a module’s feature list
 
-No module receives an empty or invented `features.ts`. When a remaining module finishes its staging merge list (`<staging>/features/<module>.jsonl`), bring it into the repository with one command:
+Do not create an empty `features.ts` or fill it with placeholders. Once the module’s feature list is ready in `<staging>/features/<module>.jsonl`, import it with:
 
 ```sh
 node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]

@@ -97,7 +97,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
   }
   if (pending.size) tell({
     en: "Private changes are waiting on this device. Orbit did not restore them to the team vault. Check the vault and its sharing settings.",
-    zh: "私密更改仍保留在这台设备上，未恢复到团队仓库。请检查仓库及共享设置。",
+    zh: "私密修改仍保留在这台设备上，未恢复到团队仓库。请检查仓库及共享设置。",
   });
   return {
     ...files,
@@ -118,7 +118,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
         const previous = copies.has(key) ? (await local.read([key])).get(key) : undefined;
         if (previous !== undefined && previous !== text) throw new Refusal("stale", {
           en: "An earlier copy of this record still needs verification. Check it before saving again.",
-          zh: "此记录的旧副本尚未核实。请先核对，再次保存。",
+          zh: "这条记录的旧副本尚未核实。请先核对，再重新保存。",
         });
         if (previous === undefined) {
           try { await local.write(new Map([[key, text]])); }

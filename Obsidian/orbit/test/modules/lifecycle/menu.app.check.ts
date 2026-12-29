@@ -29,6 +29,8 @@ try {
   await hand.until("archive in the file menu", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => /^(Archive|归档)$/.test(el.innerText.trim())));
   const label = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.innerText.trim() === "归档") ? "归档" : "Archive");
   await hand.press("preview", label);
+  await hand.until("the main act has the focus once the preview is there", (label: string) => (document.activeElement as HTMLElement | null)?.closest(".orbit-dialog") && (document.activeElement as HTMLElement).innerText.trim() === label, label);
+  await hand.press("what goes with it", label === "归档" ? "连同 1 个任务" : "With 1 task");
   await hand.until("selected task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Pack the charts"));
   await hand.picture("archive");
   await hand.press("confirm", label);
@@ -54,9 +56,10 @@ try {
   const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
   await hand.press("note menu", "Draft", "right");
   await hand.press("preview deletion", "连同任务一起删除…");
+  await hand.press("what goes with it", "连同 1 个任务");
   await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
   await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
-  await hand.until("leave task", () => !!document.querySelector(".orbit-dialog input[type=checkbox]:not(:checked)"));
+  await hand.until("the line says that nothing goes along", () => document.querySelector(".orbit-dialog")?.textContent?.includes("不包含关联内容"));
   await hand.picture("delete");
   await hand.press("confirm deletion", "删除");
   await hand.until("note removed", () => !(window as any).app.vault.getFileByPath("Draft.md"));
