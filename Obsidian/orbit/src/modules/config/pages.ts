@@ -48,6 +48,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": [
+          "system.guide"
+        ],
+        "zh": "指南",
+        "en": "the guide"
       }
     ],
     "tells": "identity.workspace",
@@ -63,6 +70,10 @@ export const PAGES: readonly Page[] = [
           {
             "part": "identity.workspace",
             "after": "ui.look"
+          },
+          {
+            "part": "system.guide",
+            "after": "identity.workspace"
           }
         ]
       },
@@ -104,6 +115,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "compose.leave"
+        ],
+        "zh": "移走内容后原处留下什么",
+        "en": "what stays after moving text"
       },
       {
         "of": [
@@ -391,6 +409,15 @@ export const PAGES: readonly Page[] = [
         }
       },
       {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
         "id": "citations",
         "level": "advanced",
         "module": "cite",
@@ -407,6 +434,16 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "链接卡片的样子",
           "en": "How link cards look"
+        }
+      },
+      {
+        "id": "card-x",
+        "level": "advanced",
+        "as": "checks",
+        "module": "card",
+        "name": {
+          "zh": "X 帖子卡片显示的内容",
+          "en": "What cards of X posts show"
         }
       },
       {
@@ -444,6 +481,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "评论",
         "en": "comments"
+      },
+      {
+        "of": [
+          "review.free-properties"
+        ],
+        "zh": "哪些属性不影响审阅",
+        "en": "properties that can change after approval"
       },
       {
         "of": [
@@ -527,10 +571,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "calendar.reminders-in"
+          "calendar.reminder-count"
         ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
+        "zh": "状态栏里的提醒数量",
+        "en": "the reminder count in the status bar"
       }
     ]
   },
@@ -846,11 +890,18 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
+          "property.maintenance"
+        ],
+        "zh": "整理笔记属性",
+        "en": "tidying note properties"
+      },
+      {
+        "of": [
           "system.",
           "store."
         ],
-        "zh": "Orbit 的版本、存储和修复",
-        "en": "Orbit's version, store and repair"
+        "zh": "Orbit 版本、记录、存储与本机诊断",
+        "en": "Orbit's version, records, storage and device diagnostics"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
@@ -865,7 +916,9 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
+      "system.build",
       "store.state",
+      "property.maintenance",
       "forge.maintenance"
     ],
     "tells": "system.state",
@@ -874,7 +927,29 @@ export const PAGES: readonly Page[] = [
         "id": "usage",
         "level": "main",
         "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
-      }] as const : [])
+      }] as const : []),
+      {
+        "id": "tools",
+        "level": "advanced",
+        "parts": [
+          {
+            "part": "system.log"
+          },
+          {
+            "part": "system.care"
+          }
+        ]
+      }
+    ],
+    "advanced": [
+      {
+        "of": [
+          "system.log",
+          "system.care"
+        ],
+        "zh": "本机日志与缓存重建",
+        "en": "the device log and rebuilding caches"
+      }
     ]
   }
 ] as const;

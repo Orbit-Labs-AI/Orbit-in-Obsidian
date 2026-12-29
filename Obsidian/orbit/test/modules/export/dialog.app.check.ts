@@ -168,7 +168,7 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
-    await says("要在电脑上的");
+    await says("1.16");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
     await gone();

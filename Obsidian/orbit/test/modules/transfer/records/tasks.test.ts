@@ -68,7 +68,7 @@ test("two maintainers on separate devices take the same task once, in opposite f
   }
   for (const { device, orbit, run } of [a, b]) {
     assert.deepEqual((await run()).added, []);
-    assert.equal([...orbit.me.all(tasks)].length, first.keys.length);
+    assert.deepEqual([...orbit.me.all(tasks)].map(row => row.key).sort(), first.keys.filter(key => key.startsWith("task:")).sort());
     assert.equal([...orbit.me.all(tasks)].flatMap(row => row.$.open).length, 0);
     await device.close();
   }

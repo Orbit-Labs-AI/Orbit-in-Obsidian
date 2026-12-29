@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkName, createNote, nameProblems } from "../../../src/contracts/document.ts";
-import { updatePeople } from "../../../src/contracts/property.ts";
-import { contract, implement, Refusal, type Setup } from "../../../src/kernel/index.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { getProperties, updatePeople, type About } from "../../../src/contracts/property.ts";
+import { contract, implement, Refusal, updateSettings, type Setup } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { Desk, desk } from "../docmodel/desk.ts";
 
@@ -53,23 +54,36 @@ test("one agent key creates once and returns a version for the next guarded edit
   assert.deepEqual(await one.finish(make()), a.out);
 });
 
-test("co-authors are tried as the caller and only failed names return in missed", { tags: ["document.agent-create-update"] }, async () => {
+test("co-authors are tried as the caller, and replay reads the current authors without adding them again", { tags: ["document.agent-create-update", "property.change-authors"] }, async t => {
   const added: string[] = [];
-  const property = contract({ id: "property", name: updatePeople.name, what: updatePeople.what, operations: { updatePeople } });
+  const about = (path: string): About => ({
+    path, people: { authors: [...added], owner: "ada", reviewers: null }, agents: null, types: null, added: null, updated: null, unclear: [],
+  });
+  const property = contract({ id: "property", name: updatePeople.name, what: updatePeople.what, operations: { getProperties, updatePeople } });
   class Team extends Desk {
     override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Harbour" } }; }
   }
-  const one = new Team(new World(), undefined, true, [{ of: property, load: async () => ({ default: implement(property, () => ({
-    operations: { updatePeople: { async run({ path, authors }, turn) {
-      assert.equal(turn.by.person, "ada");
-      if (authors?.add?.includes("missing")) throw new Refusal("no-person", updatePeople.refuses!["no-person"]!);
-      added.push(...authors?.add ?? []);
-      return { path, authors: added, owner: "ada", agents: null, types: null, added: null, updated: null, reviewers: null };
-    } } },
-  })) }) }]);
+  const one = new Team(new World(), undefined, true, [
+    { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
+    { of: property, load: async () => ({ default: implement(property, () => ({
+      operations: {
+        getProperties: ({ path }) => about(path),
+        updatePeople: { async run({ path, authors }, turn) {
+          assert.equal(turn.by.person, "ada");
+          assert.ok(authors && "add" in authors);
+          if (authors.add.includes("missing")) throw new Refusal("no-person", updatePeople.refuses!["no-person"]!);
+          added.push(...authors.add);
+          return about(path);
+        } },
+      },
+    })) }) },
+  ]);
   await one.open();
-  const made = await one.finish(one.orbit.me.call(createNote, { title: "Launch", authors: ["bo", "missing", "cy", "bo", "ada"] }));
-  assert.deepEqual(made.missed, ["missing"]);
+  t.after(() => one.close());
+  await one.finish(one.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  const make = () => one.finish(one.orbit.me.call(createNote, { title: "Launch", key: "launch", authors: ["bo", "missing", "cy", "bo", "ada"] }));
+  assert.deepEqual((await make()).missed, ["missing"]);
+  assert.deepEqual((await make()).missed, ["missing"]);
   assert.deepEqual(added, ["bo", "cy"]);
   assert.equal(one.pages.files.size, 1);
 });

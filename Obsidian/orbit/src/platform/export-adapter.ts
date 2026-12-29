@@ -18,15 +18,19 @@ import {
   type Plugin,
 } from "obsidian";
 
+import { createMarkdownPlace, type PackMarkdown, type MarkdownPlace } from "./markdown-place.ts";
 import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
+import { createMobilePdfBackend, type MobilePdfBackend } from "./mobile-pdf.ts";
+
+export type { MobilePdfBackend } from "./mobile-pdf.ts";
 
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
 export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
 export type PdfZoomMode = "manual" | "match";
 export type PdfThemeMode = "light" | "dark" | "app";
 export type PdfBreakBefore = "none" | "h1" | "h2" | "hr";
-export type PdfInternalLinksMode = "obsidian" | "plain";
+export type PdfInternalLinksMode = "obsidian" | "plain" | "path" | "embed";
 export type PdfMultiMode = "merge" | "separate";
 
 export interface PdfSettings {
@@ -71,7 +75,11 @@ export interface PdfSettings {
 }
 
 export type ExportChoices = Pick<PdfSettings, "replaceBuiltin" | "customCss">;
-export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices>;
+export type MarkdownMemory = { readonly reader: "github" | "plain"; readonly as: "folder" | "archive" };
+export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices> & {
+  readonly markdownReader?: "github" | "plain";
+  readonly markdownAs?: "folder" | "archive";
+};
 
 export interface PdfPrintOptions extends PdfSettings {
   pageRange?: string | undefined;
@@ -93,11 +101,15 @@ export interface ElectronPrintOptions {
   pageRanges?: string | undefined;
 }
 
-export interface PrintWindowHandle {
+export interface PrintSurfaceHandle {
   readonly win: Window;
   readonly doc: Document;
-  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
+  resize?(width: number, height: number): void;
   close(): void;
+}
+
+export interface PrintWindowHandle extends PrintSurfaceHandle {
+  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
 }
 
 export interface DesktopExportFiles {
@@ -121,9 +133,11 @@ export interface ExportNoteRef {
   readonly extension: string;
 }
 
+export type ExportPdfMode = "desktop" | "mobile";
+
 export type ExportAvailability =
-  | { readonly available: true }
-  | { readonly available: false; readonly reason: { readonly zh: string; readonly en: string } };
+  | { readonly available: true; readonly mode?: ExportPdfMode }
+  | { readonly available: false; readonly reason: { readonly zh: string; readonly en: string }; readonly mobileUnsupported?: boolean };
 
 export interface ExportRenderLifetime {
   load(): void;
@@ -157,6 +171,7 @@ export interface PdfRenderHost {
   shared?(path: string): boolean;
   readonly isMacOS: boolean;
   desktop(): Promise<PdfDesktopBackend | null>;
+  mobilePdf?(): Promise<MobilePdfBackend | null>;
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
   readNoteMarkdown(note: ExportNoteRef): Promise<string>;
@@ -174,6 +189,7 @@ export interface PdfRenderHost {
 }
 
 export interface ExportHostAdapter extends PdfRenderHost {
+  markdownPlace?(pack: PackMarkdown): MarkdownPlace;
   availability(): ExportAvailability;
   readonly paperLocale: () => string;
 
@@ -187,9 +203,9 @@ export interface ExportHostAdapter extends PdfRenderHost {
   loadPdfJs(): Promise<PdfJsLib>;
 }
 
-const PHONE_REASON = Object.freeze({
-  zh: "手机端不支持打印窗口 PDF 导出。",
-  en: "PDF export via a print window is not available on this device.",
+const MOBILE_VERSION_REASON = Object.freeze({
+  zh: "移动端 PDF 导出需要 Obsidian 1.16 及以上版本，当前可改用 Word 文档。",
+  en: "PDF export on mobile requires Obsidian 1.16 or newer; choose Word document instead.",
 });
 
 const NO_WINDOW_REASON = Object.freeze({
@@ -227,7 +243,7 @@ const PDF_ENUMS: Readonly<Partial<Record<keyof PdfSettings, ReadonlySet<string>>
   zoomMode: new Set<PdfZoomMode>(["manual", "match"]),
   theme: new Set<PdfThemeMode>(["light", "dark", "app"]),
   breakBefore: new Set<PdfBreakBefore>(["none", "h1", "h2", "hr"]),
-  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain"]),
+  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain", "path", "embed"]),
   multiMode: new Set<PdfMultiMode>(["merge", "separate"]),
 };
 
@@ -275,13 +291,17 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
   let desktopPromise: Promise<PdfDesktopBackend> | null = null;
 
   const isMobileHost = (): boolean => Boolean(Platform.isMobile || appInternals.isMobile);
+  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({ platform: Platform });
 
   const availability = (): ExportAvailability => {
-    if (isMobileHost()) return { available: false, reason: PHONE_REASON };
+    if (isMobileHost()) {
+      if (probeMobile()) return { available: true, mode: "mobile" };
+      return { available: false, mobileUnsupported: true, reason: MOBILE_VERSION_REASON };
+    }
     if (typeof window === "undefined" || typeof window.open !== "function") {
       return { available: false, reason: NO_WINDOW_REASON };
     }
-    return { available: true };
+    return { available: true, mode: "desktop" };
   };
 
   const loadDesktop = async (): Promise<PdfDesktopBackend | null> => {
@@ -290,6 +310,11 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
       desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion }));
     }
     return desktopPromise;
+  };
+
+  const loadMobilePdf = async (): Promise<MobilePdfBackend | null> => {
+    if (!isMobileHost()) return null;
+    return probeMobile();
   };
 
   const readData = async (path: string): Promise<Record<string, unknown>> => {
@@ -319,6 +344,8 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     isMacOS: Boolean(Platform.isMacOS),
     availability,
     desktop: loadDesktop,
+    mobilePdf: loadMobilePdf,
+    markdownPlace: pack => createMarkdownPlace(loadDesktop, app.vault, pack),
     paperLocale,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
@@ -433,6 +460,7 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     createRenderLifetime: () => new LifetimeBridge(),
 
     async renderMarkdown(markdown, container, sourcePath, lifetime) {
+      container.dataset.orbitPaper = "";
       const comp = lifetime instanceof LifetimeBridge ? lifetime.component : new Component();
       await MarkdownRenderer.render(app, markdown, container, sourcePath, comp);
     },

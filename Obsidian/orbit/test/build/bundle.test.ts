@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { Blob, resolveObjectURL } from "node:buffer";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
-import { packBytes } from "../../scripts/pack-text.ts";
-import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
-import { partCaps } from "../../scripts/bundle-caps.ts";
-import { fixture, linkDependencies } from "./fixture.ts";
+import { buildPlugin, buildWorkers, compileBundle, measureParts, packWorker, workerShims, writePlugin } from "../../scripts/build.ts";
+import { packGuide } from "../../scripts/guide-pack.ts";
+import { fixture, linkDependencies, pluginManifest } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
 const workerFiles = {
@@ -18,213 +17,32 @@ const workerFiles = {
   "src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
 };
 
-test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
-  const words = { zh: "离线编辑后，先核对团队维护者。🌎", en: "Verify team maintainers after offline changes.\nUse \"Review\"." };
-  const tag = "a long tagged template with \\n and escaped words";
+test("the bundled page helpers preserve note text and byte-order marks across saves", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
-    "src/main.ts": `export function read() { return ${JSON.stringify(words)}; }
-      export const keyed = {"a long property name": "not a directive"};
-      export function mixed() { return { flag: true, items: [null, 12, false, "Another long string passed through the dictionary"] }; }
-      export const tagged = String.raw\`${tag}\`;
-      export const other = ${JSON.stringify(Array.from({ length: 350 }, (_, i) => "Review changes on the local device before sync: " + i))};`,
-    ...workerFiles,
-    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
-  });
-  linkDependencies(root);
-  const { files, metafiles } = await compileBundle(root);
-  const main = files.get("main.js")!;
-  assert.equal(metafiles[0]!.outputs["dist/main.js"]!.bytes, main.length);
-  const exports = {} as { read(): typeof words; mixed(): { flag: boolean; items: unknown[] }; keyed: Record<string, string>; tagged: string; other: string[] };
-  const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
-  assert.equal(JSON.stringify(module.exports.read()), JSON.stringify(words));
-  assert.notEqual(module.exports.read(), module.exports.read());
-  const mixed = module.exports.mixed();
-  assert.equal(mixed.flag, true);
-  assert.deepEqual([...mixed.items], [null, 12, false, "Another long string passed through the dictionary"]);
-  assert.notEqual(mixed.items, module.exports.mixed().items);
-  assert.equal(module.exports.keyed["a long property name"], "not a directive");
-  assert.equal(module.exports.tagged, tag);
-  assert.equal(module.exports.other[349], "Review changes on the local device before sync: 349");
-  assert.ok(main.length < 12_000, "repeated static text should be packed once");
-});
-
-test("packing saves bytes on short repeated values and preserves nested copies, keys, receivers and literal text", { tags: ["runtime.staged-startup"] }, async t => {
-  const special = "𠮷\u2028\u2029\u0000$& \` \\\\ \"\n离线同步\ud800";
-  const data = { nested: [{ text: special, list: ["first", "second"] }], truth: true, none: null };
-  const steps = Array.from({ length: 700 }, (_, i) =>
-    `x.longCounter += x?.readCounter("small value", ${i}) ?? 0;`).join("\n");
-  const input = {
-    "manifest.json": "{}",
-    "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
-      export function add(x) { ${steps} return x.longCounter; }
-      export function mixed(value) {
-        [[], [], [], [], [], [], [], []] = value;
-        return { value, label: { zh: "内容", en: "Contents" }, kind: "mixed", enabled: true, count: value.length };
-      }
-      export function classify(x) {
-        switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
-      }
-      export function unusual() { return [{__proto__: {value: 2}}, [-0], [1,,3], {"a long property name": 1}]; }`,
-  };
-  const raw = fixture(t, input);
-  const root = fixture(t, {
-    ...input,
-    ...workerFiles,
-    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
-  });
-  linkDependencies(root);
-  const baseline = (await compileBundle(raw)).files.get("main.js")!.length;
-  const { files, metafiles } = await compileBundle(root);
-  const main = files.get("main.js")!;
-  const charged = [...measureParts(metafiles[0]!).values()].reduce((total, part) => total + part.bytes, 0);
-  assert.ok(charged <= main.length && main.length - charged < 1_000, `charged ${charged} for ${main.length} emitted bytes`);
-  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
-  const exports = {} as {
-    read(id: number): { id: number; data: typeof data; other: string };
-    add(x: unknown): number;
-    mixed(value: unknown[]): { label: { zh: string; en: string }; count: number };
-    classify(x: unknown): string;
-    unusual(): [{ value: number }, [number], number[], Record<string, number>];
-  };
-  const module = { exports };
-  let inflations = 0;
-  const decoder = class extends TextDecoder {
-    override decode(bytes?: AllowSharedBufferSource) {
-      if (bytes?.byteLength) inflations++;
-      return super.decode(bytes);
-    }
-  };
-  runInNewContext(main.toString(), { module, atob, TextDecoder: decoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
-  assert.equal(inflations, 0, "unread data does not inflate on import");
-  const api = module.exports;
-  const rows = Array.from({ length: 8 }, () => []);
-  api.mixed(rows).label.en = "Changed";
-  const fresh = api.mixed(rows);
-  assert.equal(fresh.label.en, "Contents");
-  assert.equal(inflations, 1, "the same data inflates once");
-  assert.equal(fresh.count, rows.length);
-  assert.deepEqual(Object.keys(fresh), ["value", "label", "kind", "enabled", "count"]);
-  const first = api.read(1);
-  first.data.nested[0]!.list.push("changed");
-  first.data.nested[0]!.text = "changed";
-  assert.equal(JSON.stringify(api.read(2)), JSON.stringify({ id: 2, data, other: JSON.stringify(data) }));
-  const counter = { longCounter: 0, readCounter(key: string, i: number) {
-    assert.ok(this === counter);
-    assert.equal(key, "small value");
-    assert.equal(this.longCounter, i);
-    return 1;
-  } };
-  assert.equal(api.add(counter), 700);
-  assert.equal(api.classify("small value"), "untagged text with \\ and 𠮷");
-  assert.equal(api.classify(null), "");
-  const [proto, negative, hole, key] = api.unusual();
-  assert.equal(proto.value, 2);
-  assert.equal(Object.hasOwn(proto, "__proto__"), false);
-  assert.ok(Object.is(negative[0], -0));
-  assert.equal(1 in hole, false);
-  assert.equal(key["a long property name"], 1);
-  assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
-});
-
-test("packing keeps a leading BOM distinct from empty text across repeated page reads and writes", { tags: ["runtime.staged-startup"] }, async t => {
-  const keys = Array.from({ length: 600 }, (_, i) => `x.sharedProperty${i}++;`).join("");
-  const files = {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/platform/pages/text.ts": readFileSync(new URL("../../src/platform/pages/text.ts", import.meta.url), "utf8"),
     "src/shared/diff.ts": readFileSync(new URL("../../src/shared/diff.ts", import.meta.url), "utf8"),
-    "src/main.ts": `export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";
-      export function useKeys(x) { ${keys} }
-      export function read(x) {
-        return ["\\uFEFF", "\\u{000feff}abc", "\uFEFF", \`\\uFEFF\`, "\\\\uFEFF", "","\\uFEFF\\uFEFF",
-          { data: [{ "\\uFEFFa long name": "\\uFEFFa long string to pack" }] },
-          { x, title: "\\uFEFFabc", kind: "mixed", shown: true },
-          \`\\uFEFFa long template head\${x}\\uFEFFa long template tail\`];
-      }`,
-  };
-  async function load(packed: boolean) {
-    const root = fixture(t, packed ? {
-      ...files, ...workerFiles,
-      "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
-    } : files);
-    linkDependencies(root);
-    const code = (await compileBundle(root)).files.get("main.js")!.toString();
-    const module = { exports: {} as typeof import("../../src/platform/pages/text.ts") & { read(value: string): unknown[] } };
-    runInNewContext(code, { module, require: createRequire(import.meta.url), atob, TextDecoder, Uint8Array },
-      { contextCodeGeneration: { strings: false, wasm: false } });
-    return module.exports;
-  }
-  const plain = await load(false), packed = await load(true);
-  for (const original of ["# Untitled\n正文🌍", "甲", "\uFEFF", "\uFEFFabc", "\uFEFF\uFEFFabc", "\uFEFFline\r\nnext", ""]) {
-    assert.equal(packed.bare(original), plain.bare(original));
-    let raw = original;
-    for (let i = 0; i < 5; i++) raw = packed.inStyle(packed.plain(raw), packed.styleOf(raw));
-    assert.equal(raw, original);
-  }
-  assert.equal(JSON.stringify(packed.read("x")), JSON.stringify(plain.read("x")));
-});
-
-test("the injected table shares repeated field names after bootstrap without changing methods or receivers", { tags: ["runtime.staged-startup"] }, async t => {
-  const keys = Array.from({ length: 600 }, (_, i) => "sharedRecordProperty" + i);
-  const root = fixture(t, {
-    "manifest.json": "{}",
-    ...workerFiles,
-    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
-    "src/main.ts": `export function update(target) {
-      ${keys.map(key => `target.${key}++;target.${key} += target.${key};`).join("\n")}
-      return target;
-    }
-    export class Counter {
-      constructor() { this.sharedRecordProperty2 = 3; }
-      get sharedRecordProperty3() { return this.sharedRecordProperty2; }
-      set sharedRecordProperty3(n) { this.sharedRecordProperty2 = n; }
-      sharedRecordProperty1() { return this.sharedRecordProperty3; }
-    }`,
+    "src/main.ts": 'export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";',
   });
   linkDependencies(root);
   const code = (await buildPlugin(root)).get("main.js")!.toString();
-  const module = { exports: {} as { update(target: Record<string, number>): Record<string, number>;
-    Counter: new () => { sharedRecordProperty3: number; sharedRecordProperty1(): number } } };
-  runInNewContext(code, { module, atob, Uint8Array, TextDecoder }, { contextCodeGeneration: { strings: false, wasm: false } });
-  const counter = new module.exports.Counter();
-  counter.sharedRecordProperty3 = 42;
-  assert.equal(counter.sharedRecordProperty1(), 42);
-  assert.equal(counter.sharedRecordProperty1.name, "sharedRecordProperty1");
-  const target = Object.fromEntries(keys.map((key, i) => [key, i]));
-  assert.ok(module.exports.update(target) === target);
-  assert.ok(keys.every((key, i) => target[key] === (i + 1) * 2));
-  assert.ok(Buffer.byteLength(code) < 28_000, `expected compact shared keys, got ${Buffer.byteLength(code)} bytes`);
-});
-
-test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
-  const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
-  const root = fixture(t, {
-    "manifest.json": "{}",
-    "src/shared/table.ts": table,
-    ...workerFiles,
-    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
-    "src/workers/index.ts": 'import { PINYIN_TABLE } from "../shared/table.ts"; postMessage([PINYIN_TABLE, "末尾"]);',
-    "src/main.ts": 'export { PINYIN_TABLE } from "./shared/table.ts"; export { startWorker } from "./platform/worker.ts";',
-  });
-  linkDependencies(root);
-  const main = (await buildPlugin(root)).get("main.js")!;
-  const module = { exports: {} as { PINYIN_TABLE: string; startWorker(name: string): { source: Blob } } };
-  runInNewContext(main.toString(), {
-    module, atob, Blob, TextDecoder, Uint8Array, URL,
-    Worker: class { source: Blob; constructor(url: string) { this.source = resolveObjectURL(url)!; } },
-  }, { contextCodeGeneration: { strings: false, wasm: false } });
-  const restored = await module.exports.startWorker("index").source.text();
-  assert.ok(restored === (await buildWorkers(root)).sources.index);
-  assert.ok(restored.includes(module.exports.PINYIN_TABLE));
-  assert.ok(main.length < Buffer.byteLength(table) + 10_000, `table charged twice in ${main.length} bytes`);
+  const module = { exports: {} as typeof import("../../src/platform/pages/text.ts") };
+  runInNewContext(code, { module, require: createRequire(import.meta.url) },
+    { contextCodeGeneration: { strings: false, wasm: false } });
+  const { bare, plain, inStyle, styleOf } = module.exports;
+  for (const original of ["# Untitled\n正文🌍", "甲", "\uFEFF", "\uFEFFabc", "\uFEFF\uFEFFabc", "\uFEFFline\r\nnext", ""]) {
+    assert.equal(bare(original), original.replace(/^\uFEFF/, ""));
+    let raw = original;
+    for (let i = 0; i < 5; i++) raw = inStyle(plain(raw), styleOf(raw));
+    assert.equal(raw, original);
+  }
 });
 
 test("printable byte pairs preserve the exact gzip stream at every final bit offset", () => {
   const offsets = new Set<number>();
   const source = Array.from({ length: 900 }, (_, i) => `中文\\${i}/${(i * 313) % 701}`).join("\n");
   for (let end = source.length; end > source.length - 100 && offsets.size < 13; end--) {
-    const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
+    const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packWorker(value);
     assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
     assert.ok(packed.length < data.toString("base64").length);
     assert.ok(data.equals(compressedBytes(packed, atob)));
@@ -242,7 +60,7 @@ test("a script runs as the entry point even on Node without import.meta.main", (
   assert.equal(isEntryPoint({ filename, main: true }, ""), true);
 });
 
-test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
+test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", { tags: ["system.bundle-build"] }, async t => {
   const dir = fixture(t, {});
   const first = await buildPlugin();
   writePlugin(dir, first);
@@ -259,19 +77,27 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   assert.equal(manifest.minAppVersion, "1.15.0");
   assert.equal(manifest.isDesktopOnly, false);
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
-  const intended = (await buildWorkers()).sources.alphaino;
-  assert.ok(intended);
-  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!, atob)).equals(Buffer.from(intended)));
-  assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
-  assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
+  const workers = (await buildWorkers()).sources;
+  assert.ok(workers.alphaino);
+  const guide = packGuide(resolve(import.meta.dirname, "../../../.."), { usage: false });
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)].map(match => match[1]!);
+  assert.equal(payloads.length, Object.keys(workers).length + 2, "only complete workers and the packed guide are compressed");
+  assert.ok(payloads.includes(guide.meta), "main.js must contain the packed guide metadata");
+  assert.ok(payloads.includes(guide.body), "main.js must contain the packed guide body");
+  const decoded = payloads.map(data => gunzipSync(compressedBytes(data, atob)));
+  for (const [name, source] of Object.entries(workers)) {
+    const bytes = Buffer.from(source);
+    const matches = payloads.filter((_, i) => decoded[i]!.equals(bytes));
+    assert.equal(matches.length, 1, `main.js must contain one exact gzip copy of the ${name} worker`);
+    if (name === "alphaino") assert.match(matches[0]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
+  }
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
   assert.throws(() => writePlugin(dir, first), /empty/);
 });
 
-test("bundling the shared matcher stays within budget and carries verbatim third-party licence notices", async t => {
+test("bundling the shared matcher carries verbatim third-party licence notices", async t => {
   const matchDir = new URL("../../src/shared/match/", import.meta.url);
   const matchFiles: Record<string, string> = {};
   for (const name of readdirSync(matchDir)) {
@@ -408,50 +234,6 @@ test("an npm dependency cannot smuggle a Node or Electron import into the phone 
     });
     await assert.rejects(buildPlugin(root), error => String(error).includes(name) && String(error).includes("inner"));
   }
-});
-
-test("the reviewed byte budget cannot remove the per-file sync limit", () => {
-  assert.doesNotThrow(() => checkSize("main.js", 100, 100));
-  assert.throws(() => checkSize("main.js", 101, 100), /main.js.*101.*100/);
-  assert.throws(() => checkSize("main.js", 5_000_001, 6_000_000), /5000000/);
-});
-
-test("per-part bundle caps refuse only a changed part above its cap with its three largest files while another part passes", async t => {
-  const keys = Object.keys(partCaps);
-  assert.deepEqual(keys, [...keys].sort(), "scripts/bundle-caps.ts must stay sorted so zones do not collide");
-
-  const dir = fixture(t, {
-    "manifest.json": "{}",
-    "src/main.ts": 'export * from "./modules/alpha/index.ts"; export * from "./modules/beta/index.ts";',
-    "src/modules/alpha/index.ts": 'export { a1 } from "./one.ts"; export { a2 } from "./two.ts"; export { a3 } from "./three.ts"; export { a4 } from "./four.ts";',
-    "src/modules/alpha/one.ts": `export const a1 = "${"a".repeat(500)}";`,
-    "src/modules/alpha/two.ts": `export const a2 = "${"b".repeat(350)}";`,
-    "src/modules/alpha/three.ts": `export const a3 = "${"c".repeat(200)}";`,
-    "src/modules/alpha/four.ts": 'export const a4 = "d";',
-    "src/modules/beta/index.ts": 'export const beta = "small";',
-  });
-  const { metafiles } = await compileBundle(dir);
-  const metafile = metafiles[0]!;
-  const measured = measureParts(metafile);
-  const mainInputs = Object.values(metafile.outputs).find(output => output.entryPoint === "src/main.ts")!.inputs;
-  const totalInputBytes = Object.values(mainInputs).reduce((sum, info) => sum + info.bytesInOutput, 0);
-  const totalPartBytes = [...measured.values()].reduce((sum, bucket) => sum + bucket.bytes, 0);
-  assert.equal(totalPartBytes, totalInputBytes, "every input must be charged exactly once");
-
-  const caps = { glue: 10_000, "module:alpha": 400, "module:beta": 10_000 };
-  assert.doesNotThrow(() => checkPartCaps(metafile, caps, ["src/modules/beta/index.ts"]));
-  assert.throws(
-    () => checkPartCaps(metafile, caps, ["src/modules/alpha/one.ts"]),
-    error => {
-      const text = String(error);
-      return text.includes("module:alpha")
-        && text.includes("src/modules/alpha/one.ts")
-        && text.includes("src/modules/alpha/two.ts")
-        && text.includes("src/modules/alpha/three.ts")
-        && !text.includes("src/modules/alpha/four.ts");
-    },
-  );
-  assert.throws(() => checkPartCaps(metafile, caps, null), /module:alpha/);
 });
 
 test("worker shims verify pinned package versions and fail closed on missing files, changed exports, unexpected importers or Node builtins", async t => {

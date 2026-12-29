@@ -1,5 +1,6 @@
+import { anchorMoves } from "../../../src/modules/anchor/follow-move.ts";
 import { oldPassages } from "../../../src/modules/anchor/old.ts";
-import { anchorModule, oldPassagesWriter, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
+import { anchorModule, oldPassagesWriter, passages, type AnchorKey, type Anchors, type Evidence, type PassageReport, type Shown } from "../../../src/contracts/anchor.ts";
 import { implement, Refusal, type Key, type Module } from "../../../src/kernel/index.ts";
 
 export const NOTE: Key<"file"> = "file:k7m2q9xd4p";
@@ -11,6 +12,8 @@ export const read = (words: string, from = 0): Evidence => ({
 });
 export const shownFor = (words: string) => ({ standing: { is: "looking" }, now: { is: "here", text: words } }) as unknown as Shown;
 
+/** What anchor.get-passage answers. */
+export const told: { now: readonly PassageReport[] } = { now: [] };
 export const watched = new Map<string, Set<(all: ReadonlyMap<AnchorKey, Shown>) => void>>();
 export const engine: Anchors = {
   async read(at, since, span) {
@@ -34,8 +37,10 @@ export const anchorStand: Module = {
     operations: {
       importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
       createAnchor: (tx, { file, read: evidence }) => ({ anchor: tx.create(passages, { file, read: evidence }) }),
-      getPassage: () => ({ passages: [] }),
-      moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
+      removeAnchor: (tx, { anchor }) => { tx.delete(passages, anchor); return { anchor }; },
+      getPassage: () => ({ passages: [...told.now] }),
+      moveAnchor: (tx, { anchor, to }) => { tx.change(passages, anchor, { chosen: to ? read("words " + (to.span?.from ?? 0), to.span?.from) : null }); },
+      followAnchor: anchorMoves().write,
       setSeen: () => {},
       setStep: () => {},
     },

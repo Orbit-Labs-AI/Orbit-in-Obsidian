@@ -2,7 +2,7 @@ import { sends } from "../../contracts/detail.ts";
 import type { NoteMark, NoteMarkClick, NoteMarkHost, NoteMarksCode } from "../../contracts/editor.ts";
 import { updateLink, type LinkForm, type LinkedNow } from "../../contracts/embed.ts";
 import type { Context, Key, Stop } from "../../kernel/index.ts";
-import { findItemLinks, supportsLiveBlock, type FoundItemLink } from "../../shared/item-link.ts";
+import { findItemLinks, type FoundItemLink } from "../../shared/item-link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { ActionRow, asWritten, Button, h, popover, screens, sentence, toast, type Child, type Words } from "../../ui/index.ts";
 import type { KnownItems } from "./known.ts";
@@ -145,7 +145,7 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
             if (found.form !== "link") {
               buttons.push(h(Button, { label: W.asLink, tone: "quiet", onPress: () => switchForm("link", close) }));
             }
-            if (found.alone && supportsLiveBlock(found.item)) {
+            if (found.alone && known.block(found.item)) {
               buttons.push(h(Button, { label: W.asBlock, tone: "quiet", onPress: () => switchForm("block", close) }));
             }
             kids.push(h(ActionRow, { label: W.title }, ...buttons));

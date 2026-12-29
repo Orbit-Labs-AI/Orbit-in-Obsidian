@@ -12,12 +12,12 @@ import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { Board, type Around } from "../../../src/modules/board/view/board.ts"
 import { folding } from "../../../src/ui/folds.ts"
 import { Device, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { around, boardOn } from "./stand.ts"
 import { effect } from "@preact/signals"
 
 const modules: readonly Module[] = [
-  projectMod, taskMod,
+  projectMod, anchor, taskMod,
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },

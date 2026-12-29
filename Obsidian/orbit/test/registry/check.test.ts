@@ -386,6 +386,46 @@ test("lifecycle after dev.24 release: rename setting, rename feature, retire fea
   assert.deepEqual(check(e.input as unknown as RegistryInput, true).errors, []);
 });
 
+test("a released command removed or renamed against the unchanged baseline is reported gone while unrelated records stay", () => {
+  const gone = "released and gone; add it to replaces on its successor or retire it with why in old.jsonl";
+  const itemsOf = (res: ReturnType<typeof check>) => res.rows.flatMap(row => row.items.map(item => `${row.id}:${item.kind}:${item.id}`));
+  const keptTakeover = (res: ReturnType<typeof check>) => res.takeover.filter(entry => entry.from !== "personal/demo/command/pin" && entry.from !== "team/demo/command/pin-note");
+  for (const release of [false, true]) {
+    const clean = sample();
+    const before = check(clean.input as unknown as RegistryInput, release);
+    assert.deepEqual(before.errors, []);
+
+    const removed = sample();
+    removed.drop("command", "shelf.pin");
+    const afterRemove = check(removed.input as unknown as RegistryInput, release);
+    assert.deepEqual([...afterRemove.errors].sort(), [
+      `orbit/orbit/command/shelf.pin: ${gone}`,
+      `team/demo/command/pin-note: ${gone}`,
+      ...(release ? [`personal/demo/command/pin: ${gone}`] : []),
+    ].sort());
+    assert.deepEqual([...removed.input.released], [...clean.input.released]);
+    assert.deepEqual(afterRemove.rows.map(row => [row.id, row.state]), before.rows.map(row => [row.id, row.state]));
+    assert.deepEqual(itemsOf(afterRemove), itemsOf(before).filter(key => key !== "shelf.pin:command:shelf.pin"));
+    assert.deepEqual(keptTakeover(afterRemove), keptTakeover(before));
+
+    const renamed = sample();
+    Object.assign(renamed.by("command", "shelf.unpin"), {
+      id: "shelf.zap",
+      name: { zh: "收起书架上的笔记", en: "Tuck the shelf note away" },
+      refs: ["operation:shelf.unpin"],
+    });
+    const afterRename = check(renamed.input as unknown as RegistryInput, release);
+    assert.deepEqual(afterRename.errors, [`orbit/orbit/command/shelf.unpin: ${gone}`]);
+    assert.deepEqual([...renamed.input.released], [...clean.input.released]);
+    assert.deepEqual(
+      itemsOf(afterRename).filter(key => key !== "shelf.unpin:command:shelf.zap"),
+      itemsOf(before).filter(key => key !== "shelf.unpin:command:shelf.unpin"),
+    );
+    assert.deepEqual(afterRename.takeover, before.takeover);
+    assert.deepEqual(afterRename.claims, before.claims);
+  }
+});
+
 test("properties, records and events may share names across modules; operations, settings and views must stay unique", () => {
   const { input } = sample();
   input.modules.push({

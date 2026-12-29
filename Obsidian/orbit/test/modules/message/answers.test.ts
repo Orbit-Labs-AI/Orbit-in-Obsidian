@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accessModule } from "../../../src/contracts/access.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { BUILT_IN, stopRequest, type RequestRow } from "../../../src/contracts/agent.ts";
-import { commentModule, createComment, itemRules, type ItemRule } from "../../../src/contracts/comment.ts";
+import { itemRules, type ItemRule } from "../../../src/contracts/comment-items.ts";
+import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
@@ -18,6 +20,7 @@ import { Bench } from "../agent/bench.ts";
 import { documentEntry, VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },

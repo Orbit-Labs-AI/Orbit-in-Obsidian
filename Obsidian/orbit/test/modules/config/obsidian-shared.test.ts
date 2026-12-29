@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contract, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import {
   appearanceState,
   config,
   keepOwnAppearance,
   revertAppearance,
-  sharedObsidian,
+  mayChangeSharedObsidian, sharedObsidian,
   shareObsidianFile,
   type ObsidianFilesPort,
 } from "../../../src/contracts/config.ts";
@@ -21,6 +21,7 @@ import {
   scrubSharedObject,
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
+import { maintainers as maintainersPoint, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -29,6 +30,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const apiToken = setting({
   id: "probe.apiToken",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("API token"),
   what: words("API token"),
@@ -40,6 +42,7 @@ const apiToken = setting({
 
 const gitPath = setting({
   id: "probe.gitPath",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Git path"),
   what: words("Git path"),
@@ -51,6 +54,7 @@ const gitPath = setting({
 
 const folderSetting = setting({
   id: "probe.folder",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Folder"),
   what: words("Folder"),
@@ -62,6 +66,7 @@ const folderSetting = setting({
 
 const localBinary = setting({
   id: "probe.binary",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Binary"),
   what: words("Binary"),
@@ -224,6 +229,10 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
           revertAppearance: revertAppearanceHandler,
         },
         gives: {
+          "config.setting-rows": {
+            explain() { throw new Error("Unexpected setting explanation"); },
+            draw() { throw new Error("Unexpected settings view"); },
+          },
           "config.shared": () => {},
           "config.revert-appearance": () => {},
         },
@@ -231,8 +240,26 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     }),
   };
 
+  const teamMaintainers: Maintainers = {
+    maintains: person => person === "lin",
+    maintained: wrote => wrote.by?.person === "lin",
+    people: () => ["lin"],
+    administrator: () => "lin",
+    watch: () => () => {},
+  };
+  const guardContract = contract({
+    id: "guard",
+    name: words("Guard"),
+    what: words("Guard"),
+    gives: [give(maintainersPoint, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} })],
+  });
+  const guardMod: Module = {
+    of: guardContract,
+    load: async () => ({ default: implement(guardContract, () => ({ gives: { "guard.maintainers": teamMaintainers } })) }),
+  };
+
   const makeTeamDevice = (person: string, role?: "maintainer") => {
-    const d = new Device(world, [configMod], person);
+    const d = new Device(world, [guardMod, configMod], person);
     const base = d.setup();
     d.setup = () => ({
       ...base,
@@ -330,8 +357,105 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
   assert.equal(member.orbit.me.setting(keepOwnAppearance), false);
   assert.equal(JSON.parse(memberFiles.data.get(".obsidian/appearance.json")!).cssTheme, "TeamTheme");
   assert.equal(member.orbit.me.get(appearanceState, "here")?.overrides ?? null, null);
+  const dummyChange = { is: "create", key: "app.json", set: { kind: "config", content: "{}" }, other: () => null } as Parameters<typeof mayChangeSharedObsidian>[0];
+  assert.deepEqual(mayChangeSharedObsidian(dummyChange, { person: "lin", device: "d1", maintains: true, solo: false, now: 0, restores: false }), { yes: true });
+  assert.equal(mayChangeSharedObsidian(dummyChange, { person: "ann", device: "d2", maintains: false, solo: false, now: 0, restores: false }).yes, false);
+  assert.equal(mayChangeSharedObsidian(dummyChange, { person: "me", device: "d3", maintains: true, solo: true, now: 0, restores: false }).yes, false);
+
   stopMaint();
   stopMember();
   await maint.close();
+  await member.close();
+});
+
+test("replayed team Obsidian settings without verified maintainer authority are held and leave local files untouched", { tags: ["config.obsidian-shared"] }, async () => {
+  const world = new World(22);
+  let verified: Record<string, boolean | null> | null = null;
+  const listeners = new Set<() => void>();
+  const authority: Maintainers = {
+    maintains: person => verified ? (verified[person] ?? false) : null,
+    maintained: wrote => {
+      const person = wrote.by?.person;
+      if (!verified || !person) return null;
+      return verified[person] ?? false;
+    },
+    people: () => verified ? Object.entries(verified).filter(([, ok]) => ok === true).map(([p]) => p) : [],
+    administrator: () => null,
+    watch: changed => {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
+    },
+  };
+  const guardStubContract = contract({
+    id: "guard",
+    name: words("Guard"),
+    what: words("Guard"),
+    gives: [give(maintainersPoint, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} })],
+  });
+  const guardStub: Module = {
+    of: guardStubContract,
+    load: async () => ({ default: implement(guardStubContract, () => ({ gives: { "guard.maintainers": authority } })) }),
+  };
+  const configMod: Module = {
+    of: config,
+    load: async () => ({
+      default: implement(config, () => ({
+        operations: {
+          open: async () => {},
+          beginStart: () => ({ show: false, again: false, settings: [] }),
+          finishStart: () => {},
+          shareObsidian: shareObsidianHandler,
+          saveAppearanceState: saveAppearanceStateHandler,
+          revertAppearance: revertAppearanceHandler,
+        },
+        gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.shared": () => {}, "config.revert-appearance": () => {} },
+      })),
+    }),
+  };
+
+  const member = new Device(world, [guardStub, configMod], "ann");
+  const base = member.setup();
+  member.setup = () => ({ ...base, workspace: { kind: "team", name: "Team" } });
+  await member.open();
+
+  const files = memoryObsidianFiles({ ".obsidian/app.json": JSON.stringify({ strictLineBreaks: false }) });
+  const sync = new ObsidianConfigSync({
+    authority,
+    stay: member.orbit.me,
+    files,
+    role: () => "member",
+    now: () => world.now,
+    report: (w, e) => member.orbit.report(w, e),
+  });
+  const stop = sync.watch();
+  await world.run();
+
+  await world.finish(member.orbit.store.commit({
+    by: { person: "mallory" },
+    via: "window",
+    op: "foreign.replay",
+    do: [{ in: sharedObsidian.id, id: "app.json", seen: [], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
+  }));
+  await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
+
+  verified = { lin: true, mallory: false, ann: false };
+  for (const fn of listeners) fn();
+  await world.run();
+  await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
+
+  const prevAct = member.orbit.me.get(sharedObsidian, "app.json")!.$.last.act;
+  await world.finish(member.orbit.store.commit({
+    by: { person: "lin" },
+    via: "window",
+    op: "foreign.replay",
+    do: [{ in: sharedObsidian.id, id: "app.json", seen: [prevAct], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
+  }));
+  await world.run();
+  await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, true);
+
+  stop();
   await member.close();
 });

@@ -7,76 +7,14 @@ import {
 } from "../../../src/contracts/review.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { countWaiting, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type WaitingSource } from "../../../src/contracts/inbox.ts";
-import {
-  contract, files, filesChanged, implement, offer, undo,
-  type FileChange, type Module, type Operation, type Options, type Stay,
-} from "../../../src/kernel/index.ts";
+import { undo, type Stay } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { mayChangeReview } from "../../../src/modules/review/state.ts";
-import { VaultFiles } from "../document/harness.ts";
-import { Hub } from "../../kit/world/carriers.ts";
+import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
+import { mayChangeReview } from "../../../src/modules/review/rule.ts";
+import { desk } from "./desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
-
-const bridgeContract = contract({
-  id: "test-review-signals",
-  fixed: true,
-  name: { en: "Review test host signals", zh: "审阅测试宿主信号" },
-  what: { en: "Emits filesChanged signals in review tests.", zh: "在审阅测试中发出文件变更信号。" },
-});
-
-async function desk(seed = 51) {
-  const world = new World(seed), hub = new Hub(world);
-  const open = async (existing?: { readonly device: Device; readonly vault: VaultFiles }, seedFiles: Record<string, string> = {}) => {
-    let emitChange: ((change: FileChange) => void) | undefined;
-    const vault = existing?.vault ?? new VaultFiles(() => world.now, change => emitChange?.(change));
-    if (!existing) for (const [path, text] of Object.entries(seedFiles)) vault.seed(path, text, 1000);
-    const bridge: Module = {
-      of: bridgeContract,
-      load: async () => ({
-        default: implement(bridgeContract, context => {
-          emitChange = change => { if (!context.signal.aborted) context.emit(filesChanged, change); };
-          return {};
-        }),
-      }),
-    };
-    let device = existing?.device;
-    if (!device) {
-      device = new Device(world, [...modules, bridge], "me");
-      const baseSetup = device.setup.bind(device);
-      device.setup = () => {
-        const s = baseSetup();
-        return { ...s, services: [...(s.services ?? []), offer(files, vault.service)] };
-      };
-    }
-    const orbit = await device.open(), { me } = orbit;
-    await world.finish(orbit.part(bridgeContract.id).start());
-    await world.finish(orbit.part(documentModule.id).start());
-    await world.finish(orbit.part("review").start());
-    let reg: FileRegister | undefined;
-    me.items(fileRegister, all => { reg = all[0]?.code; });
-    await world.run();
-    const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
-      world.finish(me.call(op, input, { press: orbit.press(), ...options }));
-    const agent = orbit.as({ person: me.me, agent: { id: "alphaino" } }, "agent");
-    const agentCall = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
-      world.finish(agent.call(op, input, options));
-    return { device, vault, orbit, me, agent, reg: () => reg, call, agentCall };
-  };
-  const a = await open(undefined, {
-    "Notes/Plan.md": "---\ntitle: Plan\n---\n# Plan\nFirst draft.\n",
-    "Notes/Spec.md": "# Spec\nOriginal spec.\n",
-  });
-  const meet = async (b: typeof a) => {
-    for (const dev of [a.device, b.device, a.device, b.device]) {
-      await world.finish(hub.meet(dev, "git"));
-      await world.run();
-    }
-  };
-  return { world, hub, a, open, meet };
-}
 
 test("pure ordering picks the newer version and prefers send-back on the exact same version", { tags: ["review.flow", "review.two-devices"] }, () => {
   const v1 = versionOf("draft 1"), v2 = versionOf("draft 2");
@@ -116,7 +54,7 @@ test("agent submits, person sends back with reason, agent revises, person approv
   assert.equal(listed1.reviews[0]!.waiting, true);
   assert.equal(listed1.reviews[0]!.note, "Added rollout steps");
 
-  await assert.rejects(a.call(sendBackReview, { path: "Notes/Plan.md", reason: "   " }), only("no-reason"));
+  await assert.rejects(a.call(sendBackReview, { path: "Notes/Plan.md", version: submitted.version, reason: "   " }), only("no-reason"));
   const sent = (await a.call(sendBackReview, { path: "Notes/Plan.md", version: submitted.version, reason: "Clarify timeline" })).out;
   assert.equal(sent.state, "sent-back");
 
@@ -182,7 +120,8 @@ test("the line stands above a note as soon as Orbit has started, before anybody 
 
 test("whoever takes back his first answer or his request can give it again, for the same text, on every device", { tags: ["review.approve", "review.request", "review.what-changed", "review.two-devices"] }, async () => {
   const { a, open, meet, world } = await desk(), path = "Notes/Spec.md", checked = async (one: typeof a) => (await one.call(checkReview, { path, withText: true })).out;
-  for (const [op, input, state] of [[approveReview, { path }, "approved"], [sendBackReview, { path, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
+  const version = versionOf("# Spec\nOriginal spec.\n");
+  for (const [op, input, state] of [[approveReview, { path, version }, "approved"], [sendBackReview, { path, version, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
     const first = await a.call(op as typeof approveReview, input);
     await a.call(undo, { act: first.act! });
     assert.equal((await checked(a)).exists, false, "nothing of it is left");
@@ -190,7 +129,7 @@ test("whoever takes back his first answer or his request can give it again, for 
     assert.equal(again.out.state, state);
     await a.call(undo, { act: again.act! });
   }
-  const kept = await a.call(approveReview, { path });
+  const kept = await a.call(approveReview, { path, version });
   assert.equal((await checked(a)).state, "approved", "what was taken back stays taken back, and what came after it counts");
   assert.equal((await checked(a)).others.length, 0);
   const b = await open();
@@ -214,7 +153,7 @@ test("final decisions require a person with a press; agents cannot approve, send
   await assert.rejects(world.finish(a.me.call(approveReview, { path: "Notes/Plan.md" })), only("person-only"));
   await assert.rejects(world.finish(a.me.call(sendBackReview, { path: "Notes/Plan.md", reason: "No" })), only("person-only"));
 
-  const { act: approveAct } = await a.call(approveReview, { path: "Notes/Plan.md" });
+  const { act: approveAct } = await a.call(approveReview, { path: "Notes/Plan.md", version: versionOf("---\ntitle: Plan\n---\n# Plan\nFirst draft.\n") });
   await assert.rejects(a.agentCall(reopenReview, { path: "Notes/Plan.md" }, { press: a.orbit.press() }), only("person-only"));
   await assert.rejects(world.finish(a.me.call(reopenReview, { path: "Notes/Plan.md" })), only("person-only"));
   await assert.rejects(a.agentCall(undo, { act: approveAct! }), only("person-only|forbidden"));
@@ -225,8 +164,14 @@ test("final decisions require a person with a press; agents cannot approve, send
   assert.equal(resubmitted.state, "waiting");
   assert.equal(resubmitted.round, 2);
 
-  assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
-  assert.equal(mayChangeReview("requests", { person: a.me.me, agent: { id: "alphaino" } }).yes, true);
+  const row = a.me.get(reviews, resubmitted.review)!;
+  const agentActor: AccessActor = { person: a.me.me, agent: { id: "alphaino" }, device: "d1", maintains: true, solo: true, now: 3000, restores: false };
+  const dummyChange = (field: "decisions" | "requests", next: unknown): RecordChange<typeof reviews> => ({
+    key: row.review, is: "change", field, old: row[field], new: next, before: row,
+    wrote: (f: keyof typeof reviews.fields, m?: string) => a.me.wrote(reviews, row.review, f, m), other: () => null,
+  } as unknown as RecordChange<typeof reviews>);
+  assert.equal(mayChangeReview(dummyChange("decisions", [...row.decisions, { id: "d-agent", round: 2, kind: "approve", version: resubmitted.version, versionAt: 2500, reason: "", by: a.me.me, at: "2026-12-29T10:00:00.000Z", supersedes: [] }]), agentActor).yes, false);
+  assert.equal(mayChangeReview(dummyChange("requests", [...row.requests, { id: "r-agent", round: 2, kind: "submit", version: resubmitted.version, versionAt: 2500, note: "retry", by: a.me.me, agent: "alphaino", at: "2026-12-29T10:01:00.000Z" }]), agentActor).yes, true);
 });
 
 test("review follows renamed pages, preserves each review across name swaps, and never leaks to copies or deleted pages", {
@@ -234,10 +179,10 @@ test("review follows renamed pages, preserves each review across name swaps, and
 }, async () => {
   const { a, world } = await desk();
   await a.agentCall(submitReview, { path: "Notes/Plan.md" });
-  const planApproved = (await a.call(approveReview, { path: "Notes/Plan.md" })).out;
+  const planApproved = (await a.call(approveReview, { path: "Notes/Plan.md", version: versionOf("---\ntitle: Plan\n---\n# Plan\nFirst draft.\n") })).out;
 
   await a.agentCall(submitReview, { path: "Notes/Spec.md" });
-  const specSent = (await a.call(sendBackReview, { path: "Notes/Spec.md", reason: "Add examples" })).out;
+  const specSent = (await a.call(sendBackReview, { path: "Notes/Spec.md", version: versionOf("# Spec\nOriginal spec.\n"), reason: "Add examples" })).out;
 
   a.vault.rename("Notes/Plan.md", "Notes/Plan-Renamed.md");
   await world.run();
@@ -285,10 +230,10 @@ test("two devices deciding at once: newer version holds, other is shown, none is
   });
   await meet(b);
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(approveReview, { review: submitted.review, version: submitted.version });
   const v2Text = "---\ntitle: Plan\n---\n# Plan\nSecond draft on device B.\n";
   b.vault.edit("Notes/Plan.md", v2Text, { is: "typed" }, 5000);
-  await b.call(approveReview, { review: submitted.review, reason: "Looks good in v2" });
+  await b.call(approveReview, { review: submitted.review, version: versionOf(v2Text), reason: "Looks good in v2" });
   a.vault.edit("Notes/Plan.md", v2Text, { is: "carrier" }, 5000);
   await meet(b);
 
@@ -305,8 +250,8 @@ test("two devices deciding at once: newer version holds, other is shown, none is
 
   const specSub = (await a.agentCall(submitReview, { path: "Notes/Spec.md" })).out;
   await meet(b);
-  await a.call(approveReview, { review: specSub.review });
-  await b.call(sendBackReview, { review: specSub.review, reason: "Needs section 3" });
+  await a.call(approveReview, { review: specSub.review, version: specSub.version });
+  await b.call(sendBackReview, { review: specSub.review, version: specSub.version, reason: "Needs section 3" });
   await meet(b);
 
   for (const dev of [a, b]) {
@@ -318,7 +263,7 @@ test("two devices deciding at once: newer version holds, other is shown, none is
     assert.equal(res.others[0]!.kind, "approve");
   }
 
-  await a.call(approveReview, { review: specSub.review });
+  await a.call(approveReview, { review: specSub.review, version: specSub.version });
   await meet(b);
   const settled = (await b.call(checkReview, { review: specSub.review })).out;
   assert.equal(settled.state, "approved");
@@ -367,7 +312,7 @@ test("listReviews filters by state, search, waitingOnly and paginates; invalid t
   await assert.rejects(a.agentCall(reviseReview, { path: "Notes/Plan.md" }), only("not-sent-back"));
 
   await a.agentCall(submitReview, { path: "Notes/Spec.md", note: "Beta spec" });
-  await a.call(sendBackReview, { path: "Notes/Spec.md", reason: "Clarify scope" });
+  await a.call(sendBackReview, { path: "Notes/Spec.md", version: versionOf("# Spec\nOriginal spec.\n"), reason: "Clarify scope" });
 
   const all = (await a.call(listReviews, {})).out;
   assert.equal(all.reviews.length, 2);
@@ -400,10 +345,10 @@ test("two devices: newer approval holds over older send-back while keeping the s
   });
   await meet(b);
 
-  await a.call(sendBackReview, { review: submitted.review, reason: "Typo in v1" });
+  await a.call(sendBackReview, { review: submitted.review, version: submitted.version, reason: "Typo in v1" });
   const v2 = "---\ntitle: Plan\n---\n# Plan\nFixed draft v2.\n";
   b.vault.edit("Notes/Plan.md", v2, { is: "typed" }, 8000);
-  await b.call(approveReview, { review: submitted.review });
+  await b.call(approveReview, { review: submitted.review, version: versionOf(v2) });
   a.vault.edit("Notes/Plan.md", v2, { is: "carrier" }, 8000);
   await meet(b);
 
@@ -488,7 +433,7 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
   await world.run();
   await world.run(world.now + 5 * 60_000 + 20);
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0, "put away stays away while ten edits do not make a new round");
-  const reread = await source.read(stay);
+  const reread = await world.finish(Promise.resolve(source.read(stay)));
   assert.equal(reread.entries.length, 1);
   assert.equal(reread.entries[0]!.round, changed.entries[0]!.round, "the round of a lapsed approval is the approval's ID, not the version");
 

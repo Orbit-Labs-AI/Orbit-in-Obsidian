@@ -1,21 +1,22 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
 import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, Revision } from "./record.ts";
+import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, PastAsk, Revision } from "./record.ts";
 import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
+import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { GONE, Table, type DeviceAnswer, type Recovery } from "./table.ts";
+import { GONE, same, Table, type DeviceAnswer, type Recovery } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
-type File = [name: string, holds: string | null, length: number, joined?: number];
+type File = [name: string, holds: string | null, length: number, joined?: number | null, pointers?: Pointer[] | Index];
 export interface Head {
   erased?: [string, ActId][];
   copyWork?: { readonly device: string; readonly pending: ActId[] };
@@ -36,6 +37,9 @@ export async function memory(host: Host): Promise<Head | undefined> {
   if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
 }
 
+const needsUpdate = (reason: string) => reason.includes("newer");
+const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
+
 export class Unopened extends Refusal {
   readonly collection: string;
   constructor(collection: string) {
@@ -45,6 +49,9 @@ export class Unopened extends Refusal {
 }
 
 export class Store {
+  readonly #onAside: ((count: number, newer: boolean) => void) | undefined;
+  #aside = 0;
+  #newer = false;
   readonly #host: Host;
   readonly #work: Work;
   readonly #news: News;
@@ -64,7 +71,62 @@ export class Store {
     },
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
-  readonly archive: Archive = {
+  async past(ask: PastAsk, personal: boolean, visible: (targets: [string, string][]) => Promise<boolean>) {
+    const most = Math.max(1, Math.min(100, Math.floor(ask.most) || 1));
+    const selected = new Set<ActId>(), wanted = ask.acts && new Set(ask.acts);
+    const arrived = new Seen(), included = (id: string) => personal || !this.#order.personal.hasWriter(id);
+    for (const run of this.#order.seen.runs()) if (included(run[0])) arrived.add(...run);
+    const known = ask.arrived ? Seen.from(ask.arrived) : undefined;
+    let more = false, partial = !this.ready;
+    for await (const [key, targets] of page(this.#host.local, this.log.files, ask, async name => {
+      const directory = await this.log.reindex(name);
+      if (!directory) partial = true;
+      else this.keep();
+      return directory;
+    })) {
+      const act = key.slice(key.lastIndexOf("/") + 1);
+      if (wanted && !wanted.has(act) || !arrived.has(act)) continue;
+      const first = this.#order.first.get(this.#order.name(act));
+      if (first && first.act !== act || !await visible(targets)) continue;
+      if (selected.size === most) { more = true; break; }
+      selected.add(act);
+    }
+    const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
+    const acts = [...selected].flatMap(id => {
+      const act = found.get(id);
+      return act ? [{ act, fresh: !!known && !known.has(id) }] : [];
+    });
+    const held = this.#held();
+    partial ||= found.size !== selected.size || arrived.gaps().length > 0
+      || [...arrived.runs()].some(run => !held.covers(...run)) || [...this.#missing, ...this.#order.blocked.keys()].some(included)
+      || this.log.reported.some(([name]) => personal || !name.startsWith("private/"));
+    return { acts, more, arrived: arrived.toString(), since: partial ? when(this.#host.clock.now()) : null };
+  }
+  async said(of: AnyCollection, id: string, field: string) {
+    const stamp = this.table(of).standing(id, field)?.stamp;
+    if (!stamp || stamp.old || of.place === "device") return;
+    const target = (act: Act) => act.do.find(c => c.in === of.id && c.id === id && Object.hasOwn(c.set, field));
+    const chain = new Map<ActId, Act>();
+    let act = await this.log.find(stamp.act);
+    while (act && !chain.has(act.act)) {
+      const change = target(act);
+      if (!change || change.old) return;
+      chain.set(act.act, act);
+      if (!act.undoes && act.op !== "ops.resolve-conflict") {
+        return act.words ? { stamp, chain, act, words: act.words } : undefined;
+      }
+      const prior = act.undoes ? await this.log.find(act.undoes) : act;
+      if (!prior) return;
+      chain.set(prior.act, prior);
+      const replaced = target(prior)?.over?.[field];
+      if (!replaced?.length) return;
+      const before = await this.log.findAll(new Set(replaced));
+      const choices = [...before.values()].filter(candidate => same(target(candidate)?.set[field], change.set[field]));
+      if (choices.length !== 1) return;
+      act = choices[0];
+    }
+  }
+  readonly archive: Pick<Archive, "asOf" | "travel" | "text" | "texts"> = {
     asOf: async (of, id, at) => {
       const log = await this.history(of, id), wanted = new Set([this.#order.name(at)]), table = new Table(of, this.#order);
       for (const act of [...this.#order.replay(log)].reverse()) if (wanted.has(this.#order.name(act.act))) {
@@ -403,6 +465,7 @@ export class Store {
   ready = false;
   #unsaved = false;
   #catalog: string | undefined;
+  readonly #directories = new Map<string, string>();
   #previous = "";
   readonly #paths = new Set<string>();
   readonly #reserved = new Map<string, Promise<Act>>();
@@ -428,13 +491,14 @@ export class Store {
   readonly #files: FileUses;
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number, newer: boolean) => void) {
     this.person = person;
     this.#host = host;
     this.#work = work;
     this.#lives = new Lives(work, this.#tables);
     this.#news = news;
     this.#stop = stop;
+    this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
     this.#files = new FileUses({
@@ -498,9 +562,11 @@ export class Store {
     }
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
-    for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
+    for (const [name, holds, length, joined, pointers] of [...this.#base, ...head.files]) {
+      if (pointers && !Array.isArray(pointers)) this.#directories.set(name, pointers.image);
+      else this.#directories.delete(name);
       if (holds === null) this.log.files.delete(name);
-      else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined !== undefined && { joined }) });
+      else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined != null && { joined }), ...(pointers && { directory: new Directory(pointers) }) });
     }
     this.#base = [];
     for (const path of head.pendingEraseFiles ?? []) this.log.files.delete(path);
@@ -564,6 +630,18 @@ export class Store {
       await this.#scrubErased();
       if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
       this.#tell();
+      if (this.#onAside) {
+        let count = 0, newer = false;
+        for (const [, reason] of this.log.reported) {
+          count += asideLines(reason).length;
+          newer ||= needsUpdate(reason);
+        }
+        if (count !== this.#aside || newer !== this.#newer) {
+          this.#aside = count;
+          this.#newer = newer;
+          void this.#work.watch("store.aside", () => this.#onAside?.(count, newer));
+        }
+      }
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
       if (startup) this.#files.sweepSoon();
     });
@@ -1026,13 +1104,17 @@ export class Store {
       }
     }
     const captured = [...this.log.captured], changes = this.log.changed;
+    const indexed = new Map<string, Directory | undefined>();
     const file = (name: string): File => {
       const one = this.log.files.get(name);
       const entry: File = [name, one?.holds.toString() ?? null, one?.length ?? 0];
-      if (one?.joined !== undefined) entry.push(one.joined);
+      indexed.set(name, one?.directory);
+      if (one?.directory) entry.push(one.joined ?? null, one.directory.save(fresh, () => this.#imageName("past"), DELTA));
+      else if (one?.joined !== undefined) entry.push(one.joined);
       return entry;
     };
     if (changes.size > DELTA) {
+      for (const name of changes) if (!this.log.files.has(name)) indexed.set(name, undefined);
       if (this.#catalog) this.#obsolete.add(this.#catalog);
       this.#catalog = this.#imageName("files");
       fresh.set(this.#catalog, JSON.stringify([...this.log.files.keys()].map(file)));
@@ -1061,6 +1143,7 @@ export class Store {
       if (text !== this.#previous) await writeWhole(local, HEAD, text);
       this.#previous = text;
     } catch (error) {
+      for (const dir of indexed.values()) if (dir?.index && fresh.has(dir.index.image)) dir.index = undefined;
       for (const [name, img] of this.#images) if (fresh.has(img.file)) this.#images.delete(name);
       if (fresh.has(this.#index)) { this.#index = ""; this.#indexed = 0; }
       if (this.#catalog && fresh.has(this.#catalog)) {
@@ -1070,6 +1153,12 @@ export class Store {
       throw error;
     } finally {
       for (const [, rows] of images) if (typeof rows !== "string") rows.release();
+    }
+    for (const [name, dir] of indexed) {
+      const old = this.#directories.get(name), next = dir?.index?.image;
+      if (old && old !== next) this.#obsolete.add(old);
+      if (next) this.#directories.set(name, next);
+      else this.#directories.delete(name);
     }
     if (!replace) await this.log.retire(captured);
     for (const name of this.#obsolete) if (!replace || replace.has(name)) {
@@ -1105,11 +1194,10 @@ export class Store {
   async health(): Promise<Health> {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = [...unread, ...this.#deviceUnread].flatMap(([path, reason]) => {
-      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : needsUpdate(reason) ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
       const mine = path.startsWith("private/");
-      const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
       const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
-      return lines.map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
+      return asideLines(reason).map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
     });
     const absent = [...new Set(missing)].map(act => {
       const waiting = this.#order.waiting.get(act);

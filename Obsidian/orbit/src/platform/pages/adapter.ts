@@ -7,7 +7,7 @@ import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import { carriedMoves } from "./carried-moves.ts";
 import type { ClashStore } from "./clash.ts";
 import { isRenameTurn, pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
-import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
+import { PagesEngine, type EditSource, type LooseWords, type ManagedPane } from "./engine.ts";
 import { bytesEqual, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
@@ -65,7 +65,7 @@ interface Internals {
 }
 
 interface PendingTrustedInput {
-  readonly kind: "text" | "delete" | "newline" | "compose";
+  readonly kind: "text" | "delete" | "newline" | "compose" | "paste" | "drop" | "undo" | "redo";
   readonly data: string;
   readonly timeStamp: number;
   readonly win: Window | null;
@@ -432,9 +432,8 @@ export function createObsidianPages(options: {
     transactions: readonly Transaction[],
     inserted: string,
     removed: string,
-  ): boolean => {
-    if (!pending || pending.event.defaultPrevented) return false;
-    const deleted = removed.length;
+  ): EditSource => {
+    if (!pending) return false;
     const ownerDoc = view.contentDOM?.ownerDocument;
     const focused = view.hasFocus || Boolean(
       ownerDoc && (ownerDoc.activeElement === view.contentDOM || view.contentDOM.contains(ownerDoc.activeElement)),
@@ -444,7 +443,19 @@ export function createObsidianPages(options: {
     if (perf && perf.now() - pending.timeStamp > TRUSTED_WINDOW_MS) return false;
     const docChanging = transactions.filter(tr => tr.docChanged);
     if (!docChanging.length) return false;
-    if (docChanging.some(tr => tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop"))) return false;
+    if (pending.kind === "paste" || pending.kind === "drop") {
+      return pending.event.eventPhase !== Event.NONE && inserted !== "" && inserted === pending.data
+        && docChanging.every(tr => tr.isUserEvent("input." + pending.kind)) && "pasted";
+    }
+    if (pending.kind === "undo" || pending.kind === "redo") {
+      return pending.event.eventPhase !== Event.NONE && docChanging.every(tr => tr.isUserEvent(pending.kind)) && "history";
+    }
+    if (pending.event.defaultPrevented || docChanging.some(tr => tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop"))) return false;
+    let common = 0;
+    while (common < inserted.length && inserted[common] === removed[common]) common++;
+    inserted = inserted.slice(common);
+    removed = removed.slice(common);
+    const deleted = removed.length;
     if (pending.kind === "text") {
       return docChanging.every(tr => tr.isUserEvent("input.type")) && inserted === pending.data;
     }
@@ -491,10 +502,6 @@ export function createObsidianPages(options: {
       removed += update.startState.sliceDoc(fromA, toA);
       inserted += text.toString();
     });
-    while (removed && inserted && removed[0] === inserted[0]) {
-      removed = removed.slice(1);
-      inserted = inserted.slice(1);
-    }
     const isTyped = classifyTrusted(view, pending, update.transactions, inserted, removed);
     if (!isTyped && !view.hasFocus && engine.isMirroredText(path, view, docText)) {
       engine.onPaneMirrored(view, docText);
@@ -504,17 +511,19 @@ export function createObsidianPages(options: {
     engine.onPaneEdited(path, view, docText, isTyped, view.compositionStarted, () => update.startState.doc.toString());
   };
 
+  const transfer = (view: EditorView, event: ClipboardEvent | DragEvent, kind: "paste" | "drop", contents: DataTransfer | null) => {
+    pendingInputs.delete(view);
+    if (!active || !event.isTrusted || !contents) return;
+    const data = contents.getData("text/plain").replace(/\r\n?/g, "\n");
+    if (data) pendingInputs.set(view, { kind, data, event, timeStamp: event.timeStamp, win: view.contentDOM.ownerDocument.defaultView });
+  };
   const extension: Extension = [
     EditorView.domEventObservers({
       focus(_event, view) {
         if (active) markFocused(pageOwner(view)?.owner);
       },
-      paste(_event, view) {
-        pendingInputs.delete(view);
-      },
-      drop(_event, view) {
-        pendingInputs.delete(view);
-      },
+      paste(event, view) { transfer(view, event, "paste", event.clipboardData); },
+      drop(event, view) { transfer(view, event, "drop", event.dataTransfer); },
       beforeinput(event, view) {
         if (!active) return;
         pendingInputs.delete(view);
@@ -524,7 +533,9 @@ export function createObsidianPages(options: {
         if (inputType.includes("Paste") || inputType.includes("Drop") || inputType === "insertFromYank") {
           return;
         }
-        if (inputType === "insertText" && typeof event.data === "string" && event.data.length > 0) {
+        if (inputType === "historyUndo" || inputType === "historyRedo") {
+          pendingInputs.set(view, { kind: inputType === "historyUndo" ? "undo" : "redo", data: "", timeStamp: event.timeStamp, win, event });
+        } else if (inputType === "insertText" && typeof event.data === "string" && event.data.length > 0) {
           pendingInputs.set(view, { kind: "text", data: event.data, timeStamp: event.timeStamp, win, event });
         } else if (inputType === "insertCompositionText" || inputType === "insertFromComposition") {
           pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win, event });
@@ -537,7 +548,10 @@ export function createObsidianPages(options: {
       keydown(event, view) {
         if (!active || !event.isTrusted) return;
         const win = view.contentDOM.ownerDocument?.defaultView ?? null;
-        if (event.key === "Enter") {
+        const key = event.key.toLowerCase();
+        if ((event.metaKey || event.ctrlKey) && (key === "z" || key === "y")) {
+          pendingInputs.set(view, { kind: key === "y" || event.shiftKey ? "redo" : "undo", data: "", timeStamp: event.timeStamp, win, event });
+        } else if (event.key === "Enter") {
           pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win, event });
         } else if (event.key === "Backspace" || event.key === "Delete") {
           pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win, event });

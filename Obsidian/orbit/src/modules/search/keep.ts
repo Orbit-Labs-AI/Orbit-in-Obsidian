@@ -1,18 +1,22 @@
 import { settingsTab } from "../../contracts/config.ts";
 import { noteScope, type NoteScope } from "../../contracts/document.ts";
 import { policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
-import { closedFolders, limits, searchMoved, type Answer, type FindInput } from "../../contracts/search.ts";
+import { closedFolders, limits, searchMoved, type Answer, type FindInput, type LeftOut } from "../../contracts/search.ts";
 import { workers, type Workers } from "../../contracts/services.ts";
 import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
 import { closedBy, folderNames } from "../../shared/search/closed.ts";
-import { atOnce, type FromIndex, type NamedFile, type ToIndex } from "../../shared/search/types.ts";
+import { atOnce, isNote, type FromIndex, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
 import { onStop, SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
+
+export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[] } | { readonly text: null; readonly why: LeftOut };
 
 interface Home {
   readonly vault: Pick<Files, "all" | "get" | "read">;
   readonly workers: Workers | undefined;
   readonly mobile: boolean;
+  readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>;
+  readonly forgetWords?: (change?: FileChange) => Promise<void>;
   readonly signal: AbortSignal;
   readonly work: {
     once(key: string, lane: "idle" | "soon", run: () => Promise<void>): void;
@@ -55,7 +59,7 @@ export class SearchKeep {
   #revision = 0;
   #awake = false;
   #listed = false;
-  #reading: NamedFile | undefined;
+  #reading: { file: NamedFile; stop: AbortController } | undefined;
   #ahead = false;
   #forgets: Meant | undefined;
   #views = 0;
@@ -165,6 +169,7 @@ export class SearchKeep {
     this.#awake = false;
     this.#listed = false;
     this.#listing = undefined;
+    this.#reading?.stop.abort();
     this.#reading = undefined;
     this.#onReset?.();
     this.#files.clear();
@@ -173,6 +178,7 @@ export class SearchKeep {
   }
 
   policyChanged() {
+    void this.#home.forgetWords?.();
     const active = this.#awake;
     this.#drop();
     if (active) this.#home.moved({ read: 0, all: 0 });
@@ -200,6 +206,7 @@ export class SearchKeep {
 
   async rebuild() {
     this.#drop();
+    await this.#home.forgetWords?.();
     try { await this.#refresh(); }
     finally { this.#release(); }
   }
@@ -240,7 +247,7 @@ export class SearchKeep {
   }
 
   async #list(version: number) {
-    this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead });
+    this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead, inside: !this.#home.mobile });
     this.#failed = false;
     this.#awake = true;
     const meant = this.#meant ?? this.#forgets;
@@ -282,7 +289,8 @@ export class SearchKeep {
   }
 
   async changed(change: FileChange) {
-    if (!this.#awake) return;
+    const forgotten = this.#home.forgetWords?.(change);
+    if (!this.#awake) return forgotten;
     const folder = change.moved.some(move => move.folder);
     if (this.#listing && (folder || change.files.length + change.moved.length * 2 > atOnce)) {
       this.#drop();
@@ -303,6 +311,7 @@ export class SearchKeep {
       }
     }
     if (!this.#home.signal.aborted) this.#home.moved(this.status().notes);
+    await forgotten;
   }
 
   #scheduleRead() {
@@ -313,23 +322,21 @@ export class SearchKeep {
       const file = this.#files.get(path);
       this.#wanted.delete(path);
       if (file) {
-        this.#reading = file;
-        try { await this.#readSharedNote(file); }
-        finally { if (this.#reading === file) this.#reading = undefined; }
+        const reading = this.#reading = { file, stop: new AbortController() };
+        this.#line!.hostReading(true);
+        try { await this.#readSharedFile(file, reading.stop.signal); }
+        finally {
+          if (this.#reading === reading) {
+            this.#reading = undefined;
+            this.#line!.hostReading(false);
+          }
+        }
       }
       this.#scheduleRead();
     });
   }
 
-  async #readSharedNote(file: NamedFile) {
-    const { path, changed, bytes } = file;
-    const current = () => {
-      if (!this.#awake || this.#files.get(path) !== file) return false;
-      const actual = this.#file(path);
-      if (actual && same(file, actual)) return true;
-      this.#send([path]);
-      return false;
-    };
+  async #readSharedNote({ path, changed, bytes }: NamedFile, current: () => boolean) {
     if (!current()) return;
     let text: string | null;
     try { text = await this.#home.vault.read(path); }
@@ -338,6 +345,30 @@ export class SearchKeep {
     if (text === null) this.#status.unread.add(path);
     else this.#status.unread.delete(path);
     this.#line!.send({ do: "text", path, changed, bytes, text });
+  }
+
+  async #readSharedFile(file: NamedFile, signal: AbortSignal) {
+    const { path, changed, bytes } = file;
+    const current = () => {
+      if (signal.aborted || !this.#awake || this.#files.get(path) !== file) return false;
+      const actual = this.#file(path);
+      if (actual && same(file, actual)) return true;
+      this.#send([path]);
+      return false;
+    };
+    if (isNote(path)) return this.#readSharedNote(file, current);
+    if (!current()) return;
+    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
+    if (this.#home.readWords) {
+      try {
+        const read = await this.#home.readWords(file, signal);
+        text = read.text;
+        if (read.text === null) why = read.why;
+        else parts = read.parts;
+      } catch { text = null; why = "unread"; }
+    } else why = "names-only";
+    if (!current()) return;
+    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why ? { left: why } : {}) });
   }
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
@@ -349,7 +380,9 @@ export class SearchKeep {
     this.#home.work.forget(release);
     this.#requests++;
     const cancel = () => {
-      if (!this.#ahead && (this.#wanted.size || this.#reading)) this.#drop();
+      if (this.#requests > 1) return;
+      if (this.#ahead && (!this.#reading || isNote(this.#reading.file.path)) && [...this.#wanted].every(isNote)) return;
+      if (this.#wanted.size || this.#reading) this.#drop();
     };
     const unwatch = onStop(signal, cancel);
     try {
@@ -384,11 +417,11 @@ export class SearchKeep {
 
 export const isMobile = (context: Context) => !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
 
-export async function keepSearch(context: Context) {
+export async function keepSearch(context: Context, options: Pick<Home, "readWords" | "forgetWords"> = {}) {
   const keep = new SearchKeep({
     vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
     mobile: isMobile(context),
-    signal: context.signal, now: context.now, work: context.work,
+    signal: context.signal, now: context.now, work: context.work, ...options,
     moved: notes => context.emit(searchMoved, notes),
   });
   keep.folders(context.setting(closedFolders));

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
 import { editYaml, readYaml, type YamlOperation, type YamlValue } from "../../../src/shared/markdown/yaml.ts";
 
 const set = (key: string, value: YamlValue): YamlOperation => ({ kind: "set", key, value });
@@ -170,22 +170,22 @@ it("net no-ops preserve the exact input, including comments, leading zeroes and 
 });
 
 describe("Blocker 5: alias limits stop linearly without quadratic blowup", () => {
-  it("rejects 50,000 aliases quickly for both readYaml and editYaml", () => {
+  it("rejects 50,000 aliases quickly for both readYaml and editYaml", t => {
     const src = "a: &a 1\nb: [" + Array(50000).fill("*a").join(",") + "]";
-    const t0 = performance.now();
+    const steps = countSteps();
     const readRes = readYaml(src);
-    const readMs = performance.now() - t0;
+    const readMs = steps();
     assert.equal(readRes.ok, false);
     if (!readRes.ok) assert.equal(readRes.error.code, "limit-aliases");
-    assert.ok(readMs < 150, `50,000 aliases read took ${readMs.toFixed(1)} ms`);
+    assertSteps(t, readMs, 4_000, "reading 50,000 aliases");
 
-    const t1 = performance.now();
+    steps();
     const editRes = editYaml(note(src), [{ kind: "set", key: "c", value: 2 }]);
-    const editMs = performance.now() - t1;
+    const editMs = steps();
     assert.equal(editRes.ok, false);
     assert.equal(editRes.text, note(src));
     if (!editRes.ok) assert.equal(editRes.error.code, "limit-aliases");
-    assert.ok(editMs < 150, `50,000 aliases edit took ${editMs.toFixed(1)} ms`);
+    assertSteps(t, editMs, 4_000, "editing beside 50,000 aliases");
   });
 });
 
@@ -210,7 +210,7 @@ describe("Blocker 6: unclosed quotes and brackets report their opening line", ()
 });
 
 describe("Should objections: depth precheck, ordering layout, write limits, alias conflict, error classification", () => {
-  it("does not count brackets inside plain or block text as nesting, and still catches brackets after apostrophes (#7)", () => {
+  it("does not count brackets inside plain or block text as nesting, and still catches brackets after apostrophes (#7)", t => {
     const plainBrackets = Array.from({ length: 35 }, (_, i) => `k${i}: see [draft`).join("\n");
     const rPlain = readYaml(plainBrackets);
     assert.equal(rPlain.ok, true);
@@ -220,12 +220,12 @@ describe("Should objections: depth precheck, ordering layout, write limits, alia
     assert.equal(rBlock.ok, true);
 
     const afterApostrophe = "a: it's\nb: " + "[".repeat(60000) + "1" + "]".repeat(60000);
-    const t0 = performance.now();
+    const steps = countSteps();
     const rHostile = readYaml(afterApostrophe);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(rHostile.ok, false);
     if (!rHostile.ok) assert.equal(rHostile.error.code, "limit-depth");
-    assert.ok(ms < 100, `apostrophe + 60k brackets took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 1_500, "60,000 brackets after an apostrophe");
   });
 
   it("keeps blank lines in place and moves the first property's comment with it when reordering (#8)", () => {
@@ -236,23 +236,23 @@ describe("Should objections: depth precheck, ordering layout, write limits, alia
     assert.equal(res.text, note("c: 3\n\nb: 2\n\n\n# about a\na: 1\n"));
   });
 
-  it("batches disjoint operations on one parse and rejects exponential shared-object values quickly (#9)", () => {
+  it("batches disjoint operations on one parse and rejects exponential shared-object values quickly (#9)", t => {
     const big = Array.from({ length: 1990 }, (_, i) => `k${i}: 1`).join("\n");
     const ops = Array.from({ length: 100 }, (_, i) => ({ kind: "set" as const, key: `k${i}`, value: 2 }));
-    const t0 = performance.now();
+    const steps = countSteps();
     const res = editYaml(note(big), ops);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(res.ok, true);
-    assert.ok(ms < 1500, `100 ops on 1,990 keys took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 750_000, "100 changes among 1,990 keys");
 
     let shared: YamlValue = [1];
     for (let i = 0; i < 20; i++) shared = [shared, shared];
-    const t1 = performance.now();
+    steps();
     const sharedRes = editYaml(note("a: 1\n"), [{ kind: "set", key: "b", value: shared }]);
-    const sharedMs = performance.now() - t1;
+    const sharedMs = steps();
     assert.equal(sharedRes.ok, false);
     assert.equal(sharedRes.text, note("a: 1\n"));
-    assert.ok(sharedMs < 250, `20-level shared value took ${sharedMs.toFixed(1)} ms`);
+    assertSteps(t, sharedMs, 130_000, "a value shared on 20 levels");
   });
 
   it("uses a dedicated alias-conflict error rather than describing an unwritten broken alias (#10)", () => {

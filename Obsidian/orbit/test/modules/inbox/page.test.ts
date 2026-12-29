@@ -62,6 +62,7 @@ function mountInbox(world: World, device: Device, dom: ReturnType<typeof domHost
   const stay = device.orbit.stay(device.orbit.me, end.signal);
   const context = {
     workspace: stay.workspace,
+    hear: stay.on.bind(stay),
     device: device.orbit.store.device,
     now: () => world.now,
     use: (svc: unknown) => { if (svc === fields) return fakeFields; throw new Error(`unexpected service ${String(svc)}`); },

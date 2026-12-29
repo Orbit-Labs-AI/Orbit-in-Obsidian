@@ -148,7 +148,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       if ("opens" in act) return open(act.opens as Given, act.input);
       await stay.call(act.by as AnyOperation, act.input, {
         press: pressed(from?.event),
-        ...(act.expect !== undefined ? { expect: act.expect } : {}),
+        ...("expect" in act && act.expect !== undefined ? { expect: act.expect } : {}),
       });
     },
   };

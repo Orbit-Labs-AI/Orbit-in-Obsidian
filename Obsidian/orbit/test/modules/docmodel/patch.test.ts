@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
-import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts"
+import { minimalChange, type MarkdownTree } from "../../../src/shared/markdown/tree.ts"
 import { checked, editsOutside, plan } from "../../../src/modules/docmodel/patch.ts"
 import { proveInSource } from "../../../src/modules/docmodel/prove.ts"
-import type { Edit, Where } from "../../../src/modules/docmodel/types.ts"
+import type { Edit, Guard, Where } from "../../../src/modules/docmodel/types.ts"
 import { find, placeOf, spanOf, spotOf } from "../../../src/shared/markdown/place.ts"
 import { readPage } from "../../../src/modules/docmodel/reading.ts"
 import { rowFor, tableOf } from "../../../src/shared/markdown/table.ts"
@@ -456,4 +456,46 @@ test("whatever may be written into a note can be said as edits that lead to the 
   }
   console.log("changes said as edits:", said)
   assert.ok(said > worlds * 10)
+})
+
+test("checked raw change merging two touched blocks succeeds and editsOutside splits around unchanged protected regions", { tags: ["docmodel.managed-regions", "docmodel.patch"] }, () => {
+  const before = "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n"
+  const after = "# Plan\n\nAlpha line.\nBeta line.\n"
+  const tree = parse(before)
+  const merged = checked(tree, [minimalChange(before, after)], [])
+  assert.ok(!("refused" in merged))
+  assert.equal(merged.after.text, after)
+
+  const guard: Guard = {
+    owner: "decision",
+    use: "decision.update",
+    *regions(t) {
+      for (const root of t.roots) if (root.kind === "code" && root.info.startsWith("orbit-decision")) yield t.locate(root)
+    },
+  }
+  const guarded = "# Plan\n\nIntro now.\n\n```orbit-decision\nid: 7\n```\n\nTail now.\n"
+  const gTree = parse(guarded)
+  const c1 = { from: guarded.indexOf("Intro now."), to: guarded.indexOf("Intro now.") + "Intro now.".length, insert: "Intro old.\n\nAdded." }
+  const c2 = { from: guarded.indexOf("Tail now."), to: guarded.indexOf("Tail now.") + "Tail now.".length, insert: "Tail old." }
+  const verified = checked(gTree, [c1, c2], [guard])
+  assert.ok(!("refused" in verified))
+  const edits = editsOutside(gTree, [c1, c2], [], [guard])
+  assert.ok(edits && edits.length === 2)
+  const planned = plan(gTree, edits, place => proveInSource(gTree, place), [guard])
+  assert.ok(!("refused" in planned))
+  assert.equal(planned.after.text, verified.after.text)
+  const back = plan(planned.after, planned.back, place => proveInSource(planned.after, place), [guard])
+  assert.ok(!("refused" in back))
+  assert.deepEqual(words(back.after), words(gTree))
+
+  const wsTree = parse("# Plan\n\nBody.")
+  const wsEdits = editsOutside(wsTree, [{ from: wsTree.text.length, to: wsTree.text.length, insert: "\n" }], [], [guard])
+  assert.ok(wsEdits && wsEdits.length === 1)
+  const wsPlan = plan(wsTree, wsEdits, place => proveInSource(wsTree, place), [guard])
+  assert.ok(!("refused" in wsPlan))
+
+  const leadTree = parse("\n# Old\n")
+  const leadPlan = plan(leadTree, [{ do: "replace", at: placeOf(leadTree, FILE, spotOf([leadTree.roots[0]!])), text: "---\ntitle: A\n---\n\n# New" }], place => proveInSource(leadTree, place))
+  assert.ok(!("refused" in leadPlan))
+  assert.equal(leadPlan.after.roots[0]?.kind, "properties")
 })

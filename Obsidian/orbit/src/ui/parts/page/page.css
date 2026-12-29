@@ -33,6 +33,11 @@
     min-block-size: var(--orbit-control);
   }
 
+  .orbit-page-bar > button.orbit-button {
+    flex: none;
+    margin-inline-end: 8px;
+  }
+
   .orbit-page-title {
     font-size: var(--orbit-title);
     font-weight: 600;

@@ -54,6 +54,12 @@ Verify the [five frozen files](../../../test/kernel/store/golden/log/) with `nod
 
 A change has `in` (collection), `id` (record), `seen`, `set` and optionally `made: true`, `over`, `for` and `old`. Split a member path only at the first slash. A member key has 1 to 200 characters. A plain list member stores true, a member with content stores its value, and `$order/<field>` stores an explicit order. Long text is present in full on disk; records and alternatives expose its length.
 
+## Reading history
+
+`Archive.said(of, key, field)` returns the words attached to the standing value, or `null`. A conflict choice or undo can point back to the words of a single verified source. Internal undo instructions are never reports.
+
+`Archive.past({ most, records, acts, before, until, arrived })` reads at most 100 acts in descending device-clock order. Only `most` is required. Pass `next` as `before`; `until` includes that instant. Keep `arrived` on this device to mark later arrivals as `fresh`, even from an older clock. A non-null `since` warns of incomplete coverage. Local per-file indexes are disposable and contain pointers, not values. The gate checks current access before returning changes or matching events. If any target is hidden, the batch’s words and output are withheld. Neither agents nor other members receive private acts.
+
 ## Reconstructing the records
 
 1. Verify groups in every log file. Recover whole groups even from damaged or renamed files, name malformed lines and skip newer formats. Deduplicate by act name. Fold arriving work with its author, without reapplying the current operation declarations. A collection can reserve shared fields and deletion (`$gone`) with `authorOnly`. The log that supplied an act determines whether it is private, not the act’s `solo` field. If anyone other than the original author changes one of them, ignore that act’s changes to this collection together, including on replay.

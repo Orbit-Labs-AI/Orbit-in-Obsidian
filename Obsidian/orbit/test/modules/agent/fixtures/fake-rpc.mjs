@@ -10,8 +10,15 @@ const note = what => appendFileSync(join(dir, "seen"), JSON.stringify({ kind, ..
 const read = name => { try { return readFileSync(join(dir, name), "utf8"); } catch { return ""; } };
 const say = message => process.stdout.write(JSON.stringify(message) + "\n");
 if (args.includes("--version")) { note({ checked: args }); process.stdout.write("1.12.0\n"); process.exit(0); }
+if (args.includes("auth") && args.includes("check")) {
+  note({ checked: args });
+  const provider = args[args.indexOf("--provider") + 1], state = read("act");
+  process.stdout.write(JSON.stringify({ status: "ready", provider, authType: state === "key" ? "api_key" : "oauth", ...state === "leak" && { credentials: "synthetic-private-value" } }));
+  process.exit(0);
+}
 if (args.includes("--list-models")) {
   note({ checked: args });
+  if (read("act") === "plan") process.stdout.write("openai-codex  pro  1M  32K  yes  yes\n");
   process.stdout.write("provider   model            context  max-out  thinking  images\nanthropic  claude-opus-5-6  1M       128K     yes       yes   \nlocal      small            32K      8K       no        no    \n");
   process.exit(0);
 }

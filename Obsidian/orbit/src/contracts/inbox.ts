@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, digest, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, Key, Name, Of, Open, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
@@ -64,6 +64,11 @@ const entryKey = text(limits.entry, { zh: "哪一条，来自 inbox.list", en: "
 const round = text(limits.round, { zh: "这一条的哪一轮，来自 inbox.list；有新的回复或再次提交就是新的一轮", en: "Which round of it, from inbox.list; a new reply or another submission begins a new one" });
 const kind = one(Object.fromEntries(Object.entries(kinds).map(([id, { zh, en }]) => [id, { zh, en }])) as Record<Kind, Name>);
 
+export const mentionFailure = signal<{ entry: string; round: string; why: Name }>({
+  id: "mention.failed", feature: "mention.convert", name: { zh: "未能处理提及", en: "Could not act on a mention" },
+});
+
+
 export const holds = {
   newer: { zh: "需要更新 Orbit 才能读取", en: "Update Orbit to read this item" },
   pending: { zh: "仍在同步中", en: "Still syncing" },
@@ -107,6 +112,8 @@ export type SettledReason = keyof typeof settledReasons;
 const fromWhom = shape({ person: text(80), agent: orNull(text(80)), model: maybe(orNull(text(80))) });
 const reportLinks = shape({ paths: list(text(1_024), 20), tasks: list(text<Key>(256), 20) });
 const found = {
+  broadcast: maybe(flag()),
+  passage: maybe(text(4_000)),
   entry: entryKey, round, kind,
   item: text<Key>(400, { zh: "它是哪个条目", en: "The item that it is about" }),
   title: text(limits.title), line: orNull(text(limits.line, { zh: "其中的一句话", en: "One line of what it says" })), where: orNull(text(limits.title, { zh: "在哪篇笔记或哪个条目里", en: "The note or item in which it stands" })),
@@ -178,6 +185,7 @@ export function readMarkState(
   by: By,
   alone: boolean,
   personal = false,
+  previouslyRead = false,
 ): MarkState {
   const get = (agent: string | null, asAlone: boolean) => {
     const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
@@ -188,7 +196,7 @@ export function readMarkState(
   const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
   const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
   const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
-  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? previouslyRead;
   return { read, away: state.away, until: state.until };
 }
 
@@ -292,6 +300,8 @@ export const listWaiting = operation({
   name: { zh: "查看收件箱", en: "List what waits" },
   what: { zh: "列出等使用者处理的事；已收起和稍后提醒的另外列出。", en: "Lists what waits for the person. Put-away and snoozed entries are listed separately." },
   input: shape({
+    mentions: maybe(flag({ zh: "只列出提及和待决定的事", en: "Only mentions and decisions awaiting action" })),
+    includeAll: maybe(flag({ zh: "提及中也列出通知所有人的条目", en: "Also show broadcasts in Mentions" })),
     of: maybe(one(listKinds, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
     search: maybe(text(200, { zh: "标题、内容、位置或名字里的文字", en: "Words in the title, the line, the place or the name" })),
     limit: maybe(whole(1, limits.most, { zh: "最多几条", en: "How many at most" })),
@@ -393,8 +403,7 @@ export const inboxModule = contract({
   gives: [
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
-    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
-      "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
+    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read"] }),
     give(waiting, { id: "inbox.reports", feature: "inbox.agent-report", data: {} }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
     give(deviceTakers, { id: "inbox.take-over", feature: "inbox.reminder-import", data: { name: takeOver.name, take: takeOver } }),

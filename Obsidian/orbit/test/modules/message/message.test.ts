@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createDecision, decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule, items as detailItems, type ItemCode } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
@@ -21,6 +22,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
+const anchorMod: Module = { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") };
 const documentMod: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
 const detailMod: Module = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
 const editorMod: Module = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
@@ -30,7 +32,7 @@ const taskMod: Module = { of: taskModule, load: () => import("../../../src/modul
 const decisionMod: Module = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
 const messageMod: Module = { of: messageModule, load: () => import("../../../src/modules/message/index.ts") };
 
-const allModules: readonly Module[] = [documentMod, detailMod, editorMod, inboxMod, projectMod, taskMod, decisionMod, messageMod];
+const allModules: readonly Module[] = [anchorMod, documentMod, detailMod, editorMod, inboxMod, projectMod, taskMod, decisionMod, messageMod];
 
 class SoloVaultDevice extends Device {
   readonly vault: VaultFiles;
