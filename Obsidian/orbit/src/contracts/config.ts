@@ -1,4 +1,4 @@
-import { recordRule } from "./access-records.ts";
+import { recordRule, type MayChange } from "./access-records.ts";
 import { PRODUCT_NAME } from "../kernel/brand.ts";
 import {
   collection,
@@ -636,6 +636,10 @@ export const revertAppearancePart = settingsPart({
   when: { workspace: "team" },
 });
 
+export const mayChangeSharedObsidian: MayChange<typeof sharedObsidian> = (_, by) => by.maintains && !by.solo ? { yes: true } : {
+  yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
+};
+
 export const config = declare({
   id: "config",
   name: { zh: "设置", en: "Settings" },
@@ -646,9 +650,7 @@ export const config = declare({
   operations: { beginStart, finishStart, open: openSettings, revertAppearance, saveAppearanceState, shareObsidian: shareObsidianFile },
   points: [settingRows],
   gives: [
-    recordRule(sharedObsidian, (_, by) => by.maintains && !by.solo ? { yes: true } : {
-      yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
-    }),
+    recordRule(sharedObsidian, mayChangeSharedObsidian),
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),

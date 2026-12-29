@@ -200,7 +200,7 @@ async function keptByRunner(t: TestContext, source: string): Promise<{ root: str
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
-  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts", "src/kernel/brand.ts"]) {
+  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts", "src/shared/guide/book.ts", "src/shared/compressed-bytes.ts", "src/kernel/brand.ts"]) {
     mkdirSync(resolve(join(dir, file), ".."), { recursive: true });
     cpSync(own(file), join(dir, file));
   }
