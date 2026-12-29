@@ -33,6 +33,22 @@ test("a second drawing's newer words survive submitting the first drawing of the
   assert.ok(count(one.file) <= 1);
 });
 
+test("a stale press cannot replace words still waiting for the next draft write", drafts, async () => {
+  const one = await bench(), presses = await one.ready(), first = await one.form();
+  await one.type(first);
+  const second = await one.form();
+  second.keep(next);
+  const outcome = await one.world.finish(one.send(presses, first, one.aim()));
+  assert.deepEqual([outcome.done || outcome.why, one.file], ["stale", TEXT]);
+  await one.world.run();
+  await one.reopen();
+  const fresh = await one.form();
+  assert.deepEqual(fresh.draft.values, next);
+  assert.ok((await one.submit(fresh, one.aim(), next)).done);
+  assert.deepEqual([count(one.file, next.Species), one.left], [1, []]);
+  await one.close();
+});
+
 test("changing only a form's purpose while the app is closed offers its words without filling either form", drafts, async () => {
   const one = await bench();
   await one.type(await one.form());
@@ -63,9 +79,9 @@ test("an agent cannot see, replace or dismiss a person's device draft even if it
   assert.equal(saved.values.Species, row.Species);
   await assert.rejects(one.world.finish(agent.call(keepDraft, { ...form.spot, draft, values: next, sent: null }, { expect: saved.$.revision })), Refusal);
   await assert.rejects(one.world.finish(agent.call(dropDraft, { draft }, { expect: saved.$.revision })), Refusal);
-  const read = entry.get(agent, blockDrafts, draft);
+  const own = entry.open({ from: one.orbit.me, agent: { id: "alphaino" }, answer: { at: "own-chat" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+  assert.deepEqual([agent, own].map(run => entry.get(run, blockDrafts, draft)), [undefined, undefined]);
   stop.abort();
-  assert.equal(read?.values.Species, undefined);
   await one.reopen();
   assert.equal((await one.form()).draft.values.Species, row.Species);
 });

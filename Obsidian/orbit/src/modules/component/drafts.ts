@@ -125,7 +125,8 @@ export class Drafts {
   #new(): DraftKey { return `form:${crypto.randomUUID()}` as DraftKey; }
   #fresh(owner: object): DraftKey {
     let id = this.#first.get(owner);
-    if (!id || this.#over.has(id)) this.#first.set(owner, id = this.#new());
+    if (id && this.#held.has(id)) return id;
+    if (!id || this.#over.has(id) || this.#typed.has(id) || this.get(id)) this.#first.set(owner, id = this.#new());
     return id;
   }
   /** Where the words go that are typed into a drawing whose own draft is on its way or done. */
@@ -147,8 +148,10 @@ export class Drafts {
     this.#context.work.once(WRITES, "now", own => this.#flush(own), this.#context.own);
   }
   /** From the press on, what is typed is no longer what was sent. The words that the press took are kept whatever comes of it. */
-  hold({ id, spot }: FormDraft, values: Typed): Stop {
-    this.#keep(id, spot, values);
+  hold({ id, spot }: FormDraft, values: Typed): Stop | null {
+    const latest = this.#typed.get(id)?.values ?? this.get(id)?.values;
+    if (latest && !same(latest, values)) { this.#told(); return null; }
+    if (!latest) this.#keep(id, spot, values);
     this.#held.set(id, values);
     this.#told();
     return () => { this.#held.delete(id); this.#told(); };

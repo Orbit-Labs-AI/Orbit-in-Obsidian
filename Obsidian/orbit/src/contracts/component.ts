@@ -425,7 +425,7 @@ const attempt = shape({
   asked: maybe(flag({ zh: "没人能确定写进去没有，已经问了本人；之后不再自动重试", en: "Nobody can tell whether it was written, and the person was asked; it isn't tried again by itself" })),
 }, { zh: "已经提交、还不知道写进去没有的一次", en: "An attempt of which it isn't known yet whether it was written" });
 export const blockDrafts = collection({
-  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device",
+  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device", personOnly: true,
   key: { key: draftKey }, shownAs: "note",
   fields: {
     note: text(1_100, { zh: "表单在哪篇笔记", en: "The note of the form" }),

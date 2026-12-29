@@ -104,6 +104,17 @@ test("a form that asks something else by now, or that is gone, leaves its words:
   }
 });
 
+test("a drawing reused for different questions keeps the previous words separate", drafts, async () => {
+  const one = await bench(), owner = {}, first = await one.form(0, owner);
+  await one.type(first);
+  one.pages.outside(PAGE, red(one.file, part => part.replace("| Species | Count |", "| Species | Number |")));
+  const changed = await one.form(0, owner), current = { Species: "Ruff", Number: "4" };
+  await one.type(changed, current);
+  assert.deepEqual(one.orbit.me.get(blockDrafts, first.id)?.values, row);
+  assert.deepEqual(one.orbit.me.get(blockDrafts, changed.id)?.values, current);
+  await one.close();
+});
+
 test("the block is drawn anew in the very moment of a letter: the letter stands in the new drawing", drafts, async () => {
   const one = await bench(), all = await one.ready(), old = one.draw(all, 1), before = one.left;
   old.keep(row);

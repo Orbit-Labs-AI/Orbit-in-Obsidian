@@ -88,7 +88,9 @@ export class Presses {
     if (!form) return this.#way(act, pressed, null, undefined, hands);
     const { id } = form.at, key = digest(JSON.stringify([id, act.does, act.with])), under = this.#under.get(id);
     if (under) return under.key === key ? under.outcome : this.#no("pending", SAYS.other);
-    const release = this.drafts.hold(form.at, form.typed), outcome = this.#way(act, pressed, form, key, hands).finally(() => { release(); this.#under.delete(id); });
+    const release = this.drafts.hold(form.at, form.typed);
+    if (!release) return this.#no("stale", SAYS.stale);
+    const outcome = this.#way(act, pressed, form, key, hands).finally(() => { release(); this.#under.delete(id); });
     this.#under.set(id, { key, outcome });
     const { done, why } = { why: null, ...await outcome };
     if (!done && why === "pending") this.#clearSoon();
