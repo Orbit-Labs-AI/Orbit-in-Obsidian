@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, excludedFolders, registeredFiles } from "../../../src/contracts/document.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { days, listMetrics, metricsModule, noteKey, runCount, shareWriting, updateDays, type MetricsCommand } from "../../../src/contracts/metrics.ts";
 import { vaultHistory, workers, type VaultHistory } from "../../../src/contracts/services.ts";
 import { agentEntry, contract, files, filesChanged, give, implement, offer, updateSettings, type Context, type Day, type Files, type Setup } from "../../../src/kernel/index.ts";
@@ -53,6 +53,9 @@ async function desk(history?: VaultHistory, withDocument = false) {
   const device = new Desk(world, [host, module, ...withDocument ? [documentEntry, guardEntry] : [fakeGuard]], "ann", { privacy: { tell() {} } }), orbit = await device.open();
   await world.finish(orbit.part(bridge.id).start());
   if (withDocument) {
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }, { press: orbit.press() }));
+    orbit.setRole(null);
     paths.set("Excluded/Secret.md", "never read this");
     await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [excludedFolders.id]: ["Excluded"] } }, { press: orbit.press() }));
   }
