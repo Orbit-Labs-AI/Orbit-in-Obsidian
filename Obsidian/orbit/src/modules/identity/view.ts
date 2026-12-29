@@ -109,7 +109,7 @@ const IdentityPage = component(
     const comparing = team && comparison(surface, team.members, back);
     const myself = () => team?.members.list().find(member => member.me);
     const listing = team && memberPage(surface, team.members, {
-      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : null,
+      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : undefined,
       renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
     });
     const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });

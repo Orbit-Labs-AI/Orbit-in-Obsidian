@@ -20,7 +20,7 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
       for (const key of checked.keys()) if (!keys.has(key)) checked.delete(key);
       for (const key of keys) if (!checked.has(key)) checked.set(key, state(false));
     },
-    copy: () => h(Button, { key: "invite", label: W.copy, icon: "link", tone: "main", onPress: copy }),
+    copy: () => ({ label: W.copy, icon: "link", tone: "main" as const, onPress: copy }),
     open(onPress: () => void) { return h(Button, { label: W.compare, onPress: () => { for (const check of checked.values()) check.value = false; onPress(); } }); },
     draw(rows: readonly DeviceRow[], info: Here, source?: string) {
       const waiting = rows.filter(available), one = source ? waiting.find(row => row.source === source) : undefined;
@@ -34,7 +34,8 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
         await stay.call(trustDevice, { key: first.source, seen: [], also: also.map(row => ({ key: row.source, seen: [] })), ...whose && { person: whose } }, { press: screen.pressed(from.event) });
         back();
       };
-      return h(Page, { title: W.compare, says: h(SettingIntro, { text: shown.length ? W.compareWith : W.missing }) }, [
+      return h(Page, { title: W.compare }, [
+        h(SettingIntro, { text: shown.length ? W.compareWith : W.missing }),
         ...shown.map(row => {
           const who = row.elsewhere.filter(one => one.state === "lets").map(one => one.device).join(", ");
           return h(Checkbox, { key: row.source, label: deviceLabel(row.name), checked: mark(row.source),
