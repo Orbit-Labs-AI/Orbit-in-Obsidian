@@ -35,6 +35,11 @@
     margin-inline-start: 16px;
   }
 
+  /* The checkboxes of notes stand in a list of their own below the tasks: without a ring to choose, their signs and words keep the tasks' edge. */
+  .orbit-list.orbit-stems:has(.orbit-checkbox) {
+    --orbit-pick: 24px;
+  }
+
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
     align-items: center;

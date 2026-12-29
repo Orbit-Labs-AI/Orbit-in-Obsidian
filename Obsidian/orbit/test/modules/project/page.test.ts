@@ -160,10 +160,10 @@ describe("the notes of a project", () => {
     await at.folders(project, "Guides/Harbour");
     await at.folders(maps, "guides/harbour/maps");
     const page = await at.show(project);
-    assert.equal(says(page, "notes"), "24 notes");
+    assert.deepEqual([says(page, "notes"), page.counts["notes"]!.peek()], ["24 notes", 24]);
     await at.world.finish(page.make("files", "Loose/Letter.md", "press"));
     await at.world.run();
-    assert.equal(says(page, "notes"), "25 notes");
+    assert.deepEqual([says(page, "notes"), page.counts["notes"]!.peek()], ["25 notes", 25]);
     const list = await notesIn(at, project);
     assert.deepEqual(list.all.slice(0, 3).map(one => one.path), ["Loose/Letter.md", "Guides/Harbour/N23.md", "Guides/Harbour/N22.md"]);
     at.vault.create("Guides/Harbour/New.md", "", { is: "typed" }, 99_000);
@@ -193,7 +193,7 @@ describe("the notes of a project", () => {
     const page = await at.show(project);
     await at.call(archiveProject, { project }, { expect: at.me.get(projects, project)!.$.revision });
     await at.world.run();
-    assert.equal(says(page, "notes"), "2 notes");
+    assert.deepEqual([says(page, "notes"), page.counts["notes"]!.peek()], ["2 notes", 2]);
     const next = await make(at, "Next");
     await at.folders(next, "guides");
     assert.deepEqual([says(page, "notes") ?? null, now(page).lines, says(await at.show(next), "notes")], [null, [], "2 notes"]);

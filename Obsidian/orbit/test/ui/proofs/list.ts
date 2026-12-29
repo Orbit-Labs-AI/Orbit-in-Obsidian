@@ -306,6 +306,22 @@ export const list: readonly Proof[] = [
     await screen.key("Meta+a");
     assert.equal(await screen.run(() => held.chosen.value.size), 40);
   } },
+  { name: "checkboxes of notes keep the edge of a list whose rows can be chosen", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set()), checked = state(false);
+      const one = (sign: (row: string) => unknown, chosenRows?: typeof chosen) => orbit.list<string>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows, id: row => row, name: row => row, facts: [], sign: sign as never, ...chosenRows ? { chosen: chosenRows } : {} });
+      orbit.stand("list", () => createElement("div", { class: "orbit", style: "display:grid;gap:24px" },
+        one(row => createElement("svg", { width: 16, height: 16 }, createElement("circle", { cx: 8, cy: 8, r: 6 })), chosen),
+        one(() => createElement(Checkbox, { label: ["框", "Box"], words: "hidden", checked })),
+      ), "height:200px;width:500px;overflow:auto");
+    });
+    await screen.rest(60);
+    const columns = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-stems")].map(list => {
+      const line = list.querySelector<HTMLElement>(".orbit-list-line")!, sign = line.querySelector<HTMLElement>(".orbit-stem-sign")!.getBoundingClientRect(), words = line.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect();
+      return { mark: Math.round(sign.left + sign.width / 2), words: Math.round(words.left) };
+    }));
+    assert.deepEqual(columns[1], columns[0]);
+  } },
   { name: "what one can do with a row stands there as signs, opens by the right button and by key, and the focus returns", async run({ screen }) {
     await screen.run(long, 40, { actions: true });
     await screen.rest(40);
