@@ -151,7 +151,7 @@ export function deviceReports(context: Context) {
     for (const login of candidates) {
       for (const label of [login, personOfLogin(login)]) {
         const byline = identity.now?.byline({ by: { person: label }, device: null, old: { from: "team" } });
-        if (byline?.person === person && byline.sure === "known") matched.add(login);
+        if (byline?.person === person && (byline.sure === "known" || byline.sure === "named")) matched.add(login);
       }
     }
     return matched.size === 1 ? [...matched][0]! : name;

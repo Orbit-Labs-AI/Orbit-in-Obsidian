@@ -6,11 +6,15 @@ This page covers the sync protections and deletion safeguards that Orbit enforce
 
 ## Protect files and the top folders
 
-Orbit checks files in both directions when syncing through Git. Any folder named `private` (regardless of capitalization), `私有`, or `私人` at any depth stays on this device. Orbit skips its contents even if Git already tracks them. Trailing spaces or dots do not make a private folder public.
+Orbit checks files in both directions when syncing through Git. Any folder named `private` (regardless of capitalization), `私有`, or `私人` at any depth, as well as `Orbit-Ob/private` (and legacy `Orbit/private`), stays on this device. Orbit skips its contents even if Git already tracks them. Trailing spaces or dots do not make a private folder public.
 
-In **Sync and backup**, a maintainer can name one extra folder under **Additional private folder** or confirm that there are no additional private folders. Resetting that setting to undecided pauses team uploads until a maintainer sets it again; incoming changes still arrive. Personal and device settings can add more names, never remove protection set by another layer.
+In **Sync and backup**, only a maintainer sees **Additional private folder**, which defaults to no additional private folders (resetting it to default does not pause uploads). Team uploads pause only when an existing legacy protection file cannot be read, leaving the extra folder unconfirmed until a maintainer confirms a folder or selects none; incoming changes still arrive. Personal and device settings can add more names, never remove protection set by another layer.
 
-Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
+In Git sync on a computer, **Sort Git-ignored files** is on by default: during sync, Orbit moves stray Git-ignored files into the private folder (`Orbit-Ob/private` by default, or the configured extra private folder when it is also Git-ignored) under the same relative path, skipping open files, keys, and environment folders.
+
+Under **Protection rules and signing** in team settings, a verified maintainer can configure **Protected paths**, **Restrict top-level folders to maintainers**, and the optional **Check protection before Git commits** hook. Only the single verified **Super administrator** can open **Hand over maintainers** to add or remove maintainers or **Transfer authority**.
+
+Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
 ## What rules can't prevent
 
@@ -18,6 +22,6 @@ Orbit checks your current rights before it saves a change, including when you un
 
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.
 
-These checks apply to transfers through Orbit. They cannot stop someone sending a file with another Git program.
+Protected paths and top-level folder rules are currently enforced only during Git transfers through Orbit (and optionally by the Git pre-commit hook). Obsidian's editor does not lock protected notes read-only yet, and these checks cannot stop someone sending a file with another Git program.
 
-Before replacing a file or merging incoming changes, Orbit keeps the previous version on this device for 30 days (up to 512 MiB or 20,000 versions). These kept versions never sync; close the note and restore a kept version from this device when needed.
+Before replacing a file or merging incoming changes, Orbit keeps the previous version on this device for 30 days (up to 512 MiB or 20,000 versions); if that space is full, Orbit refuses to replace the file rather than overwriting it without a backup. These kept versions never sync; close the note and restore a kept version from this device when needed.

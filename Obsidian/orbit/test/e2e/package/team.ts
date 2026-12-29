@@ -55,7 +55,7 @@ try {
     const said = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .notice, .orbit-toast, [role=alert], [role=status]")].map(one => one.innerText).join(" | "));
     console.log("     said for note " + at + " (" + (field ? "with" : "without") + " a box): " + JSON.stringify(said).slice(0, 700));
     await shot("2-refused-" + at);
-    ok((at === 0 ? "refused or kept on this device " : "refused, the draft stays ") + at, !field || (at === 0 && /This discussion stays on this device|此讨论仅保留在这台设备上/.test(said)) || await hand.run(word => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content")].some(one => one.innerText.includes(word)), word));
+    ok((at === 0 ? "refused or kept on this device " : "refused, the draft stays ") + at, !field || (at === 0 && /This (?:thread|discussion) stays on this device|这段讨论只保存在这台设备上|此讨论仅保留在这台设备上/.test(said)) || await hand.run(word => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content")].some(one => one.innerText.includes(word)), word));
     for (let i = 0; i < 4 && await hand.run(() => !!document.querySelector(".orbit-dialog")); i += 1) {
       await hand.key("Escape", "Escape", 27);
       await wait(300);

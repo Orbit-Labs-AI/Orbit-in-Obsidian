@@ -5,7 +5,7 @@ import { Icon } from "../../icon.ts";
 import { inLanguage, type Language, type Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import type { Lane } from "./columns.ts";
-import type { Card } from "./layout.ts";
+import type { Card, Part } from "./layout.ts";
 
 export interface BandMoving {
   readonly id: string;
@@ -42,19 +42,12 @@ export interface BandViewProps {
 const isRefused = (verdict: Verdict): verdict is { readonly refused: Words } => !Array.isArray(verdict);
 export const bandKey = (id: string) => "band\n" + id;
 
-function renderBandCard(
-  card: Card<Row>,
-  props: BandViewProps,
-): Child {
-  const lead = card.parts[0];
-  if (!lead) return null;
-  const row = lead.row;
-  const id = lead.id;
+function renderBandPart({ row, id }: Part<Row>, props: BandViewProps): Child {
   const isChosen = props.chosen?.value.has(id) ?? false;
   const isLifted = props.moving?.id === id;
   const shownFacts = props.facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
 
-  return createElement("div", { ...props.at("card"), key: card.id },
+  return createElement("div", { ...props.at("card"), key: id },
     createElement("div", {
       ...props.at("entry", { lifted: isLifted, chosen: isChosen }),
       "data-id": id,
@@ -92,14 +85,11 @@ export function drawBands(props: BandViewProps): Child {
   const { at, say, single, openLanes, bands, bandOf, cardsIn, folds, toggleBand, moving } = props;
   const laneList = openLanes;
 
-  const cardsFor = (laneId: string, bandId: string): readonly Card<Row>[] =>
-    cardsIn(laneId).filter(card => {
-      const lead = card.parts[0];
-      return lead !== undefined && bandOf(lead.row) === bandId;
-    });
+  const partsFor = (laneId: string, bandId: string): readonly Part<Row>[] =>
+    cardsIn(laneId).flatMap(card => card.parts).filter(part => bandOf(part.row) === bandId);
 
   const countBand = (bandId: string): number =>
-    laneList.reduce((sum, lane) => sum + cardsFor(lane.id, bandId).reduce((n, c) => n + c.parts.length, 0), 0);
+    laneList.reduce((sum, lane) => sum + partsFor(lane.id, bandId).length, 0);
 
   const cellTarget = (laneId: string, bandId: string): "yes" | "no" | null => {
     if (!moving || moving.verdict === null) return null;
@@ -115,8 +105,7 @@ export function drawBands(props: BandViewProps): Child {
       bands.map(band => {
         const stored = folds.get(bandKey(band.id));
         const folded = stored === undefined ? Boolean(band.folded) : !stored;
-        const cards = cardsFor(lane.id, band.id);
-        const count = cards.reduce((n, c) => n + c.parts.length, 0);
+        const parts = partsFor(lane.id, band.id);
         const target = cellTarget(lane.id, band.id);
         return createElement("section", {
           ...at("band", { folded, target }),
@@ -140,10 +129,10 @@ export function drawBands(props: BandViewProps): Child {
             createElement("span", at("fold"), createElement(Icon, { name: folded ? "chevron-right" : "chevron-down" })),
             band.sign && createElement("span", at("sign"), band.sign),
             createElement("span", at("title"), say(band.name)),
-            createElement("span", at("count"), count),
+            createElement("span", at("count"), parts.length),
           ),
-          !folded && cards.length > 0 && createElement("div", at("band-cards"),
-            cards.map(card => renderBandCard(card, props)),
+          !folded && parts.length > 0 && createElement("div", at("band-cards"),
+            parts.map(part => renderBandPart(part, props)),
           ),
         );
       }),
@@ -190,14 +179,14 @@ export function drawBands(props: BandViewProps): Child {
           style: { gridTemplateColumns: "repeat(" + Math.max(1, laneList.length) + ", minmax(12em, 1fr))" },
         },
           laneList.map(lane => {
-            const cards = cardsFor(lane.id, band.id);
+            const parts = partsFor(lane.id, band.id);
             const target = cellTarget(lane.id, band.id);
             return createElement("div", {
-              ...at("band-cell", { empty: cards.length === 0, target }),
+              ...at("band-cell", { empty: parts.length === 0, target }),
               key: lane.id,
               "data-lane": lane.id,
               "data-band": band.id,
-            }, cards.map(card => renderBandCard(card, props)));
+            }, parts.map(part => renderBandPart(part, props)));
           }),
         ),
       );
