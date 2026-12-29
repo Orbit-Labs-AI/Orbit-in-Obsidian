@@ -67,6 +67,8 @@ export class Scope {
     if (at >= 0) this.keys.splice(at, 1);
   }
 }
+export function parseFrontMatterAliases(frontmatter) { return frontmatter?.aliases ?? null; }
+export class TFolder { children = []; }
 export class TFile {
   vault;
   path;
