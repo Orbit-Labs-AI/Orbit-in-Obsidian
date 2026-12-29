@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { toCsv } from "../../charts.ts";
-import { component, derived, state, type Child, type State } from "../../component.ts";
+import { component, derived, state, type Child, type Ground, type State } from "../../component.ts";
 import { drag, type Drag } from "../../drag.ts";
 import { Icon } from "../../icon.ts";
 import type { End, Win } from "../../life.ts";
@@ -46,6 +46,19 @@ const WORDS = {
 } as const satisfies Record<string, Words>;
 
 const safe = (cell: string | number | null) => String(cell ?? "").replace(/[&<>]/g, sign => `&#${sign.charCodeAt(0)};`);
+export async function copyChartRows(ground: Ground, key: string, rows: Rows) {
+  const csv = toCsv(rows);
+  try {
+    await copy(ground.win.peek() as Win & typeof globalThis, rows, csv);
+  } catch {
+    return state(csv);
+  }
+  toast(ground, { key, text: WORDS.copied });
+  return null;
+}
+
+export const uncopiedRows = (value: State<string>) => createElement(PlainField, { label: WORDS.csv, note: WORDS.uncopied, value, kind: "code" });
+
 /** As text for an editor and as a table for a spreadsheet, which would put a pasted CSV into a single column. */
 async function copy(win: Win & typeof globalThis, rows: Rows, csv: string) {
   const { clipboard } = win.navigator, { ClipboardItem: Item, Blob: Part } = win;
@@ -96,7 +109,7 @@ const Tile = component({
       arranging && createElement("div", ui.at("tools"),
         createElement("span", { ...ui.at("grip"), ref: grip, title: ui.say(WORDS.drag), "aria-hidden": "true" }, createElement(Icon, { name: "grip-vertical" })),
         createElement("div", ui.at("acts"), createElement(Toolbar, { label: fill(WORDS.arrange, { title }), actions: doing.acts(tile), edge: "start" }))),
-      uncopied && createElement("div", { ...ui.at("uncopied"), role: "alert" }, createElement(PlainField, { label: WORDS.csv, note: WORDS.uncopied, value: uncopied, kind: "code" })),
+      uncopied && createElement("div", { ...ui.at("uncopied"), role: "alert" }, uncopiedRows(uncopied)),
       createElement("div", ui.at("body"), createElement(Body, { draw: tile.draw })));
   };
 });
@@ -176,12 +189,8 @@ export const ChartGrid = component({
       ];
     },
     async copy({ id, rows }) {
-      const all = rows!(), csv = toCsv(all);
-      try {
-        await copy(ui.ground.win.peek() as Win & typeof globalThis, all, csv);
-        uncopied.value = null;
-        toast(ui.ground, { key, text: WORDS.copied });
-      } catch { uncopied.value = { id, csv: state(csv) }; }
+      const csv = await copyChartRows(ui.ground, key, rows!());
+      uncopied.value = csv ? { id, csv } : null;
     },
     carry(id) {
       return {

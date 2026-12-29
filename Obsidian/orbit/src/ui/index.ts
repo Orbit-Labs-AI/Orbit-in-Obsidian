@@ -18,7 +18,7 @@ export { formatValue, type ChartTone, type ValueFormat } from "./charts.ts";
 export { Answers, type Answer } from "./parts/answers/answers.ts";
 export { BarChart, type BarItem, type BarPart } from "./parts/bar-chart/bar-chart.ts";
 export { Button } from "./parts/button/button.ts";
-export { ChartGrid, type ChartTile } from "./parts/chart-grid/chart-grid.ts";
+export { ChartGrid, copyChartRows, uncopiedRows, type ChartTile } from "./parts/chart-grid/chart-grid.ts";
 export { Checkbox } from "./parts/checkbox/checkbox.ts";
 export { Chip } from "./parts/chip/chip.ts";
 export { confirm, type ConfirmSpec } from "./parts/confirm/confirm.ts";

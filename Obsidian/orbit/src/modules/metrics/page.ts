@@ -1,13 +1,16 @@
 import { counted, listMetrics, openStatistics, periods, recounted, type Answer, type Asked, type Metric, type MetricId, type Part } from "../../contracts/metrics.ts";
 import { Refusal, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { AlertBar, Button, ChartGrid, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type State, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, Button, ChartGrid, copyChartRows, menu, uncopiedRows, UnfoldingAction, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type State, type Words } from "../../ui/index.ts";
+import { front, inFront } from "./front.ts";
+import { isFigure } from "./widgets/figures.ts";
 import { metricsOf, type Source } from "./sources.ts";
 import type { Seen, Widget } from "./widget.ts";
 import { dayOf, spanOf } from "./words.ts";
 
 const YEAR = 371, advanced: Words = ["高级", "Advanced"];
 const words = {
+  more: ["更多", "More"], grid: ["全部数字", "All numbers"], return: ["返回", "Back"], copy: ["复制为 CSV", "Copy as CSV"],
   title: ["统计", "Statistics"], days: ["时段", "Period"], day: ["日期", "Day"], metric: ["指标", "Metric"], arrange: ["自定义", "Customize"], done: ["完成", "Done"], again: ["重试", "Try again"],
   failed: ["暂时读不到统计数字。", "The numbers can’t be read right now."], back: ["最近 {days}", "the last {days}"],
 } as const satisfies Record<string, Words>;
@@ -23,11 +26,12 @@ export interface Subject {
   readonly own: boolean;
 }
 
-interface Look { readonly days: number; readonly day: Day | null; readonly metrics: Readonly<Record<string, string>>; readonly from: string }
+interface Look { readonly centre: string; readonly all: boolean; readonly days: number; readonly day: Day | null; readonly metrics: Readonly<Record<string, string>>; readonly from: string }
 /** What the tab showed last, unless it was opened with something else since. */
 function lookOf(kept: unknown, input: Of<typeof openStatistics.input> | undefined): Look {
-  const from = JSON.stringify(input ?? {}), { days, day, metrics, from: was } = (kept ?? {}) as { readonly [part in keyof Look]?: unknown }, asked = was !== from ? input : undefined;
+  const from = JSON.stringify(input ?? {}), { centre, all, days, day, metrics, from: was } = (kept ?? {}) as { readonly [part in keyof Look]?: unknown }, asked = was !== from ? input : undefined;
   return {
+    centre: typeof centre === "string" ? centre : "words", all: all === true,
     days: asked?.days ?? (typeof days === "number" ? days : 30), day: asked?.day ?? (asked?.days === undefined && isDay(day) ? day as Day : null),
     metrics: Object.fromEntries(Object.entries(metrics ?? {}).filter((one): one is [string, string] => typeof one[1] === "string")), from,
   };
@@ -37,14 +41,18 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
   mount(screen, stay, surface => {
     surface.title(words.title);
     const { life, ground } = surface, { language } = ground.host, look = lookOf(screen.look, screen.input as Of<typeof openStatistics.input> | undefined), now = today(ground, life);
+    const centre = state(look.centre), grid = state(look.all), uncopied = state<State<string> | null>(null);
     const days = state(String(look.days)), day = state<Day | null>(null), again = state(0), arranging = state(false), shown = state<readonly string[] | null>(null), chosen = new Map<string, State<string>>();
     const sources = surface.watch<readonly Source[] | null>(show => stay.items(counted, all => show(all)), null);
     const metrics = derived(() => new Map<string, Metric>(sources.value ? metricsOf(sources.value, stay.workspace.kind, own).map(one => [one.id, one]) : []));
     const known = (ids: readonly MetricId[]) => ids.filter(id => metrics.value.has(id));
     const standing = derived(() => widgets.filter(({ needs }) => !needs.metrics.length || known(needs.metrics).length > 0));
     /** Nothing is asked for what is hidden. As text, so that the same needs are the same question. */
-    const needed = (of: (widget: Widget) => readonly string[]) => derived(() => [...new Set(standing.value.filter(({ id }) => shown.value?.includes(id)).flatMap(of))].join(" "));
-    const some = needed(({ needs }) => known(needs.metrics)), also = needed(({ needs }) => needs.also), some371 = needed(({ needs }) => needs.year ? known(needs.metrics) : []);
+    const selected = derived(() => standing.value.filter(one => grid.value ? shown.value?.includes(one.id) : inFront(one)));
+    const needed = (of: (widget: Widget) => readonly string[]) => derived(() => [...new Set(selected.value.flatMap(of))].join(" "));
+    const some = needed(({ needs }) => known(needs.metrics)), also = needed(({ needs }) => needs.also);
+    const some371 = needed(one => grid.value ? one.needs.year ? known(one.needs.metrics) : []
+      : days.value === "365" && isFigure(one) ? known([...one.of, "metrics.notes", "metrics.active-days"]) : []);
     const listOf = <T extends string>(text: string) => text ? text.split(" ") as T[] : [];
     const ask = (span: number, to: Day, metrics: string, also: string): Asked | null => { again.value; return metrics ? { ...who && { who }, days: span, to, metrics: listOf<MetricId>(metrics), also: listOf<Part>(also) } : null; };
     const period = surface.answer<Answer, Asked>(listMetrics, () => ask(Number(days.value), now.value as Day, some.value, also.value));
@@ -66,11 +74,11 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
     };
     if (look.day) choose(look.day);
     const pickOf = ({ id, choice = [] }: Widget) => { let one = chosen.get(id); if (!one) chosen.set(id, one = state(look.metrics[id] ?? choice[0] ?? "")); return one; };
-    life.effect(() => { screen.keep?.({ days: Number(days.value), day: day.value, metrics: Object.fromEntries(widgets.filter(one => one.choice).map(one => [one.id, pickOf(one).value])), from: look.from }); });
+    life.effect(() => { screen.keep?.({ centre: centre.value, all: grid.value, days: Number(days.value), day: day.value, metrics: Object.fromEntries(widgets.filter(one => one.choice).map(one => [one.id, pickOf(one).value])), from: look.from }); });
     life.on(screen.el, "keydown", event => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || !(arranging.peek() || day.peek())) return;
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || !(arranging.peek() || day.peek() || grid.peek())) return;
       event.preventDefault();
-      if (arranging.peek()) arranging.value = false; else day.value = null;
+      if (arranging.peek()) arranging.value = false; else if (day.peek()) day.value = null; else grid.value = false;
     });
 
     const metricOf = (widget: Widget): Metric => { const ids = widget.choice ? known(widget.choice) : known(widget.needs.metrics); return metrics.value.get(widget.choice && ids.includes(pickOf(widget).value as MetricId) ? pickOf(widget).value : ids[0]!)!; };
@@ -97,6 +105,18 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
       };
     };
 
+    const more = menu(() => {
+      const daily = standing.peek().find(one => one.id === "daily");
+      const rows = daily && tileOf(daily).rows;
+      return [
+        { id: "metrics.grid", label: words.grid, onPress: () => { grid.value = true; } },
+        ...rows ? [{ id: "metrics.copy", label: words.copy, icon: "copy", onPress: async () => { uncopied.value = await copyChartRows(ground, place, rows()); } }] : [],
+      ];
+    });
+    const tools = () => grid.value ? h(ActionRow, { label: words.grid },
+      !arranging.value && h(UnfoldingAction, { label: words.return, icon: "arrow-left", words: "icon", onPress: () => { grid.value = false; } }),
+      h(Button, { label: arranging.value ? words.done : words.arrange, icon: arranging.value ? "check" : "settings-2", onPress: () => { arranging.value = !arranging.peek(); } }))
+      : h(UnfoldingAction, { label: words.more, icon: "ellipsis", words: "icon", onPress: more });
     const say = () => {
       const { day } = focus.value, span = Number(days.value), answer = period.value.value;
       const options = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => ({ id: String(one), label: spanOf(one) })), word = h(EditableWord, { name: words.days, change: { options, value: days } });
@@ -112,11 +132,14 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
       const retry = () => { again.value += 1; };
       return h(Page, {
-        title: words.title, tools: h(Button, { label: arranging.value ? words.done : words.arrange, icon: arranging.value ? "check" : "settings-2", onPress: () => { arranging.value = !arranging.peek(); } }),
+        title: words.title, tools: tools(),
         says: [say(), !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"), coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry })],
       },
         !!error && h(AlertBar, { tone: "crit", text: error instanceof Refusal ? [error.says.zh, error.says.en] : words.failed, exits: [{ label: words.again, onPress: retry }] }),
-        sources.value && h(ChartGrid, { label: words.title, place, tiles: tiles.map(tileOf), arranging, onShown: ids => { shown.value = ids; } }));
+        uncopied.value && uncopiedRows(uncopied.value),
+        sources.value && (grid.value
+          ? h(ChartGrid, { label: words.title, place, tiles: tiles.map(tileOf), arranging, onShown: ids => { shown.value = ids; } })
+          : front(place, tiles, seenBy, centre, days.value === "365")));
     };
   });
 };

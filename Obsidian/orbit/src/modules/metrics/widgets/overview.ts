@@ -13,6 +13,17 @@ const tasks = ({ period }: Seen) => {
   return { parts, all: parts.reduce((sum, one) => sum + one.n, 0), said: open && lineOf([fill(["{n} 项未完成", "{n} open"], { n: numberOf(open.n) }), ...late ? [fill(["{n} 项逾期", "{n} overdue"], { n: numberOf(late) })] : []]) };
 };
 
+export function standingLine(seen: Seen): Words {
+  const { said } = tasks(seen), waiting = nowOf(seen.period, "review.waiting")?.n ?? 0;
+  const detail = lineOf([
+    ...said ? [said] : [],
+    ...waiting ? [fill(["{n} 篇待审阅", "{n} awaiting review"], { n: numberOf(waiting) })] : [],
+  ]);
+  return said || waiting
+    ? fill(["现在：{detail}。查看每日明细", "Now: {detail}. See daily details"], { detail })
+    : ["现在的情况和每日明细", "How things stand and daily details"];
+}
+
 export const overview = (version: string | null): Widget => ({
   id: "overview", title: ["现在的情况", "How things stand"], wide: 2,
   about: ["库和工作现在的样子，与选了哪段时间无关。", "The vault and the work as they are now, whatever period is chosen."],

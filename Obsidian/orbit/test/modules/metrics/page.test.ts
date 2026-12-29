@@ -7,9 +7,9 @@ import { serve } from "../../ui/kit/serve.ts";
 
 declare const statistics: {
   readonly orbit: { readonly me: { call(operation: unknown, input: object): Promise<unknown> }; named(id: string): unknown; as(by: object, via: string): { call(operation: unknown, input: object): Promise<{ out: unknown }> } };
-  readonly questions: Asked[]; readonly errors: string[]; readonly today: string; look(): { days: number; day: string | null; metrics: Record<string, string>; from: string }; breaks(on: boolean): void; recount(): void; vault(name: string): void;
+  readonly questions: Asked[]; readonly errors: string[]; readonly today: string; look(): { all: boolean; centre: string; days: number; day: string | null; metrics: Record<string, string>; from: string }; breaks(on: boolean): void; recount(): void; vault(name: string): void;
 };
-type Ask = { readonly vault?: string; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?]; readonly input?: object; readonly look?: object; readonly off?: string; readonly team?: true };
+type Ask = { readonly front?: true; readonly vault?: string; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?]; readonly input?: object; readonly look?: object; readonly off?: string; readonly team?: true };
 
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>;
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]); });
@@ -51,19 +51,61 @@ class Page {
   count() { return this.screen.run(() => statistics.questions.length); }
   day(back: number) { return this.screen.run((back: number) => { const day = new Date(`${statistics.today}T00:00:00Z`); day.setUTCDate(day.getUTCDate() - back); return day.toISOString().slice(0, 10); }, back); }
 }
-async function stand({ vault = "year", lang, size = [1280, 900], input, look, off, team }: Ask, work: (page: Page) => Promise<void>) {
-  const ask = new URLSearchParams({ vault, ...lang && { lang }, ...off && { off }, ...team && { team: "" }, ...input && { input: JSON.stringify(input) }, ...look && { look: JSON.stringify(look) } });
+async function stand({ front, vault = "year", lang, size = [1280, 900], input, look, off, team }: Ask, work: (page: Page) => Promise<void>) {
+  const ask = new URLSearchParams({ vault, ...lang && { lang }, ...off && { off }, ...team && { team: "" }, ...input && { input: JSON.stringify(input) }, ...!front && { look: JSON.stringify({ ...look, all: true }) } });
   const screen = await chrome.page(`${files.url}/test/modules/metrics/page/index.html?${ask}`);
   try {
     await screen.size(size[0], size[1], size[2] ?? false);
     const page = new Page(screen);
-    await page.until("the numbers", () => typeof statistics !== "undefined" && document.querySelectorAll("[data-tile] .orbit-metric").length > 5 && !document.querySelector(".orbit-loading-state"));
+    await page.until("the numbers", () => typeof statistics !== "undefined" && !!document.querySelector(".orbit-metric") && !document.querySelector(".orbit-loading-state"));
+    if (!front) await page.until("the grid", () => document.querySelectorAll("[data-tile] .orbit-metric").length > 5);
     await work(page);
     assert.deepEqual(await screen.run(() => statistics.errors), []);
   } finally { await screen.close().catch(() => {}); }
 }
 
 describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
+  for (const narrow of [false, true]) test(`one figure at a time: change the subject, see details, open every number and return (${narrow ? "finger" : "mouse"})`, { timeout: 40_000, tags: ["metrics.statistics", "metrics.layout"] }, () => stand({ front: true, size: narrow ? [390, 844, true] : [1100, 800] }, async page => {
+    const { screen } = page;
+    assert.deepEqual(await screen.run(() => [
+      document.querySelectorAll(".orbit-metric").length,
+      document.querySelectorAll(".orbit-page-tools button").length,
+      document.querySelectorAll(".orbit-chart-grid, .orbit-heatmap, .orbit-disclosure-body").length,
+      document.querySelectorAll(".orbit-trend-chart").length,
+      document.documentElement.scrollWidth <= innerWidth,
+    ]), [1, 1, 0, 1, true]);
+    assert.equal((await page.asked()).some(q => q.startsWith("371 ")), false);
+    await page.press("完成的任务", ".orbit-action-row", narrow);
+    await page.until("the new subject", () => statistics.look().centre === "tasks" && document.querySelector(".orbit-metric-label")?.textContent === "完成的任务");
+    await page.press("现在", ".orbit-disclosure", narrow);
+    await page.until("daily details", () => !!document.querySelector(".orbit-disclosure-body [role=gridcell]"));
+    await page.press("更多", ".orbit-page-tools", narrow);
+    await page.press("全部数字", ".orbit-layer", narrow);
+    await page.until("the whole grid", () => statistics.look().all && !!document.querySelector('[data-tile="year"]'));
+    await page.press("返回", ".orbit-page-tools", narrow);
+    await page.until("the subject stayed", () => !statistics.look().all && statistics.look().centre === "tasks" && !!document.querySelector(".orbit-disclosure-body"));
+  }));
+
+  test("the front exports the period directly, asks for the squares only for a year, and follows the selected number", { timeout: 40_000, tags: ["metrics.statistics", "metrics.heatmap", "metrics.daily"] }, () => stand({ front: true, lang: "en" }, async page => {
+    const { screen } = page;
+    await screen.run(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write: async ([item]: ClipboardItem[]) => {
+        Object.assign(window, { csv: await (await item!.getType("text/plain")).text() });
+      } } });
+    });
+    await page.press("More", ".orbit-page-tools");
+    await page.press("Copy as CSV", ".orbit-layer");
+    await page.until("the period", () => (window as unknown as { csv: string }).csv.split("\n").length === 31);
+    await page.press("30 days", ".orbit-page-says");
+    await page.press("year", ".orbit-layer");
+    await page.until("the year only", () => !!document.querySelector(".orbit-heatmap") && !document.querySelector(".orbit-trend-chart"));
+    assert.ok((await page.asked()).includes("371 to today"));
+    await page.press("Other numbers", ".orbit-action-row");
+    await page.press("Comments", ".orbit-layer");
+    await page.until("comments for the year", () => statistics.look().centre === "comments" && !!document.querySelector(".orbit-heatmap"));
+    assert.equal(await screen.run(() => document.querySelectorAll(".orbit-metric").length), 1);
+  }));
+
   test("the sentence names the time and what it is compared with; another time asks anew, and nothing is compared with days that weren't counted", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
     assert.equal(await page.says(), "最近30天，与之前的30天对比。");
     assert.deepEqual(await page.asked(), ["30 to today", "371 to today"]);
@@ -161,7 +203,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.screen.rest(80);
     await page.screen.touch("touchStart", at);
     await page.screen.touch("touchEnd");
-    await page.until("the tapped day", (day: string) => statistics.look().day === day, day);
+    await page.until("the tapped day", (day: string) => statistics.look().day === day && document.querySelector(".orbit-page-says")?.textContent?.startsWith("On"), day);
     assert.match(await page.says(), /^On.*Showthelast30daysagain\.$/);
   }));
 
