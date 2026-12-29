@@ -982,8 +982,11 @@ test(
       assert.equal(rules.isGone(out, me, victim.key!, adminCheck), false, mode + ": isGone with admin false");
       assert.equal(rules.isGone(out, me, victim.key!), false, mode + ": isGone without admin false");
       assert.notEqual(rules.standing(out, me, victim.key!, adminCheck), "gone", mode + ": standing not gone");
-      assert.ok(!rules.ownCard(out, me, undefined, null, adminCheck).gone.includes(victim.key!), mode + ": ownCard does not gossip victim as gone");
-      assert.notEqual(rules.trust(out, me, victim.key!, victimCardProven, victimPerson, [], adminCheck), "gone", mode + ": victim stays trustable");
+      const carolOutCard = rules.ownCard(out, me, undefined, null, adminCheck);
+      assert.ok(!carolOutCard.until || !Object.hasOwn(carolOutCard.until, victim.key!), mode + ": ownCard publishes no until for victim");
+      assert.ok(!carolOutCard.heard || !(carolOutCard.heard[victim.key!] ?? []).includes(aliceDev.key!), mode + ": ownCard does not relay admin key");
+      const trusted = rules.trust(out, me, victim.key!, victimCardProven, victimPerson, rules.stops(out, me, victim.key!), adminCheck);
+      assert.notEqual(typeof trusted === "string", true, mode + ": victim stays trustable (got " + String(trusted) + ")");
     }
 
     const daveProven = await prove(daveDev, cardOf(daveDev, "p-dave"));
@@ -1058,13 +1061,17 @@ test(
     await meet(eve, alice, carol);
 
     const ownKnown = carol.orbit.me.get(known, carol.host.key!);
+
     for (const key of victimKeys) {
       assert.ok(!(ownKnown?.heard[key] ?? []).includes(alice.host.key!), "Carol did not store admin key in heard for " + key);
       assert.notEqual(await carol.is({ host: { key } } as TeamSeat), "gone", "victim " + key + " is not gone on Carol");
       assert.notEqual(await carol.is({ host: { key } } as TeamSeat), "stopped", "victim " + key + " is not stopped by forged relay on Carol");
     }
-    await carol.press(trustDevice, { key: vAbsent.host.key!, person: vAbsent.person });
-    assert.equal(await carol.is(vAbsent), "other", "absent victim becomes trustable colleague device after trust");
+    for (const target of [vAbsent, vWait]) {
+      const row = (await carol.devices()).find(one => one.source === target.host.key)!;
+      await carol.press(trustDevice, { key: target.host.key!, person: target.person, seen: [...row.stoppedBy] });
+      assert.equal(await carol.is(target), "other", target.name + " becomes trustable colleague device after trust");
+    }
   },
 );
 

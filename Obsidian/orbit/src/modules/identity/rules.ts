@@ -183,13 +183,19 @@ export function stops(list: List, me: Me, key: KeyText): readonly KeyText[] {
   return heardOf(list, me, key).filter(by => !kept.includes(by));
 }
 
+const aliveRow = (list: List, me: Me, row: Row): boolean =>
+  !row.self && !row.gone && row.answer === "yes" && !stops(list, me, row.source).length;
+
+const directAdminCard = (row: Row, key: KeyText): boolean =>
+  row.answer === "yes" && !!row.card && row.card.gone.includes(key) && !(row.card.heard && Object.hasOwn(row.card.heard, key));
+
 const adminStopped = (list: List, me: Me, key: KeyText, admin: AdminCheck = null): boolean => {
-  if (key === me.key) return false;
-  return stops(list, me, key).some(by => {
-    const speaker = list.get(by);
-    if (!speaker || speaker.self || !matchesAdmin(admin, speaker.whose)) return false;
-    return !speaker.gone && speaker.answer === "yes" && !stops(list, me, by).length;
-  });
+  if (key === me.key || admin === null) return false;
+  for (const speaker of list.values()) {
+    if (speaker.gone || !matchesAdmin(admin, speaker.whose)) continue;
+    if (aliveRow(list, me, speaker) && directAdminCard(speaker, key)) return true;
+  }
+  return false;
 };
 
 export const isGone = (list: List, me: Me, key: KeyText, admin: AdminCheck = null): boolean =>
@@ -201,10 +207,11 @@ export const isGone = (list: List, me: Me, key: KeyText, admin: AdminCheck = nul
  */
 function removals(list: List, me: Me, key: KeyText, person: PersonId | null, admin: AdminCheck = null): readonly SeenActs[] {
   const row = list.get(key), found: SeenActs[] = [], kept = row?.kept ?? [];
-  for (const { source, answer, whose, card } of list.values()) {
+  for (const candidate of list.values()) {
+    const { source, answer, whose, card } = candidate;
     if (source === key || answer !== "yes" || !card || !card.gone.includes(key)) continue;
     const isOwner = card.person === person;
-    const isAdminCard = !isOwner && matchesAdmin(admin, whose) && standing(list, me, source, admin) === "alive" && !(card.heard && Object.hasOwn(card.heard, key));
+    const isAdminCard = !isOwner && matchesAdmin(admin, whose) && directAdminCard(candidate, key) && standing(list, me, source, admin) === "alive";
     if (!isOwner && !isAdminCard) continue;
     const by = card.heard && Object.hasOwn(card.heard, key) ? card.heard[key]! : [source];
     if (kept.includes(source) || by.every(one => kept.includes(one))) continue;
@@ -246,12 +253,10 @@ export function standing(list: List, me: Me, key: KeyText, admin: AdminCheck = n
   return stops(list, me, key).length ? "stopped" : "alive";
 }
 
-const relayAllowed = (list: List, found: Found, me: Me, by: KeyText, row: Row, heads: Proven, admin: AdminCheck): boolean => {
-  const speakerPerson = row.self ? me.person : row.whose ?? heads.card.person;
-  const byRow = list.get(by);
-  const byPerson = byRow?.whose ?? byRow?.card?.person ?? found.get(by)?.card.person ?? null;
-  if (!byRow?.self && speakerPerson !== null && byPerson === speakerPerson) return true;
-  return matchesAdmin(admin, speakerPerson) && (row.self || row.answer === "yes");
+const relayAllowed = (list: List, by: KeyText, row: Row, admin: AdminCheck): boolean => {
+  if (row.self) return true;
+  const byOwner = list.get(by)?.whose ?? null;
+  return byOwner === null || row.whose === null || byOwner === row.whose || matchesAdmin(admin, row.whose);
 };
 
 /** What arrives can only stop, and it stays. Whose word counts is read from the list as it was before, so the order of arrival changes nothing. */
@@ -280,8 +285,8 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
     for (const { key, by } of heads.versions.flatMap(removalsIn)) {
       const about = list.get(key), whose = key === me.key ? me.person : about?.whose ?? null, before = heard.get(key) ?? [];
       if (about?.gone || (!about && !found.has(key)) || (!row.self && whose !== null && whose !== row.whose)) continue;
-      if (by !== null && !relayAllowed(list, found, me, by, row, heads, admin)) continue;
-      const isKnown = by !== null && (row.self || ((list.has(by) || found.has(by)) && !list.get(by)?.self));
+      const isKnown = by !== null && (row.self || (relayAllowed(list, by, row, admin) && ((list.has(by) || found.has(by)) && !list.get(by)?.self)));
+      if (by !== null && !isKnown && !row.self && matchesAdmin(admin, row.whose)) continue;
       const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
       if (hasRoom) heard.set(key, join(before, [isKnown ? by : speaker]));
     }
@@ -295,6 +300,8 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
         if (by !== null) continue;
         const about = next.get(key);
         if (!about && !found.has(key)) continue;
+        const targetPerson = about?.whose ?? about?.card?.person ?? found.get(key)?.card.person ?? null;
+        if (targetPerson !== null && targetPerson === (row.whose ?? heads.card.person)) continue;
         const before = heard.get(key) ?? [];
         const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
         if (hasRoom) heard.set(key, join(before, [speaker]));
