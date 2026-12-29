@@ -107,7 +107,7 @@ describe("read Split View as dev.23 left it", { tags: ["split.section-history", 
     const top = rows.find(row => row.pane.id === "upper"), middle = rows.find(row => row.pane.id === "middle");
     assert.deepEqual(top?.pane.folders.filter(f => f.path !== "Gone"), [{ path: "Desk", icon: "anchor" }, { path: "记录", icon: "book" }]);
     assert.ok(middle?.pane.folders.some(f => f.path === "Port" && f.icon === "ship"));
-    assert.deepEqual([top?.activeScope, top?.collapsed, middle.activeScope, middle.collapsed], ["记录", false, "Port", true]);
+    assert.deepEqual([top?.activeScope, top?.collapsed, middle?.activeScope, middle?.collapsed], ["记录", false, "Port", true]);
     const sizes = state()?.weights;
     assert.ok(sizes?.middle && sizes.upper === 2 * sizes.middle);
   });
@@ -178,8 +178,15 @@ describe("read Split View as dev.23 left it", { tags: ["split.section-history", 
     disk.set(archive, original);
     const first = await open();
     dev.local.fails = 1;
-    try { await first.importOld(); } catch (error) { assert.ok(error instanceof Refusal); }
-    assert.equal(dev.local.fails, 0);
+    try {
+      await first.importOld();
+    } catch (error) {
+      assert.ok(error instanceof Refusal);
+    } finally {
+      const remaining = dev.local.fails;
+      dev.local.fails = 0;
+      assert.equal(remaining, 0, "the takeover must reach the injected disk failure");
+    }
     await world.finish(first.orbit.close());
     const next = await open();
     await next.importOld();
