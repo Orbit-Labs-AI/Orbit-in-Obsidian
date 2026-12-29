@@ -58,7 +58,7 @@ function reverse(row: Entry, all: readonly Entry[], files: Files) {
       dirs.unshift(p);
     }
     for (const p of dirs) steps.push({ does: "make", from: p, to: p, folder: true, proof: "" });
-    steps.push({ does: "move", from, to, folder: original.folder, proof: "" });
+    steps.push({ does: "move", from, to, folder: original.folder, proof: original.proof, ...(original.previous && { restore: original.previous }) });
   }
   return { steps, left };
 }
@@ -84,8 +84,34 @@ async function* serial<T>(engine: SplitEngine, from: Speaker, task: Task<T>): As
   return await job;
 }
 
-export function fileMoves(engine: SplitEngine, follow: Follow) {
+export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Speaker; report(error: unknown): void }) {
   const ctx = engine.context;
+  const board = ctx.has(moveHost) ? ctx.use(moveHost) : undefined;
+  if (ui && board?.clipboard) ctx.defer(board.clipboard({
+    folder(pane) {
+      const scope = engine.readDeviceState(ctx).scope[pane];
+      if (scope) return scope;
+      const folders = engine.readConfiguredPanes(ctx).find(p => p.id === pane)?.folders;
+      return folders?.length === 1 ? folders[0]!.path : null;
+    },
+    check(into, names) {
+      if (into === null) throw new Refusal("missing", { en: "Drop onto a folder.", zh: "请放到文件夹上。" });
+      if (engine.gate.team) throw refused("rights-unknown");
+      if (into) allowed(engine, ui.actor, into, into, true);
+      for (const name of names) {
+        if (!name || name.includes("/") || name.includes("\\")) throw refused("not-allowed-here");
+        allowed(engine, ui.actor, join(into, name), into, true);
+      }
+    },
+    async paste(paths, into, cut, stillSelected) {
+      if (into === null) throw new Refusal("missing", { en: "Choose a folder first.", zh: "请先选择文件夹。" });
+      if (paths.some(path => !stillSelected(path))) throw new Refusal("changed", { en: "A cut item was replaced. Select it again.", zh: "剪切的项目已被替换，请重新选择。" });
+      if (cut) return (await ui.actor.call(moveFiles, { paths, into })).out.moved.map(item => item.to);
+      return (await ui.actor.call(copyFiles, { paths, into })).out.copied.map(item => item.to);
+    },
+    report: ui.report,
+  }));
+
   const log = () => [...ctx.all(moves)].sort((a, b) => a.$.made.n - b.$.made.n);
   const save = async (row: Draft, move?: MoveId) => {
     const { what, state, into, steps, rest, links, lost, remembered, section, undoes } = row;
@@ -168,7 +194,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow) {
       await follow(caller, moved, moved);
       const sections = new Map<FileSection, string[]>();
       if (draft.section) for (const step of completed.filter(isRename)) {
-        const target = previous ? step.previous : draft.section.to;
+        const target = previous ? step.restore : draft.section.to;
         if (!target) continue;
         engine.syncClassifier(ctx);
         if (engine.classifier.sectionOf(step.to, step.folder) === target) continue;

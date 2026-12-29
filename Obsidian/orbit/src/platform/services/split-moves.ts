@@ -1,4 +1,5 @@
 import type { App, TFile } from "obsidian";
+import { hearClipboard } from "./explorer-paste.ts";
 import type { ChangedLinks, LinkHost, LostLink, MoveHost, NoteLinks } from "../../contracts/split-moves.ts";
 import { applyLinkUpdates, rememberLinks, updateLinks, type LinkUpdate, type RememberedNote, type UpdateLinksResult } from "./link-guard.ts";
 
@@ -10,6 +11,7 @@ const note = (app: App, path: string): TFile | null => {
 export function createMoveHost(app: App): MoveHost {
   const { vault } = app;
   return {
+    clipboard: handler => hearClipboard(app, handler),
     async save(paths) {
       const wanted = new Set(paths), saves: Promise<void>[] = [];
       app.workspace.iterateAllLeaves(leaf => {

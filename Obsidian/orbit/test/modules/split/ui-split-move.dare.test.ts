@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import type { App } from "obsidian";
 import { createLinkHost } from "../../../src/platform/services/split-moves.ts";
 import { describe, it, type TestContext } from "node:test";
-import { splitHost } from "../../../src/contracts/split.ts";
+import { inspectPath, splitHost } from "../../../src/contracts/split.ts";
 import {
   continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove, type MoveHost,
 } from "../../../src/contracts/split-moves.ts";
@@ -115,6 +115,16 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     }
   });
 
+  it("a locked child two levels down stops both operations before their first write", async t => {
+    const d = await desk(t, { ...pair, "Tree/Inner/locked.md": "locked" });
+    d.policy.deny = path => path === "Tree/Inner/locked.md";
+    const before = d.names();
+    for (const run of [d.move, d.copy]) {
+      await assert.rejects(() => run([source, "Tree"]), { reason: "not-allowed-here" });
+      assert.deepEqual(d.names(), before);
+    }
+  });
+
   it("a full device journal stops a move before even the first rename", async t => {
     const d = await desk(t, pair);
     d.device.local.fails = 1;
@@ -194,6 +204,17 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     assert.equal(await d.read("Desk/renamed.md"), pair[source]);
     assert.equal(await d.read("Elsewhere/two.md"), pair[next]);
     assert.ok(back.left.some(item => item.why === "changed"));
+  });
+
+  it("undo restores the section from before a cross-pane move, not the one at its destination", async t => {
+    const d = await desk(t, pair);
+    const section = async (path: string) => (await d.world.finish(d.orbit.me.call(inspectPath, { path }))).out.section;
+    assert.equal(await section(source), "human");
+    const { move } = (await d.world.finish(d.orbit.me.call(moveFiles, { paths: [source], into: "Port", section: "agent" }))).out;
+    assert.equal(await section(target), "agent");
+    await d.undo(move!);
+    await d.settle();
+    assert.equal(await section(source), "human");
   });
 
   it("links follow both ways without asking and undo keeps the link a writer edited meanwhile", async t => {

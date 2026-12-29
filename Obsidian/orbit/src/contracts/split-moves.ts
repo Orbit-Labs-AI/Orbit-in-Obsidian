@@ -18,6 +18,7 @@ export const moveStep = shape({
   to: maybe(vaultPath),
   folder: flag(),
   previous: maybe(fileSection),
+  restore: maybe(fileSection),
   proof: text(80, { zh: "移动前这里是什么，用来在中断后认出它", en: "What lay there before, so that it is recognized after an interruption" }),
 });
 export type MoveStep = Of<typeof moveStep>;
@@ -52,7 +53,14 @@ export const moves = collection({
   name: { zh: "这台设备上的文件移动", en: "Files moved on this device" },
   key: { move: key("split-move") }, fields: moveFields,
 });
+export interface ClipboardActions {
+  folder(pane: string): string | null;
+  check(into: string | null, names: readonly string[]): void;
+  paste(paths: readonly string[], into: string | null, cut: boolean, stillSelected: (path: string) => boolean): Promise<string[]>;
+  report(error: unknown): void;
+}
 export interface MoveHost {
+  clipboard?(handler: ClipboardActions): () => void;
   save(paths: readonly string[]): Promise<void>;
   make(folder: string): Promise<boolean>;
   clear(emptyFolder: string): Promise<boolean>;

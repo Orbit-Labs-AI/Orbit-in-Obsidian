@@ -146,7 +146,12 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     }
   };
 
-  const moving = fileMoves(engine, followChanges);
+  const ui = optionalService<Screens>(context, screens);
+  let actor: Speaker | undefined;
+  const moving = fileMoves(engine, followChanges, ui && {
+    get actor() { return actor ??= ui.stay(context.signal); },
+    report: error => ui.host.report(error),
+  });
 
   if (team) context.hear(policyChanged, async (_, caller) => {
     await followChanges(caller, [], [], true);

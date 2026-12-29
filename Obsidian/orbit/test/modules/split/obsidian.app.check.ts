@@ -137,6 +137,18 @@ if (scenario === "solo-private") {
     assert.equal(await read("Desk/one 1.md"), await read("Desk/one.md"));
     await settle();
     await hand.picture("undone");
+    await action("split.scope-pane", { pane: "middle", folder: "Desk" });
+    const handled = await hand.run(() => {
+      const pane = document.querySelector('[data-orbit-pane="middle"]')!;
+      const data = new DataTransfer();
+      data.setData("obsidian/files", JSON.stringify({ paths: ["Desk/one.md"], operation: "copy" }));
+      return !pane.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    });
+    assert.ok(handled);
+    await hand.until("copy from clipboard with a second distinct name", () => !!(window as any).app.vault.getFileByPath("Desk/one 2.md"));
+    assert.equal(await read("Desk/one 2.md"), await read("Desk/one.md"));
+    await settle();
+    await hand.picture("pasted");
   });
 } else if (scenario === "takeover") {
   step("take over folders, folds and a named device snapshot once without changing old files", async () => {
