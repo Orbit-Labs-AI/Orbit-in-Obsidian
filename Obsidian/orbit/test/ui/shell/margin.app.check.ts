@@ -9,8 +9,8 @@ const [scenario = "editor", shots] = process.argv.slice(2);
 const line = (index: number) => {
   if (index % 40 === 0) return `## Part ${index / 40}`;
   if (index % 2) return "";
-  const mark = index % 40 === 22 && index < 2400 ? `Mark${(index - 22) / 40}. ` : "";
-  return index % 80 === 62 ? "The creeks of the eastern flats fall dry in the early morning. ".repeat(8) + mark + "Then the geese come." : mark + "Counted twice, from the dyke and from the boat.";
+  const mark = index % 40 === 10 && index < 2400 ? `Mark${(index - 10) / 40}. ` : "";
+  return index % 80 === 50 ? "The creeks of the eastern flats fall dry in the early morning. ".repeat(8) + mark + "Then the geese come." : mark + "Counted twice, from the dyke and from the boat.";
 };
 const session = await openOrbitApp({ name: "margin-" + scenario, deadlineMs: 100_000, seedFiles: { "Long.md": Array.from({ length: 5000 }, (_, index) => line(index)).join("\n"), "Short.md": "Nothing beside it.\n" } });
 await installWith(session.pluginDir, "../../test/ui/shell/margin-sample.ts", "strip", true);
@@ -40,6 +40,7 @@ const atWords = async (what: string) => {
 };
 const set = (key: string, value: unknown) => hand.run((key: string, value: unknown) => { (window as any).strip[key].value = value; }, key, value);
 const scroll = async (top: number) => { await hand.run((top: number) => { const { view } = (window as any).app.workspace.activeLeaf; (view.getMode() === "source" ? view.editor.cm.scrollDOM : view.contentEl.querySelector(".markdown-reading-view > .markdown-preview-view")).scrollTop = top; }, top); await still(500); };
+const to = async (card: string) => { await hand.run((card: string) => { for (const one of (window as any).strip.margins) one.scrollTo(card); }, card); await still(600); };
 /** The work of each frame while the note scrolls, in milliseconds. */
 const scrolling = () => hand.run(async () => {
   const { view } = (window as any).app.workspace.activeLeaf, box = view.getMode() === "source" ? view.editor.cm.scrollDOM : view.contentEl.querySelector(".markdown-reading-view > .markdown-preview-view"), work: number[] = [];
@@ -68,8 +69,8 @@ step("cards stand at their words beside a text that does not move for them", asy
   await still();
   assert.deepEqual((await atWords("wide")).text, before.text);
   await hand.picture("wide");
-  await scroll(9000);
-  await atWords("further down");
+  await to("9");
+  assert.ok((await atWords("further down")).off.some(([id]) => id === "9"));
 });
 step("they stay at their words while the note scrolls, at no cost that is felt", async () => {
   await set("shown", false);
@@ -80,7 +81,7 @@ step("they stay at their words while the note scrolls, at no cost that is felt",
   console.log(JSON.stringify({ bare, beside }));
   assert.ok(beside.middle - bare.middle < 4, "the frame in the middle");
   assert.ok(beside.late <= bare.late + 1, "late frames");
-  await still(400);
+  await to("30");
   await atWords("after scrolling");
 });
 if (!reading) step("they go along while somebody types above them, and hide with a folded heading", async () => {
@@ -99,7 +100,7 @@ if (!reading) step("they go along while somebody types above them, and hide with
   assert.ok((await atWords("unfolded")).off.some(([id]) => id === "0"));
 });
 step("a pressed card opens at its words and takes the focus of a field", async () => {
-  await scroll(reading ? 0 : 0);
+  await scroll(0);
   await hand.clickOn(".workspace-leaf.mod-active .orbit-margin [data-line='0']");
   await still();
   const { off } = await atWords("open");
@@ -114,7 +115,7 @@ step("a pressed card opens at its words and takes the focus of a field", async (
 step("in a narrower pane only marks stand and the text is as without them; it makes room when the person wants it, and goes back", async () => {
   for (const width of [1100, 820, 390]) {
     await size(width);
-    await scroll(4000);
+    await to("5");
     await set("shown", false);
     await still();
     const bare = await now();
