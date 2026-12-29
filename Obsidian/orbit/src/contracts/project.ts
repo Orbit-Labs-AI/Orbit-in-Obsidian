@@ -1,5 +1,6 @@
-import { collection, command, contract, each, event, flag, key, list, maybe, one, operation, orNull, patch, shape, text, writes } from "../kernel/index.ts";
+import { collection, command, contract, each, event, flag, give, key, list, maybe, one, operation, orNull, patch, shape, text, writes } from "../kernel/index.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 
 export type ProjectKey = Key<"project">;
 
@@ -130,13 +131,18 @@ export const updated = event({ id: "project.updated", feature: "project.record",
 export const deleted = event({ id: "project.deleted", feature: "project.end", name: { zh: "项目已删除", en: "Project deleted" }, ...about, is: "deleted" });
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
+export const oldProjectWriter = oldWriter(projects, "project.legacy-records");
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],
-  operations: { archiveProject, createProject, deleteProject, getProject, listProjects, restoreProject, setPeople, updateProject },
+  operations: {
+    archiveProject, createProject, deleteProject, getProject, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
+    listProjects, restoreProject, setPeople, updateProject,
+  },
   events: [created, deleted, restored, updated],
   gives: [
     command(createProject, { icon: "folder-plus" }),
+    give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

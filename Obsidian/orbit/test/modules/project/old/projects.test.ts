@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { projects as collection } from "../../../../src/contracts/project.ts";
-import { pathKey, readPersonalProjects, readTeamProjects, settleProjects } from "../../../../src/modules/project/old/index.ts";
+import { inTurns } from "../../../../src/shared/old.ts";
+import { pathKey, projectSteps, readPersonalProjects, readTeamProjects, settleProjects } from "../../../../src/modules/project/old/index.ts";
 import { oldBindings, uuid } from "../../task/old/old-build.ts";
 import { seeded } from "../../../kit/world/world.ts";
 
@@ -56,18 +57,40 @@ test("texts that differ in case, width or spaces are one project; others are ask
   assert.equal(first.keyOf("app"), "project:app");
   assert.notEqual(first.keyOf("Spring Guide"), first.keyOf("spring-guide"));
   assert.deepEqual(first.questions.map(one => [one.is, one.keys]), [["same", [first.keyOf("Spring Guide"), first.keyOf("spring-guide")].sort()]]);
-  assert.match(first.keyOf("Guide"), /^project:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(first.keyOf("Guide")!, /^project:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
   const again = settleProjects([team({ app: { name: "Orbit app", folder: "App", repo: "acme/app" } })], [...texts].reverse());
   assert.deepEqual([again.projects, again.questions], [first.projects, first.questions]);
 });
 
+test("a later reader can use a known ID or spelling without inventing another project, even after 10,000 names", { tags: ["project.legacy-records"] }, async () => {
+  let pauses = 0;
+  const names = Array.from({ length: 10_000 }, (_, n) => "Name " + n);
+  const result = await inTurns(projectSteps([team({ guide: { name: "Manual" } })], names), async () => { pauses++; });
+  assert.equal(result.projects.length, names.length + 1);
+  assert.equal(result.keyOf("guide"), "project:guide");
+  assert.equal(result.keyOf(" ＭＡＮＵＡＬ "), "project:guide");
+  assert.equal(result.keyOf("NAME   9999"), result.keyOf("Name 9999"));
+  assert.equal(result.keyOf("unknown"), null);
+  assert.ok(pauses >= names.length / 128);
+});
+
 test("old IDs are never given to another project, and a name that fits two is asked about", () => {
-  const plain = settleProjects([], ["Alpha"]).keyOf("Alpha").slice(8), taken = settleProjects([team({ [plain]: { name: "Books", folder: "Books", repo: "acme/books" } })], ["Alpha"]);
+  const plain = settleProjects([], ["Alpha"]).keyOf("Alpha")!.slice(8), taken = settleProjects([team({ [plain]: { name: "Books", folder: "Books", repo: "acme/books" } })], ["Alpha"]);
   assert.notEqual(taken.keyOf("Alpha"), `project:${plain}`);
   assert.equal(new Set(taken.projects.map(one => one.key)).size, 2);
   const two = settleProjects([personal([{ id: "z", name: "Guide", repo: "acme/z", folder: "Docs" }, { id: "a", name: "Guide", repo: "acme/a", folder: "Docs" }, { id: "a", name: "Third", repo: "acme/c", folder: "C" }])], ["guide", uuid(1)]);
-  assert.deepEqual([two.keyOf("guide"), two.questions.map(one => one.is), two.projects[0]!.later.folders, two.projects[1]!.later.folders], ["project:a", ["folder", "which", "same"], ["Docs"], []]);
+  assert.deepEqual([two.keyOf("guide"), two.questions.map(one => one.is), two.projects[0]!.later.folders, two.projects[1]!.later.folders], [null, ["folder", "which", "same"], ["Docs"], []]);
   assert.equal(new Set(two.projects.map(one => one.key)).size, 4);
+});
+
+test("a shared ID is never guessed and the same projects get the same keys in either order", () => {
+  const rows = [{ id: "duplicate", name: "B", folder: "Blue" }, { id: "duplicate", name: "A", folder: "Amber" }];
+  const result = (input: typeof rows) => settleProjects([personal(input)], ["duplicate", "A", "B"]);
+  const a = result(rows), b = result(rows.toReversed());
+  assert.equal(a.keyOf("duplicate"), null);
+  assert.equal(a.keyOf("not listed"), null);
+  assert.notEqual(a.keyOf("A"), a.keyOf("B"));
+  assert.deepEqual(["A", "B"].map(a.keyOf), ["A", "B"].map(b.keyOf));
 });
 
 test("each edition keeps the folders that its own build refused, and no others", () => {

@@ -1,41 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { old, pageOf, path as taskPath, uuid } from "../../task/old/old-build.ts";
-import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { deleteTask, setPermission, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
-import { contract, implement, operation, shape, type Setup } from "../../../../src/kernel/index.ts";
-import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
-import { Device, World } from "../../../kit/world/world.ts";
+import { World } from "../../../kit/world/world.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
-import { taskModules } from "../../task/fixture.ts";
-import { listAvailableStores, oldStore } from "./source.ts";
+import { listAvailableStores } from "./source.ts";
+import { setup } from "./work.ts";
 
-const name = { en: "Bring tasks over", zh: "接管任务" };
-const read = operation({ id: "transfer.run", feature: "transfer.import-task-list", name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
-const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
 const keyOf = (id: string): TaskKey => `task:${id}`;
-
-async function setup(store: string, world = new World(), person = "keeper") {
-  const state = oldStore(store), { host, expected } = state;
-  const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
-  let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
-  const device = new Device(world, [...taskModules, { of, load: async () => ({ default: implement(of, context => {
-    const readers = Promise.withResolvers<readonly OldKind[]>();
-    context.items(oldKinds, items => readers.resolve(Promise.all(items.map(item => item.load()))));
-    return { operations: { read: { async run(_, turn) {
-      const kinds = await readers.promise;
-      assert.ok(kinds.some(kind => kind.writer.of === tasks), "the task owner must contribute its reader");
-      result = await recordMigrator(host, turn, kinds)(request);
-    } } } };
-  }) }) }], person);
-  device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
-  const orbit = await device.open();
-  async function run() {
-    await world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
-    return result;
-  }
-  return { ...state, device, world, orbit, run, request };
-}
 
 test("task records from every historical store reach the real collection with names, titles, dates and rights intact", { tags: ["task.legacy-records", "transfer.import-task-list", "transfer.legacy-task-fields", "transfer.quarterly-task-archive"] }, async () => {
   for (const store of listAvailableStores()) {

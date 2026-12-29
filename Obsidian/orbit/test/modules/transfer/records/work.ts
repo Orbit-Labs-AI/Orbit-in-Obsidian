@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
+import { tasks } from "../../../../src/contracts/task.ts";
+import { contract, implement, operation, shape, type Setup } from "../../../../src/kernel/index.ts";
+import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
+import { Device, World } from "../../../kit/world/world.ts";
+import { taskModules } from "../../task/fixture.ts";
+import { oldStore } from "./source.ts";
+
+const name = { en: "Bring tasks over", zh: "接管任务" };
+const read = operation({ id: "transfer.run", feature: "transfer.import-task-list", name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
+const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
+
+export async function setup(store: string, world = new World(), person = "keeper", reverse = false) {
+  const state = oldStore(store), { host, expected } = state;
+  const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
+  let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
+  const device = new Device(world, [...taskModules, { of, load: async () => ({ default: implement(of, context => {
+    const readers = Promise.withResolvers<readonly OldKind[]>();
+    context.items(oldKinds, items => readers.resolve(Promise.all(items.map(item => item.load()))));
+    return { operations: { read: { async run(_, turn) {
+      const kinds = await readers.promise;
+      assert.ok(kinds.some(kind => kind.writer.of === tasks), "the task owner must contribute its reader");
+      result = await recordMigrator(host, turn, reverse ? kinds.toReversed() : kinds)(request);
+    } } } };
+  }) }) }], person);
+  device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
+  const orbit = await device.open();
+  async function run() {
+    await world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
+    return result;
+  }
+  return { ...state, device, world, orbit, run, request };
+}
