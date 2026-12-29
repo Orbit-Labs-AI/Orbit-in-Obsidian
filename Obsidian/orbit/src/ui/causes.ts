@@ -45,7 +45,7 @@ export interface DependencyGraphProps<T> extends Pictured<T> {
   readonly day: string;
   /** What comes before and after the chosen one: it stands out, everything else steps back. */
   readonly near: Live<ReadonlySet<string>>;
-  /** The chosen one in words: beside the way where there is room, else above its lower edge, and never out of sight. */
+  /** The chosen one in words, below its name: beside the way where there is room, else above its lower edge, and never out of sight. */
   readonly explains: (id: string) => Child;
   /** Stands in place of the picture where a step has no room for a name. */
   readonly narrow: () => Child;

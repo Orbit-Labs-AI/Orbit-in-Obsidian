@@ -1,4 +1,5 @@
 import { createElement } from "preact";
+import type { Tie } from "../../../shared/graph/map.ts";
 import { component, type Live, type Ui } from "../../component.ts";
 import type { Span } from "../../long.ts";
 import { s } from "../../schema.ts";
@@ -81,20 +82,20 @@ const weight = (way: Way) => (way.deciding ? 2 : 0) + (way.late ? 1 : 0);
 /** All lines lie in one picture below the cards. It is drawn again by itself when rows have got another height, without any of the cards. */
 export const Lines = component({
   id: "dependency-graph-lines", name: ["依赖图的线", "Lines of the dependency graph"], purpose: ["谁等谁：粗线决定完成时间，带记号的虚线日期前后矛盾，红色的先处理。", "What waits for what: a thick line decides the end, a dashed one with a sign contradicts its dates, and the red one comes first."], role: "none", keys: [], words: {}, states: {},
-  props: { ways: s.own<readonly Way[]>(), geometry: s.own<Live<Geometry>>(), span: s.own<Live<Span>>(), on: s.own<(way: Way) => boolean | null>(), ties: s.flag(), /** The card whose contradiction has to be settled first. */ first: s.own<string | null>(), at: s.own<Ui<{}, {}>["at"]>() },
+  props: { ways: s.own<readonly Way[]>(), geometry: s.own<Live<Geometry>>(), span: s.own<Live<Span>>(), on: s.own<(way: Way) => boolean | null>(), /** The card whose contradiction has to be settled first. */ first: s.own<string | null>(), /** What a line stands for, where somebody may ask to take it away. */ tie: s.own<(way: Way) => Tie | null>(), at: s.own<Ui<{}, {}>["at"]>() },
 }, ui => {
   const e = (tag: string, props: Record<string, unknown>, ...kids: unknown[]) => createElement(tag, props as object, ...kids as never[]);
-  return ({ ways, geometry, span, on, first, ties, at }) => {
+  return ({ ways, geometry, span, on, first, tie: tieOf, at }) => {
     const { from, to } = span.value, place = geometry.value, { em } = place, size = SIGN * em;
     const shown = ways.filter(way => { const [low, high] = reach(way); return low < to && high >= from; }).sort((a, b) => weight(a) - weight(b));
     return e("svg", { ...at("lines"), "aria-hidden": "true" }, shown.map(way => {
-      const { path, tip, sign, middle } = drawWay(way, place, ways), only = ties && way.lines.length === 1 ? way.lines[0]! : null, near = on(way);
-      return e("g", { ...at("line", { deciding: way.deciding, late: way.late, first: way.lines.some(line => line.late && line.target === first), off: near === false, near: near === true }), key: way.key, ...only && { "data-line": "blocks", "data-from": only.from, "data-to": only.to } },
-        only && e("path", { ...at("hit"), d: path }),
+      const { path, tip, sign, middle } = drawWay(way, place, ways), tie = tieOf(way), near = on(way);
+      return e("g", { ...at("line", { deciding: way.deciding, late: way.late, first: way.lines.some(line => line.late && line.target === first), off: near === false, near: near === true }), key: way.key, ...tie && { "data-line": tie.kind, "data-from": tie.from, "data-to": tie.to } },
+        tie && e("path", { ...at("hit"), d: path }),
         e("path", { ...at("way"), d: path }),
         tip && e("path", { ...at("tip"), d: `M${short(tip[0])} ${short(tip[1])}l${-TIP[0] * em} ${-TIP[1] * em}v${2 * TIP[1] * em}z` }),
         sign && e("g", { ...at("wrong"), transform: `translate(${short(sign[0])} ${short(sign[1])})` }, e("circle", { class: "orbit", r: short(size) }), e("path", { class: "orbit", d: `M0 ${short(-size * 0.5)}v${short(size * 0.55)}M0 ${short(size * 0.48)}v.1` })),
-        only && e("circle", { ...at("middle"), cx: short(middle[0]), cy: short(middle[1]), r: 1 }));
+        tie && e("circle", { ...at("middle"), cx: short(middle[0]), cy: short(middle[1]), r: 1 }));
     }));
   };
 });

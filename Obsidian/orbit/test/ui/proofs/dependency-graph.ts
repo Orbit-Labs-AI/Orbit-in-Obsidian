@@ -8,241 +8,288 @@ import type { Screen } from "../kit/screen.ts";
 declare const orbit: Bench & { readonly settings: { readonly size: State<string>; readonly language: State<Language> } };
 type Held = ReturnType<Bench["causes"]["causes"]>;
 declare const stand: Held;
-type Given = Omit<Stand, "map" | "ties" | "calls"> & { readonly map?: "few" | "looped" | "nothing"; readonly crowd?: number; readonly ties?: boolean };
-const root = ".orbit-dependency-graph", item = (id: string) => `[data-id="${id}"]`, name = (id: string) => `${item(id)} ${root}-name`;
+type Given = Omit<Stand, "map" | "ties" | "calls" | "goals"> & { readonly map?: "looped" | "none"; readonly crowd?: number; readonly ties?: boolean; readonly manyGoals?: boolean };
+const root = ".orbit-dependency-graph", card = (id: string) => `[data-map] [data-id="${id}"]`, name = (id: string) => `${card(id)} ${root}-name`, sign = (id: string) => `${card(id)} ${root}-sign`, leads = (to: string) => `[data-leads="${to}"]`;
 
-/** Puts the map into a place of this size, with a caller that notes what it is asked for. */
+/** Puts the way to a goal into a place of this size, with a caller that notes what it is asked for. */
 const open = async (screen: Screen, width: number, given: Given = {}, height = 800) => {
   await screen.size(Math.max(width, 400), height);
   await screen.run((given: Given, width: number) => {
-    const { causes: build, crowd, tied, ...maps } = orbit.causes, { map, ties, crowd: many, ...rest } = given, calls: unknown[][] = [], big = many ? crowd(many) : null;
-    const held = build("proof", { ...rest, calls, ...map && { map: maps[map] }, ...big, ...ties && { ties: tied(calls) } });
+    const { causes: build, crowd, tied, looped, uglyGoals } = orbit.causes, { map, ties, crowd: many, manyGoals, ...rest } = given, calls: unknown[][] = [];
+    const goals = manyGoals && [...uglyGoals, ...orbit.ugly().tasks.slice(1, 9).map(({ id }) => ({ ...uglyGoals[0]!, task: id, due: null }))];
+    const held = build("proof", { ...rest, calls, ...map && { map: map === "none" ? null : looped }, ...goals && { goals }, ...many && crowd(many), ...ties && { ties: tied(calls) } });
+    held.language.value = orbit.settings.language.peek() === "en" ? 1 : 0;
     Object.assign(window, { stand: held });
     orbit.stand("graph", () => orbit.dependencyGraph(held.props()), `position:absolute;inset:0 auto 0 0;width:${width}px;overflow:auto`);
   }, given, width);
-  await screen.rest(120);
+  await screen.rest(100);
 };
-const calls = (screen: Screen) => screen.run(() => stand.calls);
-const chosen = (screen: Screen) => screen.run(() => stand.chosen.value);
-/** Which steps stand open, and whether a name can be read there where it stands. */
-const steps = (screen: Screen) => screen.run(root => [...document.querySelectorAll(`${root}-step[data-open]`)].map(one => Number((one as HTMLElement).dataset.id!.split(" ")[1])), root);
-const read = (screen: Screen, id: string) => screen.run((name, root) => {
-  const at = document.querySelector(name), frame = document.querySelector(`${root}-scroller`)!.getBoundingClientRect(), box = at?.getBoundingClientRect();
-  return Boolean(box && box.width > 20 && box.top >= frame.top - 1 && box.top < frame.bottom);
-}, name(id), root);
+const press = async (screen: Screen, at: string) => { await screen.click(await screen.at(at)); await screen.rest(100); };
+const calls = (screen: Screen) => screen.run(() => stand.calls), chosen = (screen: Screen) => screen.run(() => stand.chosen.value), title = (screen: Screen) => screen.run(root => document.querySelector(`${root}-heading`)!.textContent, root);
+const choose = async (screen: Screen, id: string | null) => { await screen.run((id: string | null) => { stand.chosen.value = id; }, id); await screen.rest(80); };
 const focus = (screen: Screen) => screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null);
+/** The cards whose name stands in sight, from the left and then from above. */
+const seen = (screen: Screen) => screen.run(root => {
+  const frame = document.querySelector(`${root}-scroller`)!.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>(`[data-map] [data-id]`)].map(at => ({ id: at.dataset.id!, box: at.querySelector(`${root}-name`)!.getBoundingClientRect() })).filter(({ box }) => box.width > 100 && box.top >= frame.top - 1 && box.top < frame.bottom - 10).sort((a, b) => a.box.left - b.box.left || a.box.top - b.box.top).map(({ id }) => id);
+}, root);
 
-/** Goes through the whole map and names everything that is cut, covered or crossed, measured on the page itself. */
-const faults = (screen: Screen) => screen.run(async (root: string) => {
-  const found = new Set<string>(), scroller = document.querySelector<HTMLElement>(`${root}-scroller`), said = (at: Element) => (at.closest<HTMLElement>("[data-id], [data-goal]")?.innerText ?? at.textContent ?? "").replace(/\s+/g, " ").slice(0, 40);
-  if (!scroller) return ["no map"];
-  const texts = (at: Element) => { const range = document.createRange(); range.selectNodeContents(at); return [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1); };
-  const look = () => {
-    for (const at of document.querySelectorAll<HTMLElement>(`${root}-name, ${root}-step-name, ${root}-project-name, ${root}-goal-says, ${root}-fact`)) {
-      const all = at.closest("[data-id]")?.querySelector(`${root}-whole`), cell = at.closest<HTMLElement>(`${root}-cell, ${root}-step, ${root}-project, ${root}-goal`)!.getBoundingClientRect();
-      if (at.scrollWidth > at.clientWidth + 1 && getComputedStyle(at).display !== "inline" || at.scrollHeight > at.clientHeight + 1 && getComputedStyle(at).display !== "inline" && !all) found.add(`cut: ${said(at)}`);
-      for (const box of texts(at)) if (!all && (box.right > cell.right + 1 || box.left < cell.left - 1)) found.add(`beyond its place: ${said(at)}`);
-    }
-    const cells = [...document.querySelectorAll(`${root}-cell, ${root}-project, ${root}-band, ${root}-ended-count, ${root}-goal`)].map(at => ({ at, box: at.getBoundingClientRect() })).filter(({ box }) => box.width > 0);
-    cells.forEach(({ at, box }, index) => { for (const other of cells.slice(index + 1)) if (Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left) > 1.5 && Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top) > 1.5) found.add(`${said(at)} lies on ${said(other.at)}`); });
-    const solid = [...document.querySelectorAll(`${root}-item[data-look="card"] > ${root}-cell`)].map(at => ({ at, box: at.getBoundingClientRect() })), words = [...document.querySelectorAll(`${root}-item[data-look="head"] ${root}-cell, ${root}-project, ${root}-band, ${root}-goal-says, ${root}-item[data-look="named"], ${root}-item[data-look="before"], ${root}-item[data-look="after"]`)].flatMap(at => texts(at).map(box => ({ at, box })));
-    for (const path of document.querySelectorAll<SVGPathElement>(`${root}-way`)) {
-      const matrix = path.getScreenCTM()!, long = path.getTotalLength();
-      for (let along = 0; along <= long; along += 4) { const { x, y } = path.getPointAtLength(along).matrixTransform(matrix); for (const { at, box } of [...solid, ...words]) if (x > box.left + 2 && x < box.right - 2 && y > box.top + 1 && y < box.bottom - 1) found.add(`a line crosses ${said(at)}`); }
-    }
-    for (const tip of document.querySelectorAll(`${root}-tip, ${root}-wrong`)) { const box = tip.getBoundingClientRect(); for (const { at, box: card } of solid) if (Math.min(box.right, card.right) - Math.max(box.left, card.left) > 2 && Math.min(box.bottom, card.bottom) - Math.max(box.top, card.top) > 2) found.add(`an arrow or a sign lies on ${said(at)}`); }
+/** Names everything that is cut, covered or crossed as it stands there, measured on the page itself. */
+const faults = (screen: Screen) => screen.run((root: string) => {
+  const found = new Set<string>(), whole = document.querySelector<HTMLElement>(root)!, place = whole.getBoundingClientRect(), frame = document.querySelector<HTMLElement>(`${root}-scroller`)!, view = frame.getBoundingClientRect(), short = (at: Element) => (at.textContent ?? "").replace(/\s+/g, " ").slice(0, 32);
+  const texts = (at: Element) => {
+    const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT), range = document.createRange(), all: DOMRect[] = [];
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) if (!node.parentElement!.closest("[data-unseen], [hidden]")) { range.selectNodeContents(node); all.push(...range.getClientRects()); }
+    return all.filter(box => box.width > 1 && box.height > 1);
   };
-  const rest = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
-  for (let y = 0; ; y += scroller.clientHeight * 0.8) { scroller.scrollTop = y; await rest(); look(); if (y + scroller.clientHeight >= scroller.scrollHeight) break; }
-  scroller.scrollTop = 0;
-  await rest();
+  for (const at of whole.querySelectorAll(`${root}-cell, ${root}-word, ${root}-head, ${root}-ended, ${root}-top, ${root}-told`)) {
+    const box = at.getBoundingClientRect();
+    for (const text of texts(at)) if (text.left < box.left - 1 || text.right > box.right + 1 || text.right > place.right + 1) found.add(`beyond its place: ${short(at)}`);
+    for (const said of at.querySelectorAll(`${root}-name`)) if (getComputedStyle(said).display !== "inline" && said.scrollHeight > said.clientHeight + 1 && !at.querySelector(`${root}-whole`)) found.add(`cut: ${short(said)}`);
+  }
+  if (frame.scrollWidth > frame.clientWidth + 1) found.add("wider than its place");
+  const things = [...whole.querySelectorAll(`${root}-cell, ${root}-word`)].map(at => ({ at, box: at.getBoundingClientRect() })).filter(({ box }) => box.bottom > view.top && box.top < view.bottom);
+  const touch = (a: DOMRect, b: DOMRect, by: number) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > by && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > by;
+  things.forEach(({ at, box }, index) => { for (const other of things.slice(index + 1)) if (touch(box, other.box, 1)) found.add(`${short(at)} lies on ${short(other.at)}`); });
+  for (const path of whole.querySelectorAll<SVGPathElement>(`${root}-way`)) {
+    const matrix = path.getScreenCTM()!, long = path.getTotalLength();
+    for (let along = 0; along <= long; along += 4) { const { x, y } = path.getPointAtLength(along).matrixTransform(matrix); for (const { at, box } of things) if (x > box.left + 2 && x < box.right - 2 && y > box.top + 1 && y < box.bottom - 1) found.add(`a line crosses ${short(at)}`); }
+  }
+  for (const mark of whole.querySelectorAll(`${root}-tip, ${root}-wrong`)) for (const { at, box } of things) if (touch(mark.getBoundingClientRect(), box, 2)) found.add(`an arrow or a sign lies on ${short(at)}`);
+  for (const port of whole.querySelectorAll(`${root}-port`)) { const { left, right } = port.getBoundingClientRect(), middle = (left + right) / 2; if (middle + 4 > view.right || middle - 4 < view.left) found.add(`a port is cut off at ${(port as HTMLElement).dataset.port}`); }
+  for (const word of whole.querySelectorAll(`${root}-word`)) { const text = texts(word).at(-1)!, icon = [...word.querySelectorAll(".orbit-icon")].at(-1)!.getBoundingClientRect(); if (Math.abs(icon.top + icon.bottom - text.top - text.bottom) > 12) found.add(`the sign of a word stands alone: ${short(word)}`); }
   return [...found].slice(0, 6);
 }, root);
 
-const sound = (width: number): Proof => ({ name: `nothing is cut, covered or crossed at ${width} px, at every depth, in both languages and with larger text`, async run({ screen }) {
-  await open(screen, width, {}, 900);
-  for (const size of ["16", "20"]) for (const language of ["zh", "en"] as const) for (const [depth, picked] of [[3, null], [3, "U-008"], [2, null], [1, null], [0, null]] as const) {
-    await screen.run((size, language, depth, picked) => { orbit.settings.size.value = size; orbit.settings.language.value = language; stand.language.value = language === "en" ? 1 : 0; stand.depth.value = depth; stand.chosen.value = picked; }, size, language, depth, picked);
-    await screen.rest(80);
-    if (await screen.run(root => document.querySelector(`${root}[data-narrow]`) !== null, root)) { assert.ok(width / Number(size) < 32.5); continue; }
-    assert.deepEqual(await faults(screen), [], `${width} px, text ${size}, ${language}, depth ${depth}, ${picked ?? "nothing"} chosen`);
+const LOOKS: readonly (readonly [goal: string, chosen: readonly (string | null)[]])[] = [["U-001", [null, "U-006", "U-008", "U-010", "U-013", "U-015", "U-002", "U-001"]], ["U-109", [null, "U-113"]], ["U-015", [null, "U-006"]]];
+const sound = (width: number, language: Language): Proof => ({ name: `at ${width} px nothing is cut, covered or crossed, wherever one looks, at a text of 16 and 20 (${language})`, async run({ screen }) {
+  await screen.run((language: Language) => { orbit.settings.language.value = language; }, language);
+  for (const size of ["16", "20"]) {
+    await screen.run((size: string) => { orbit.settings.size.value = size; }, size);
+    for (const [goal, looks] of LOOKS) {
+      await open(screen, width, { goal, ties: true, ...goal === "U-015" && { back: "U-001" } });
+      for (const id of looks) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `${goal}, ${id ?? "nothing"} chosen, text ${size}`); }
+    }
+    await screen.run(() => { orbit.clear(); });
   }
 } });
 
 export const dependencyGraph: readonly Proof[] = [
-  sound(1440), sound(1100), sound(760), sound(520),
-  { name: "a click on a card chooses it and explains it beside the map, a click on its name opens it", async run({ screen }) {
+  ...[1440, 1100, 760, 660].flatMap(width => (["zh", "en"] as const).map(language => sound(width, language))),
+  { name: "the goal is the title, what can be done now has its person and day, everything else is a name, and the goal stands at the end", async run({ screen }) {
+    await open(screen, 1440);
+    assert.match((await title(screen))!, /^交付《长江口海岸候鸟手册》第一版给印厂 1月29日$/);
+    assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-001"]);
+    const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
+    assert.deepEqual(facts, ["U-006 2", "U-008 1", "U-002 2"], "U-008 says its day because that contradicts another one");
+    const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
+    assert.match(says!, /^9 步，18 个工作日。现在能做2 项。3 处日期互相矛盾$/);
+    const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
+    assert.deepEqual(levels, { frames: 0, acts: 4 }, "no card in a card, and at most five things to press beside the cards");
+  } },
+  { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
-    const card = await screen.at(`${item("U-007")} ${root}-facts`);
-    await screen.click(card);
-    await screen.rest(120);
+    await press(screen, sign("U-007"));
     assert.equal(await chosen(screen), "U-007");
-    const lies = await screen.run(root => { const map = document.querySelector(`${root}-map`)!.getBoundingClientRect(), says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.left >= map.right && says.width > 300; }, root);
-    assert.ok(lies);
+    const lies = await screen.run(root => { const map = document.querySelector(`${root}-map`)!.getBoundingClientRect(), says = document.querySelector(`${root}-explains`)!; return { beside: says.getBoundingClientRect().left >= map.right, head: says.querySelector("h4")!.textContent, facts: document.querySelectorAll(`[data-id="U-007"] ${root}-fact`).length }; }, root);
+    assert.deepEqual(lies, { beside: true, head: "Match recapture photographs to recover metal-ring and leg-flag serials", facts: 2 });
     assert.deepEqual(await calls(screen), []);
-    await screen.click(await screen.at(name("U-007")));
+    await press(screen, name("U-007"));
     assert.deepEqual(await calls(screen), [["open", "U-007", false]]);
     assert.equal(await chosen(screen), "U-007");
+    await press(screen, `${root}-explains .orbit-toolbar [role="button"]:last-of-type, ${root}-explains .orbit-toolbar button:last-of-type`);
+    await choose(screen, "U-007");
+    await screen.run(root => { document.querySelector<HTMLElement>(`${root}-explains [role="button"]`)!.focus(); }, root);
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.deepEqual([await chosen(screen), await focus(screen), await screen.run(root => document.querySelector(`${root}-explains`), root)], [null, "U-007", null]);
   } },
-  { name: "below 1100 px the explanation takes at most 40 % of the height at the lower edge, and the chosen card stays in sight", async run({ screen }) {
+  { name: "without room beside the way the explanation takes at most 40 % of the height at its lower edge, and the chosen card stays in sight", async run({ screen }) {
     await open(screen, 760);
-    await screen.click(await screen.at(`${item("U-006")} ${root}-facts`));
+    await press(screen, sign("U-006"));
+    const see = (id: string) => screen.run((card, root) => { const box = document.querySelector(card)!.getBoundingClientRect(), frame = document.querySelector(`${root}-scroller`)!.getBoundingClientRect(), says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(), all = document.querySelector(root)!.getBoundingClientRect(); return { seen: box.top >= frame.top - 1 && box.top + 40 <= frame.bottom, below: says.top >= frame.bottom - 4, share: says.height / all.height <= 0.401, whole: says.bottom <= innerHeight + 1 }; }, card(id), root), good = { seen: true, below: true, share: true, whole: true };
+    assert.deepEqual(await see("U-006"), good);
+    await choose(screen, "U-002");
+    assert.deepEqual(await see("U-002"), good, "chosen from elsewhere, a card far down comes into sight");
+    await screen.size(860, 560);
     await screen.rest(150);
-    const see = (id: string) => screen.run((item, root) => { const card = document.querySelector(item)!.getBoundingClientRect(), frame = document.querySelector(`${root}-scroller`)!.getBoundingClientRect(), says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(), all = document.querySelector(root)!.getBoundingClientRect(); return { seen: card.top >= frame.top - 1 && card.bottom <= frame.bottom + 1, below: says.top >= frame.bottom - 1, share: says.height / all.height, whole: says.bottom <= innerHeight + 1 }; }, item(id), root);
-    const first = await see("U-006");
-    assert.ok(first.seen && first.below && first.whole && first.share <= 0.401, JSON.stringify(first));
-    await screen.run(() => { stand.chosen.value = "U-131"; });
-    await screen.rest(150);
-    const last = await see("U-131");
-    assert.ok(last.seen && last.below, "chosen from elsewhere, a card far down comes into sight");
-    await screen.size(900, 560);
-    await screen.rest(150);
-    assert.ok((await see("U-131")).seen, "also after the place was turned");
+    assert.deepEqual(await see("U-002"), good, "also after the place was turned");
+    await open(screen, 900, { chosen: "U-008" });
+    assert.ok(await screen.run(root => document.querySelector(`${root}[data-beside]`) !== null, root), "from 900 px on it stands beside the way");
   } },
-  { name: "the explanation of the chosen one is in sight in a map of 40 tasks", async run({ screen }) {
-    await open(screen, 900, { crowd: 40 });
-    await screen.click(await screen.at(`${item("C-0")} ${root}-facts`));
-    await screen.rest(150);
-    assert.ok(await screen.run(root => { const box = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return box.top < innerHeight && box.bottom <= innerHeight + 1 && box.height > 40; }, root));
+  { name: "what can be done now and the goal can be reached while a task is chosen, and a press on a word brings the steps behind it", async run({ screen }) {
+    await open(screen, 760);
+    const words = () => screen.run(root => [...document.querySelectorAll(`${root}-word`)].map(at => at.textContent!.replace(/\s+/g, " ")), root);
+    assert.deepEqual([await seen(screen), await words()], [["U-006", "U-002", "U-007", "U-015", "U-001"], ["还有 7 步"]]);
+    await choose(screen, "U-010");
+    assert.deepEqual([(await seen(screen)).includes("U-006"), (await seen(screen)).includes("U-010")], [true, true]);
+    await press(screen, `${root}-word:last-of-type`);
+    assert.equal(await chosen(screen), "U-010");
+    assert.ok((await seen(screen)).includes("U-011"), "the next step opens");
+    await screen.run(card => { document.querySelector<HTMLElement>(card)!.focus(); }, card("U-011"));
+    await screen.key("Escape");
+    await screen.key("End");
+    await screen.rest(100);
+    assert.deepEqual([(await seen(screen)).at(-1), await focus(screen)], ["U-001", "U-001"]);
+    await screen.key("Home");
+    await screen.rest(100);
+    assert.deepEqual([(await seen(screen))[0], await focus(screen)], ["U-006", "U-006"]);
   } },
-  { name: "Now and the goals can be reached while a task is chosen", async run({ screen }) {
-    await open(screen, 760, { crowd: 37 });
-    await screen.run(() => { stand.chosen.value = "C-0"; });
-    await screen.rest(120);
-    await screen.click(await screen.at(`${root}-step[data-ends]`));
-    await screen.rest(150);
-    assert.ok(await read(screen, "C-36"));
-    assert.equal(await chosen(screen), "C-0");
-    await screen.click(await screen.at(item("step 1")));
-    await screen.rest(150);
-    assert.ok(await read(screen, "C-0"));
-    await screen.click(await screen.at(item("step 20")));
-    await screen.rest(150);
-    assert.ok(await read(screen, "C-19"));
-  } },
-  { name: "names stand at every width for what can be done now, for the goals, the chosen one and those joined to it", async run({ screen }) {
-    for (const width of [1440, 1100, 760, 520]) {
-      await open(screen, width);
-      const now = await screen.run(root => { const names = new Set([...document.querySelectorAll<HTMLElement>(`${root}-name`)].map(at => at.closest<HTMLElement>("[data-id], [data-goal]")!).map(at => at.dataset.id ?? at.dataset.goal)); return ["U-111", "U-006", "U-109", "U-001"].filter(id => !names.has(id)); }, root);
-      assert.deepEqual(now, [], `${width} px`);
-      await screen.run(() => { stand.chosen.value = "U-011"; });
-      await screen.rest(150);
-      assert.ok(await read(screen, "U-011"), `the chosen one at ${width} px`);
-      const near = await screen.run(() => ["U-010", "U-012"].filter(id => !document.querySelector(`[data-id="${id}"] .orbit-dependency-graph-name`) && !document.querySelector(".orbit-dependency-graph-explains")!.textContent!.includes(orbit.ugly().tasks.find(task => task.id === id)!.title)));
-      assert.deepEqual(near, [], `beside the chosen one at ${width} px`);
-      await screen.run(() => { orbit.clear(); });
-    }
-  } },
-  { name: "below 520 px at a text of 16, and sooner with larger text, rows stand in place of the map", async run({ screen }) {
-    const narrow = () => screen.run(root => document.querySelector(`${root}[data-narrow]`) !== null && document.querySelector(`${root}-map`) === null, root);
+  { name: "below 520 px at a text of 16, and sooner with larger text, rows stand below the title in place of the picture", async run({ screen }) {
+    const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
-    assert.equal(await narrow(), true);
-    await screen.run(() => { orbit.clear(); });
+    assert.deepEqual(await narrow(), [true, true, true]);
     await open(screen, 600);
-    assert.equal(await narrow(), false);
+    assert.deepEqual(await narrow(), [false, false, true]);
     await screen.run(() => { orbit.settings.size.value = "20"; });
     await screen.rest(150);
-    assert.equal(await narrow(), true);
+    assert.deepEqual(await narrow(), [true, true, true]);
   } },
   { name: "arrows go along the lines, up and down in a step and to the ends; Tab comes in once and goes out", async run({ screen }) {
-    await open(screen, 1300);
+    await open(screen, 1440);
     await screen.run(() => { const after = document.createElement("button"); after.id = "after"; after.className = "bench"; document.body.append(after); });
-    const go = async (key: string) => { await screen.key(key); await screen.rest(60); return focus(screen); };
-    assert.equal(await go("Tab"), "U-111");
-    assert.equal(await go("ArrowRight"), "U-112", "the deciding line comes first");
-    assert.equal(await go("ArrowDown"), "U-113");
-    assert.equal(await go("ArrowRight"), "U-114");
-    assert.equal(await go("ArrowLeft"), "U-112");
-    assert.equal(await go("ArrowUp"), "U-109");
-    assert.equal(await go("ArrowUp"), "step 1");
-    assert.equal(await go("Home"), "U-111");
-    for (let at = 0; at < 4; at += 1) await go("ArrowDown");
+    const go = async (key: string) => { await screen.key(key); await screen.rest(50); return focus(screen); };
+    for (let at = 0; at < 3; at += 1) assert.equal(await go("Tab"), null, "the title, the contradictions and what has ended");
+    assert.equal(await go("Tab"), "U-006");
+    assert.equal(await go("ArrowRight"), "U-007", "the line that decides comes first");
+    assert.equal(await go("ArrowDown"), "U-015");
+    assert.equal(await go("ArrowLeft"), "U-006");
+    assert.equal(await go("ArrowDown"), "U-002");
+    assert.equal(await go("ArrowRight"), "U-001");
+    assert.equal(await go("Home"), "U-006");
     assert.equal(await go("End"), "U-001");
+    assert.equal(await go("ArrowLeft"), "U-014", "a step that has no room opens as somebody comes to it");
+    assert.ok((await seen(screen)).includes("U-014"));
+    for (const id of ["U-013", "U-012", "U-011", "U-010", "U-009"]) { assert.equal(await go("ArrowLeft"), id); assert.ok((await seen(screen)).includes(id), `${id} can be read`); }
     await go("Home");
-    assert.equal(await go(" "), "U-111");
-    assert.equal(await chosen(screen), "U-111");
-    assert.equal(await go("ArrowRight"), "U-112");
-    assert.equal(await chosen(screen), "U-112", "an open explanation goes along");
-    assert.equal(await go("Escape"), "U-112");
+    assert.equal(await go(" "), "U-006");
+    assert.equal(await chosen(screen), "U-006");
+    assert.equal(await go("ArrowRight"), "U-007");
+    assert.equal(await chosen(screen), "U-007", "an open explanation goes along");
+    await go(" ");
     assert.equal(await chosen(screen), null);
     await go("Enter");
-    assert.deepEqual(await calls(screen), [["open", "U-112", false]]);
+    assert.deepEqual([await chosen(screen), await calls(screen)], ["U-007", []]);
+    await go("Enter");
+    assert.deepEqual(await calls(screen), [["open", "U-007", false]]);
+    await go("Escape");
+    assert.equal(await chosen(screen), null);
     await screen.key("Tab");
     assert.equal(await screen.run(() => document.activeElement?.id), "after");
+    assert.equal(await go("Shift+Tab"), "U-007");
   } },
-  { name: "a step that is closed opens as the arrows come to it, and the picture follows a line to its end", async run({ screen }) {
-    await open(screen, 760);
-    await screen.key("Tab");
+  { name: "one goes into a parent by a press on its subtasks or by Enter twice, it is the goal then, and the way back stands before the title", async run({ screen }) {
+    await open(screen, 1440);
+    await press(screen, '[data-into="U-015"]');
+    assert.deepEqual(await calls(screen), [["goal", "U-015"]]);
+    assert.match((await title(screen))!, /^审校第三章 31 个鸻鹬类物种单页终稿与图注/);
+    assert.deepEqual(await seen(screen), ["U-006", "more:U-017", "U-015"]);
+    await press(screen, leads("back"));
+    assert.match((await title(screen))!, /^交付《长江口海岸候鸟手册》/);
+    assert.equal(await screen.run(leads => document.querySelector(leads), leads("back")), null);
+    await screen.run(card => { document.querySelector<HTMLElement>(card)!.focus(); }, card("U-015"));
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.equal(await chosen(screen), "U-015");
+    await screen.key("Enter");
+    await screen.rest(120);
+    assert.deepEqual([(await calls(screen)).at(-1), await focus(screen)], [["goal", "U-015"], "U-006"], "the focus stands on what can be done now in there");
+  } },
+  { name: "tasks in any order are one card that lists them, and what has ended is listed at a press", async run({ screen }) {
+    await open(screen, 1300, { goal: "U-015", back: "U-001" });
+    const told = () => screen.run(root => { const says = document.querySelector(`${root}-explains`)!; return [says.querySelector("h4")!.textContent, says.querySelector<HTMLElement>("[data-id]")!.dataset.id]; }, root);
+    await press(screen, card("more:U-017"));
+    assert.deepEqual(await told(), ["19 项，不分先后", "U-017"]);
+    await press(screen, `${root}-explains [data-id="U-017"]`);
+    assert.deepEqual(await calls(screen), [["open", "U-017", false]]);
+    await press(screen, leads("ended"));
+    assert.deepEqual(await told(), ["已结束 12 项", await screen.run(() => orbit.causes.uglyMaps["U-015"]!.closed[0])]);
+    await choose(screen, "U-018");
+    assert.deepEqual([await seen(screen), await screen.run(card => document.querySelector(card)!.hasAttribute("data-off"), card("more:U-017"))], [["U-006", "more:U-017", "U-015"], false], "a task of the card that is chosen elsewhere is found there");
+  } },
+  { name: "the title lists the goals, the one that is due first on top, and what leads to none of them; many have a search", async run({ screen }) {
+    await open(screen, 1100);
+    const listed = () => screen.run(() => [...document.querySelectorAll('.orbit-layer [role="option"]')].map(at => at.textContent!.replace(/\s+/g, " ")));
+    await press(screen, `${root}-change`);
+    const goals = await listed();
+    assert.deepEqual([goals.length, goals[0], goals.every(text => text.includes("日期有矛盾"))], [4, "发布 2026 崇明东滩潮沟演变矢量底图（24.5 km²）1月15日，3 步，日期有矛盾", true]);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer input")), null, "four goals need no search");
     await screen.key("ArrowDown");
-    for (let at = 0; at < 12 && await focus(screen) !== "U-006"; at += 1) { await screen.key("ArrowDown"); await screen.rest(40); }
-    for (const id of ["U-007", "U-008", "U-009", "U-010"]) { await screen.key("ArrowRight"); await screen.rest(150); assert.equal(await focus(screen), id); assert.ok(await read(screen, id), `${id} can be read`); }
-  } },
-  { name: "a mark says its name when it has the focus or a finger rests on it", async run({ screen }) {
-    await open(screen, 900);
-    const mark = await screen.run(root => document.querySelector<HTMLElement>(`${root}-item[data-look="mark"]`)!.dataset.id!, root), title = await screen.run(id => orbit.ugly().tasks.find(task => task.id === id)!.title, mark), said = () => screen.run(() => [...document.querySelectorAll(".orbit-layer")].map(at => at.textContent).join());
-    await screen.size(900, 800, true);
-    await screen.touch("touchStart", await screen.at(item(mark)));
-    await screen.rest(600);
-    assert.ok((await said()).includes(title));
-    await screen.touch("touchEnd");
-  } },
-  { name: "a frame collapses at its sign, what has ended is asked for at its number, and a collapsed parent lets no line run back", async run({ screen }) {
-    await open(screen, 1300);
-    await screen.click(await screen.at('[data-fold="U-109"]'));
+    await screen.key("Enter");
+    await screen.rest(120);
+    const picked = (await calls(screen)).at(-1);
+    assert.equal(picked?.[0] ?? "goal", "goal");
+    await screen.key("Escape");
+    await press(screen, `${root}-change`);
+    await press(screen, '.orbit-layer [role="option"]');
+    assert.deepEqual([(await calls(screen)).at(-1), (await title(screen))!.startsWith("发布 2026"), await seen(screen)], [["goal", "U-109"], true, ["U-111", "U-112", "U-113", "U-114", "U-109"]]);
+    await press(screen, `${root}-change`);
+    await press(screen, leads("loose"));
+    assert.deepEqual([(await calls(screen)).at(-1), await screen.run(() => document.querySelector(".orbit-layer"))], [["loose"], null]);
+    await open(screen, 1100, { manyGoals: true });
+    await press(screen, `${root}-change`);
+    await screen.type("TideLog 2.4");
     await screen.rest(150);
-    assert.deepEqual(await calls(screen), [["collapse", "U-109", true]]);
-    assert.equal(await screen.run(item => document.querySelector(item)!.getAttribute("aria-expanded"), item("U-109")), "false");
-    assert.ok(await read(screen, "U-111"), "what can be done now keeps its name in a collapsed parent");
-    assert.deepEqual(await faults(screen), []);
-    await screen.click(await screen.at(`${root}-ended-count`));
-    await screen.click(await screen.at('[data-closed="U-015"]'));
-    assert.deepEqual((await calls(screen)).slice(1), [["closed", "U-109"], ["closed", "U-015"]]);
+    assert.match((await listed())[0]!, /^Ship TideLog 2\.4 offline-first sync release/);
   } },
-  { name: "a loop is spelled out on top with what repairs it, and what lies outside of the view is a signpost with its name", async run({ screen }) {
+  { name: "red is only what is late already and the contradiction to settle first, and the sentence leads from one to the next", async run({ screen }) {
+    const red = () => screen.run(root => {
+      const probe = document.createElement("i"), whole = document.querySelector(root)!;
+      probe.style.color = "var(--orbit-crit)";
+      whole.append(probe);
+      const crit = getComputedStyle(probe).color;
+      probe.remove();
+      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : getComputedStyle(at).color === crit && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
+    }, root);
+    await open(screen, 1440);
+    assert.deepEqual(await red(), ["U-006", "U-002"], "three days late, and a parent that is due before its own subtask");
+    const order: (string | null)[] = [];
+    for (let at = 0; at < 4; at += 1) { await press(screen, leads("wrong")); order.push(await chosen(screen)); }
+    assert.deepEqual(order, ["U-002", "U-008", "U-001", "U-002"]);
+    await open(screen, 1440, { goal: "U-109" });
+    assert.deepEqual(await red(), ["orbit orbit-dependency-graph-line"], "the only contradiction stands on the line to the goal");
+    await open(screen, 1440, { map: "looped" });
+    assert.deepEqual(await red(), ["orbit orbit-dependency-graph-head"], "a loop comes before any day");
+  } },
+  { name: "a loop is told below the title, spelled out at a press with what repairs it", async run({ screen }) {
     await open(screen, 1300, { map: "looped", ties: true });
-    const says = await screen.run(root => ({ top: document.querySelector<HTMLElement>(`${root}-fault`)!.innerText.replace(/\s+/g, " "), post: document.querySelector<HTMLElement>(`${root}-item[data-look="before"]`)?.innerText }), root);
-    assert.match(says.top, /互相等待，谁都无法开始.*Ship TideLog.*等待.*属于.*等待.*“Ship TideLog/);
-    assert.match(says.post ?? "", /Digitize main tidal creeks.*不在这个视图里/s);
+    assert.equal(await screen.run(leads => document.querySelector(leads)!.textContent, leads("faults")), "3 项互相等待，谁都无法开始");
+    await press(screen, leads("faults"));
+    const says = await screen.run(root => document.querySelector<HTMLElement>(`${root}-explains`)!.innerText.replace(/\s+/g, " "), root);
+    assert.match(says, /Ship TideLog.*等待.*属于.*等待 “Ship TideLog/);
     assert.deepEqual(await faults(screen), []);
-    await screen.click(await screen.at(`${root}-fault .orbit-button`));
+    await press(screen, `${root}-explains .orbit-button`);
     assert.deepEqual(await calls(screen), [["remove", { kind: "blocks", from: "U-131", to: "U-051" }]]);
+    await press(screen, `${root}-fault ${root}-name`);
+    assert.deepEqual((await calls(screen)).at(-1), ["open", "U-051", false]);
   } },
-  { name: "with ties every card has a port, and a line names the one that is waited for before the one that waits", async run({ screen }) {
-    await open(screen, 1300, { ties: true });
-    const found = await screen.run(() => ({ port: document.querySelector('[data-id="U-111"] [data-port="U-111"]') !== null, line: [...document.querySelectorAll<SVGElement>("[data-line]")].some(at => at.dataset.from === "U-111" && at.dataset.to === "U-112"), hit: getComputedStyle(document.querySelector('[data-line] [class*="-hit"]')!).strokeWidth }));
-    assert.deepEqual(found, { port: true, line: true, hit: "24px" });
-    await screen.run(() => { orbit.clear(); });
-    await open(screen, 1300);
+  { name: "with ties every card but the goal has a port, and a line names its relation where both of its tasks stand there", async run({ screen }) {
+    await open(screen, 1440, { ties: true });
+    const found = await screen.run(root => ({ ports: [...document.querySelectorAll<HTMLElement>("[data-port]")].map(at => at.dataset.port).sort(), lines: [...document.querySelectorAll<SVGElement>("[data-line]")].map(({ dataset: { line, from, to } }) => [line, from, to].join(" ")).sort(), all: document.querySelectorAll(`${root}-line`).length, hit: getComputedStyle(document.querySelector(`${root}-hit`)!).strokeWidth }), root);
+    assert.deepEqual(found.ports, ["U-002", "U-006", "U-007", "U-008", "U-009", "U-010", "U-015"]);
+    assert.deepEqual(found.lines, ["blocks U-006 U-007", "blocks U-006 U-015", "blocks U-007 U-008", "blocks U-008 U-009", "blocks U-009 U-010", "parent U-001 U-002", "parent U-001 U-015"]);
+    assert.deepEqual([found.all, found.hit], [9, "24px"], "two more lines end at a word");
+    await open(screen, 1440);
     assert.equal(await screen.run(() => document.querySelectorAll("[data-port], [data-line]").length), 0);
   } },
-  { name: "two fingers and the wheel with the command key say more or less, and what lay under them stays there", async run({ screen }) {
-    await open(screen, 1300);
-    await screen.run(root => { document.querySelector(`${root}-scroller`)!.scrollTop = 420; }, root);
-    await screen.rest(100);
-    const top = () => screen.run(item => document.querySelector(item)!.getBoundingClientRect().top, item("U-006")), before = await top(), size = await screen.run(name => getComputedStyle(document.querySelector(name)!).fontSize, name("U-006"));
-    for (let at = 0; at < 3; at += 1) await screen.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 180, y: before + 12, deltaX: 0, deltaY: 20, modifiers: 4 });
-    await screen.rest(200);
-    assert.deepEqual(await calls(screen), [["depth", -1]]);
-    assert.ok(Math.abs(await top() - before) < 30, `it lay at ${before} and lies at ${await top()}`);
-    assert.equal(await screen.run(name => getComputedStyle(document.querySelector(name)!).fontSize, name("U-006")), size);
-    await screen.size(1300, 800, true);
-    const touch = (type: string, apart: number) => screen.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 400 - apart, y: 400, id: 1 }, { x: 400 + apart, y: 400, id: 2 }] });
-    await touch("touchStart", 40);
-    for (const apart of [46, 54, 60]) await touch("touchMove", apart);
-    await touch("touchEnd", 0);
-    await screen.rest(150);
-    assert.deepEqual((await calls(screen)).slice(1), [["depth", 1]]);
-  } },
-  { name: "one finger to the side opens the next steps and back again, and what can be done now stays", async run({ screen }) {
+  { name: "one finger or the wheel to the side brings the next steps and back again, and what can be done now stays", async run({ screen }) {
     await open(screen, 900);
-    const was = await steps(screen);
+    const last = async () => { const all = (await seen(screen)).filter(id => id !== "U-001" && id !== "U-002" && id !== "U-015"); return [all[0], all.at(-1)]; }, was = await last(), middle = await screen.at(`${root}-scroller`);
+    const wheel = async (by: number) => { await screen.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: middle.x, y: middle.y, deltaX: by, deltaY: 0 }); await screen.rest(100); };
+    await wheel(60);
+    const next = await last();
+    assert.ok(next[0] === "U-006" && next[1]! > was[1]!, `from ${was} to ${next}`);
+    await screen.rest(300);
+    await wheel(-60);
+    assert.ok((await last())[1]! < next[1]!);
     await screen.size(900, 800, true);
-    const swipe = async (from: number, to: number) => { await screen.touch("touchStart", { x: from, y: 300 }); for (let at = 1; at <= 6; at += 1) await screen.touch("touchMove", { x: from + (to - from) * at / 6, y: 302 }); await screen.touch("touchEnd"); await screen.rest(150); };
+    const swipe = async (from: number, to: number) => { await screen.touch("touchStart", { x: from, y: 300 }); for (let at = 1; at <= 6; at += 1) await screen.touch("touchMove", { x: from + (to - from) * at / 6, y: 302 }); await screen.touch("touchEnd"); await screen.rest(120); };
+    const before = await last();
     await swipe(600, 300);
-    const now = await steps(screen);
-    assert.ok(now.includes(1) && Math.max(...now) > Math.max(...was), `from ${was} to ${now}`);
+    const now = await last();
+    assert.ok(now[0] === "U-006" && now[1]! > before[1]!, `from ${before} to ${now}`);
     await swipe(300, 600);
-    assert.ok(Math.max(...await steps(screen)) < Math.max(...now));
+    assert.ok((await last())[1]! < now[1]!);
   } },
   { name: "one changed task redraws its card and nothing of any other, after one look at the layout", async run({ screen }) {
     await open(screen, 1300);
@@ -251,37 +298,37 @@ export const dependencyGraph: readonly Proof[] = [
     const touched = await screen.run(async () => {
       const seen = new Set<string>(), watch = new MutationObserver(all => { for (const { target } of all) { const at = target.nodeType === 1 ? target as Element : target.parentElement!; seen.add(at.closest<HTMLElement>("[data-id]")?.dataset.id ?? at.getAttribute("class") ?? at.tagName); } });
       watch.observe(document.querySelector(".orbit-dependency-graph")!, { subtree: true, childList: true, attributes: true, characterData: true });
-      stand.rows.value = stand.rows.value.map(task => task.id === "U-112" ? { ...task, title: task.title.replace("Overlay", "Overlie") } : task);
+      stand.rows.value = stand.rows.value.map(task => task.id === "U-007" ? { ...task, title: task.title.replace("Match", "Fetch") } : task);
       await new Promise(done => setTimeout(done, 200));
       watch.disconnect();
       return [...seen];
     });
-    assert.deepEqual(touched, ["U-112"]);
+    assert.deepEqual(touched, ["U-007"]);
     const looks = await layouts() - before;
     assert.ok(looks <= 2, `${looks} layouts`);
   } },
-  { name: "829 open tasks in 37 steps take fewer than 4,000 elements, open at once and scroll without a stop", async run({ screen }) {
-    const counts: number[] = [];
+  { name: "829 open tasks before one goal in 37 steps take fewer than 4,000 elements, open at once and scroll without a stop", async run({ screen }) {
     await screen.size(1440, 900);
     const took = await screen.run(async () => {
-      const { map, rows } = orbit.causes.crowd(829), held = orbit.causes.causes("crowd", { map, rows }), start = performance.now();
+      const held = orbit.causes.causes("crowd", orbit.causes.crowd(829)), start = performance.now();
       Object.assign(window, { stand: held });
       orbit.stand("graph", () => orbit.dependencyGraph(held.props()), "position:absolute;inset:0;overflow:auto");
       await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
       return performance.now() - start;
     });
     const frames = await screen.run(async root => {
-      const scroller = document.querySelector<HTMLElement>(`${root}-scroller`)!, times: number[] = [], most: number[] = [];
-      for (let at = 0; at < 40; at += 1) { const start = performance.now(); scroller.scrollTop += 60; await new Promise<void>(done => requestAnimationFrame(() => setTimeout(done))); times.push(performance.now() - start); most.push(document.querySelectorAll(`${root} *`).length); }
-      return { worst: Math.max(...times), median: times.sort((a, b) => a - b)[20]!, most: Math.max(...most) };
+      const scroller = document.querySelector<HTMLElement>(`${root}-scroller`)!, times: number[] = [];
+      let most = 0;
+      for (let at = 0; at < 40; at += 1) { const start = performance.now(); scroller.scrollTop += 60; await new Promise<void>(done => requestAnimationFrame(() => setTimeout(done))); times.push(performance.now() - start); most = Math.max(most, document.querySelectorAll(`${root} *`).length); }
+      times.sort((a, b) => a - b);
+      return { worst: times.at(-1)!, median: times[20]!, most };
     }, root);
-    counts.push(frames.most);
-    console.log(`829 open tasks: open after ${Math.round(took)} ms, a frame ${Math.round(frames.median)} ms and at most ${Math.round(frames.worst)} ms, at most ${frames.most} elements`);
+    console.log(`829 open tasks before one goal: open after ${Math.round(took)} ms, a frame ${Math.round(frames.median)} ms and at most ${Math.round(frames.worst)} ms, at most ${frames.most} elements`);
     assert.ok(frames.most < 4000, `${frames.most} elements`);
     assert.ok(took < 500, `open after ${took} ms`);
   } },
-  { name: "with no task there are words and a way out, and no axis", async run({ screen }) {
-    await open(screen, 900, { map: "nothing", rows: [] });
-    assert.deepEqual(await screen.run(root => [document.querySelector(root)!.textContent!.includes("还没有任务。"), document.querySelector(`${root}-axis`)], root), [true, null]);
+  { name: "with no goal there are words and a way out, and neither title nor picture", async run({ screen }) {
+    await open(screen, 900, { map: "none", rows: [] });
+    assert.deepEqual(await screen.run(root => [document.querySelector(root)!.textContent!.includes("还没有任务。"), document.querySelector(`${root}-heading, [data-map]`)], root), [true, null]);
   } },
 ];

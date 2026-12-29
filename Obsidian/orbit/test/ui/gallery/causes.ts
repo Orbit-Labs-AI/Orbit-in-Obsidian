@@ -15,9 +15,8 @@ const reach = (id: string, next: (id: string) => readonly string[]) => { const f
 const before = (id: string) => tasks.get(id)?.blockedBy ?? [], behind = (id: string) => after.get(id) ?? [];
 
 const quiet = (words: Words, language: 0 | 1) => createElement("p", { class: "orbit", style: { color: "var(--orbit-soft)" } }, words[language]);
-/** Stands in for the words of the module: the name, what it waits for and what waits for it. */
+/** Stands in for the words of the module: what it waits for and what waits for it. */
 const explains = (language: () => 0 | 1) => (id: string): Child => createElement("div", { class: "orbit" },
-  createElement("p", { class: "orbit", style: { fontWeight: 600 } }, tasks.get(id)?.title ?? id),
   ([[["它在等", "Waits for"], before(id)], [["等它的", "Waits for this"], behind(id)]] as const).map(([name, ids]) => [quiet(name, language()), ids.length ? ids.map(one => createElement("p", { class: "orbit" }, tasks.get(one)?.title)) : createElement("p", { class: "orbit" }, language() ? "Nothing" : "没有")]));
 
 /** Stands in for the rows of a narrow place: step by step the names, who and when on what can be done now. */
