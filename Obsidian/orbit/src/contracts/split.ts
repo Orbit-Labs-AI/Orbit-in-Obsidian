@@ -48,7 +48,7 @@ export const deviceHistoryEntryShape = shape({
   id: text(80),
   at: number(0, 9_999_999_999_999),
   summary: nameShape,
-  beforePlaces: named(placeEntryShape, 2_000, pathText),
+  beforePlaces: named(placeEntryShape, 10_000, pathText),
   beforePatterns: list(globRuleShape, 500),
   beforeHiddenExceptions: list(pathText, 500),
 });
@@ -130,7 +130,7 @@ export const deviceRules = collection({
   name: { zh: "这台设备的分区规则", en: "This device file section rules" },
   key: { device: text(80) },
   fields: {
-    places: named(placeEntryShape, 2_000, pathText),
+    places: named(placeEntryShape, 10_000, pathText),
     patterns: list(globRuleShape, 500),
     hiddenExceptions: list(pathText, 500),
     history: list(deviceHistoryEntryShape, 100),
@@ -171,7 +171,10 @@ export const places = collection({
   id: "split.places", feature: "split.move-section",
   name: { zh: "路径分区归属", en: "Per-path file section assignments" },
   key: { path: pathText },
-  fields: { section: maybe(sectionType), kind: maybe(placeKind), prior: maybe(shape({ choice: key("choice"), before: placeEntryShape })) },
+  fields: {
+    ...placeEntryShape.fields,
+    prior: maybe(shape({ choice: key("choice"), before: placeEntryShape, origin: maybe(pathText) })),
+  },
 });
 
 export const snapshots = collection({
@@ -184,9 +187,9 @@ export const snapshots = collection({
   fields: {
     name: text(120),
     panes: list(paneConfigShape, 8),
-    vaultPlaces: named(placeEntryShape, 2_000, pathText),
+    vaultPlaces: named(placeEntryShape, 10_000, pathText),
     vaultPatterns: list(globRuleShape, 500),
-    devicePlaces: named(placeEntryShape, 2_000, pathText),
+    devicePlaces: named(placeEntryShape, 10_000, pathText),
     devicePatterns: list(globRuleShape, 500),
     vaultHidden: maybe(list(pathText, 500)), deviceHidden: maybe(list(pathText, 500)),
     layout: maybe(shape(layoutFields)),
@@ -357,7 +360,7 @@ export const moveDeviceRulesToVault = operation({
     en: "Merges this device's exact places and glob patterns into shared vault rules and clears device rules; refuses private paths.",
   },
   input: emptyInput,
-  output: shape({ patterns: whole(0, 500), places: whole(0, 2_000) }),
+  output: shape({ patterns: whole(0, 500), places: whole(0, 10_000) }),
   refuses: {
     "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },
   },
@@ -527,7 +530,7 @@ export const followPaths = operation({
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
-    writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind"] }),
+    writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind", "prior"] }),
     writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy"] }),
     writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
     writes(deviceState, { fields: ["scope", "reveals"] }),
@@ -554,7 +557,7 @@ export const updateRules = operation({
     scope: ruleScopeType,
     patterns: list(globRuleShape, 500),
     hiddenExceptions: maybe(list(pathText, 500)),
-    places: maybe(named(placeEntryShape, 2_000, pathText)),
+    places: maybe(named(placeEntryShape, 10_000, pathText)),
     clearPlaces: maybe(flag()),
   }),
   output: shape({ count: whole(0, 500) }),

@@ -954,3 +954,51 @@ test("folder actions alternate between showing and hiding each kind and change w
     }
   }
 });
+
+test("undo follows each member of a selection across renames but does not treat the rename as a new choice", { tags: ["split.section-history"] }, async () => {
+  const { world, orbit, emitFilesChanged } = await openSplit();
+  const call = orbit.me.call;
+  const inspect = async (path: string) => (await world.finish(call(inspectPath, { path }))).out.section;
+  await world.finish(call(switchSection, { paths: ["Notes/plan.md", "Drafts/idea.md"], section: "agent" }));
+  await world.finish(call(switchSection, { paths: ["Later.md"], section: "agent" }));
+  for (const [from, to] of [["Notes", "Papers"], ["Papers", "More"]] as const) {
+    emitFilesChanged({ moved: [{ from, to, folder: true, origin: { is: "other" } }], files: [] });
+    await world.run(world.now + 300);
+  }
+  await world.finish(call(undoLastChange, {}));
+  assert.equal(await inspect("Later.md"), "human");
+  assert.equal(await inspect("More/plan.md"), "agent");
+  await world.finish(call(undoLastChange, {}));
+  for (const path of ["Notes/plan.md", "More/plan.md", "Drafts/idea.md"]) assert.equal(await inspect(path), "human");
+});
+
+test("retention dropping an interrupted snapshot does not block a later restore", { tags: ["split.section-history"] }, async () => {
+  const world = new World(83), device = new Device(world, [splitMod]);
+  let orbit = await device.open();
+  let snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "lost" }))).out.snapshot;
+  await world.finish(orbit.me.call(restoreStep, { snapshot, stage: "begin" }));
+  for (let i = 0; i < 50; i++) {
+    snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "keep-" + i }))).out.snapshot;
+  }
+  device.cut("killed");
+  orbit = await device.open();
+  assert.ok(![...orbit.me.all(deviceState)][0]?.pending);
+  await world.finish(orbit.me.call(updatePane, { action: "hide", pane: "upper", scope: "device" }));
+  await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
+  assert.ok((await world.finish(orbit.me.call(listPanes, {}))).out.panes.some(p => p.pane.id === "upper"));
+  await device.close();
+});
+
+test("both stores can snapshot and restore a selection of 2,600 notes", { tags: ["split.batch-actions", "split.section-history"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const paths = Array.from({ length: 2600 }, (_, i) => "Notes/" + i + ".md");
+  await world.finish(orbit.me.call(switchSection, { paths, section: "agent", scope: "vault" }));
+  await world.finish(orbit.me.call(markKind, { paths, kind: "audit", scope: "device" }));
+  const snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "many notes" }))).out.snapshot;
+  const path = paths.at(-1)!;
+  await world.finish(orbit.me.call(switchSection, { paths: [path], section: "human", scope: "vault" }));
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "ordinary", scope: "device" }));
+  await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
+  const { out } = await world.finish(orbit.me.call(inspectPath, { path }));
+  assert.deepEqual([out.section, out.kind], ["agent", "audit"]);
+});

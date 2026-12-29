@@ -1,5 +1,5 @@
 import { deviceRules, deviceState, panes, places, snapshots, vaultRules, type GlobRule, type PaneConfig, type PlaceEntry } from "../../contracts/split.ts";
-import type { Tx } from "../../kernel/index.ts";
+import type { Rec, Tx } from "../../kernel/index.ts";
 import { compileRules, ruleSection } from "./rules.ts";
 import type { SplitEngine } from "./engine.ts";
 
@@ -78,12 +78,14 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
   } else {
     const configs = tx.get(panes, "default");
     const rules = tx.get(vaultRules, "default");
-    const changed = new Map<string, PlaceEntry>();
+    const changed = new Map<string, PlaceEntry & { prior?: Rec<typeof places>["prior"] }>();
     for (const row of tx.all(places)) {
       if (!row.section && !row.kind) continue;
       const to = rename(row.path);
       if (to === row.path) continue;
-      changed.set(to, { ...(row.section && { section: row.section }), ...(row.kind && { kind: row.kind }) });
+      const prior = row.prior && tx.wrote(places, row.path, "prior")?.act === row.$.last.act
+        ? { ...row.prior, origin: row.prior.origin ?? row.path } : null;
+      changed.set(to, { ...(row.section && { section: row.section }), ...(row.kind && { kind: row.kind }), prior });
       if (!changed.has(row.path)) changed.set(row.path, {});
     }
     for (const [path, entry] of changed) {
