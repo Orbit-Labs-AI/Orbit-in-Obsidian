@@ -2,6 +2,7 @@ import { digest, files, implement, Refusal, type Eye, type Files, type Item, typ
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
+import { createLinkMarks } from "./marks.ts";
 
 const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
@@ -29,11 +30,16 @@ function target(vault: Files, path: string, action: Away, archive: string) {
 
 export default implement(lifecycleModule, async context => {
   const register = await new Promise<FileRegister>((resolve, reject) => {
-    const stop = context.items(fileRegister, items => {
-      stop();
+    let stop: (() => void) | undefined;
+    let done = false;
+    stop = context.items(fileRegister, items => {
+      if (done) return;
+      done = true;
+      stop?.();
       if (items[0]) resolve(items[0].load());
       else reject(new Refusal("off", fileRegister.name!));
     });
+    if (done) stop();
   });
   let sources: readonly Item<Record<never, never>, References>[] = [];
   await new Promise<void>(ready => context.items(reference, items => { sources = items; ready(); }));
@@ -50,7 +56,7 @@ export default implement(lifecycleModule, async context => {
     const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
     const available = sources;
     const [evidence, providers] = await Promise.all([proof(vault, path), Promise.all(available.map(item => item.load()))]);
-    const keys = register.keysOf(path);
+    const keys = register.keysOf(path, eye);
     const unknown = expected.filter(name => !available.some(item => item.module === name));
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
@@ -80,6 +86,7 @@ export default implement(lifecycleModule, async context => {
     gives: {
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
+      "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
       impact: async (input, eye) => (await preview(single(input), input.action, eye)).answer,

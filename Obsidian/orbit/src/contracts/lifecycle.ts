@@ -173,6 +173,7 @@ export const lifecycleModule = contract({
     way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
     deleteDialog,
     way("menu", deleteNote, { id: "lifecycle.delete-menu", at: "file", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
   ],
   follows: { move: { event: requested, runs: "once", feature: "lifecycle.crash-safe" } },
   skill: {
@@ -341,7 +342,6 @@ export const toBuild = {
   },
   gives: [
     restoreDialog, findsDialog, movesDialog, care,
-    give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
     give(waiting, { id: "lifecycle.waiting", feature: "lifecycle.notice-digest", data: {} }),
     command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
