@@ -92,6 +92,7 @@ export class Life {
     const watched = new Set<Element>();
     let watch: ResizeObserver | null = null;
     const end = this.#inWindow(win => {
+      if (typeof win.ResizeObserver !== "function") return nothing;
       watch = new win.ResizeObserver(entries => this.#safely(() => run(entries.map(entry => {
         const box = entry.borderBoxSize[0];
         return [entry.target, { width: box?.inlineSize ?? 0, height: box?.blockSize ?? 0 }] as const;
@@ -104,6 +105,17 @@ export class Life {
       delete(element) { if (watched.delete(element)) watch?.unobserve(element); },
       end,
     };
+  }
+
+  /** Watches one node for DOM mutations, ending with this life. */
+  observe(target: Node, options: MutationObserverInit, run: (records: readonly MutationRecord[]) => void): End {
+    if (this.ended) return nothing;
+    const view = ((target.ownerDocument ?? (target as Document)).defaultView ?? this.#around.win.peek()) as Win | null;
+    const Observer = view?.MutationObserver;
+    if (typeof Observer !== "function") return nothing;
+    const observer = new Observer(records => this.#safely(() => run(records)));
+    observer.observe(target, options);
+    return this.own(() => observer.disconnect());
   }
 
   /** Tells of what comes, goes or changes in these elements, and of what is added to the page itself. `watch` names the elements anew. */

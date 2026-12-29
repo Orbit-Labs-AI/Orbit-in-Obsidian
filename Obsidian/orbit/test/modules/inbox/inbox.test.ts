@@ -37,8 +37,8 @@ const titles = (entries: readonly Listed[]) => entries.map(one => one.kind + " "
 
 test("a task that an agent has submitted waits until the person accepts it, and nothing of his own does", async () => {
   const { me, agent, list, finish, orbit } = await alone();
-  const { tasks: [task] } = await me(createTask, { title: "Order the labels" });
-  await me(createTask, { title: "Some day" });
+  const { tasks: [task] } = await me(createTask, { title: "Order the labels", due: null });
+  await me(createTask, { title: "Some day", due: null });
   assert.deepEqual(await list(), []);
   await agent(submitTask, { tasks: [task!], report: "Ordered" }, { expect: orbit.me.get(tasks, task!)!.$.revision });
   const [one, ...rest] = await list();
@@ -245,7 +245,7 @@ test("in a team each of two people sees only what waits for him", async () => {
   const world = new World(14), hub = new Hub(world), devices = [new InTeam(world, modules, "gh-alice"), new InTeam(world, modules, "gh-bob")];
   for (const device of devices) await device.open();
   const [alice, bob] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
-  const { tasks: [task] } = await alice!.me(createTask, { title: "Print the book", assignees: [{ to: "person", person: "gh-bob" }] });
+  const { tasks: [task] } = await alice!.me(createTask, { title: "Print the book", due: null, assignees: [{ to: "person", person: "gh-bob" }] });
   const { thread } = await alice!.me(createComment, { on: { item: note }, text: "@bob look", names: [{ from: 0, to: 4, target: { to: "person", person: "gh-bob" } }] });
   await meet();
   assert.deepEqual([titles(await alice!.list()), titles(await bob!.list())], [[], ["assigned Print the book", "mention @bob look"]]);
@@ -316,7 +316,7 @@ test("inbox.task-deadline lets authorized callers set, move and clear task due d
   const world = new World(31), hub = new Hub(world), devices = [new InTeam(world, modules, "gh-alice"), new InTeam(world, modules, "gh-bob")];
   for (const device of devices) await device.open();
   const [alice, bob] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
-  const { tasks: [editable] } = await alice!.me(createTask, { title: "Needs a date", assignees: [{ to: "person", person: "gh-bob" }] });
+  const { tasks: [editable] } = await alice!.me(createTask, { title: "Needs a date", due: null, assignees: [{ to: "person", person: "gh-bob" }] });
   const { tasks: [locked] } = await alice!.me(createTask, { title: "Locked date", assignees: [{ to: "person", person: "gh-bob" }] });
   await alice!.me(setPermission, { tasks: [locked!], editing: "asker" }, { expect: alice!.orbit.me.get(tasks, locked!)!.$.revision });
   await meet();

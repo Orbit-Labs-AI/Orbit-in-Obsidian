@@ -7,6 +7,7 @@ import {
   editorModule,
   editorStatus,
   fields,
+  focusPanel,
   listDrafts,
   noteMarks,
   notePanels,
@@ -1058,5 +1059,25 @@ test(
 
     await device.close();
     assert.equal(fake.disposed(), true);
+  },
+);
+
+test(
+  "editor.focus-panel runs through the kernel reach handler and forwards to the mounted host",
+  { tags: ["editor.submit-keys"] },
+  async () => {
+    const world = new World(78);
+    const { device, orbit, fake } = await openDevice(world, [editor]);
+
+    const empty = await world.finish(orbit.me.call(focusPanel, {}, { press: orbit.press() }));
+    assert.deepEqual(empty.out, { focused: false });
+    assert.equal(fake.focusPanelCalls(), 1);
+
+    fake.setFocusPanelResult(true);
+    const hit = await world.finish(orbit.me.call(focusPanel, {}, { press: orbit.press() }));
+    assert.deepEqual(hit.out, { focused: true });
+    assert.equal(fake.focusPanelCalls(), 2);
+
+    await device.close();
   },
 );

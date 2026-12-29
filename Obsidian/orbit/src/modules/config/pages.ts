@@ -682,7 +682,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [
