@@ -1,4 +1,4 @@
-import { deleteSearch, find, forgetSearches, itemSources, keepRecent, openPlace, openSearch, recentSearches, rememberSearch, savedSearches, saveSearch, searchMoved, searchView, type Answer, type FindInput, type Found } from "../../../src/contracts/search.ts";
+import { deleteSearch, find, forgetSearches, itemSources, keepRecent, openPlace, openSearch, recentSearches, rememberSearch, replaceMagnifier, savedSearches, saveSearch, searchModule, searchMoved, searchView, type Answer, type FindInput, type Found } from "../../../src/contracts/search.ts";
 import { contract, implement, type Module, type Of } from "../../../src/kernel/index.ts";
 import { kept } from "../../../src/modules/search/kept.ts";
 import { page } from "../../../src/modules/search/page/index.ts";
@@ -11,7 +11,7 @@ export type Walk = {
 };
 
 const search = contract({
-  id: "search", collections: [recentSearches, savedSearches], settings: [keepRecent],
+  id: "search", collections: [recentSearches, savedSearches], settings: [keepRecent, replaceMagnifier],
   operations: { deleteSearch, find, forgetSearches, openPlace, openSearch, rememberSearch, saveSearch }, signals: [searchMoved], points: [itemSources], gives: [searchView],
 });
 const note = (n: number): Found => ({
@@ -53,4 +53,5 @@ const play = implement(search, context => {
   };
 });
 
+export const live: readonly Module[] = [{ of: searchModule, load: () => import("../../../src/modules/search/index.ts") }];
 export const modules: readonly Module[] = [{ of: search, load: async () => ({ default: play }) }];

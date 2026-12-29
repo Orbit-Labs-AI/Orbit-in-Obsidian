@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
 import { clipboard, workers } from "./services.ts";
@@ -181,7 +181,7 @@ export const openSearch = operation({
 });
 
 export const openPlace = operation({
-  id: "search.open-place", feature: "search.open-place", does: "read", agent: "may",
+  id: "search.open-place", feature: "search.open-place", does: "read", agent: "may", uses: [files],
   name: { zh: "在原处打开", en: "Open at its place" },
   what: { zh: "打开笔记或附件，停在指定的位置，并标出要找的文字。", en: "Opens a note or an attachment at a place in it and marks the words that were looked for." },
   input: shape({
@@ -303,8 +303,8 @@ export const searchMoved = signal<Of<(typeof reading)["notes"]>>({ id: "search.m
 
 export const replaceMagnifier = setting({
   id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", at: "files/search", order: 10,
-  name: { zh: "放大镜打开 Orbit 的搜索", en: "The magnifier opens Orbit's search" },
-  what: { zh: "左侧边栏的放大镜打开 Orbit 的搜索，同时查找任务、评论和项目。Obsidian 自带的搜索仍然可以打开。", en: "The magnifier in the left sidebar opens Orbit's search, which also finds tasks, comments and projects. Obsidian's own search can still be opened." },
+  name: { zh: "放大镜打开 Orbit 搜索", en: "Use Orbit for the magnifier" },
+  what: { zh: "放大镜也能找到任务和评论；要更换快捷键，请在 Obsidian 的快捷键设置中搜索“打开搜索”。", en: "The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings." },
   words: [{ zh: "放大镜 搜索 替换 自带 恢复 原来的搜索", en: "magnifier search replace builtin native restore obsidian search" }],
   says: {
     on: { zh: "在这台设备上，放大镜打开 {Orbit 的搜索}。", en: "On this device, the magnifier opens {Orbit's search}." },
@@ -319,13 +319,13 @@ export const closedFolders = setting({
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
   says: {
     none: { zh: "搜索 {所有文件夹}。", en: "Search looks through {all folders}." },
-    one: { zh: "搜索不包括 {1 个文件夹}。", en: "Search leaves out {1 folder}." },
-    some: { zh: "搜索不包括 {# 个文件夹}。", en: "Search leaves out {# folders}." },
+    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {1 folder}." },
+    some: { zh: "搜索不包括{这些文件夹}。", en: "Search leaves out {these folders}." },
   },
 });
 
 export const keepRecent = setting({
-  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", at: "files/search", order: 30,
+  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", at: "files/search-more", order: 30,
   name: { zh: "记住最近的搜索", en: "Remember recent searches" },
   what: { zh: "只保存在这台设备上，可以随时清除。", en: "They stay on this device and can be cleared at any time." },
   words: [{ zh: "搜索 历史 记录 清除", en: "search history recent clear" }],
@@ -407,17 +407,25 @@ export interface Ranker {
 /** Who can put the best finds in order, such as a decision model at a service. */
 export const rankers = point<{ readonly where: "device" | "service" }, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
 
-export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "side", type: "orbit-search", input: openSearch.input });
+export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "left", type: "orbit-search", input: openSearch.input, instead: { type: "search", when: replaceMagnifier } });
 
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
   what: { zh: "在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。", en: "Finds things in notes, attachments, tasks and comments. You and your agents use the same search." },
   collections: [recentSearches, savedSearches],
-  operations: { copyFound, deleteSearch, find, forgetSearches, rebuildIndex, rememberSearch, saveSearch, searchStatus },
+  operations: { copyFound, deleteSearch, find, forgetSearches, openPlace, openSearch, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],
-  settings: [closedFolders, keepRecent],
+  settings: [closedFolders, keepRecent, replaceMagnifier],
   points: [fileReaders, itemSources, rankers, vectorMakers],
-  gives: [searchView],
+  gives: [
+    searchView,
+    settingsPart({ id: "search.index", feature: "search.status", name: { zh: "搜索索引", en: "Search index" }, icon: "search", at: "files/search-more", order: 40 }),
+    command(openSearch, { icon: "search" }),
+    command(openSearch, { id: "search.obsidian", name: { zh: "用 Obsidian 搜索", en: "Search in Obsidian" }, icon: "search", input: { with: "obsidian" } }),
+    way("link", openSearch, { id: "search.link" }),
+    way("menu", openSearch, { id: "search.folder", at: "file", only: ["folder"], group: "open", icon: "search", name: { zh: "在文件夹中搜索", en: "Search in this folder" } }),
+    way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
+  ],
   skill: {
     zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文，附件用 search.list-excerpts。被拒绝为 unsure 说明笔记已经改动，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
     en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since; read attachments with search.list-excerpts. If that is refused as unsure, the note has changed since: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
