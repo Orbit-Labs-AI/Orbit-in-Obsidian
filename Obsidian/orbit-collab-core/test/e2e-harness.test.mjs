@@ -19,7 +19,7 @@ import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
   runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf, LaunchFailure, pluginFailures, startProblems,
 } from "../e2e/runner.mjs";
-import { Cdp, cpuSecondsOf, createProcessSampler, launchArgs, mainProcessOf, ownsProcess, parseProcessTable, parseWindowsProcessTable, prepareAttachedTarget, recorderProblems, stopProcess, taskkillArgs, WINDOWS_PS_ARGS } from "../e2e/host.mjs";
+import { Cdp, cpuSecondsOf, createProcessSampler, Host, launchArgs, mainProcessOf, ownsProcess, parseProcessTable, parseWindowsProcessTable, prepareAttachedTarget, recorderProblems, stopProcess, taskkillArgs, WINDOWS_PS_ARGS } from "../e2e/host.mjs";
 import { createEnv, destroyEnv, gitEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
 import { startMockGitHub, sampleState, matchesEtag, LOOPBACK_HOST } from "../e2e/mock-github.mjs";
 import { comparePerf, createPerfRecorder, perfTable, summarize } from "../e2e/perf.mjs";
@@ -390,6 +390,11 @@ describe("e2e hosts", () => {
     const macArgs = launchArgs({ userdata: "/tmp/u", port: 9350, platform: "darwin" });
     assert.ok(macArgs.includes("-ApplePersistence"));
     assert.ok(macArgs.includes("--use-mock-keychain"));
+    assert.ok(!macArgs.includes("--no-sandbox"));
+    assert.ok(!winArgs.includes("--no-sandbox"));
+    const linuxArgs = launchArgs({ userdata: "/tmp/u", port: 9350, platform: "linux" });
+    assert.ok(linuxArgs.includes("--no-sandbox"));
+    assert.ok(linuxArgs.includes("--use-mock-keychain"));
 
     assert.deepEqual(taskkillArgs(401, { force: false, tree: true }), ["/PID", "401", "/T"]);
     assert.deepEqual(taskkillArgs(401, { force: true, tree: true }), ["/PID", "401", "/T", "/F"]);
@@ -420,6 +425,28 @@ describe("e2e hosts", () => {
     finish([]);
     await again;
     assert.equal(listings, 2);
+  });
+
+  it("a DevTools timeout names the Electron log tail so a launch failure shows its OS error", async () => {
+    const server = net.createServer();
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+    await new Promise(resolve => server.close(resolve));
+    const dir = await mkdtemp(path.join(os.tmpdir(), "orbit-devtools-log-"));
+    const log = path.join(dir, "obsidian.log");
+    const reason = "FATAL: Running as root without --no-sandbox is not supported. See https://crbug.com/638180.";
+    await writeFile(log, reason + "\n");
+    try {
+      const host = new Host({ name: "obsidian", port, log });
+      await assert.rejects(host.devtoolsVersion(80), error => {
+        assert.match(error.message, /did not answer within 80 ms/);
+        assert.ok(error.message.includes(log));
+        assert.ok(error.message.includes(reason));
+        return true;
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("a DevTools socket that never opens fails within its timeout instead of hanging", async () => {
