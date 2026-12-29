@@ -5,7 +5,7 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
+  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
@@ -97,7 +97,7 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   deepStrictEqual(item(now({ held: 2, asks: 2 })), { words: ["2 项等你决定", "2 for you to decide"], tone: "attention" });
   const at = now({ since: settled.since as Status["since"] }), asking = now({ phase: "working", since: "2026-12-29T10:09:00.000Z" as Status["since"] });
   deepStrictEqual(calm(at, asking), at);
-  const apart = { ...at, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
+  const apart = { ...at, apart: true, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
   deepStrictEqual(calm(apart, asking), apart, "what the carrier has to say doesn't vanish while it asks for news");
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
@@ -146,8 +146,10 @@ test("a local branch with separate commits and staged edits is neither Synced no
   await a.git("add", "Staged.md");
   const { road, call } = await open(t, { team: true, carrier: "git" });
   road.state = await a.now();
+  strictEqual(road.state.phase, "settled");
   strictEqual(road.state.ownCommits, undefined);
   match(road.state.says?.en ?? "", /separate commits or staged edits/);
+  strictEqual((await call(syncNow, {})).apart, true);
   const status = await call(syncStatus, {});
   const result = await call(syncSettle, {});
   deepStrictEqual([said(status).mark, item(status).tone, result.settled], ["waiting", "attention", false]);
