@@ -7,7 +7,7 @@ import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
 
 const KEPT = 10_000;
-const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
+const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];
 
 /**
  * One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts.
@@ -43,10 +43,10 @@ function pressed(pane: Pane, from: Text, to: Text): Edited[] | null {
 }
 
 /** What was changed in the first editor since then, first to last. What another editor of the note has handed on counts as it was typed there. null: that can't be told. */
-export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
+export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "doc" | "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
   const steps: Edited[][] = [];
   for (let at = pane ? lastEdit(pane) : null; at; at = at.before) {
-    if (at === mark) return steps.reverse().flat().map(({ changes, isExact, answers }) => ({ changes: changes!, isExact, answers }));
+    if (at === mark) return steps.reverse().flat().map(({ doc, changes, isExact, answers }) => ({ doc, changes: changes!, isExact, answers }));
     const { before, doc, isExact } = at;
     let keys: Edited[] | null = null;
     if (!isExact && before) for (const other of others) if ((keys = pressed(other, before.doc, doc))) break;
