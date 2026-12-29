@@ -123,7 +123,9 @@ test("solo grouping in Advanced uses the chosen interval for repeated agent upda
   const { device, world, sent } = await open(false, 0, [activity]);
   t.after(() => device.close());
   const { me } = device.orbit;
-  assert.ok(matchesWhen(groupMinutes.when, { workspace: me.workspace, form: "computer" }));
+  const { kind } = me.workspace;
+  assert.ok(kind === "solo");
+  assert.ok(matchesWhen(groupMinutes.when, { workspace: { kind }, form: "computer" }));
   assert.deepEqual([groupMinutes.level, groupMinutes.at, me.setting(groupMinutes)], ["advanced", "notify/tuning", 30]);
   await world.finish(me.call(updateSettings, { set: { [groupMinutes.id]: 15 }, for: "person" }));
   assert.equal(me.setting(groupMinutes), 15);
