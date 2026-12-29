@@ -37,7 +37,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
     count > 0 ? [{ id, waits, says: fill(words.counted, { name: label, n: count }), draw }] : [];
 
   const facts: readonly Fact<Talk>[] = [
-    { id: "count", name: words.replies, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
+    { id: "count", name: words.replyCount, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
     { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last }) => {
       const who = whoOf(last.$.made).words, { at } = last.$.made;
       return at ? sentence(words.lastBy, { who, when: h(Time, { at }) }) : who;
