@@ -215,8 +215,8 @@ export function packTextWithMap(source: string, mapText?: string): { readonly co
     return name;
   }
   const table = binding(), copy = binding();
-  const words = new Set<string>();
-  const edits: { pos: number; end: number; word: string; object: boolean }[] = [];
+  const counts = new Map<string, number>();
+  const candidates: { pos: number; end: number; word: string; object: boolean; bytes: number }[] = [];
   const api = new API();
   try {
     const file = api.createSourceFile("main.js", source);
@@ -228,9 +228,10 @@ export function packTextWithMap(source: string, mapText?: string): { readonly co
           const value = data(node);
           if (value !== undefined) {
             const word = typeof value === "string" ? value : JSON.stringify(value);
-            if (Buffer.byteLength(word) >= (object ? 28 : 18)) {
-              words.add(word);
-              edits.push({ pos: node.getStart(file.sourceFile), end: node.end, word, object });
+            const bytes = Buffer.byteLength(word);
+            if (bytes >= (object ? 20 : 10)) {
+              counts.set(word, (counts.get(word) ?? 0) + 1);
+              candidates.push({ pos: node.getStart(file.sourceFile), end: node.end, word, object, bytes });
               return;
             }
           }
@@ -244,7 +245,10 @@ export function packTextWithMap(source: string, mapText?: string): { readonly co
   } finally {
     api.close();
   }
-  const values = [...words].sort();
+  const edits = candidates.filter(c => c.object ? c.bytes >= 20 : c.bytes >= 16 || (counts.get(c.word) ?? 0) >= 2);
+  const freq = new Map<string, number>();
+  for (const e of edits) freq.set(e.word, (freq.get(e.word) ?? 0) + 1);
+  const values = [...freq.keys()].sort((a, b) => freq.get(b)! - freq.get(a)! || (a < b ? -1 : a > b ? 1 : 0));
   const index = new Map(values.map((word, i) => [word, i]));
   const packed = gzipSync(JSON.stringify(values), { level: 9 }).toString("base64");
   const replacements: Replacement[] = [
