@@ -2,7 +2,7 @@ import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, LastBody, ModelAnswer, ModelApi, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
 import { choices, consents, exchanges, payers, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net, type NetAnswer } from "../../contracts/services.ts";
-import { digest, leaving, Refusal, same, type Context, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
+import { digest, leaving, Refusal, same, type Context, type Eye, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { isHostRefusalReason } from "../../shared/model/exchange.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
@@ -25,7 +25,7 @@ export interface Standing { readonly terms: Terms | null; readonly plan: Plan | 
 export interface Rules<Known> {
   /** Reaches the keychain, once `auth` has given it. */
   keys(): Keys | undefined;
-  known(wanted: Wanted): Promise<Known>;
+  known(wanted: Wanted, signal?: AbortSignal): Promise<Known>;
   choiceRow(look: Look, work: Terms["work"]): Rec<typeof choices> | undefined;
   stands(look: Look, known: Known, wanted: Wanted & { readonly seal?: string | undefined }): Standing;
 }
@@ -144,7 +144,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
     return { terms: terms!, plan: plan! };
   };
   const find = async (wanted: Wanted & { readonly seal?: string }, signal: AbortSignal) => {
-    const all = await known(wanted);
+    const all = await known(wanted, signal);
     if (signal.aborted) throw ended("stopped");
     return { all, ...allowed(stands(context, all, wanted)) };
   };
@@ -337,7 +337,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
     used: (look: Look) => usedIn(look, context.now(), session, mine),
     spent: (look: Look) => ({ month: monthOf(context.now()), lines: spentIn(look, context.now(), session, mine) }),
     reserve: {
-      look: known,
+      look: (input: Wanted, eye: Eye) => known(input, eye.signal),
       do(tx: Tx, { exchange, ...asks }: Of<typeof reserveRequest.input>, all: Known) {
         const { refuses } = reserveRequest, { request } = asks, key = keyOf(request, exchange);
         if (tx.by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
