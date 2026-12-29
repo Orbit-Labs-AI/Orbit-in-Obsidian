@@ -1,3 +1,4 @@
+import { statusStamp } from "./old/finished.ts";
 import { watchPoint } from "../../shared/points.ts";
 import type { Choice, ItemCode, ItemNow, ItemTool, Line, Mark, Row, Seen, Step, Told } from "../../contracts/detail.ts";
 import { act } from "../../contracts/detail.ts";
@@ -311,7 +312,7 @@ export class Source {
     const held = this.held(row), solo = work.context.workspace.kind === "solo", project = index.project(key), projectName = this.name(project);
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
-    const closedAt = closed(row) ? writtenAt(stay.wrote(tasks, key, "status")) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
+    const closedAt = closed(row) ? writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
     const copyProject = row.project && stay.get(projects, row.project);
     const shown = {
       ...(row.$.private && { private: true as const }),
@@ -386,7 +387,7 @@ export class Source {
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
-      ...(closed(row) ? (() => { const at = writtenAt(stay.wrote(tasks, key, "status")); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { words: says.due, with: { day: { day: due } } } } : {}),
+      ...(closed(row) ? (() => { const at = writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { words: says.due, with: { day: { day: due } } } } : {}),
       ...(!readOnly && status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(!damaged(row) && may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
   }

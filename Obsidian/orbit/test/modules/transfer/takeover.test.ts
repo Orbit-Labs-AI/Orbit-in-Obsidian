@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
-import { offer, Orbit } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { groupMinutes } from "../../../src/contracts/notify.ts";
+import { settingLayout } from "../../../src/contracts/split.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
 import { switchSummary } from "../../../src/modules/transfer/dialog.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
+import { oldPlaces } from "../../../src/modules/transfer/places.ts";
 import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { transferDevice } from "../../../src/platform/services/transfer.ts";
+import { createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
+import { lab } from "../../platform/desktop/git/lab.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
@@ -119,7 +124,99 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(d.files.get(path), '{"autoPullInterval":10,"autoSaveInterval":10}');
     assert.equal(d.puts.includes(path), false);
   });
+  const notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
+  async function openSettings(ids: readonly string[]) {
+    const modules = [groupMinutes, settingLayout].map(setting => {
+      const id = setting.id.split(".")[0]!;
+      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
+      return { of, load: async () => ({ default: implement(of, () => ({})) }) };
+    });
+    const person = ids === team ? "linwei" : "me";
+    const world = new World(24), device = new TestDevice(world, modules, person);
+    const orbit = await world.finish(Orbit.open(device.host(), modules, {
+      workspace: { kind: ids === team ? "team" : "solo", name: "Test" }, person, language: "en",
+    }));
+    const d = setup(ids);
+    await d.start().take();
+    return {
+      ...d, world, me: orbit.me, close: () => world.finish(orbit.close()),
+      awake: (pendingIdentity = false) => world.finish(d.start().awake(orbit.me, pendingIdentity)),
+    };
+  }
+
+  it("first awake defers completion until the identity has durable settings", async () => {
+    const d = await openSettings(personal);
+    try {
+      d.files.set(split, '{"splitActive":false}');
+      await d.awake(true);
+      assert.equal((await d.machine.saved())?.sources, undefined);
+      assert.equal(d.me.explain(settingLayout).from, "normal");
+      await d.awake();
+      assert.equal(d.me.setting(settingLayout), "single");
+      assert.ok((await d.machine.saved())?.sources?.includes(split));
+    } finally { await d.close(); }
+  });
+
+  for (const [why, file, bad] of [
+    ["damaged split data ahead of the local off flag", split, "{damaged private data"],
+    ["a non-object", notify, "[]"],
+    ["a non-finite interval", notify, '{"foldMinutes":1e309}'],
+    ["an unknown layout", split, '{"layout":null}'],
+    ["a non-boolean split choice", split, '{"splitActive":"false"}'],
+  ] as const) {
+    it("first awake retries " + why + " without committing a partial choice", async () => {
+      const d = await openSettings(team);
+      try {
+        d.storage["split-explorer-off"] = '"1"';
+        d.files.set(notify, '{"foldMinutes":75}');
+        d.files.set(split, '{"layout":"lists"}');
+        const original = d.files.get(file)!;
+        d.files.set(file, bad);
+        await assert.rejects(d.awake(), { code: "unreadable" });
+        assert.equal((await d.machine.saved())?.sources, undefined);
+        assert.equal(d.me.explain(settingLayout).from, "normal");
+        assert.equal(d.me.explain(groupMinutes).from, "normal");
+        assert.equal(d.files.get(file), bad);
+        d.files.set(file, original);
+        await d.awake();
+        assert.equal(d.me.setting(settingLayout), "lists");
+        assert.equal(d.me.setting(groupMinutes), 75);
+      } finally { await d.close(); }
+    });
+  }
+
   for (const [name, ids] of [["team-dev23", team], ["personal-0.0.12", personal]] as const) {
+    it(name + " keeps the notification interval and split choice on first awake without replacing newer choices", async () => {
+      for (const [saved, storage, expected, newer] of [
+        [{ splitActive: false, layout: "lists" }, {}, "single"],
+        [{ splitActive: true, layout: "lists" }, {}, "lists"],
+        [{ layout: "panes" }, { "split-explorer-off": '"1"' }, "single"],
+        [{ splitActive: false }, { "split-explorer-off": '"0"', "split-explorer-split-off": "1" }, "panes"],
+        [{ splitActive: false }, {}, "lists", true],
+      ] as const) {
+        const d = await openSettings(ids);
+        try {
+          d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
+          d.files.set(split, JSON.stringify(saved));
+          Object.assign(d.storage, storage);
+          if (newer) {
+            await d.world.finish(d.me.call(updateSettings, { for: "person", set: { [groupMinutes.id]: 30 } }));
+            await d.world.finish(d.me.call(updateSettings, { for: "device", set: { [settingLayout.id]: "lists" } }));
+            d.files.set(notify, "{damaged private data");
+            await assert.rejects(d.awake(), { code: "unreadable" });
+            assert.equal((await d.machine.saved())?.sources, undefined);
+            d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
+          }
+          await d.awake();
+          assert.equal(d.me.setting(groupMinutes), newer ? 30 : 75);
+          assert.equal(d.me.setting(settingLayout), expected);
+          assert.equal(d.me.explain(settingLayout).from, "device");
+          assert.equal(d.files.get(notify), JSON.stringify({ foldMinutes: 75 }));
+          assert.equal(d.files.get(split), JSON.stringify(saved));
+          assert.deepEqual(d.storage, storage);
+        } finally { await d.close(); }
+      }
+    });
     it(name + " reads legacy settings and drafts on the first awake start only; old bytes stay", async () => {
       const d = setup(ids);
       const bundle = readStore(name + "-device-overlay");
@@ -185,6 +282,145 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
   });
+  async function repository(t: Parameters<typeof lab>[0], shared = false, rules = ".obsidian/\n") {
+    const { root, write, git, commit } = await lab(t);
+    await write(".gitignore", rules);
+    await write("Note.md", "initial");
+    const head = await commit();
+    const app = {
+      plugins: { manifests: {}, enabledPlugins: new Set(shared ? ["orbit-sync"] : []), plugins: shared ? {
+        "orbit-sync": { api: { status: () => ({ state: "synced", config: { state: "ok" } }) } },
+      } : {} },
+      vault: { configDir: ".obsidian", getName: () => "Vault", adapter: {
+        getBasePath: () => root,
+        exists: async (path: string) => path === ".git" || shared && path === "Tools/obsidian/sync.json",
+        list: async (path: string) => ({ folders: shared ? ["Tools"] : [], files: path === "Tools/obsidian" ? ["Tools/obsidian/sync.json"] : [] }),
+        stat: async (path: string) => shared && path === "Tools/obsidian" ? { type: "folder" } : null,
+      } },
+    };
+    const device = transferDevice(app as never, new AbortController().signal, {});
+    const inspect = () => loadTransferSupport({ details: device.readiness });
+    const track = async () => {
+      await git("config", "remote.origin.url", "https://example.invalid/origin");
+      await git("config", "branch.main.remote", "origin");
+      await git("config", "branch.main.merge", "refs/heads/main");
+      await git("update-ref", "refs/remotes/origin/main", await git("rev-parse", "HEAD"));
+    };
+    return { git, write, head, inspect, track, device };
+  }
+
+  it("Git delivery includes unstaged edits, new notes and staged changes", async t => {
+    const { git, write, inspect, track } = await repository(t);
+    await track();
+    assert.equal((await inspect()).allSent?.(), true);
+    await write("Note.md", "unsent");
+    assert.equal((await inspect()).allSent?.(), false);
+    await write("Note.md", "initial");
+    await write("Draft.md", "new");
+    assert.equal((await inspect()).allSent?.(), false);
+    await git("add", "Draft.md");
+    assert.equal((await inspect()).allSent?.(), false);
+  });
+  for (const setting of ["precomposeUnicode", "autocrlf", "fileMode", "excludesFile"] as const) {
+    it(`a clean worktree stays sent with core.${setting}`, async t => {
+      const { git, write, inspect, track } = await repository(t, false, "");
+      const value = setting === "excludesFile" ? ".git/extra-excludes" : setting === "fileMode" ? "false" : "true";
+      await git("config", "core." + setting, value);
+      if (setting === "excludesFile") {
+        await write(value, ".obsidian/\n");
+        await write(plugins, "[]");
+      } else {
+        if (setting === "fileMode") await git("update-index", "--chmod=+x", "Note.md");
+        else {
+          if (setting === "autocrlf") await write("Note.md", "line\r\n");
+          else await write("Cafe\u0301.md", "line\n");
+          await git("add", "-A");
+        }
+        await git("commit", "-qm", "worktree settings");
+        if (setting === "autocrlf") await write("Note.md", "line\r\n");
+      }
+      await track();
+      assert.equal(await git("--no-optional-locks", "status", "--porcelain"), "");
+      const support = await inspect();
+      if (setting === "excludesFile") assert.equal(support.listIsLocal?.(), true);
+      assert.equal(support.allSent?.(), true);
+    });
+  }
+
+  it("a solo Git vault must carry the records folder", async t => {
+    const { write, inspect, track } = await repository(t);
+    await track();
+    await write(".gitignore", ".obsidian/\nOrbit-Ob/\n");
+    assert.equal((await inspect()).carrierReady?.(), false);
+  });
+  it("an earlier team settings file does not share a Git-excluded plugin list", async t => {
+    const { inspect, track, write, git, device } = await repository(t, true);
+    await track();
+    assert.equal((await device.readiness()).team, true);
+    const status = await inspect();
+    assert.equal(status.carrierReady?.(), true);
+    assert.equal(status.listIsLocal?.(), true);
+    await write(plugins, "[]");
+    await git("add", "-f", plugins);
+    assert.equal((await inspect()).listIsLocal?.(), false);
+  });
+  it("Git uses the branch's remote, allows local history and reports unsupported repositories without throwing", async t => {
+    const { git, write, head, inspect, track } = await repository(t);
+    const local = await inspect();
+    assert.equal(local.carrierReady?.(), true);
+    assert.equal(local.allSent?.(), true);
+    await git("config", "remote.backup.url", "https://example.invalid/backup");
+    await git("update-ref", "refs/remotes/backup/main", head);
+    assert.equal((await inspect()).carrierReady?.(), false);
+    await track();
+    assert.equal((await inspect()).allSent?.(), true);
+    await git("config", "branch.main.merge", "refs/heads/primary");
+    assert.equal((await inspect()).allSent?.(), false);
+    await git("update-ref", "refs/remotes/origin/primary", head);
+    assert.equal((await inspect()).allSent?.(), true);
+    await write(".git/shallow", head + "\n");
+    const stopped = await inspect();
+    assert.equal(stopped.carrierReady?.(), false);
+    assert.equal(stopped.allSent?.(), false);
+    assert.match(stopped.carrierProblem?.()?.en ?? "", /shallow/i);
+  });
+
+  it("an unavailable check never approves the switch or discards a missing reader", async () => {
+    const readers = new Set(oldPlaces.flatMap(place => place.by ?? []));
+    const guard = { zh: "保护清单", en: "Protection list" };
+    const support = await loadTransferSupport({
+      readers,
+      details: async () => ({ team: true, git: true, sync: false, policy: false, live() { throw new Error("unavailable"); } }),
+      guard: () => ({ unread: async () => [guard] }),
+    });
+    assert.equal(support.carrierReady?.(), false);
+    assert.equal(support.allSent?.(), false);
+    assert.equal(support.listIsLocal?.(), false);
+    assert.deepEqual(await support.unread!(), [guard]);
+    readers.delete("review.old");
+    assert.deepEqual((await support.unread!()).map(item => item.en).sort(), ["Protection list", "Reviews"]);
+    readers.add("review.old");
+    const offline = await loadTransferSupport({ readers, details: async () => { throw new Error("unavailable"); } });
+    assert.equal(offline.carrierReady?.(), false);
+    assert.ok((await offline.unread!()).length);
+  });
+
+  it("the real device probe follows native Sync's queue and active plugin list filter", async () => {
+    const { app, instance } = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ignoreFolders: [".obsidian"] });
+    Object.assign(app, {
+      plugins: { manifests: {}, plugins: {}, enabledPlugins: new Set() },
+      vault: { configDir: ".obsidian", getName: () => "Solo", adapter: { exists: async () => false, stat: async () => null, list: async () => ({ folders: [], files: [] }) } },
+    });
+    const device = transferDevice(app as never, new AbortController().signal, {});
+    const support = await loadTransferSupport({ details: device.readiness });
+    assert.equal(support.carrierReady?.(), true);
+    assert.equal(support.listIsLocal?.(), true);
+    instance.syncing = true;
+    assert.equal(support.allSent?.(), false);
+    instance.syncing = false;
+    instance.filter.ignoreFolders = [];
+    assert.equal(support.listIsLocal?.(), false);
+  });
   it("an off Orbit Sync counts as at rest and is not reported as active sync", () => {
     let state = "off";
     const app = {
@@ -231,6 +467,58 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(current["orbit:sync.run"], [{ modifiers: ["Mod", "Alt"], key: "s" }]);
     assert.equal((await d.machine.saved())?.pendingKeys, undefined);
   });
+  async function readiness() {
+    const readers = new Set(oldPlaces.flatMap(place => place.by ?? []));
+    const state = { native: "settled", legacy: "off", pending: false, sharesList: false };
+    const context = { readers, details: async () => ({ team: false, sync: true, git: false, policy: false, live: () => state }) };
+    const support = await loadTransferSupport(context);
+    const device = setup(personal);
+    const gate = new Switch({ ...device.machine, support });
+    return { readers, state, support, gate, device };
+  }
+
+  it("takes a local list only with a ready carrier and checks its health again at the press", async () => {
+    const { gate, state, support, device } = await readiness();
+    assert.equal(support.carrierReady?.(), true);
+    state.native = "unknown";
+    await assert.rejects(gate.take(), /sync/i);
+    assert.equal(device.puts.length, 0);
+    state.native = "settled";
+    await gate.take();
+    assert.deepEqual(device.puts, [plugins, "reload"]);
+  });
+  it("names the missing kind and accepts it as soon as its owner contributes the reader", async () => {
+    const { gate, readers, support } = await readiness();
+    readers.delete("review.old");
+    await assert.rejects(gate.verify(), /Reviews/);
+    readers.add("review.old");
+    assert.equal(support.recordsReady?.(), true);
+    await gate.verify();
+  });
+  it("queued uploads block the switch until everything is sent", async () => {
+    const { gate, state, support } = await readiness();
+    state.pending = true;
+    await assert.rejects(gate.verify(), { code: "pending" });
+    state.pending = false;
+    assert.equal(support.allSent?.(), true);
+  });
+  it("a plugin list shared with other devices blocks a switch even when sync is settled", async () => {
+    const { gate, state, support } = await readiness();
+    state.sharesList = true;
+    await assert.rejects(gate.verify(), { code: "shared" });
+    state.sharesList = false;
+    assert.equal(support.listIsLocal?.(), true);
+  });
+  it("reports a running sync only while the current carrier is actually working or settled", async () => {
+    const { state, support } = await readiness();
+    state.native = "working";
+    assert.equal(support.carrierRunning?.(), true);
+    assert.equal(support.allSent?.(), false);
+    state.native = "off";
+    assert.equal(support.carrierRunning?.(), false);
+    assert.equal(support.carrierReady?.(), false);
+  });
+
   it("loads TransferSupport lazily on prepare or take, never on sleep, and keeps default preview closed", async () => {
     const d = setup();
     let prepared = 0;

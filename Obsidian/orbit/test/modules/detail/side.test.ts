@@ -43,7 +43,7 @@ export async function begin(first: (task: TaskKey) => unknown = item => ({ item 
   return { world, orbit, pair, side, el, titles, kept, opened, reported, end, one, two, settle, open: async (item: Key) => { const shown = await world.finish(pair.open({ item })); await settle(); return shown; } };
 }
 
-test("held at the side, the item stands in the view, the next one opens there with a way back, and Obsidian keeps which", async () => {
+test("held at the side, the item stands in the view, the next one opens there with a way back, and Obsidian keeps which", { tags: ["detail.side"] }, async () => {
   const { world, orbit, el, side, titles, kept, reported, one, two, open, settle } = await begin();
   deepStrictEqual(reported, []);
   strictEqual(side.desk.top?.key, one);
@@ -61,7 +61,7 @@ test("held at the side, the item stands in the view, the next one opens there wi
   deepStrictEqual([side.desk.top?.key, titles.at(-1)], [one, "Print the plates"]);
 });
 
-test("an empty view says what it is for, and once it is closed items open elsewhere", async () => {
+test("an empty view says what it is for, and once it is closed items open elsewhere", { tags: ["detail.side"] }, async () => {
   const { el, pair, side, end, settle, reported } = await begin(() => ({}));
   match(el.textContent!, /it shows here/);
   strictEqual(pair.side, side);

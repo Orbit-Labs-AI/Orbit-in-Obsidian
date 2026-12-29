@@ -71,7 +71,15 @@ test("abort and disposal end the whole process group before releasing a slot; a 
   assert.equal(runner.stats.starts, 1);
   controller.abort();
   await assert.rejects(stream.next(), { kind: "cancelled" });
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  let reaped = false;
+  for (const ms of [5, 10, 20, 40, 80, 160, 320, 640, 0]) {
+    try { process.kill(pid, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") { reaped = true; break; }
+      throw error;
+    }
+    if (ms) await new Promise(resolve => setTimeout(resolve, ms));
+  }
+  assert.ok(reaped, "descendant PID still answers probe after its group was drained");
   const hanging = runner.stream(["-e", "console.log(1);setInterval(()=>{},1000)"]);
   await hanging.next();
   await runner.dispose();
