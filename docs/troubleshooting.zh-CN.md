@@ -8,7 +8,7 @@
 
 ## 在第三方插件列表里找不到 Orbit，或开启失败
 
-1. 检查目录层级。`main.js`、`manifest.json` 和 `styles.css` 必须直接位于 `<vault>/.obsidian/plugins/orbit/` 下。如果解压时多套了一层同名目录，`main.js` 就会落在第一层 `orbit` 里面的第二层 `orbit` 中。请把内层的文件移上来，保证 `plugins/` 下只有一层 `orbit`。
+1. 检查目录层级。`main.js`、`manifest.json` 和 `styles.css` 必须直接位于 `<vault>/.obsidian/plugins/orbit/` 下。如果解压时多套了一层同名目录，`main.js` 就会落在里面多出的那一层 `orbit` 文件夹中。请把内层的文件移上来，保证 `plugins/` 下只有一层 `orbit`。
 2. 检查 Obsidian 版本。Orbit 要求 `1.15.0` 或更高版本（见 `Obsidian/orbit/manifest.json`）。在 Obsidian 的 “关于” 设置里查看版本，版本过低时先升级 Obsidian。
 3. 复制插件文件后完全退出 Obsidian，再重新打开仓库。在 **设置** → “第三方插件” 中关闭安全模式（受限模式），点击已安装插件旁边的重新加载图标。
 4. 在 macOS 的访达中按 `Cmd+Shift+.`（Windows 勾选显示隐藏项目，Linux 按 `Ctrl+H`）显示以点开头的 `.obsidian` 目录。如果你使用的是安装器，确认填入的是包含 `.obsidian/` 的仓库根目录，而不是它的上一级文件夹。

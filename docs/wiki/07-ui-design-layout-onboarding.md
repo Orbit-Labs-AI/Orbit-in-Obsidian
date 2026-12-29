@@ -96,7 +96,7 @@ Window layout decides how wide the text of a note is, which icons stand in the r
 
 The status bar shows entries from the modules that are on, in their declared order: as many as fit, and the rest under **More**. **Status bar items** in the advanced settings of **General** keeps chosen entries out of the bar on this device; a hidden entry is still in the command palette. The ribbon shows the actions of the modules that are on and adds no icons of its own, so a module that is switched off leaves no icon behind. The window keeps one bar that can be used from the keyboard even when this module is off.
 
-The views and notes that open at every start form a list of their own. In a personal workspace it is your list. In a team vault your list stays on this device, and the team's list opens by itself only in a vault without a stored workspace; elsewhere it waits in **Window layout and tabs** beside the team's layouts. On a new vault without a stored workspace Orbit also opens its side views that need no input once in the right sidebar, and a reset can be undone.
+The views and notes that open at every start form a list of their own. In a personal workspace it is your list. In a team vault your list stays on this device, and the team's list opens by itself only in a vault where Obsidian has not stored a window layout yet; elsewhere it waits in **Window layout and tabs** beside the team's layouts. In such a new vault Orbit also opens its side views that need no input once in the right sidebar, and a reset can be undone.
 
 ### Offers from a team, tabs from your devices
 
@@ -127,7 +127,7 @@ The split view is the file list of Orbit. It stacks Obsidian's own file lists in
 
 ### Human and Agent file sections
 
-Every file belongs to one of two sections, **Human section** or **Agent section**, and the panes, the sidebar and the inspector all use the same assignment. The commands **Put this file into the Agent file section** and **Put this file into the Human file section** change it without moving the file. Several selected items change in one step, which can be undone. Agent logs and Agent notes stay collapsed in the Human panes until **Show or hide Agent logs** or **Show or hide Agent notes** reveals them, for a pane or for a folder.
+Every file belongs to one of two sections, **Human section** or **Agent section**, and the panes and the sidebar use the same assignment. The commands **Put this file into the Agent file section** and **Put this file into the Human file section** change it without moving the file. Several selected items change in one step, which can be undone. Agent logs and Agent notes stay collapsed in the Human panes until **Show or hide Agent logs** or **Show or hide Agent notes** reveals them, for a pane or for a folder.
 
 Rules decide the rest. **Device section rules** sends what matches to the Agent section, or with `!` in front to the Human section, and `AGENTS.md` is the rule a new device starts with. **Where file section moves save** decides whether a change becomes a vault rule that every device follows or stays on this device; a path that is not confirmed as shareable stays on this device in any case. Files that begin with a dot go to the Agent section at first, because programs write most of them, and they are listed only on request and only on a computer.
 
@@ -135,7 +135,7 @@ Rules decide the rest. **Device section rules** sends what matches to the Agent 
 
 A pane can be created, renamed, reordered or hidden in **Manage panes**, and top-level folders can be assigned to it; a folder that is reassigned takes its contents along. Folder icons beside the name of a pane limit it to one folder. A pane collapses to one row, and dragging a divider saves both heights on this device. With a keyboard the dividers can be focused and resized, and a screen reader is told what changed.
 
-Moving files is one operation, `split.move`. It checks the rights of everything inside before it starts and at every step, updates the links that point to the moved files, and never replaces a file. If a move is interrupted, Orbit does not decide by itself what to do after a restart: it asks whether to move the rest, to take back what was moved or to leave it as it is. Dragging between panes does the same; on a phone you hold an item and choose **Move to a folder…**. **Undo the last action in Files** takes back the last step in the file list, whatever it was, and the history of this device keeps named snapshots that can be restored.
+When files are moved, Orbit checks the rights of everything inside before it starts and at every step, updates the links that point to the moved files, and never replaces a file. If a move is interrupted, Orbit does not decide by itself what to do after a restart: it asks whether to move the rest, to take back what was moved or to leave it as it is. Dragging between panes does the same; on a phone you hold an item and choose **Move to a folder…**. **Undo the last action in Files** takes back the last step in the file list, whatever it was, and the history of this device keeps named snapshots that can be restored.
 
 ### What an agent can do
 
