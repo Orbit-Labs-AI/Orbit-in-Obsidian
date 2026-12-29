@@ -14,7 +14,7 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. If there is only one advanced setting, it appears directly on the page. To go back to Orbit's normal value, press **Remove my choice**.
+Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. If there is only one advanced setting, Orbit shows it directly on the page. To go back to Orbit's normal value, press **Remove my choice**.
 
 ## Switch a feature off
 
@@ -38,6 +38,6 @@ On a computer, the icons in the ribbon and the entries in the status bar belong 
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. The **Workspace** row on the same page shows who this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. On the same page, the **Workspace** row shows who this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
 
 For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.

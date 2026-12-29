@@ -16,7 +16,7 @@ Orbit stores the key in this device's keychain, never in the vault, and never sy
 
 Set the model this device uses for answers, and how long it thinks before replying.
 
-Press **Choose a model** on **Agents** (or the model name in the summary sentence). Search by name or ID, select a model, and press the Use button (**Use this model** until one is chosen). Models that only lack an account can still be selected; models that cannot be used show the reason beside them. An agent can change the model choice and return the previous value for undo, though only you can choose which account pays or agree to send.
+Press **Choose a model** on **Agents** (or the model name in the summary sentence). Search by name or ID, select a model, and press the Use button (**Use this model** until one is chosen). Models that only lack an account can still be selected; models that cannot be used show the reason beside them. An agent can change the model choice and return the previous value for undo, but only you can choose the paying account or give permission to send content.
 
 If the model offers more than one **Thinking level**, pick one in that window or directly in the summary sentence on **Agents**. Higher levels think longer and write more tokens, which cost more. A level the model does not offer is never silently replaced.
 
