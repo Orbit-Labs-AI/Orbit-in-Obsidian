@@ -95,7 +95,7 @@ export function requests(now:()=>number) {
 type State="closed"|"locked"|"stranger"|"ready";
 export const guidance:Record<State,Words>={
   closed:{en:"Open Zotero on this computer and try again in 30 seconds.",zh:"请在这台电脑上打开 Zotero，30 秒后重试。"},
-  locked:{en:"Allow other applications on this computer to communicate with Zotero in its advanced settings.",zh:"请在 Zotero 的高级设置中允许此电脑上的其他应用与 Zotero 通信。"},
+  locked:{en:"Allow other applications on this computer to communicate with Zotero in its advanced settings.",zh:"请在 Zotero 的高级设置中允许这台电脑上的其他应用与 Zotero 通信。"},
   stranger:{en:"Check which application is using port 23119, then restart Zotero.",zh:"请检查哪个应用占用了 23119 端口，再重启 Zotero。"},
   ready:{en:"Zotero is ready.",zh:"Zotero 已连接。"}
 };

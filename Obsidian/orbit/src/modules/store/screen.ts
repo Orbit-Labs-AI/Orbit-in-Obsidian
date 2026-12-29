@@ -1,3 +1,4 @@
+import { readmePath } from "../../shared/orbit-root.ts";
 import {
   ensureStoreReadme,
   storeLayout,
@@ -137,14 +138,14 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
       });
 
       const readmeButton = h(Button, {
-        label: ["生成说明笔记", "Create Orbit/README.md"],
+        label: ["生成说明笔记", `Create ${readmePath}`],
         icon: "file-text",
         tone: "quiet",
         onPress: async from => {
           const result = await stay.call(ensureStoreReadme, {}, { press: screen.pressed(from.event) });
           readmeNote.value = result.out.created
-            ? ["已创建 Orbit/README.md。", "Created Orbit/README.md."]
-            : ["Orbit/README.md 已存在，未作覆盖。", "Orbit/README.md already exists and was left unchanged."];
+            ? [`已创建 ${readmePath}。`, `Created ${readmePath}.`]
+            : [`${readmePath} 已存在，未作覆盖。`, `${readmePath} already exists and was left unchanged.`];
         },
       });
 
