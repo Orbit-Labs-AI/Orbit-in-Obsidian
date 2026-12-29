@@ -20,10 +20,10 @@ export function each<T, U>([b, o, t]: Three<T>, f: (v: T, s: number) => U): Thre
   return [f(b, 0), f(o, 1), f(t, 2)]
 }
 export const pick = <T>(b: T, o: T, t: T) => o === b || o === t ? 2 : t === b ? 1 : 0
-export type Work = { steps: number; local: boolean }
-export function style<T extends string | boolean>(v: Three<string>, work: Work, read: (s: string) => T) {
+export type Work = { steps: number }
+export function style<T extends string | boolean>(v: Three<string>, read: (s: string) => T) {
   const [base, a, b] = each(v, read)
-  return work.local || a !== base && (b === base || a < b) ? a : b
+  return a !== base && (b === base || a < b) ? a : b
 }
-export const newline = (v: Three<string>, work: Work) => style(v, work, s => s.endsWith("\n"))
+export const newline = (v: Three<string>) => !v[1] || !v[2] ? (v[1] || v[2]).endsWith("\n") : style(v, s => s.endsWith("\n"))
 export const ordered = (base: Iterable<string>, a: Iterable<string>, b: Iterable<string>) => new Set([...base, ...[...a, ...b].sort()])

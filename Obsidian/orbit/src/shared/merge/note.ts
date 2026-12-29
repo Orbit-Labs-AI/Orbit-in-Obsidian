@@ -1,6 +1,6 @@
 import { banner, verdict } from "./old/review.ts"
 import { parse } from "../markdown/parser.ts"
-import { each, pick, newline, ordered, type Dispute, type Three, type Work } from "./types.ts"
+import { each, pick, newline, ordered, type Dispute, type Three } from "./types.ts"
 
 const sets = new Set("tags tag aliases alias cssclasses cssclass author agent reviewer types orbit_reviewers orbit_assignees orbit_editors orbit_notify_senders sources orbit_related".split(" "))
 const latest = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i
@@ -47,7 +47,7 @@ function page(s: string) {
   return { fields, body: s.slice(props.to + 1), review, props, duplicate }
 }
 
-export function header(input: Three<string>, work: Work) {
+export function header(input: Three<string>) {
   const pages = each(input, page)
   const conflicts: Dispute[] = []
   if (pages.some(p => p.duplicate)) {
@@ -74,7 +74,7 @@ export function header(input: Three<string>, work: Work) {
     }
     if (chosen === null && sets.has(key.toLowerCase())) chosen = union(was, o, t)
     if (chosen === null) {
-      chosen = work.local || (o && (!t || o < t)) ? o : t
+      chosen = (o && (!t || o < t)) ? o : t
       const line = (s?: string) => s === undefined ? "" : s + "\n"
       conflicts.push({ kind: "frontmatter", from: text.length, to: text.length + line(chosen).length,
         base: line(was), ours: line(o), theirs: line(t) })
@@ -83,5 +83,5 @@ export function header(input: Three<string>, work: Work) {
   }
   const body = each(pages, p => p.body)
   const keep = text !== "---\n" || (pages[0].props ? pages[1].props && pages[2].props : pages.some(p => p.props))
-  return { text: keep ? text + (newline(input, work) || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
+  return { text: keep ? text + (newline(input) || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
 }

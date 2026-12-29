@@ -1,40 +1,8 @@
-import { parse } from "../markdown/parser.ts"
+import { cut } from "./cut.ts"
 import { type Draft, type Three, type Kind, type Work, each, newline } from "./types.ts"
 import { count, raw, read, recount, type Part, type Row } from "./rows.ts"
 import { plan } from "./plan.ts"
 import { preserve, space } from "./keep.ts"
-
-function narrow([b, a, t]: Three<string>, work: Work, note: boolean) {
-  const limit = Math.min(b.length, a.length, t.length)
-  function common(n: number, prefix: boolean) {
-    let lo = 0, hi = n + 1
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >>> 1
-      work.steps++
-      const hit = prefix ? a.startsWith(b.slice(0, mid)) && t.startsWith(b.slice(0, mid))
-        : a.endsWith(b.slice(-mid)) && t.endsWith(b.slice(-mid))
-      if (hit) lo = mid
-      else hi = mid
-    }
-    return lo
-  }
-  const start = b.slice(0, common(limit, true)).lastIndexOf("\n") + 1
-  const end = b.indexOf("\n", b.length - common(limit - start, false))
-  const tail = end < 0 ? 0 : b.length - end - 1
-  const rows = each([b, a, t], s => s.slice(start, s.length - tail))
-  if (note) {
-    const prefix = b.slice(0, start)
-    if (/^[ \t>\d.)*+-]*<[a-z!?/]/im.test(prefix)) return null
-    const last = Math.max(...["```", "~~~", "$$", "%%"].map(mark => prefix.lastIndexOf(mark)))
-    if (last >= 0) {
-      const proof = prefix.slice(0, prefix.indexOf("\n", last) + 1)
-      work.steps += proof.split("\n").length
-      if (parse(proof).issues.some(i => i.kind.startsWith("unclosed"))) return null
-    }
-  }
-  return rows.every(s => s.trim() && !s.trimEnd().includes("\n") && !/^[ \t>#+*<~-]|^\d+[.)]|^(?:```|\$\$|%%)/.test(s)) ?
-    { start, rows, tail: b.slice(b.length - tail) } : null
-}
 
 function guard(parts: Part[]) {
   const empty = (p: Part) => p.v.flat().every(r => !r.text.trim())
@@ -94,17 +62,20 @@ function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
 }
 
 export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
-  const [base, a] = input, note = kind === "note", byLine = kind === "lines"
-  const window = base.length > 8192 ? narrow(input, work, note) : null
-  const v = each(window?.rows ?? input, (s, side) => read(s, side, note))
-  if (note) count(v)
-  const parts = plan(v, work, byLine)
-  preserve(parts, byLine)
-  guard(parts)
-  const result = render(parts, work.local && !a || newline(window?.rows ?? input, work), byLine)
-  if (window) {
-    result.text = base.slice(0, window.start) + result.text + window.tail
-    for (const c of result.conflicts) { c.from += window.start; c.to += window.start }
+  const base = input[0], note = kind === "note", byLine = kind === "lines"
+  const conflicts: Draft["conflicts"] = []
+  let text = "", from = 0
+  for (const piece of cut(input, note, work)) {
+    const v = each(piece.v, (s, side) => read(s, side, note))
+    if (note) count(v)
+    const parts = plan(v, work, byLine)
+    preserve(parts, byLine)
+    guard(parts)
+    const draft = render(parts, piece.to < base.length || newline(input), byLine)
+    text += base.slice(from, piece.from)
+    for (const c of draft.conflicts) conflicts.push({ ...c, from: c.from + text.length, to: c.to + text.length })
+    text += draft.text
+    from = piece.to
   }
-  return result
+  return { text: text + base.slice(from), conflicts }
 }

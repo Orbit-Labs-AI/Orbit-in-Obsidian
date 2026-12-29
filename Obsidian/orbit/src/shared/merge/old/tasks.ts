@@ -30,7 +30,7 @@ export function follow(codec: Codec, input: Three<string>, current: string, text
     if (away.has(id) || !other || !task || !moved || moved.data.createdAt !== base.data.createdAt || moved.data.createdBy !== base.data.createdBy) continue
     const rest = codec.withoutTask(current, task)
     if (!codec.readNote(rest)) continue
-    const joined = codec.mergeIntoNote(text, { base, other, keeps: mover === "ours" ? "here" : "other" }, context(path, { steps: 0, local: true }))
+    const joined = codec.mergeIntoNote(text, { base, other, keeps: mover === "ours" ? "here" : "other" }, context(path, { steps: 0 }))
     if (!joined) continue
     removed.push([task.start, current.length - rest.length])
     current = rest

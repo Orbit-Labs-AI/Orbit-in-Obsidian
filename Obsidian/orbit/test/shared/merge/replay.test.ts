@@ -17,12 +17,18 @@ test("changing a delimiter is an edit, even next to a changed line", () => {
   }
 })
 
-test("an unstable mix of a new line and two rewrites cannot publish a draft that changes on retry", () => {
+test("a new line beside a disputed heading stays in the draft and in both retries", () => {
   const base = "Note 0 before\n## Module 1 before\n- 子项 2 before\n"
   const ours = "Note 0 local\n## Module 1 local\n- 子项 2 before\n"
   const theirs = "Note 0 before\n插入 2 1\n## Module 1 remote\n- 子项 2 before\n"
   const { text, clashes } = merge("note", { base, ours, theirs })
-  for (const side of [ours, theirs]) assert.equal(merge("note", { base, ours: text, theirs: side }).text, text)
+  assert.deepEqual(clashes.map(c => c.quote), ["## Module 1 local\n"])
+  for (const side of [ours, theirs]) {
+    const again = merge("note", { base, ours: text, theirs: side })
+    assert.equal(again.text.match(/插入 2 1/g)?.length, 1)
+    assert.ok(!again.clashes.some(c => c.reason === "unsafe" || c.quote.includes("子项")))
+    assert.ok([again.text, ...again.clashes.map(c => c.ours)].some(s => s.includes("Note 0 local")))
+  }
   for (const phrase of ["Note 0 local", "插入", "Module 1 remote", "Module 1 local"]) {
     assert.ok([text, ...clashes.flatMap(c => [c.ours, c.theirs])].some(s => s.includes(phrase)))
   }

@@ -57,9 +57,9 @@ export function structured(raw: Three<string>, work: Work): Draft | null {
       return ids ? [...out.values()] : Object.fromEntries(out)
     }
     conflicts.push({ kind: "json", from: 0, to: 0, pointer, base: was, ours: x, theirs: y })
-    return work.local || (x && (!y || x < y)) ? a : b
+    return (x && (!y || x < y)) ? a : b
   }
-  return { text: format(join(values, [])!, style(raw, work, indent), newline(raw, work)), conflicts }
+  return { text: format(join(values, [])!, style(raw, indent), newline(raw)), conflicts }
 }
 
 export function jsonChoice(raw: string, clash: Clash, choice: string) {

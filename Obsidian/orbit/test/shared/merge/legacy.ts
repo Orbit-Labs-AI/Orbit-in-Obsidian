@@ -1,6 +1,6 @@
 import { createRequire } from "node:module"
 import { follow } from "../../../src/shared/merge/old/tasks.ts"
-import { locate, preview, type Clash } from "../../../src/shared/merge/index.ts"
+import { apply, locate, merge, type Result, type Clash } from "../../../src/shared/merge/index.ts"
 import { read } from "../../../src/shared/merge/rows.ts"
 import { space } from "../../../src/shared/merge/keep.ts"
 
@@ -10,17 +10,31 @@ const codec = {
   ...require("../../../../orbit-core/collab/task-note-merge.js"),
   ...require("../../../../orbit-core/collab/task-block.js")
 }
+function chooseOurs(result: Result) {
+  let text = result.text, shift = 0
+  const clashes = result.clashes.map(c => {
+    if (c.reason === "managed") return c
+    const chosen = apply(text, c, "ours")
+    if (chosen === null) throw new Error("Cannot apply a fresh " + c.kind + " choice: " + JSON.stringify(c))
+    const from = c.from + shift
+    shift += chosen.length - text.length
+    text = chosen
+    return c.kind === "json" ? c : { ...c, ...locate(text, from, from + c.ours.length) }
+  })
+  return { ...result, text, clashes }
+}
+
 type File = { path: string; base: Buffer | null; ours: Buffer; theirs: Buffer }
 export function mergeFile({ path, base, ours, theirs }: File) {
   const kind = path.endsWith(".md") ? "note" : path.endsWith(".txt") ? "text" : path.endsWith(".json") ? "json" : "lines"
   const input = { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString(), tasks: { path, codec } }
-  const value = preview(kind, input)
+  const value = chooseOurs(merge(kind, input))
   compare?.(kind, input, value, path)
-  return { content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
+  return { content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, base: c.base.replaceAll("\r\n", "\n"), ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
 }
 
 export function mergeText(base: string, ours: string, theirs: string) {
-  const result = preview("text", { base, ours, theirs })
+  const result = chooseOurs(merge("text", { base, ours, theirs }))
   return { text: result.text, conflicts: result.clashes }
 }
 

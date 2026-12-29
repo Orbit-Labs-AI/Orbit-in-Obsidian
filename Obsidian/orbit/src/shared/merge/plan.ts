@@ -27,7 +27,8 @@ function score(r: Row, q: Row, work: Work, single?: boolean) {
 function pair(base: Row[], own: Row[], work: Work, single: boolean, all: Row[], absent: Row[]) {
   const to = link(keys(base), keys(own), work)
   const sure = new Set<number>()
-  if (all.length * absent.length <= 90000) for (const [i, m, j, n] of gaps(to, own.length)) {
+  const size = (rows: Row[]) => rows.reduce((n, r) => n + 1 + terms(r).length, 0)
+  if (single || size(all) * size(absent) <= 90000) for (const [i, m, j, n] of gaps(to, own.length)) {
     const old = base.slice(i, m).filter(r => r.text.trim()), fresh = own.slice(j, n).filter(r => r.text.trim())
     const alone = old.length === 1 && fresh.length === 1
     for (const a of old) for (const b of fresh) {
@@ -187,7 +188,7 @@ function changes(region: Region, work: Work, single: boolean, remaining: Row[][]
         if (key !== 2 || mine[0]!.key !== other[0]!.key) return out.push(slot(own, [{ ...fixed, text: own[key][0]!.text }]))
       }
       if (mine[0]!.rank === other[0]!.rank && x.sure.has(p) && y.sure.has(p)) {
-        const [u, w] = [mine[0]!, other[0]!], flip = !work.local && w.text < u.text
+        const [u, w] = [mine[0]!, other[0]!], flip = w.text < u.text
         const [b, o, t] = each(own, join)
         const result = prose(flip ? [b, t, o] : [b, o, t], work)
         return out.push(slot(own, [{ ...u, text: result.text }], result.clash))
@@ -246,12 +247,12 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
     }
     pos = [i + 1, j + 1, k + 1]
   }
-  if (!work.local) for (const p of result) {
+  for (const p of result) {
     const [, x, y] = p.v
     if (p.clash && p.rows === x && y.length && (!x.length || join(y) < join(x))) p.rows = y
   }
   const ambiguous = result.some(p => p.clash)
-  if (v.every(rows => rows.length && !rows.some(r => r.list)) && !(work.local && ambiguous)) {
+  if (v.every(rows => rows.length && !rows.some(r => r.list))) {
     const same = link(keys(a), keys(b), work), shared = new Set(same)
     const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) => {
       const lost = base.filter((r, i) => before[i]! < 0 && word(r.text)).length > edits.filter(r => word(r.text)).length

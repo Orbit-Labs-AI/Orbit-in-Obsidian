@@ -33,14 +33,19 @@ export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "b
 }
 
 export function locate(text: string, from: number, to: number, left = 0, right = text.length) {
-  return { from, to, quote: text.slice(from, to), prefix: text.slice(Math.max(left, from - 64), from),
-    suffix: text.slice(to, Math.min(right, to + 64)), line: text.slice(0, from).split("\n").length - 1 }
+  const quote = text.slice(from, to)
+  let prefix = text.slice(Math.max(left, from - 64), from), suffix = text.slice(to, Math.min(right, to + 64))
+  if (quote && text.indexOf(quote) === text.lastIndexOf(quote)) {
+    prefix = prefix.replace(/^[\s\S]*\n(?=\r?\n)/, "")
+    suffix = suffix.replace(/^(\r?\n)[\s\S]*/, "$1")
+  }
+  return { from, to, quote, prefix, suffix, line: text.slice(0, from).split("\n").length - 1 }
 }
 
 function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
   if (kind === "json" || kind === "canvas") return structured(v, work)
   if (kind === "note" && v.some(s => s.startsWith("---"))) {
-    const h = header(v, work)
+    const h = header(v)
     const rest = mergeText(h.body, kind, work), n = h.text.length
     return { text: h.text + rest.text, conflicts: [...h.conflicts, ...rest.conflicts.map(c => ({ ...c, from: c.from + n, to: c.to + n }))] }
   }
@@ -56,26 +61,25 @@ const covers = (a: string, b: string) => {
   return i === rows.length
 }
 
-export const merge = (kind: Kind, input: Versions) => run(kind, input, false)
-export const preview = (kind: Kind, input: Versions) => run(kind, input, true)
-
-function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, local: boolean, verify = !local): Result {
-  const work = { steps: 0, local }
+export function merge(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions): Result {
+  const work = { steps: 0 }
   let origin: Result["origin"] = base === null ? "missing" : unrelated ? "unrelated" : "given"
   const done = (text: string, clashes: Clash[] = []): Result => ({ text, clashes, origin, steps: work.steps })
   const side = pick(base, ours, theirs)
   if (side && (!unrelated || ours === theirs)) return done(side === 1 ? ours : theirs)
-  const swap = !local && theirs < ours, first = swap ? theirs : ours, second = swap ? ours : theirs
+  const swap = theirs < ours, first = swap ? theirs : ours, second = swap ? ours : theirs
   const hold = (reason: Clash["reason"]) => done(first, [{ ...locate(first, 0, first.length), base: base ?? "",
     ours, theirs, kind: "text", reason }])
   const json = kind === "json" || kind === "canvas"
   const raw: Three<string> = [base ?? "", first, second], v = each(raw, clean)
-  if (!json && !local && origin === "given" && v[1] && v[2] &&
+  if (!json && origin === "given" && v[1] && v[2] &&
       (v[1].startsWith(v[2].trimEnd()) || v[2].startsWith(v[1].trimEnd()))) {
     const longer = v[1].length > v[2].length
     if (!v[0]) return done(longer ? first : second)
-    const old = new Set(words(v[0])), shared = new Set(words(longer ? v[2] : v[1]).filter(s => old.has(s)))
-    if (shared.size < 2 && [...shared].every(s => /^\p{Script=Han}$/u.test(s))) origin = "unrelated"
+    if (!(longer ? v[1] : v[2]).includes(v[0].trimEnd())) {
+      const old = new Set(words(v[0])), shared = new Set(words(longer ? v[2] : v[1]).filter(s => old.has(s)))
+      if (shared.size < 2 && [...shared].every(s => /^\p{Script=Han}$/u.test(s))) origin = "unrelated"
+    }
   }
   if (origin !== "given") {
     if (!json && covers(v[1], v[2])) return done(first)
@@ -85,21 +89,15 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
   const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
   if (!draft) return hold(managed ? "managed" : "unsafe")
-  const bom = style(raw, work, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, work, s => s.includes("\r\n"))
+  const bom = style(raw, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, s => s.includes("\r\n"))
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
-  if (!verify && !local) return done(text)
-  if (verify && !managed && text !== ours && text !== theirs) for (const side of [first, second]) {
-    const replay = run(kind, { base, ours: text, theirs: side }, false, false)
-    work.steps += replay.steps
-    if (replay.text !== text) return hold("unsafe")
-  }
   const at = (n: number) => bom.length + (cr ? show(draft.text.slice(0, n)).length : n)
   return done(text, draft.conflicts.map((c, i, all) => {
     const pos = locate(text, at(c.from), at(c.to), at(all[i - 1]?.to ?? 0), at(all[i + 1]?.from ?? draft.text.length))
-    if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
-    const a = local ? pos.quote : show(c.ours), b = show(c.theirs)
-    const clash: Clash = { ...c, ...pos, base: local ? c.base : show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
+    if (c.kind === "json") pos.quote = (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
+    const a = show(c.ours), b = show(c.theirs)
+    const clash: Clash = { ...c, ...pos, base: show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
     if (!json && all.length > 1) {
       const hits = places(text, clash)
       if (hits.length > 1) clash.repeat = [hits.indexOf(pos.from - pos.prefix.length), hits.length]

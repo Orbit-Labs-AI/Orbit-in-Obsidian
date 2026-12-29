@@ -57,7 +57,7 @@ export function preserve(all: Part[], lines: boolean) {
   for (const p of parts) {
     if (join(p.rows) === join(p.v[1]) || p.v.flat().some(r => r.literal)) continue
     const left = words(join(p.rows)), mine = words(join(p.v[1]))
-    const lost = [...gaps(align(mine, left, {local: true, steps: 0}), left.length)].flatMap(([a,b,c,d]) => c === d ? mine.slice(a,b) : [])
+    const lost = [...gaps(align(mine, left, {steps: 0}), left.length)].flatMap(([a,b,c,d]) => c === d ? mine.slice(a,b) : [])
     const nearby = parts.some(q => q.clash && Math.abs((q.v[1][0]?.index ?? Infinity) - (p.v[1][0]?.index ?? 0)) <= 2)
     const runs = phrases(p.v[1], nearby).flatMap(group => {
       const n = Math.max(4, Math.ceil(group.length / 2))
