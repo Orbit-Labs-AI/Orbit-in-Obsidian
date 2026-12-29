@@ -286,7 +286,7 @@ export const Dialog = component({
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
-              !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
+              !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), words: room.value.width < 480 ? "icon" : "unfold", toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
             const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;

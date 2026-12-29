@@ -505,6 +505,28 @@ export const dialog: readonly Proof[] = [
     }
     await screen.size(1100, 800, false);
   } },
+  { name: "on a narrow touch screen a dialog title stays on one line by folding the move control to its sign", async run({ screen }) {
+    await screen.size(360, 740, true);
+    await screen.rest(60);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.speak("zh");
+      orbit.wear("default-light", "16");
+      orbit.host.hands.value = { form: "computer", keyboard: "keys" };
+      orbit.stand("narrow-dialog", () => null, "width:320px");
+      orbit.openDialog(orbit.grounds.get("narrow-dialog")!, orbit.lives.get("narrow-dialog")!, { key: "proof:join", title: ["合并笔记", "Join notes"], start: {}, draw: () => [] });
+    });
+    await screen.rest(80);
+    const look = await screen.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const title = dialog.querySelector<HTMLElement>(".orbit-dialog-title")!, range = document.createRange();
+      range.selectNodeContents(title);
+      const move = dialog.querySelector<HTMLElement>(".orbit-dialog-move .orbit-unfolding-action")!;
+      return { lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size, titleWidth: Math.round(title.getBoundingClientRect().width), moveWords: move.getAttribute("data-words"), controls: Math.round(dialog.querySelector<HTMLElement>(".orbit-dialog-controls")!.getBoundingClientRect().width) };
+    });
+    assert.deepEqual([look.lines, look.moveWords], [1, "icon"], JSON.stringify(look));
+    await screen.key("Escape");
+  } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);
