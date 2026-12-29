@@ -667,7 +667,8 @@ export class Gate {
     const run = caller.run, until = caller.own ? caller.signal : run?.signal;
     if (run && leaves(operation)) caller = { ...caller, external: true };
     const call = new Call<O, P>(until && options.signal ? AbortSignal.any([until, options.signal]) : until ?? options.signal, String(++this.#next));
-    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
+    const release = this.#work.hold(operation.id);
+    return call.run(this.#once(operation, input, caller, { ...options }, call).finally(release), error => this.#report(operation.id, error, caller));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {

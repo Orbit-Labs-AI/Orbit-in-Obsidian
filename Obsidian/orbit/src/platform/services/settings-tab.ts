@@ -10,6 +10,7 @@ import {
   type SettingGroupItem,
 } from "obsidian";
 import type { SettingsTab, TabGroup, TabPage, TabRow } from "../../contracts/config.ts";
+import type { GuideHelp } from "../../shared/guide/index.ts";
 
 type SettingManager = {
   open(): void;
@@ -35,7 +36,13 @@ const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 export function createObsidianSettingsTab(
   app: App,
   plugin: Plugin,
-  options: { readonly name?: string; readonly icon?: string; readonly device: SettingsTab["device"] },
+  options: {
+    readonly name?: string;
+    readonly icon?: string;
+    readonly device: SettingsTab["device"];
+    readonly guide?: GuideHelp | undefined;
+    readonly language?: (() => "zh" | "en") | undefined;
+  },
 ): SettingsTabController {
   let currentGroups: readonly TabGroup[] = [];
   let registered = false;
@@ -123,11 +130,35 @@ export function createObsidianSettingsTab(
   };
 
   const toGroup = (group: TabGroup): SettingDefinitionGroup => {
+    const features = group.features;
     const def: ExtendedGroupDef = {
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
       cls: "orbit-settings-plain",
+      ...(group.heading && features?.length && options.guide ? {
+        extraButtons: [btn => {
+          const placeholder = btn.extraSettingsEl;
+          const link = !disposed && options.guide!.find(features);
+          if (!link) {
+            placeholder.remove();
+            return;
+          }
+          const doc = placeholder.ownerDocument;
+          const button = doc.createElement("button");
+          button.type = "button";
+          button.className = "orbit orbit-button orbit-guide-help";
+          button.dataset.tone = "quiet";
+          button.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            (manager() as { close?(): void } | undefined)?.close?.();
+            void options.guide!.open({ page: link.page, section: link.section }, event);
+          });
+          placeholder.replaceWith(button);
+        }],
+      } : {}),
       items: group.rows.map(toItem),
     };
     return def;

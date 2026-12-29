@@ -1,4 +1,5 @@
-import { getLanguage, Notice, Plugin } from "obsidian";
+import { ButtonComponent, getLanguage, Notice, Platform, Plugin, requireApiVersion } from "obsidian";
+import { beginBuild } from "./platform/services/system-build.ts";
 import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
@@ -33,6 +34,8 @@ export default class OrbitPlugin extends Plugin {
   shell: Shell | undefined;
   exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
+  #build: ReturnType<typeof beginBuild> | undefined;
+  #startNotice: Notice | undefined;
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
   #pages: PagesRuntime | undefined;
@@ -77,8 +80,9 @@ export default class OrbitPlugin extends Plugin {
 
   override async onload() {
     this.ready = this.#open().catch(error => {
+      this.#build?.failed();
       console.error(error);
-      new Notice(failed[getLanguage().startsWith("zh") ? "zh" : "en"], 10000);
+      this.#startNotice = new Notice(getLanguage().startsWith("zh") ? "Orbit 未能完成启动。" : "Orbit could not finish starting.", 10000);
     });
   }
 
@@ -95,6 +99,36 @@ export default class OrbitPlugin extends Plugin {
     if (missing) return tell(missing);
     const life = new AbortController();
     this.register(() => life.abort());
+    const updateProblem = { zh: "未能保存或恢复本机版本。当前启动不受影响。", en: "Could not save or restore this build. Startup is unaffected." };
+    const boot = this.#build = beginBuild(this.app, this.manifest.version, requireApiVersion, !Platform.isMobile, life.signal, {
+      problem: () => { if (!life.signal.aborted) tell(updateProblem); },
+      flush: async () => {
+        const result = await this.#services?.leaving.trigger();
+        if (result?.timedOut) throw new Error("Pending work did not finish");
+      },
+      offer: restore => {
+        if (life.signal.aborted) return;
+        this.#startNotice?.hide();
+        const body = document.createDocumentFragment();
+        body.createDiv({ text: language === "zh" ? "Orbit 已有两次未能启动。" : "Orbit failed to start twice." });
+        const button = new ButtonComponent(body.createDiv({ cls: "setting-item-control" }))
+          .setButtonText(language === "zh" ? "恢复上次可用的版本" : "Restore the last working build");
+        const notice = new Notice(body, 0);
+        button.onClick(async event => {
+          if (!event.isTrusted || life.signal.aborted) return;
+          button.setDisabled(true);
+          try {
+            if (!await restore()) tell({ zh: "已恢复上次可用的版本。重启 Obsidian 后生效。", en: "Build restored. Restart Obsidian to use it." });
+            notice.hide();
+          } catch {
+            button.setDisabled(false);
+            tell(updateProblem);
+          }
+        });
+        life.signal.addEventListener("abort", () => notice.hide(), { once: true });
+      },
+    });
+    this.registerDomEvent(window, "pagehide", boot.close);
     const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
@@ -128,6 +162,7 @@ export default class OrbitPlugin extends Plugin {
     const pause = async () => {
       if (sleeping) return this.#closing;
       sleeping = true;
+      boot.close();
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
@@ -199,7 +234,7 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      } });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek() });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
@@ -226,7 +261,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -248,7 +283,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, version: this.manifest.version, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {
@@ -309,11 +344,15 @@ export default class OrbitPlugin extends Plugin {
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
+        boot.failed();
         console.error(error);
         if (this.shell) this.shell.detach([failed.zh, failed.en]);
         tell(failed);
         await this.close();
       });
+      void opening.then(() => {
+        if (!this.#closing && this.ready === opening && this.running?.orbit) boot.attached(this.running.orbit);
+      }).catch(() => tell(updateProblem));
     };
     restart();
     await this.ready;
@@ -337,6 +376,7 @@ export default class OrbitPlugin extends Plugin {
   }
 
   close(): Promise<void> {
+    this.#build?.close();
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;
@@ -368,5 +408,5 @@ export default class OrbitPlugin extends Plugin {
     })();
   }
 
-  override onunload() { return this.close(); }
+  override onunload() { this.#startNotice?.hide(); return this.close(); }
 }

@@ -659,7 +659,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     }
     for (const group of page.groups ?? []) {
       for (const { part, after } of group.parts ?? []) {
-        if (after !== "ui.look" && after !== "identity.workspace" && !settingsById.has(after)) {
+        if (after !== undefined && after !== "ui.look" && after !== "identity.workspace" && !settingsById.has(after)) {
           fail(`pages.jsonl: ${part} after ${after}, which is no setting`);
         }
       }

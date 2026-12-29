@@ -5,6 +5,8 @@ import type { Clock, Keep } from "./draft.ts";
 import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { GuideDeviceHotkeys, GuidePlatform } from "../shared/guide/index.ts";
+import type { GuideHelp } from "./guide-help.ts";
 import type { Room } from "./parts/margin/layout.ts";
 import type { MarginContent } from "./parts/margin/margin.ts";
 import type { Line } from "./parts/menu/lines.ts";
@@ -56,6 +58,10 @@ export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly home: Ground;
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
   readonly life: Life;
+  readonly guide?: GuideHelp | undefined;
+  readonly platform?: GuidePlatform | undefined;
+  hotkeys?(): GuideDeviceHotkeys;
+  renderMarkdown?(markdown: string, container: HTMLElement, life: Life): Promise<void>;
 }
 
 /** What is open in the window of notes: a note, a canvas or a PDF. */

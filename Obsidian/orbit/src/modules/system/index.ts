@@ -1,0 +1,51 @@
+import { clipboard } from "../../contracts/services.ts";
+import { diagnostic, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
+import { implement, leaving } from "../../kernel/index.ts";
+import { buildHandlers } from "./build/index.ts";
+import { careHandlers } from "./care/index.ts";
+import { DeviceLog } from "./log.ts";
+import { readerHandlers } from "./reader/index.ts";
+
+export default implement(systemModule, (context, caller) => {
+  const care = careHandlers(context, caller);
+  const reader = readerHandlers(context, caller);
+  const log = new DeviceLog(context);
+  context.hear(diagnostic, (entry, from) => {
+    if (log.record(entry, Math.floor(context.now()))) context.work.once("save-log", "idle", async caller => { await caller.call(flush, {}); }, from);
+  });
+  context.hear(leaving, async (_, caller) => {
+    if (log.stats(context).pending) await caller.call(flush, {});
+  });
+  const health = context.has(recordHealth) ? context.use(recordHealth) : undefined;
+  if (health) context.defer(health.watch((count, newer) =>
+    context.emit(diagnostic, { step: newer ? "store.newer" : "store.aside", count, level: count ? "warning" : "resolved" })));
+
+  const build = buildHandlers(context);
+  return {
+    operations: {
+      ...build.operations, ...care.operations,
+      ...reader.operations,
+      recent: filter => log.recent(filter),
+      stats: (_, eye) => log.stats(eye),
+      flush: tx => log.save(tx),
+      copyReport: { async run(_, turn) {
+        const entries = log.recent().map(row => ({ ...row, at: new Date(row.at).toISOString() }));
+        await context.use(clipboard, turn).write({ text: JSON.stringify({ version: health?.version, entries }) });
+      } },
+    },
+    gives: {
+      ...build.gives, ...care.gives,
+      ...reader.gives,
+      "system.status": (stay, show) => {
+        const stop = log.watch(() => show({ words: log.aside ? stay.say(log.newer ? log.warning : { zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
+        stay.leaving(stop);
+      },
+      "system.state": (_, show) => log.watch(() => show(log.aside ? [{
+        kind: "item", id: "system.unread", icon: "activity", name: log.warning, waits: true, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
+      }] : [])),
+      "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, acts: [{ opens: logDialog, name: { zh: "打开日志", en: "Open log" } }] }]),
+      "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },
+      "system.device-report": async (screen, stay) => { (await import("./screen.ts")).showLog(screen, stay, log); },
+    },
+  };
+});

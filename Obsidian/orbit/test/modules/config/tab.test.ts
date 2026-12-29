@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import {
@@ -50,6 +51,22 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 }
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
+
+test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
+  const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({
+    id, module: "system", data: { id, at: id === "system.state" ? "maintenance" : "maintenance/tools", order: 1 }, code: undefined, async load() { throw Error("not opened"); },
+  }));
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
+  const groups = buildTabGroups({ host: fakeHost(), stay, modules: [], parts });
+  const page = groups.flatMap(g => g.rows).find(row => row.id === "maintenance");
+  assert.ok(page && isPage(page));
+  const rows = page.groups.flatMap(g => g.rows);
+  assert.ok(rows.some(row => row.id === "part:system.state"));
+  assert.ok(!rows.some(row => row.id === "part:system.log"));
+  const advanced = rows.find(row => row.id === "maintenance.advanced");
+  assert.ok(advanced && isPage(advanced));
+  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+});
 
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
   const sync = PAGES.find(page => page.id === "sync")!;
@@ -394,6 +411,55 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   }, "⌘", "me-1");
   assert.match(otherPerson[0], /^Ada刚改成了：/);
   assert.match(otherPerson[1], /^Ada just changed this to: /);
+});
+
+test("disconnect while Maintenance starts is quiet; a real loading fault still reaches the host", { tags: ["system.health-indicator"] }, async () => {
+  for (const leave of [true, false]) {
+    const fault = leave ? new Refusal("off", "the callback is over") : new Error("missing handler");
+    const seen: unknown[] = [];
+    const pending = Promise.withResolvers<NonNullable<SettingsPartItem["code"]>>();
+    const part: SettingsPartItem = {
+      id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+      code: undefined, load: () => pending.promise,
+    };
+    const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const stop = connectSettingsTab({ host: { ...fakeHost(), report(error) { seen.push(error); } }, stay, tab: {
+      device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+    } });
+    if (leave) stop();
+    pending.reject(fault);
+    await new Promise<void>(done => queueMicrotask(done));
+    if (!leave) stop();
+    assert.deepEqual(seen, leave ? [] : [fault]);
+  }
+});
+
+test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
+  let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
+  const part: SettingsPartItem = {
+    id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+    code: (_, show) => { notify = show; show([]); return () => { stopped++; }; },
+    async load() { throw Error("already running"); },
+  };
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+  let page: TabPage | undefined;
+  const stop = connectSettingsTab({ host: fakeHost("en"), stay, tab: {
+    device: { form: "phone", carrier: null },
+    fill(groups) { page = groups.flatMap(group => group.rows).filter(isPage).find(row => row.id === "maintenance"); },
+    refresh() { refreshes++; }, settle() {}, close() {}, async open() {},
+  } });
+  assert.ok(page);
+  assert.equal(page.warns(), false);
+  const before = refreshes;
+  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  assert.equal(page.warns(), true);
+  assert.equal(page.value(), "Unreadable records");
+  notify([]);
+  assert.equal(page.warns(), false);
+  assert.equal(page.value(), "");
+  assert.equal(refreshes, before + 2);
+  stop();
+  assert.equal(stopped, 1);
 });
 
 test("connectSettingsTab refreshes open page list when a tells setting changes elsewhere and General falls back to ui.language (ui-44, #9020)", () => {

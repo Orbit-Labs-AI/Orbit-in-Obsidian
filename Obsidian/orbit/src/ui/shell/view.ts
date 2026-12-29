@@ -120,6 +120,7 @@ async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared,
 async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
   await workspace.revealLeaf(leaf);
   workspace.setActiveLeaf(leaf, { focus: true });
+  leaf.getContainer().win.focus();
 }
 
 /** For a command, a sign and a link. What is open with this input comes forward: in the window one is in, else the one used last. Else a view beside the notes takes its place there and one for the middle a tab. */
@@ -127,6 +128,9 @@ const revealing = new WeakMap<App, Map<string, Promise<void>>>();
 
 async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
   const { workspace } = app, side = dataOf(declared).place === "side", open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
+  if (declared.what.id === "system.guide-view" && workspace.containerEl?.ownerDocument?.querySelector(".modal.mod-settings")) {
+    (app as unknown as { setting?: { close?(): void } }).setting?.close?.();
+  }
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
   const [known] = open.filter(leaf => same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
   if (known) return bringForward(workspace, known);

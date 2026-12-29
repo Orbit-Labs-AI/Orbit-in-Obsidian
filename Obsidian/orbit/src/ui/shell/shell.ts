@@ -1,6 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
-import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { createGuideHelp } from "../guide-help.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
@@ -73,8 +74,27 @@ export class Shell extends Component {
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
+    const guide = createGuideHelp(
+      () => {
+        this.#turn.value;
+        const orbit = (this.#orbit.value, this.#running);
+        if (!orbit || !orbit.operations().some(op => op.id === "system.open-guide")) return null;
+        return {
+          workspace: orbit.me.workspace.kind,
+          role: orbit.me.workspace.kind === "team" && orbit.me.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+          allows: when => orbit.unmet(when) === undefined,
+        };
+      },
+      async (target, event) => {
+        const orbit = this.#running;
+        if (!orbit) throw notReady();
+        const op = orbit.operations().find(one => one.id === "system.open-guide");
+        if (!op) return;
+        await orbit.me.call(op, target, { press: this.pressed(event) });
+      },
+    );
     this.host = obsidianHost(plugin.app, {
-      language: signal(language), leaving: this.#ending.signal,
+      language: signal(language), leaving: this.#ending.signal, guide,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error)) console.error(error);
@@ -222,7 +242,9 @@ export class Shell extends Component {
     return { id: what.id, icon: what.icon, name: pair(what.name), onOpen: event => this.#told(open(event)) };
   }
   /** The places above the page in this tab. It stands in the middle only, and only where it leads somewhere else; while the kernel starts, its height is kept. */
-  #line(place: HTMLElement, { what: { id } }: Declared, leaf: WorkspaceLeaf) {
+  #line(place: HTMLElement, { what }: Declared, leaf: WorkspaceLeaf) {
+    if (what.id === "system.guide-view") return () => {};
+    const { id } = what;
     const { app } = this.#plugin;
     return mount(this.host, place, () => {
       this.#layout.value;

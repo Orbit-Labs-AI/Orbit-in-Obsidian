@@ -1,0 +1,181 @@
+import type { App, Events, FileSystemAdapter, MarkdownView } from "obsidian";
+import { buildFiles, builds, newer, releaseRoot, versionPattern, type BuildHost, type BuildFile, type WaitingFor } from "../../contracts/system-build.ts";
+import { offer, type Orbit } from "../../kernel/index.ts";
+import { hash } from "../host/device.ts";
+import { partial } from "../host/disk.ts";
+import { database, local, type Local } from "../host/local.ts";
+import { BuildMemory, observeLaunch, requireBuild, type BuildStorage, type Snapshot, type Starts } from "./build-memory.ts";
+
+const attempts = "orbit:attempt", rollback = "orbit:rollback";
+
+function storage(app: App, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, id: string): BuildStorage {
+  const { adapter, configDir } = app.vault;
+  const folder = configDir + "/plugins/orbit/", beside = folder + partial();
+  const path = async (name: BuildFile) => {
+    requireBuild(buildFiles.includes(name) && /^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
+    const file = folder + name;
+    if (desktop) {
+      const { requirePlainFile } = await import("../desktop/paths.ts");
+      await requirePlainFile((adapter as FileSystemAdapter).getBasePath(), file);
+    }
+    const stat = await adapter.stat(file);
+    requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= 8_000_000);
+    return file;
+  };
+  async function use<T>(run: (area: Local) => Promise<T>) {
+    requireBuild(id);
+    const db = await database(() => {}, AbortSignal.any([signal, AbortSignal.timeout(10_000)]), () => {});
+    try { return await run(local(db, "system-build:" + id, () => {})); }
+    finally { db.close(); }
+  }
+  async function readProgram(name: BuildFile, staged = false) {
+    signal.throwIfAborted();
+    const installed = await path(name);
+    requireBuild(!staged || !desktop);
+    const bytes = await adapter.readBinary(staged ? beside : installed);
+    requireBuild(bytes.byteLength > 0 && bytes.byteLength <= 8_000_000);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  }
+  return {
+    supports, read: readProgram,
+    load: () => use(async area => (await area.read(["working"])).get("working") as Snapshot | undefined),
+    save: value => use(area => area.write(new Map([["working", value]]))),
+    wait: ms => new Promise(done => setTimeout(done, ms)),
+    async change(name, before, after) {
+      const file = await path(name);
+      const confirm = async () => {
+        requireBuild(await readProgram(name) === before);
+        signal.throwIfAborted();
+      };
+      if (desktop) {
+        const { replacePlainFile } = await import("../desktop/paths.ts");
+        return replacePlainFile((adapter as FileSystemAdapter).getBasePath(), file, after, confirm);
+      }
+      requireBuild(!await adapter.exists(beside));
+      try {
+        await adapter.write(beside, after);
+        requireBuild(await readProgram(name, true) === after);
+        await confirm();
+        await adapter.rename(beside, file);
+      } catch (error) {
+        if (await adapter.exists(beside)) await adapter.remove(beside);
+        throw error;
+      }
+    },
+  };
+}
+
+export async function saveTabs(app: Pick<App, "workspace">) {
+  for (const leaf of app.workspace.getLeavesOfType("markdown")) {
+    if (leaf.isDeferred) continue;
+    const view = leaf.view as MarkdownView;
+    if (typeof view.save === "function") await view.save();
+  }
+  await app.workspace.requestSaveLayout().run();
+}
+
+export function beginBuild(app: App, version: string, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, options: {
+  offer(restore: () => Promise<boolean>): void;
+  problem(error: unknown): void;
+  flush(): Promise<void>;
+}) {
+  const id = (app as App & { appId: string }).appId;
+  const disk = storage(app, supports, desktop, signal, id), memory = new BuildMemory(disk);
+  const starts: Starts = {
+    async serial(run) {
+      requireBuild(id);
+      return navigator.locks.request("orbit:build:" + id, { signal }, run);
+    },
+    read: () => app.loadLocalStorage(attempts),
+    write: mark => app.saveLocalStorage(attempts, mark ?? null),
+  };
+  let orbit: Orbit | undefined;
+  const activity = new Set<() => void>();
+  let recording = true;
+  function blocked(): WaitingFor | undefined {
+    const owner = orbit?.work.activity("system:restart");
+    if (owner?.startsWith("agent:") || owner?.startsWith("agent.")) return "answer";
+    if (owner?.startsWith("export:") || owner?.startsWith("export.")) return "export";
+    if (owner === "editor:draft") return "draft";
+    if (owner === "system:tour") return "tour";
+    if (owner) return "work";
+    if (recording && orbit) return "recording";
+    return;
+  }
+  async function save() {
+    await saveTabs(app);
+    await options.flush();
+  }
+  function restart() {
+    const commands = (app as App & { commands?: { executeCommandById(id: string): boolean } }).commands;
+    return commands?.executeCommandById("app:reload") === true;
+  }
+  const launch = observeLaunch(memory, version, starts, restore => options.offer(async () => {
+    await save();
+    const reason = blocked();
+    requireBuild(reason === undefined || reason === "recording");
+    app.saveLocalStorage(rollback, "failed");
+    await restore();
+    app.saveLocalStorage(rollback, "restored");
+    return !blocked() && restart();
+  }), options.problem);
+  void launch.done.then(() => {
+    recording = false;
+    for (const run of activity) run();
+  });
+  signal.addEventListener("abort", launch.close, { once: true });
+  const host: BuildHost = {
+    version, hash, accepts: supports, blocked, save, restart,
+    idle(run) {
+      activity.add(run);
+      const stop = orbit?.work.onActivity(run);
+      return () => { activity.delete(run); stop?.(); };
+    },
+    rollback() {
+      try {
+        const result = app.loadLocalStorage(rollback);
+        if (result !== "restored" && result !== "failed") return;
+        app.saveLocalStorage(rollback, null);
+        return result;
+      } catch (error) {
+        options.problem(error);
+        return "failed";
+      }
+    },
+    async installed() {
+      const manifest = JSON.parse(await disk.read("manifest.json"));
+      requireBuild(manifest.id === "orbit" && typeof manifest.version === "string" && versionPattern.test(manifest.version));
+      return manifest.version;
+    },
+    async verify(release, stop) {
+      stop.throwIfAborted();
+      if (version === release.version) await memory.check(release, (await launch.snapshot()).contents);
+      else requireBuild(newer(release.version, version));
+      stop.throwIfAborted();
+      await memory.check(release);
+      stop.throwIfAborted();
+    },
+    changed(run) {
+      const paths = new Set(buildFiles.map(name => app.vault.configDir + "/plugins/orbit/" + name));
+      const ref = (app.vault as Events).on("raw", path => { if (!signal.aborted && typeof path === "string" && paths.has(path)) run(); });
+      return () => app.vault.offref(ref);
+    },
+    open(which, tag) {
+      requireBuild(versionPattern.test(tag));
+      const url = which === "notes" ? releaseRoot + "/tag/orbit-v" + tag : "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-v" + tag + "/README.md";
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+  };
+  return {
+    entry: offer(builds, host),
+    attached(running: Orbit) {
+      orbit = running;
+      launch.attached((ms, done) => {
+        running.work.after(ms, "system:working-build", done);
+        return () => running.work.forget("system:working-build");
+      });
+    },
+    failed: launch.failed,
+    close: launch.close,
+  };
+}

@@ -91,6 +91,7 @@ export default implement(editorModule, context => {
   const store = createKernelDraftPort(context, isOpen);
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
+      holdDraft: () => context.work.hold("draft"),
       store,
       clock,
       moduleOf: id => owners.get(id),

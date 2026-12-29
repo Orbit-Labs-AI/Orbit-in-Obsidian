@@ -1,6 +1,8 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
+import { recordHealth } from "../../contracts/system.ts";
+import { deviceCare } from "../services/system-care.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
 import { transport } from "../../contracts/sync.ts";
@@ -46,6 +48,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 }
 
 interface Options {
+  readonly version: string;
   readonly language: "en" | "zh";
   readonly clock: Clock;
   readonly device: HostDevice;
@@ -250,10 +253,22 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const supplied = hasCustomPrivateFiles
       ? configured
       : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
+    let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
+    const health = offerService(recordHealth, { version: options.version, watch(show) {
+      changedAside = show;
+      show(aside, update);
+      return () => { changedAside = undefined; };
+    } });
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services: [...supplied, ...services],
+      services: [...supplied, ...services, health, deviceCare(() => orbit)],
+      onAside(count, newer) {
+        aside = count;
+        update = newer;
+        changedAside?.(count, newer);
+        setup.onAside?.(count, newer);
+      },
     });
     await orbit.settled;
     carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);

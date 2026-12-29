@@ -6,6 +6,7 @@ import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "./surface-place.ts";
 
 const TAG = "orbit-root", MOVED = "orbit-moved";
 
@@ -88,6 +89,13 @@ export function mount(...args: unknown[]): Mounted {
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);
-  render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, body)), element);
+  const surfaceEl = place.closest<HTMLElement>("[data-orbit-surface-feature]");
+  const surfaceKind = surfaceEl?.dataset.orbitSurfaceKind;
+  const surfaceFeatures = surfaceEl?.dataset.orbitSurfaceFeature?.split(",").filter(Boolean) ?? [];
+  const surfaceInfo: SurfacePlaceInfo | null = (surfaceKind === "view" || surfaceKind === "dialog") && surfaceFeatures.length
+    ? { kind: surfaceKind, features: surfaceFeatures }
+    : null;
+  const tree = surfaceInfo ? createElement(SurfacePlace.Provider, { value: surfaceInfo }, body) : body;
+  render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, tree)), element);
   return { element, life, end: () => life.end() };
 }

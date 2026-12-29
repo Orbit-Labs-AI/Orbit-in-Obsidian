@@ -211,6 +211,7 @@ test("vault reads must go through the checked reader, even via aliases", t => {
       "other.read(file);",
     ].join("\n"),
     "src/platform/services/files.ts": "app.vault.read(file);",
+    "src/platform/services/system-build.ts": "function readProgram() { vault.adapter.readBinary(file); vault.adapter.read(file); } vault.adapter.readBinary(note);",
     "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
     "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
     "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
@@ -222,5 +223,6 @@ test("vault reads must go through the checked reader, even via aliases", t => {
   assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
-  assert.equal(errors.length, 12);
+  assert.equal(errors.filter(error => error.startsWith("src/platform/services/system-build.ts:")).length, 2);
+  assert.equal(errors.length, 14);
 });

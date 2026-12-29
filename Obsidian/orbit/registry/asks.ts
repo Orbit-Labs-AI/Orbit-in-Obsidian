@@ -150,6 +150,8 @@ export const stays = [
   { kind: "operation", id: "sync.keep-conflict-receipt", gate: "never", zone: "core", rule: "internal", why: "Records where a reviewed file save stopped on this device so retrying cannot apply it twice." },
   { kind: "operation", id: "sync.keep-branch", gate: "asks", zone: "core", rule: "only-person-knows", why: "Only the branch owner can decide to stay on a divergent checkout and dismiss its warning." },
   { kind: "operation", id: "sync.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Decides which edits to keep when the versions cannot be joined automatically." },
+  { kind: "operation", id: "system.copy-report", gate: "never", zone: "quality", rule: "only-person-knows", why: "Only the person chooses when to replace the system clipboard with device diagnostics." },
+  { kind: "operation", id: "system.restart", gate: "never", zone: "quality", rule: "only-person-knows", why: "Only the person chooses when Obsidian may restart across all of their open tabs." },
   { kind: "operation", id: "task.finish", gate: "never", zone: "work", rule: "final-acts", why: "Accepts finished work; one press by a person." },
   { kind: "operation", id: "task.import-tasks", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
   { kind: "operation", id: "task.import-tasks-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },

@@ -36,6 +36,7 @@ export const Page = component({
   purpose: ["视图的框架：标题、一句说明、右侧的工具和下方的控件；标题行放不下时先收起工具的文字，再收起搜索，名称最后才截短。正文占满余下的高度并独自滚动，最后一行在状态栏之上。", "The frame of a view: a heading, a sentence that says what is shown, tools at the right and controls below. Without room the words of the tools fold first, then the search, and the name is cut last. What stands under them takes the rest of the height and is the only thing that scrolls; the last line stands above the status bar."],
   props: {
     title: s.words(),
+    back: s.optional(s.own<{ readonly label: Words; readonly onPress: () => void }>()),
     heading: s.optional(s.slot()),
     beside: s.optional(s.words()),
     says: s.optional(s.slot()),
@@ -195,12 +196,13 @@ export const Page = component({
     hint(ui.ground, ui.life, title.current, { text: () => !ui.props.value.heading && cut() ? ui.say(ui.props.value.title) : null });
   });
   const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
-  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => {
+  return ({ title: name, back, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value;
     return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
     warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
     createElement("header", { ...ui.at("top"), ref: top },
       createElement("div", ui.at("head"),
+        back && createElement(Button, { icon: "arrow-left", label: back.label, tone: "quiet", onPress: () => back.onPress() }),
         createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title }, heading ?? ui.say(name)),
         beside && createElement("span", ui.at("beside"), ui.say(beside))),
       find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusIn: came, onFocusOut: left },

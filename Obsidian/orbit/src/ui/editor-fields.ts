@@ -125,7 +125,7 @@ export function createEditorServices(
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock);
+      const writings = new Writings(runtime.store, runtime.clock, runtime.holdDraft);
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;

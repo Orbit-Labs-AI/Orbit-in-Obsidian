@@ -147,17 +147,22 @@ export class Runs {
     const signal = AbortSignal.any([open, live.stop.signal]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
-    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
-    this.#clear();
-    if (live.written && !open.aborted && live.why !== "unclear") {
-      const settled = new AbortController();
-      try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
-      finally { settled.abort(); }
+    const release = work.hold("answer");
+    try {
+      await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
+      this.#clear();
+      if (live.written && !open.aborted && live.why !== "unclear") {
+        const settled = new AbortController();
+        try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
+        finally { settled.abort(); }
+      }
+      this.#clear();
+      live.stop.abort();
+      await this.#end(live, live.why ?? "no-answer");
+    } finally {
+      this.#live = undefined;
+      release();
     }
-    this.#clear();
-    live.stop.abort();
-    await this.#end(live, live.why ?? "no-answer");
-    this.#live = undefined;
   }
 
   async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
