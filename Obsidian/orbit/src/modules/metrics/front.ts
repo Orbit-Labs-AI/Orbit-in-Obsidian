@@ -40,12 +40,13 @@ export function front(place: string, widgets: readonly Widget[], seenBy: (widget
   });
   const overview = widgets.find(one => one.id === "overview"), daily = widgets.find(one => one.id === "daily");
   const now = overview && seenBy(overview), details = daily && seenBy(daily);
+  const beside = rest.length > 0 && h(ActionRow, { label: others, end: [
+    ...rest.slice(0, 2).map(({ id, label, onPress }) => h(Button, { key: id, label, onPress })),
+    rest.length > 2 && h(UnfoldingAction, { icon: "ellipsis", label: others, words: "icon", onPress: menu(rest.slice(2)) }),
+  ] }, main.draw(seen));
   return [
-    main.draw(seen),
+    beside || main.draw(seen),
     trace(main, seen, annual),
-    !!rest.length && h(ActionRow, { label: others },
-      ...rest.slice(0, 2).map(({ id, label, onPress }) => h(Button, { key: id, label, onPress })),
-      rest.length > 2 && h(UnfoldingAction, { icon: "ellipsis", label: others, words: "icon", onPress: menu(rest.slice(2)) })),
     overview && now && h(Disclosure, {
       place: `${place}.details`, label: ["现在的情况和每日明细", "Overview and daily details"],
       folds: [{ id: "details", says: standingLine(now), draw: () => [overview.draw(now), details && daily?.draw(details)] }],
