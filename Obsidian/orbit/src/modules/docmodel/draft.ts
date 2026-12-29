@@ -8,7 +8,7 @@ import { hideGrowing, showGrowing } from "../../ui/note-layer/index.ts"
 import type { Edited } from "../../ui/note-layer/index.ts"
 import { plan } from "./patch.ts"
 import type { Plan, PrepareRaw } from "./patch.ts"
-import { asProven, HERE, proveById, proveFollow } from "./prove.ts"
+import { asProven, HERE, WHOLE_NOTE, proveById, proveFollow } from "./prove.ts"
 import type { CheckNote, Guard, Refused } from "./types.ts"
 
 export interface DraftRequest extends Omit<GrowingRequest, "file" | "at" | "since"> {
@@ -130,7 +130,7 @@ export class Draft implements GrowingAnswer {
     if (this.isOver) return { refused: [{ edit: 0, why: "closed" }] }
     const spot = this.#spot
     if (!spot && !this.#isAtEnd) { const candidates = this.#desk.candidates(tree, this.#place); return { refused: [{ edit: 0, why: "homeless", ...(candidates.length && { candidates }) }] } }
-    if (!spot) return plan(tree, [{ do: "insert", at: HERE as string as Place, where: "end", text }], () => proveById(tree, this.#place)!, guards, prepareRaw)
+    if (!spot) return plan(tree, [{ do: "insert", at: WHOLE_NOTE, where: "end", text }], () => proveById(tree, this.#place)!, guards, prepareRaw)
     const isSame = this.#where !== "instead" || hashOf(tree, spot) === this.#hash, target = asProven({ state: isSame ? "same" : "edited", at: spot, by: "edits" })
     return plan(tree, [this.#where === "instead" ? { do: "replace", at: this.#place, text } : { do: "insert", at: this.#place, where: this.#where, text }], () => target, guards, prepareRaw)
   }
