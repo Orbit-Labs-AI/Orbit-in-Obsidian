@@ -2,7 +2,7 @@ import { copyViewLink, layouts, taskKind, type BoardView, type ViewField } from 
 import { Refusal } from "../../../kernel/index.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, component, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
 import { stripSearch } from "../looks.ts"
 import { builtins, changedBetween, unsupportedIn, viewOf, type Saved } from "../views.ts"
@@ -14,8 +14,7 @@ const NAME = 100, KEY = "board.view"
 const words = {
   views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
   asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
-  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图…", "Delete view…"],
-  deleteTitle: ["删除视图“{name}”？", "Delete view “{name}”?"], deleteSays: ["只删除这种看法，里面的任务不变。", "Deletes this way of looking; the tasks in it stay."], deleteAct: ["删除视图", "Delete view"],
+  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
   name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
@@ -100,7 +99,7 @@ const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }
   key: row ? `${KEY}:${row.view}` : KEY, title: row ? words.renameTitle : words.saveTitle, width: "small", start: {}, draw: ({ layer }) => h(NameForm, { board, view, layer: layer.element, close: () => layer.close("done"), ...row && { row } }),
 })
 
-const viewsMenu = (board: Board): Opens => menu(() => {
+const viewsMenu = (board: Board, whenOpened: () => Saved | undefined): Opens => menu(() => {
   const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
   const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
   const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
@@ -131,7 +130,8 @@ const viewsMenu = (board: Board): Opens => menu(() => {
   })
   if (row && mine) {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
-    add("delete", words.delete, "danger", { icon: "trash-2", onPress: confirm({ title: fill(words.deleteTitle, { name: row.name }), says: words.deleteSays, act: { label: words.deleteAct, onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) } }) })
+    const seen = whenOpened()
+    if (seen?.view === row.view) add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, seen.name, words.deleted, () => opened.delete(seen, event)) })
   }
   return lines
 }, { label: words.views })
@@ -139,7 +139,17 @@ const viewsMenu = (board: Board): Opens => menu(() => {
 export const ViewHeading = component({
   id: "board-view-heading", name: ["视图标题", "View heading"], purpose: ["显示当前视图名称，按下打开视图列表和操作。", "Shows the current view name and opens the list of views and actions."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [{ press: "Enter", does: ["打开视图列表", "Opens the list of views"] }], states: { rest: ["当前视图", "Current view"] },
-}, () => ({ board }) => h(Button, { label: board.name.value, icon: "chevron-down", onPress: viewsMenu(board) }))
+}, () => {
+  let seen: Saved | undefined
+  return ({ board }) => {
+    const offer = viewsMenu(board, () => seen)
+    const open = Object.assign((from: From) => {
+      seen = board.opened.saved.peek()
+      return offer(from)
+    }, offer)
+    return h(Button, { label: board.name.value, icon: "chevron-down", onPress: open })
+  }
+})
 
 export const ViewNews = component({
   id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
