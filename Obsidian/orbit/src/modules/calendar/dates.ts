@@ -29,10 +29,11 @@ export class Dates {
 
   get today(): Day { return localDay(this.#context.now()) as Day; }
 
-  async read(look: Eye, { from, to, mine, project, undated = false }: Asked) {
+  /** `today`: as it would be on another day. */
+  async read(look: Eye, { from, to, mine, project, undated = false }: Asked, today: Day = this.today) {
     if (to < from || daysBetween(from, to) > limits.days) throw new Refusal("span", listDated.refuses!["span"]!);
     await this.#known.promise;
-    const { today } = this, span: Span = { from, to, today, late: from <= today && today <= to, undated }, missing: Missing[number][] = [];
+    const span: Span = { from, to, today, late: from <= today && today <= to, undated }, missing: Missing[number][] = [];
     const found = (await Promise.all(this.#sources.map(async source => {
       try {
         const all = await (source.code ?? await source.load()).read(look, span);
