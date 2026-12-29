@@ -3,6 +3,7 @@ import {
   dialog,
   flag,
   give,
+  kernelErase,
   list,
   maybe,
   one,
@@ -18,6 +19,18 @@ import {
   type Of,
   type Words,
 } from "../kernel/index.ts";
+import {
+  cancelErase,
+  eraseCopies,
+  eraseDependents,
+  eraseNow,
+  eraseStatus,
+  eraseStatusChanged,
+  erased,
+  pendingErases,
+  previewErase,
+  scheduleErase,
+} from "./erase.ts";
 import { stateSources } from "./logs.ts";
 
 export interface StoreLogStats {
@@ -261,15 +274,25 @@ export const storeStatePart = settingsPart({
 
 export const storeModule = contract({
   id: "store",
+  alarms: true,
+  uses: [kernelErase],
+  collections: [pendingErases],
+  signals: [eraseStatusChanged, erased],
+  points: [eraseCopies, eraseDependents],
   name: storeTitle,
   what: {
-    zh: "查看存储健康、容量、布局与记录集目录，并维护存储说明笔记。",
-    en: "Inspect store health, capacity, layout and collection catalog, and maintain the store guide note.",
+    zh: "查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录。",
+    en: "Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records.",
   },
   operations: {
+    cancelErase,
     catalog: storeCatalog,
     ensureReadme: ensureStoreReadme,
+    eraseNow,
+    previewErase,
+    eraseStatus,
     layout: storeLayout,
+    scheduleErase,
     status: storeStatus,
   },
   gives: [

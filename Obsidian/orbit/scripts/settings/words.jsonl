@@ -315,3 +315,5 @@
 {"id":"turn","zh":"发言","en":"Turn","means":"One question or one answer in a chat with an agent.","zhMeans":"和 Agent 的对话里的一次提问或一次回答。","module":"alphaino","not":[],"shown":false}
 {"id":"first-page","zh":"首页","en":"First page","means":"The page that a person sees when he opens Orbit for the first time.","zhMeans":"第一次打开 Orbit 时看到的页面。","module":"config","not":[],"shown":true}
 {"id":"complaint","zh":"遇到的问题","en":"Complaint","means":"What somebody says is wrong, such as link cards that don't appear; the settings answer it.","zhMeans":"用户说的哪里不对，例如链接卡片没有出现；设置里会给出办法。","module":"config","not":[],"shown":false}
+{"id":"bibliography","zh":"参考文献","en":"Bibliography","means":"The list of sources cited in a note, in order of first citation.","zhMeans":"笔记按首次引用顺序列出的文献。","module":"cite","not":[],"shown":true}
+{"id":"reference","zh":"文献","en":"Reference","means":"A work with a title, authors and other facts, kept once and cited by label.","zhMeans":"收录一次后可通过脚注写法引用的作品，包含标题、作者等信息。","module":"cite","not":[],"shown":true}

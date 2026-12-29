@@ -9,7 +9,7 @@ import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXE
 
 const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(installerDir, "..");
-const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal|orbit]";
+const USAGE = `Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition ${Object.keys(EDITIONS).join("|")}]\nDefault: ${DEFAULT_EDITION} (one plugin with PDF export). Use team or personal only for legacy releases.`;
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
 const DEFAULT_LINES = Object.freeze({
@@ -81,7 +81,7 @@ export function installerText(name, edition = DEFAULT_EDITION, pinned = "") {
 export function packageRelease({ out, label, from = "", edition: editionName = DEFAULT_EDITION, log = () => {} }) {
   const edition = EDITIONS[editionName];
   if (!edition) throw new Error(`unknown edition ${editionName}`);
-  if (!LABEL.test(label)) throw new Error(`the label must look like 0.1.0 or 0.1.0-dev.18, not ${label}`);
+  if (!LABEL.test(label)) throw new Error(`the label must look like 0.1.0 or 0.1.0-dev.24, not ${label}`);
   const target = path.resolve(out);
   const workTree = insideWorkTree(target);
   if (workTree) throw new Error(`${target} is inside the Git work tree ${workTree}; write release files outside any repository`);

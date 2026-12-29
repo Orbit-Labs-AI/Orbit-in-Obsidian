@@ -12,7 +12,7 @@ declare const stand: typeof Stand;
 let chrome: Awaited<ReturnType<typeof openChrome>>, page: Screen;
 
 before(async () => {
-  const sheets = await Promise.all(["../host/elements.css", "../../../src/ui/rich-field/field.css"].map(name => readFile(join(import.meta.dirname, name), "utf8")));
+  const sheets = await Promise.all(["../host/elements.css", "../../../src/ui/base.css", "../../../src/ui/rich-field/field.css"].map(name => readFile(join(import.meta.dirname, name), "utf8")));
   const [{ outputFiles }, opened] = await Promise.all([build({
     entryPoints: [join(import.meta.dirname, "reading-stand.ts")], bundle: true, write: false, format: "iife", platform: "browser",
     banner: { js: 'globalThis.process = { platform: "darwin" }; globalThis[Symbol.for("orbit.obsidianStubFields")] = {};' },

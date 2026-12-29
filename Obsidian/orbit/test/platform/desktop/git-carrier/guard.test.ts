@@ -230,7 +230,7 @@ test("a fetched log must land and be read before anything leaves on older rules"
   assert.equal(await s.there(secret), null);
   assert.equal(await s.there("public.txt"), null);
   assert.equal(await a.read("arrives.txt"), "from peer");
-  assert.match(first.says?.en ?? "", /log.*nothing|nothing.*log/i);
+  assert.match(first.says?.en ?? "", /(?:log|record).*nothing|nothing.*(?:log|record)/i);
   busy = false;
   await a.now();
   assert.equal(await s.there(secret), null);

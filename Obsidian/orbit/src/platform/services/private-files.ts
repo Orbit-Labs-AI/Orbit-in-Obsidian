@@ -9,7 +9,7 @@ export function isDefaultPrivateFiles(provider: unknown): boolean {
 
 const denied = () => new Refusal("private", {
   en: "This run cannot use private files because its answer may be shared.",
-  zh: "此次运行的回复可能被共享，因此不能读写私密文件。",
+  zh: "这次运行的回复可能被共享，因此不能读写私密文件。",
 });
 
 export function createPrivateFiles(getStore: () => Orbit["store"] | undefined): Provider<PrivateFiles> {

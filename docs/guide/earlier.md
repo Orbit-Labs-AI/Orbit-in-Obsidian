@@ -6,9 +6,9 @@ Orbit keeps earlier plugin folders, settings, and shortcuts intact while checkin
 
 ## Before you change over
 
-When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Review the switch** in the status bar. `obsidian-git` alone does not put Orbit to sleep.
+When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Check the switch** in the status bar. `obsidian-git` alone does not put Orbit to sleep.
 
-1. Click **Orbit is asleep. Review the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
+1. Click **Orbit is asleep. Check the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
 2. Open **Details** to check **Legacy edition**, **Settings and drafts**, and which sync channels this device uses.
 3. Keep `community-plugins.json` local to each computer. In Obsidian Sync, turn off "Active community plugin list" and check "Installed community plugins".
 

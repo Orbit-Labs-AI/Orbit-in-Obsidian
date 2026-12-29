@@ -5,7 +5,8 @@ import { files, Refusal, type Context, type Eye, type Files, type Of, type Speak
 import { FileText, splitsCharacter } from "../../shared/markdown/text.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
 import { MAX_TEXT_CHARS } from "./texts.ts";
-import type { HistoryTimeline, NoteResolver } from "./timeline.ts";
+import type { NoteResolver } from "./resolver.ts";
+import type { HistoryTimeline } from "./timeline.ts";
 
 const UNSAVED_WAIT_MS = 5_000;
 
@@ -107,7 +108,7 @@ export function createRestoreHandler(deps: RestoreDeps) {
       throw changedRefusal();
     }
 
-    const oldVersion = await deps.timeline.readVersionById(pinnedPath, input.version, turn, turn.signal, turn);
+    const oldVersion = await deps.timeline.readVersionById(deps.resolver.resolve(pinnedPath, turn), input.version, turn, turn.signal, turn);
     let insertText: string;
     if (input.passage) {
       const { from, to } = input.passage.then;
