@@ -226,9 +226,13 @@ export const schedule: readonly Proof[] = [
 
       await screen.run(mountSample, { mode: "month" });
       await screen.rest(50);
-      const beforeMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
-      assert.equal(beforeMidnight.includes("当天任务二"), false);
+      const beforeTitle = await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-title")?.textContent ?? "");
+      assert.match(beforeTitle, /1 项已逾期/);
       await screen.run(() => { heldSched.today.value = "2026-12-30"; });
+      await screen.rest(50);
+      const afterTitle = await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-title")?.textContent ?? "");
+      assert.match(afterTitle, /4 项已逾期/);
+      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-title"));
       await screen.rest(50);
       const afterMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
       assert.equal(afterMidnight.includes("当天任务二"), true);
@@ -244,7 +248,7 @@ export const schedule: readonly Proof[] = [
           { id: "w3b", title: "重叠跨两周审校", start: "2026-12-22", due: "2027-01-03", state: "todo", under: "TideLog", owner: { name: "周牧远", kind: "person" } },
           { id: "d29", title: "当天单日任务", due: "2026-12-29", state: "todo" },
         ]);
-        const moves: { id: string; start?: Day; due?: Day; deltaDays: number; trusted: boolean }[] = [];
+        const moves: { id: string; start?: Day | undefined; due?: Day | undefined; deltaDays: number; trusted: boolean }[] = [];
         const opens: string[] = [];
         orbit.stand("span-proof", () => orbit.h(orbit.Schedule, {
           label: ["日程", "Schedule"],
