@@ -17,6 +17,8 @@ Agents can prepare a question with `decision.create` and `decision.update` and r
 
 ## Build and test
 
+See [Touch checks in Obsidian](test/e2e/README.md) to run a phone or tablet check and add steps for a module.
+
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.
 
 ```sh
