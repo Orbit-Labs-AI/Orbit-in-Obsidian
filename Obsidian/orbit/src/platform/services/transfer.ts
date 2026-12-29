@@ -52,6 +52,11 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const login = account.me.slice(3);
       return GITHUB_LOGIN.test(login) ? login : null;
     },
+    get activityDevice() {
+      if (this.edition === "team") return null;
+      const id = app.loadLocalStorage("orbit-personal-device");
+      return typeof id === "string" && UUID.test(id) ? id : null;
+    },
     get ids() {
       const keys = [
         ...this.edition === "personal" ? [] : ["orbit-identity-device"],
@@ -62,7 +67,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     entries,
     async file(plugin, path) {
       const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
-      const personal = path === "data.json" && this.edition !== "team";
+      const activity = /^activity\/([0-9a-f-]{36})\/(?:log\.jsonl|stats\/days\.json)$/.exec(path);
+      const personal = this.edition !== "team" && (path === "data.json" || !!activity && activity[1] === this.activityDevice);
       const pin = this.edition !== "personal" && plugin === "orbit-sync" && path === "signers-pin.json";
       if (!pin && (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!)))) throw new Refusal("forbidden", oldDevice.missing);
       const name = pin ? ".git/orbit-sync/signers-pin.json" : vault.configDir + "/plugins/" + plugin + "/" + path;
