@@ -42,4 +42,38 @@
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+
+  .orbit-alert-bar:has(> .orbit-alert-bar-inside > .orbit-alert-bar-body) > .orbit-alert-bar-inside {
+    display: grid;
+    gap: 8px;
+    justify-items: stretch;
+  }
+
+  .orbit-alert-bar-body {
+    min-inline-size: 0;
+  }
+
+  .orbit-alert-bar-body .orbit-pair {
+    container: none;
+  }
+
+  .orbit-alert-bar-body .orbit-pair-halves {
+    gap: 12px;
+  }
+
+  .orbit-alert-bar-body .orbit-pair-half + .orbit-pair-half {
+    padding: 0;
+    border: 0;
+  }
+
+  .orbit-alert-bar-body .orbit-pair-body {
+    white-space: normal;
+  }
+
+  .orbit-alert-bar-body .orbit-native[data-cut] .orbit-shown {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+  }
 }
