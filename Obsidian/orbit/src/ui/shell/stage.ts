@@ -93,8 +93,8 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   const loading = () => say(() => h(LoadingState, { deadline: 0, kind: density === "page" ? "skeleton" : "inline" }));
   const off = (orbit: Orbit, found: Absence | undefined) => {
     if (!found) return loading();
-    const { text, out } = explain(orbit, found, name, pressed);
-    say(() => h(EmptyState, { kind: "off", density, reason: text, ...out && { primary: out } }));
+    const { kind, text, detail, icon, out } = explain(orbit, found, name, pressed, what.feature);
+    say(() => h(EmptyState, { kind, density, reason: text, ...detail && { detail }, ...icon && { icon }, ...out && { primary: out } }));
   };
   const lost = (way: AnyWay | undefined) => say(() => h(EmptyState, {
     density, reason: words.lost, exits: [{ label: words.close, onPress: () => seat.close() }],
