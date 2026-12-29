@@ -7,6 +7,11 @@ import { modules } from "../../../src/modules/index.ts";
 type Row = { readonly id?: string; readonly name: { readonly zh: string; readonly en: string }; readonly when?: string; readonly hotkey?: string; readonly replaces?: readonly string[] };
 const rows = readFileSync(new URL("../../../scripts/settings/commands.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as Row);
 
+test("the palette already names Orbit before the settings command", () => {
+  const { name } = rows.find(row => row.id === "config.open")!;
+  assert.doesNotMatch(name.en + name.zh, /Orbit/i);
+});
+
 test("every command of the package is one of commands.jsonl, with its name, old IDs, hotkey and note", () => {
   const given = modules.flatMap(({ of }) => (of.gives ?? []).filter((one): one is Given => "kind" in one && one.to === ways && one.kind === "command"));
   assert.ok(given.length > 0);

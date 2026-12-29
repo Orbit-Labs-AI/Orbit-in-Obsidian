@@ -117,8 +117,8 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(initialThread.anchor, null);
   assert.equal(initialThread.last, created.out.comment);
   assert.equal(initialThread.resolved, null);
-  assert.equal(initialThread.$.made.by.person, "me");
-  assert.ok(Date.parse(initialThread.$.made.at) > 0);
+  assert.equal(initialThread.$.made.by?.person, "me");
+  assert.ok(Date.parse(initialThread.$.made.at ?? "") > 0);
 
   const firstReply = await one.call(
     replyTo,
@@ -146,7 +146,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(reloadedThread.resolved, null);
   assert.equal(reloadedThread.last, secondReply.out.comment);
   assert.deepEqual(
-    one.allComments().map(row => [row.comment, row.thread, row.after, row.said.text, row.$.made.by.person]),
+    one.allComments().map(row => [row.comment, row.thread, row.after, row.said.text, row.$.made.by?.person]),
     [
       [created.out.comment, created.out.thread, null, markdown, "me"],
       [firstReply.out.comment, created.out.thread, created.out.comment, "First reply.", "me"],
@@ -538,7 +538,7 @@ test("concurrent resolve and unseen reply preserve the reply and keep the thread
     assert.equal(current.resolved, null);
     const standing = standingOf(current);
     assert.equal(standing.is, "resolved-unseen");
-    if (standing.is === "resolved-unseen") assert.equal(standing.by.person, "gh-ann");
+    if (standing.is === "resolved-unseen") assert.equal(standing.by?.person, "gh-ann");
     assert.equal(who.allComments().some(c => c.said.text === "The one in Lund is closed."), true);
   }
 
@@ -618,7 +618,7 @@ test("agent reply key compatibility deduplicates retries across devices and surf
   for (const who of [one, two]) {
     assert.equal(who.allComments().length, 2);
     assert.deepEqual(who.comment(sameId)!.$.open, []);
-    assert.equal(who.comment(sameId)!.$.made.by.agent?.id, "alphaino");
+    assert.equal(who.comment(sameId)!.$.made.by?.agent?.id, "alphaino");
   }
 
   const diffKey = "request:7c1f/reply";

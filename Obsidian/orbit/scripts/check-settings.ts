@@ -518,7 +518,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       if (place.group.as === "checks" && s.type.kind !== "flag") fail(`${ctx}: a list of checks holds only switches`);
       const alone = s.when?.workspace !== "team" && place.page.when?.workspace !== "team";
       if (alone) {
-        for (const entry of [s.name, s.what, ...Object.values(s.says ?? {})]) {
+        for (const entry of [s.name, s.what, ...s.words ?? [], ...Object.values(s.says ?? {})]) {
           if (/成员|团队|维护者/.test(entry.zh) || /\b(members?|team|maintainers?)\b/i.test(entry.en)) {
             fail(`${ctx}: somebody who works alone would read ${JSON.stringify(entry)}`);
           }

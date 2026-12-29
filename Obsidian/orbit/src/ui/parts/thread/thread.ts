@@ -341,7 +341,10 @@ export const Thread = component({
     | { readonly kind: "at" | "unread"; readonly id: string; focused: HTMLElement | null };
 
   let wasStreaming = false;
-  let prevSig = "";
+  let prevIds = new Set<string>();
+  let prevLast: { readonly id: string; readonly bodyKey: string; readonly hasBlock: boolean } | null = null;
+  let prevKeys: readonly string[] = [];
+  let pendingKeyDelta = 0;
   let prevStatus = ui.props.peek().status;
   let holding = true;
   let holdTarget: Hold | null = null;
@@ -533,7 +536,10 @@ export const Thread = component({
       showLatest.value = false;
       announcement.value = "";
       beginHold();
-      prevSig = "";
+      prevIds = new Set();
+      prevLast = null;
+      prevKeys = [];
+      pendingKeyDelta = 0;
       wasStreaming = false;
       seedPosition(entries, firstUnread, at);
     } else if (at !== currentAt) {
@@ -605,23 +611,33 @@ export const Thread = component({
       if (holding) {
         if (initialPairs.length) heights.measure(initialPairs, 0);
         applyHold(el);
-      } else {
+      }
+      if (pendingKeyDelta !== 0) {
+        const delta = pendingKeyDelta;
+        pendingKeyDelta = 0;
+        if (!holding && !followBottom.peek()) setScroll(el, el.scrollTop + delta);
+      }
+      if (!holding) {
         syncMeasurements(el, initialPairs, false);
       }
+    } else {
+      pendingKeyDelta = 0;
     }
 
     const streamingNow = entries.some(entry => entry.streaming);
     const last = entries.at(-1);
-    const sig = `${entries.length}:${last?.id ?? ""}:${last?.body.key ?? ""}:${Boolean(last?.block)}`;
-    if (sig !== prevSig) {
-      const hadEntries = prevSig !== "" && !prevSig.startsWith("0:");
-      prevSig = sig;
-      if (hadEntries && el) {
-        if (followBottom.peek()) {
-          setScroll(el, el.scrollHeight);
-        } else {
-          showLatest.value = true;
-        }
+    const hadEntries = prevIds.size > 0;
+    const hasNewLatest = Boolean(last) && (
+      !prevIds.has(last!.id)
+      || (prevLast !== null && last!.id === prevLast.id && (last!.body.key !== prevLast.bodyKey || Boolean(last!.block) !== prevLast.hasBlock))
+    );
+    prevIds = new Set(entries.map(e => e.id));
+    prevLast = last ? { id: last.id, bodyKey: last.body.key, hasBlock: Boolean(last.block) } : null;
+    if (hadEntries && hasNewLatest && el) {
+      if (followBottom.peek()) {
+        setScroll(el, el.scrollHeight);
+      } else {
+        showLatest.value = true;
       }
     }
 
@@ -812,13 +828,39 @@ export const Thread = component({
     layoutTick.value;
 
     const drawStream = () => {
-      heights.setKeys(entries.map(e => e.id));
+      const nextKeys = entries.map(e => e.id);
+      const keysChanged = nextKeys.length !== prevKeys.length || nextKeys.some((id, idx) => id !== prevKeys[idx]);
+      let keyDelta = 0;
+      if (keysChanged) {
+        const el = streamRef.current;
+        const nextSet = new Set(nextKeys);
+        const keepPlace = el && prevKeys.length > 0 && !followBottom.peek()
+          && (!holding || (holdTarget !== null && holdTarget.kind !== "end" && !nextSet.has(holdTarget.id)));
+        let anchorId: string | undefined;
+        let oldTop = 0;
+        if (keepPlace) {
+          const start = heights.at(el.scrollTop);
+          for (let i = start; i < prevKeys.length; i += 1) {
+            const id = prevKeys[i]!;
+            if (nextSet.has(id)) { anchorId = id; oldTop = heights.top(i); break; }
+          }
+        }
+        heights.setKeys(nextKeys);
+        if (anchorId !== undefined) {
+          const newIdx = nextKeys.indexOf(anchorId);
+          if (newIdx >= 0) {
+            keyDelta = heights.top(newIdx) - oldTop;
+            pendingKeyDelta += keyDelta;
+          }
+        }
+        prevKeys = nextKeys;
+      }
       const useWindow = entries.length > VIRTUALIZE_AFTER;
       let slice = entries;
       let padTop = 0;
       let padBottom = 0;
       if (useWindow) {
-        const [from, to] = seen(heights, scrollTop.value, viewHeight.value, BUFFER_ROWS);
+        const [from, to] = seen(heights, Math.max(0, scrollTop.value + keyDelta), viewHeight.value, BUFFER_ROWS);
         slice = entries.slice(from, to);
         padTop = heights.top(from);
         padBottom = Math.max(0, heights.total - heights.top(to));

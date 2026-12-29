@@ -1,4 +1,4 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|ways-one|ways-six|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-one|ways-six|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
@@ -7,7 +7,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 const [asked = "kept", shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
-await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");
+await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, asked + "-"));
 /** Where the settings are: the first window, or the one of their own. */
 let pane = hand;
@@ -118,6 +118,152 @@ if (scenario === "first") {
     await ready();
     await quiet();
     assert.ok(await hand.run(gone));
+  });
+} else if (scenario === "current") {
+  const wrong: string[] = [];
+  const check = (what: string, holds: boolean, seen: string) => {
+    console.log(holds ? "✔" : "✖", what, seen.slice(0, 360));
+    if (!holds) wrong.push(what);
+  };
+  const results = () => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ");
+  const settled = () => pane.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const type = async (query: string) => {
+    await pane.run(() => { document.querySelector<HTMLInputElement>(".orbit-setting-find input")!.select(); });
+    await pane.type(query);
+    await settled();
+    return pane.run(results);
+  };
+  const change = async (on: boolean) => hand.run(async on => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("runtime.switch-module"), { module: "renew", on, for: "device" }, { press: orbit.press() });
+    await orbit.still();
+  }, on);
+  step("only features of this workspace count, even through a dependency", async () => {
+    await open();
+    await pane.until("the list stands", said, "Features");
+    const list = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
+    check("no unavailable features counted", !/\d+ off/.test(list), list);
+    for (const query of ["Access", "Roster", "team", "团队动态"]) {
+      const seen = await type(query);
+      check(query, !/Access|Roster|all devices follow|Show activity on start/.test(seen), seen);
+    }
+  });
+  step("the same query follows the open note, carrier and feature without reopening settings", async () => {
+    const renew = "Renew the link cards";
+    const before = await type(renew);
+    check("no command before a note opens", !before.includes(renew), before);
+    await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf().openFile(app.vault.getAbstractFileByPath("Alpha.md"), { active: false }); });
+    await settled();
+    const now = await pane.run(results);
+    check("open note", now.includes(renew), now);
+    const absent = await type("fenzhi");
+    check("no branch without Git", !absent.includes("branch"), absent);
+    await hand.run(() => { (window as any).app.plugins.plugins.orbit.services.surroundings.setCarrier("git"); });
+    await settled();
+    const branch = await pane.run(results);
+    check("changed carrier", branch.includes("branch"), branch);
+    const again = await type(renew);
+    check("note command on the next key", again.includes(renew), again);
+    await change(false);
+    await settled();
+    const hidden = await pane.run(results);
+    check("disabled elsewhere", !hidden.includes(renew), hidden);
+    await change(true);
+    await settled();
+    const back = await pane.run(results);
+    check("enabled elsewhere", back.includes(renew), back);
+    await hand.run(() => { (window as any).app.plugins.plugins.orbit.services.surroundings.setCarrier(null); });
+    const gone = await type("fenzhi");
+    check("leaving Git", !gone.includes("branch"), gone);
+  });
+  step("a complaint does not conceal the settings it names", async () => {
+    for (const query of ["link cards", "链接 卡片", "lianjie kapian", "导出", "PDF export"]) {
+      const seen = await type(query);
+      check(query, !seen.includes("No cause was found") && (query.includes("导出") || query.includes("PDF") ? seen.includes("Export to PDF") : seen.includes("Live Preview") && seen.includes("goes online")), seen);
+    }
+    await pane.picture("topic");
+    for (const query of ["为什么我的网页卡片不出来", "why are my link cards not showing up", "不想发使用数据", "stop sending telemetry"]) {
+      const seen = await type(query);
+      check(query, /No cause was found|goes online|sends its makers/.test(seen), seen);
+    }
+  });
+  step("a refused press explains how to proceed, only on this page", async () => {
+    await open("features");
+    await pane.until("the features stand", said, "Thumbnails");
+    const features = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
+    check("no team-only switches", !/Access|Roster/.test(features), features);
+    const control = ".vertical-tab-content [role=switch]";
+    const inPlace = () => pane.until("the switch is under the pointer", selector => {
+      const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }, control);
+    await inPlace();
+    await pane.run(selector => { document.querySelectorAll<HTMLElement>(selector)[1]!.click(); }, control);
+    await settled();
+    const reason = await pane.run(() => document.body.innerText);
+    check("only a person may change it", /yourself|directly|in person/.test(reason) && !/developer console|reverted/.test(reason), reason.slice(-300));
+    await settled();
+    await pane.picture("refusal");
+    await open("writing");
+    await pane.until("another page", said, "This device goes online");
+    check("the reason goes away", !await pane.run(() => /yourself|directly|in person|developer console|reverted/.test(document.body.innerText)), "");
+    await open("features");
+    await pane.until("switches again", said, "Thumbnails");
+    await inPlace();
+    const at = await pane.run(selector => {
+      const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.getAttribute("aria-checked") };
+    }, control);
+    assert.equal(at.checked, "true");
+    await pane.click(at.x, at.y);
+    await pane.until("a real press works", selector => document.querySelectorAll(selector)[1]?.getAttribute("aria-checked") === "false", control);
+    await pane.until("the page confirms that it is off", said, "Its notes and records are still there.");
+  });
+  step("Obsidian's own search finds a setting and a feature by pinyin", async () => {
+    await open();
+    await pane.until("Orbit has the focus", () => document.activeElement?.matches(".orbit-setting-find input"));
+    await pane.run(() => { document.querySelector<HTMLInputElement>(".orbit-setting-find input")!.select(); });
+    await pane.key("Backspace", "Backspace", 8);
+    await pane.until("the list is back", said, "Features");
+    const native = 'input[placeholder^="Search settings"]';
+    await pane.run(selector => { document.querySelector<HTMLInputElement>(selector)!.focus(); }, native);
+    await pane.until("the native search has the focus", selector => document.activeElement?.matches(selector), native);
+    await pane.type("lianjiekapian");
+    await pane.until("a setting", shows, "Fetch link cards online");
+    await pane.until("a feature", () => document.body.innerText.split("\n").includes("Link cards"));
+    await pane.picture("native");
+    const hit = await pane.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>("div, span")].find(one => one.offsetWidth && one.innerText === "Fetch link cards online")!;
+      const { left, top, width, height } = row.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    });
+    await pane.click(hit.x, hit.y);
+    await pane.until("the setting opens", said, "This device goes online");
+    assert.deepEqual(wrong, []);
+  });
+} else if (scenario === "phone" || scenario === "phone-zh") {
+  const zh = scenario === "phone-zh";
+  step("on Obsidian's phone a page leads back to the list of settings", async () => {
+    if (zh) await hand.run(() => { localStorage.setItem("language", "zh"); });
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 1, mobile: true });
+    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+    await new Promise(done => setTimeout(done, 2500));
+    await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+    await ready();
+    if (zh) await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
+    if (await hand.run(stands, zh ? "开始使用" : "Start")) { await hand.press("go", zh ? "开始使用" : "Start"); await hand.until("start is closed", gone); }
+    await open("writing");
+    await hand.until("Writing is open", said, zh ? "会联网加载" : "This device goes online");
+    await new Promise(done => setTimeout(done, 600));
+    await hand.picture("writing");
+    await hand.clickOn(".modal-setting-back-button");
+    await hand.until("the search is back", () => document.querySelector<HTMLElement>(".orbit-setting-find input")?.offsetWidth);
+    await hand.until("the search is in front", () => {
+      const input = document.querySelector<HTMLInputElement>(".orbit-setting-find input")!;
+      const at = input.getBoundingClientRect();
+      return document.elementFromPoint(at.right - 35, at.y + at.height / 2) === input;
+    });
+    await hand.picture("back");
   });
 } else if (scenario === "find") {
   const type = async (words: string) => {
@@ -256,7 +402,7 @@ let failed = 0;
 try {
   await session.launch({ enableOrbit: true });
   steps.unshift(["the kernel runs", ready]);
-  if (["kept", "off", "find"].includes(scenario)) steps.splice(1, 0, ["the first page is there and leaves with its button", async () => { await hand.press("start", "Start"); await hand.until("it is gone", gone); }]);
+  if (["kept", "off", "find", "current", "phone", "phone-zh"].includes(scenario)) steps.splice(1, 0, ["the first page is there and leaves with its button", async () => { await hand.press("start", "Start"); await hand.until("it is gone", gone); }]);
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
