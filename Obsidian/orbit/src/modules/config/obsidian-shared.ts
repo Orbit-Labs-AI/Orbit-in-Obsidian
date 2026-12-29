@@ -1,4 +1,4 @@
-import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type Stay, type Tx } from "../../kernel/index.ts";
+import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type Of, type Stay, type Tx } from "../../kernel/index.ts";
 import {
   appearanceState,
   keepOwnAppearance,
@@ -13,16 +13,17 @@ import {
   classifyObsidianPath,
   diffAppearance,
   mergeHotkeys,
-  normalizeAppearanceOverrides,
   normalizeObsidianRelative,
 } from "./policy.ts";
 
 const formatJson = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 
+const object = (value: unknown): Record<string, Json> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, Json> : undefined;
+
 function parseJsonObject(text: string): Record<string, Json> | null {
   try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, Json> : null;
+    return object(JSON.parse(text)) ?? null;
   } catch {
     return null;
   }
@@ -59,12 +60,13 @@ export function shareObsidianHandler(tx: Tx, input: { readonly path: string; rea
 
 export function saveAppearanceStateHandler(
   tx: Tx,
-  input: { readonly overrides?: Json | null; readonly base?: Json | null; readonly hotkeysBase?: Json | null },
+  input: Of<typeof saveAppearanceState.input>,
 ) {
   const existing = tx.get(appearanceState, "here");
   const next = {
     overrides: input.overrides !== undefined ? input.overrides : existing?.overrides ?? null,
     base: input.base !== undefined ? input.base : existing?.base ?? null,
+    saved: input.saved !== undefined ? input.saved : existing?.saved ?? null,
     hotkeysBase: input.hotkeysBase !== undefined ? input.hotkeysBase : existing?.hotkeysBase ?? null,
   };
   if (existing) tx.change(appearanceState, "here", next);
@@ -139,7 +141,8 @@ export class ObsidianConfigSync {
   readonly #role: () => "maintainer" | "member";
   readonly #now: () => number;
   readonly #report: (where: string, error: unknown) => void;
-  readonly #loop = new SettingLoop(3, 3_600_000);
+  readonly #loop = new SettingLoop();
+  #tail: Promise<void> = Promise.resolve();
 
   constructor(options: ObsidianConfigSyncOptions) {
     this.#stay = options.stay;
@@ -150,9 +153,24 @@ export class ObsidianConfigSync {
   }
 
   watch(): () => void {
-    const stopShared = this.#stay.live(sharedObsidian, {}, () => {});
-    const stopState = this.#stay.live(appearanceState, {}, () => {});
-    return () => { stopShared(); stopState(); };
+    const stop = new AbortController(), signal = AbortSignal.any([stop.signal, this.#stay.signal]);
+    let pending = false, hasState = false, hasShared = false;
+    const refresh = () => {
+      if (!hasState || !hasShared || pending || signal.aborted) return;
+      pending = true;
+      this.#tail = this.#tail.then(async () => {
+        pending = false;
+        if (!signal.aborted) await this.#apply(signal);
+      }).catch(error => { if (!signal.aborted) this.#report("config.obsidian-shared", error); });
+    };
+    const state = this.#stay.live(appearanceState, {}, () => {
+      if (hasState) return;
+      hasState = true;
+      refresh();
+    });
+    const shared = this.#stay.live(sharedObsidian, {}, () => { hasShared = true; refresh(); });
+    const preference = this.#stay.settings([keepOwnAppearance], refresh);
+    return () => { stop.abort(); state(); shared(); preference(); };
   }
 
   #fullPath(rel: string): string {
@@ -213,56 +231,68 @@ export class ObsidianConfigSync {
     return true;
   }
 
-  async reconcile(): Promise<{ readonly updated: readonly string[]; readonly held: readonly string[] }> {
-    if (this.#stay.workspace.kind !== "team") return { updated: [], held: [] };
-    const rows = [...this.#stay.all(sharedObsidian)];
+  reconcile() {
+    const result = this.#tail.then(() => this.#apply(this.#stay.signal));
+    this.#tail = result.then(() => {}, error => this.#report("config.obsidian-shared", error));
+    return result;
+  }
+
+  async #apply(signal: AbortSignal) {
     const updated: string[] = [];
-    const keepOwn = this.#stay.setting(keepOwnAppearance);
-    const state = this.#stay.get(appearanceState, "here");
-
-    for (const row of rows) {
-      if (row.content === null) continue;
-      const full = this.#fullPath(row.path);
-      const localText = await this.#files.read(full);
-
-      if (row.path === "appearance.json") {
-        const teamObj = parseJsonObject(row.content);
-        if (!teamObj) continue;
-        const localObj = localText ? parseJsonObject(localText) : null;
-        let overrides = normalizeAppearanceOverrides(state?.overrides ?? null);
-        if (keepOwn) {
-          const baseTeam = state?.base && typeof state.base === "object" && !Array.isArray(state.base) ? state.base : teamObj;
-          if (localObj) {
-            const derived = diffAppearance(localObj, baseTeam);
-            if (derived) overrides = derived;
-          }
-          await this.#stay.call(saveAppearanceState, { overrides: overrides as unknown as Json | null, base: teamObj });
-        } else if (state?.overrides !== null) {
-          overrides = null;
-          await this.#stay.call(saveAppearanceState, { overrides: null, base: teamObj });
-        }
-        const merged = applyAppearance(teamObj, overrides, keepOwn);
-        const nextText = formatJson(merged);
-        if (await this.#writeGuarded(row.path, localText, nextText)) updated.push(row.path);
-        continue;
+    if (this.#stay.workspace.kind === "team") for (const row of this.#stay.all(sharedObsidian)) {
+      if (signal.aborted) break;
+      if (row.content == null) continue;
+      try {
+        if (await this.#applyFile(row.path, row.kind, row.content, signal)) updated.push(row.path);
+      } catch (error) {
+        if (!signal.aborted) this.#report(this.#fullPath(row.path), error);
       }
-
-      if (row.path === "hotkeys.json") {
-        const teamKeys = parseJsonObject(row.content);
-        if (!teamKeys) continue;
-        const localKeys = localText ? parseJsonObject(localText) ?? {} : {};
-        const prevBase = state?.hotkeysBase && typeof state.hotkeysBase === "object" && !Array.isArray(state.hotkeysBase)
-          ? state.hotkeysBase as Record<string, Json>
-          : {};
-        const merged = mergeHotkeys(localKeys, teamKeys, prevBase);
-        await this.#stay.call(saveAppearanceState, { hotkeysBase: teamKeys });
-        const nextText = formatJson(merged);
-        if (await this.#writeGuarded(row.path, localText, nextText)) updated.push(row.path);
-        continue;
-      }
-
-      if (await this.#writeGuarded(row.path, localText, row.content)) updated.push(row.path);
     }
     return { updated, held: this.#loop.heldKeys() };
+  }
+
+  async #applyFile(path: string, kind: string, content: string, signal: AbortSignal): Promise<boolean> {
+    if (normalizeObsidianRelative(path) !== path || classifyObsidianPath(path)?.kind !== kind) {
+      throw new Refusal("invalid", "not a shared Obsidian settings path");
+    }
+    const local = await this.#files.read(this.#fullPath(path));
+    signal.throwIfAborted();
+    if (kind !== "config") return this.#writeGuarded(path, local, content);
+    if (path === "community-plugins.json" || path === "core-plugins.json") {
+      const listed = JSON.parse(content);
+      if (local !== undefined) JSON.parse(local);
+      return this.#writeGuarded(path, local, formatJson(scrubSharedObject(listed).value));
+    }
+    const team = parseJsonObject(content), mine = local === undefined ? undefined : parseJsonObject(local);
+    if (!team || mine === null) throw new Refusal("invalid", {
+      en: `Could not read ${path}. Its local copy and merge base were left unchanged.`,
+      zh: `无法读取 ${path}。已保留本机文件和上次合并的版本。`,
+    });
+    const clean = scrubSharedObject(team).value;
+    if (path !== "hotkeys.json" && path !== "appearance.json") {
+      return this.#writeGuarded(path, local, formatJson({ ...mine, ...clean }));
+    }
+    const state = this.#stay.get(appearanceState, "here");
+    let merged: Record<string, Json>, next: Of<typeof saveAppearanceState.input>;
+    if (path === "hotkeys.json") {
+      merged = mergeHotkeys(mine ?? {}, clean, object(state?.hotkeysBase) ?? {});
+      next = { hotkeysBase: clean };
+    } else if (this.#stay.setting(keepOwnAppearance)) {
+      const saved = object(state?.saved);
+      merged = saved && (!mine || sameValue(mine, state?.base)) ? saved : mine ?? applyAppearance(clean, state?.overrides, true);
+      next = { base: clean, overrides: diffAppearance(merged, clean) as unknown as Json, saved: null };
+    } else {
+      if (mine && !state?.base && !sameValue(mine, clean)) await this.#stay.call(saveAppearanceState, { saved: mine });
+      merged = clean;
+      next = { base: clean, overrides: null };
+    }
+    signal.throwIfAborted();
+    const changed = !sameValue(mine, merged);
+    if (changed && !await this.#writeGuarded(path, local, formatJson(merged))) return false;
+    signal.throwIfAborted();
+    if (!state || Object.entries(next).some(([key, value]) => !sameValue(state[key as keyof typeof next], value))) {
+      await this.#stay.call(saveAppearanceState, next);
+    }
+    return changed;
   }
 }

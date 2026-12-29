@@ -280,6 +280,7 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
   assert.equal(JSON.parse(member.orbit.me.get(sharedObsidian, "appearance.json")!.content!).cssTheme, "TeamTheme");
 
   await assert.rejects(world.finish(memberSync.shareFile("appearance.json")), { code: "not-allowed" });
+  await assert.rejects(world.finish(member.orbit.me.call(shareObsidianFile, { path: "appearance.json", content: "{}" })), { code: "off" });
 
   memberFiles.data.set(".obsidian/snippets/team.css", "/* unauthorized member edit */");
   await world.finish(memberSync.reconcile());

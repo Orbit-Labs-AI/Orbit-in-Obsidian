@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { switchOffNotice } from "../../../src/modules/config/switches.ts";
@@ -30,16 +31,32 @@ async function open(person?: string, kind: "team" | "solo" = "solo", files?: Obs
 
 test("the real config module applies delivered app settings through the host port without a manual sync", { tags: ["config.obsidian-shared"] }, async t => {
   const data = new Map([[".custom/app.json", '{"strictLineBreaks":false}']]);
-  const { world, orbit } = await open("ada", "team", {
-    configDir: ".custom", async list() { return [...data.keys()]; },
-    async read(path) { return data.get(path); },
-    async write(path, next, expected) { assert.equal(data.get(path), expected); data.set(path, next); },
-  });
+  const controller = new AbortController();
+  const files = createObsidianSettings({ configDir: ".custom", adapter: {
+    async stat(path) { return data.has(path) ? { type: "file", size: data.get(path)!.length, ctime: 0, mtime: 0 } : null; },
+    async list() { return { files: [...data.keys()], folders: [] }; },
+    async read(path) { return data.get(path)!; },
+    async process(path, change) { const next = change(data.get(path)!); data.set(path, next); return next; },
+    async write(path, content) { data.set(path, content); },
+    async rename(from, to) { data.set(to, data.get(from)!); data.delete(from); },
+    async remove(path) { data.delete(path); },
+    async mkdir() {},
+  } }, controller.signal);
+  const { world, orbit } = await open("ada", "team", files);
   t.after(() => world.finish(orbit.close()));
   await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
   await world.finish(orbit.still());
   await world.run();
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
+  await assert.rejects(files.write(".custom/app.json", "{}", "before"), { code: "changed" });
+  await assert.rejects(files.write(".custom/../app.json", "{}", undefined), { code: "invalid" });
+  await assert.rejects(files.write(".custom/plugins/a/main.js", "{}", undefined), { code: "invalid" });
+  await files.write(".custom/snippets/team.css", "body {}", undefined);
+  await assert.rejects(files.write(".custom/snippets/team.css", "stale", undefined), { code: "changed" });
+  assert.deepEqual([...data.keys()], [".custom/app.json", ".custom/snippets/team.css"]);
+  assert.equal(data.get(".custom/snippets/team.css"), "body {}");
+  controller.abort();
+  await assert.rejects(files.read(".custom/app.json"), { name: "AbortError" });
 });
 
 test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {

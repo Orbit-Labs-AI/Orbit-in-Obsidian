@@ -558,18 +558,24 @@ export const sharedObsidian = collection({
   fields: { kind: oneOf("config", "snippet", "theme"), content: maybe(line(500_000)) },
 });
 
+const appearanceFields = {
+  overrides: maybe(rawJson(100_000)), base: maybe(rawJson(100_000)),
+  saved: maybe(rawJson(100_000)), hotkeysBase: maybe(rawJson(200_000)),
+};
+
 export const appearanceState = collection({
   id: "config.appearance-state",
   feature: "config.own-appearance",
   place: "device",
   name: { zh: "本机外观差异", en: "Device appearance overrides" },
   key: { key: oneOf("here") },
-  fields: { overrides: maybe(rawJson(100_000)), base: maybe(rawJson(100_000)), hotkeysBase: maybe(rawJson(200_000)) },
+  fields: appearanceFields,
 });
 
 export const shareObsidianFile = operation({
   id: "config.share-obsidian",
   feature: "config.obsidian-shared",
+  when: { workspace: "team", role: "maintainer" },
   does: "write",
   agent: "asks",
   name: { zh: "共享 Obsidian 设置文件", en: "Share an Obsidian settings file" },
@@ -588,8 +594,8 @@ export const saveAppearanceState = operation({
   agent: "may",
   name: { zh: "保存本机外观差异", en: "Save device appearance overrides" },
   what: { zh: "记录这台设备相对团队外观保留的个人调整。", en: "Saves this device's personal appearance overrides on top of team appearance." },
-  input: shape({ overrides: maybe(rawJson(100_000)), base: maybe(rawJson(100_000)), hotkeysBase: maybe(rawJson(200_000)) }),
-  writes: [writes(appearanceState, { create: true, fields: ["overrides", "base", "hotkeysBase"] })],
+  input: shape(appearanceFields),
+  writes: [writes(appearanceState, { create: true, fields: ["overrides", "base", "hotkeysBase", "saved"] })],
 });
 
 export const revertAppearance = operation({

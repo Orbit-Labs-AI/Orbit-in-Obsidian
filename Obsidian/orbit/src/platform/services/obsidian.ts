@@ -32,6 +32,8 @@ import {
   type Themes,
   type Workers,
 } from "../../contracts/services.ts";
+import { obsidianSettings } from "../../contracts/config.ts";
+import { createObsidianSettings } from "./obsidian-settings.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
@@ -251,6 +253,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
     offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),

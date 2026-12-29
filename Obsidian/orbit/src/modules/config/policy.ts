@@ -1,4 +1,6 @@
 import { same, type Json } from "../../kernel/index.ts";
+import { classifyObsidianPath, normalizeObsidianRelative, safeSegment, THEME_FILES } from "../../shared/obsidian-settings.ts";
+export { classifyObsidianPath, normalizeObsidianRelative, OBSIDIAN_CONFIG_FILES, type ObsidianPathKind } from "../../shared/obsidian-settings.ts";
 export {
   hasBlockedSharedValue,
   isDevicePath,
@@ -13,15 +15,6 @@ const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const GITIGNORE_BEGIN = "# BEGIN Orbit: shared Obsidian files (written on maintainer devices; edit outside this block)";
 const GITIGNORE_END = "# END Orbit";
 
-export const OBSIDIAN_CONFIG_FILES = Object.freeze([
-  "app.json",
-  "appearance.json",
-  "community-plugins.json",
-  "core-plugins.json",
-  "hotkeys.json",
-  "types.json",
-] as const);
-
 const GIT_CONFIG_FILES = Object.freeze([
   "app.json",
   "community-plugins.json",
@@ -31,7 +24,6 @@ const GIT_CONFIG_FILES = Object.freeze([
 ] as const);
 
 const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"] as const);
-const THEME_FILES = Object.freeze(["theme.css", "manifest.json"] as const);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,46 +31,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function cloneJson<T>(value: T): T {
   return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T;
-}
-
-export type ObsidianPathKind =
-  | { readonly kind: "config"; readonly name: (typeof OBSIDIAN_CONFIG_FILES)[number] }
-  | { readonly kind: "snippet"; readonly name: string }
-  | { readonly kind: "theme"; readonly name: string };
-
-const safeSegment = (segment: string) => segment.length > 0 && !segment.startsWith(".") && !/[\\/\0\n]/.test(segment) && segment !== "..";
-
-export function normalizeObsidianRelative(path: string, configDir = ".obsidian"): string | null {
-  if (typeof path !== "string" || !path) return null;
-  const clean = path.replaceAll("\\", "/").replace(/^\/+/, "");
-  const prefix = configDir.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "") + "/";
-  const rel = clean.startsWith(prefix) ? clean.slice(prefix.length) : clean;
-  const parts = rel.split("/");
-  if (parts.some(part => !part || part === "." || part === ".." || /\0/.test(part))) return null;
-  return rel;
-}
-
-export function classifyObsidianPath(path: string, configDir = ".obsidian"): ObsidianPathKind | null {
-  if (typeof path !== "string" || !path) return null;
-  const prefix = configDir.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "") + "/";
-  const clean = path.replaceAll("\\", "/");
-  const rel = clean.startsWith(prefix) ? clean.slice(prefix.length) : clean;
-  if (rel.startsWith("/") || rel.includes("..")) return null;
-  const parts = rel.split("/");
-  if (parts.some(part => !part || part === "." || part === ".." || /\0/.test(part))) return null;
-  const [a, b, c, extra] = parts;
-  if (b === undefined) {
-    return (OBSIDIAN_CONFIG_FILES as readonly string[]).includes(a!)
-      ? { kind: "config", name: a as (typeof OBSIDIAN_CONFIG_FILES)[number] }
-      : null;
-  }
-  if (a === "snippets" && c === undefined && safeSegment(b) && b.endsWith(".css") && b.length > 4) {
-    return { kind: "snippet", name: b.slice(0, -4) };
-  }
-  if (a === "themes" && c !== undefined && extra === undefined && safeSegment(b) && (THEME_FILES as readonly string[]).includes(c)) {
-    return { kind: "theme", name: b };
-  }
-  return null;
 }
 
 export function filterObsidianPaths(
