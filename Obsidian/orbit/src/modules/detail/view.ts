@@ -81,6 +81,10 @@ interface Source {
   forget(name: string): void;
 }
 
+function afterFieldUpdate(el: HTMLElement, life: Life, run: () => void): void {
+  el.ownerDocument.defaultView?.queueMicrotask(() => { if (!life.ended) run(); });
+}
+
 abstract class View {
   readonly screen: Screen;
   readonly source: Source;
@@ -235,7 +239,7 @@ abstract class View {
             const ke = event as KeyboardEvent;
             if ((ke.key === "ArrowUp" || ke.key === "ArrowDown") && !ke.isComposing) {
               const target = ke.target as HTMLInputElement | null;
-              if (target && "value" in target) queueMicrotask(() => { capture(target.value); });
+              if (target && "value" in target) afterFieldUpdate(el, life, () => { capture(target.value); });
             }
           });
           life.on(host, "keyup", event => {
@@ -399,7 +403,7 @@ abstract class View {
               buttons[0]!.setAttribute("data-decides", "");
             }
           };
-          life.effect(() => { this.drafts.entries.value; queueMicrotask(syncDecides); });
+          life.effect(() => { this.drafts.entries.value; afterFieldUpdate(el, life, syncDecides); });
           life.on(host, "focusin", () => {
             if (this.focusedRestored.peek().has(name)) return;
             const next = new Set(this.focusedRestored.peek());
@@ -425,7 +429,7 @@ abstract class View {
             if (ke.key === "Enter") { ke.preventDefault(); ke.stopPropagation(); void save(ke); }
             else if (ke.key === "ArrowUp" || ke.key === "ArrowDown") {
               const target = ke.target as HTMLInputElement | null;
-              if (target && "value" in target) queueMicrotask(() => { onTyped(target.value); });
+              if (target && "value" in target) afterFieldUpdate(el, life, () => { onTyped(target.value); });
             }
           }, { capture: true });
           life.on(host, "keyup", event => {
