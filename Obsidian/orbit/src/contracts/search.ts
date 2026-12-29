@@ -410,7 +410,7 @@ export const searchModule = contract({
   signals: [searchMoved],
   settings: [closedFolders],
   points: [fileReaders, itemSources, rankers, vectorMakers],
-  gives: [],
+  gives: [searchView],
   skill: {
     zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文，附件用 search.list-excerpts。被拒绝为 unsure 说明笔记已经改动，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
     en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since; read attachments with search.list-excerpts. If that is refused as unsure, the note has changed since: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",

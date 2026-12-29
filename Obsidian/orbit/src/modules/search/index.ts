@@ -2,6 +2,7 @@ import { searchModule, searchMoved } from "../../contracts/search.ts";
 import { implement } from "../../kernel/index.ts";
 import { SearchItems } from "./items.ts";
 import { keepSearch } from "./keep.ts";
+import { page } from "./page/index.ts";
 
 export default implement(searchModule, async context => {
   const keep = await keepSearch(context);
@@ -12,6 +13,13 @@ export default implement(searchModule, async context => {
   });
   keep.onReset(() => items.reset());
   return {
+    gives: {
+      "search.main": async (screen, stay) => {
+        items.open(screen.signal);
+        await keep.open(screen.signal);
+        if (!screen.signal.aborted) return page(screen, stay);
+      },
+    },
     operations: {
       find: (input, eye) => keep.find(input, eye.signal, run => items.find(input, eye, run)),
       searchStatus: () => keep.status(),
