@@ -117,8 +117,11 @@ try {
     return out.tasks.some((row: any) => row.title === "orbit/tools#1");
   });
   await hand.key("Escape", "Escape", 27);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 840, deviceScaleFactor: 1, mobile: false });
   await hand.run(async () => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const { app } = window as any;
+    app.vault.setConfig("settingsPopoutWindow", false);
+    const { orbit } = app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "github" });
   });
   await hand.until("GitHub settings show the account without the key", () => {
