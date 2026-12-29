@@ -3,6 +3,7 @@ import test from "node:test";
 import { accessModule, sightRule, type MaySee } from "../../../src/contracts/access.ts";
 import { inboxModule, listWaiting, waiting } from "../../../src/contracts/inbox.ts";
 import { collection, contract, give, implement, key, operation, shape, text, undo, whole, writes, type Module } from "../../../src/kernel/index.ts";
+import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const name = { zh: "留言", en: "Letter" }, feature = "access.sight";
@@ -50,7 +51,7 @@ async function setup(...rules: See[]) {
     { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
     room, post,
-  ], "bob");
+  ], "bob", { carrier: carrier(() => true) });
   const orbit = await device.open();
   return { world, device, orbit, post: (count = 1) => world.finish(orbit.me.call(make, { count })) };
 }
@@ -99,6 +100,40 @@ test("visibility opens cold dependencies and updates a live list even when the l
     await world.finish(again.still());
     assert.equal(seen.at(-1), person === "bob" ? 1 : 0);
   }
+});
+
+test("a device that opens an empty list before first sync sees the first permitted delivery without reopening", { tags: [feature] }, async t => {
+  const { world, device, orbit, post } = await setup(({ other }, by) => other(rooms, "room:first")?.before.person === by.person);
+  const hub = new Hub(world), second = new Device(world, device.modules, "bob", { carrier: carrier(() => true) });
+  const next = await second.open();
+  t.after(async () => { await second.close(); await device.close(); });
+  const sizes: number[] = [];
+  next.me.live(letters, {}, rows => { sizes.push(rows.length); });
+  await world.finish(next.still());
+  assert.equal(sizes.at(-1), 0);
+  await world.finish(orbit.me.call(enter, { person: "bob" }));
+  await post();
+  for (const one of [device, second]) {
+    await world.finish(hub.meet(one, "git"));
+    await world.run();
+  }
+  await world.finish(next.still());
+  assert.equal(next.part("rooms").state, "idle");
+  assert.equal(sizes.at(-1), 1);
+});
+
+test("a sight rule does not turn an ordinary arrival into a global rights change", { tags: [feature] }, async t => {
+  const { device, world, orbit, post } = await setup(addressed);
+  t.after(() => device.close());
+  const sizes: number[] = [];
+  orbit.me.live(letters, {}, rows => { sizes.push(rows.length); });
+  await world.finish(orbit.still());
+  let rights = 0;
+  orbit.me.rights(() => { rights++; });
+  await post();
+  await world.finish(orbit.still());
+  assert.equal(sizes.at(-1), 1);
+  assert.equal(rights, 0);
 });
 
 test("no sight rule leaves records visible, duplicates and invalid decisions reveal nothing", { tags: [feature] }, async () => {
