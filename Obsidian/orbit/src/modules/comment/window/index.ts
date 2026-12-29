@@ -8,14 +8,13 @@ import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
-import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
-import type { TargetPrivacy } from "../../../shared/privacy.ts";
-import { matchesScope } from "../privacy.ts";
+import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, standingOf, taskBarrier,
   type CommentIdentity,
@@ -24,7 +23,7 @@ import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
 import { drawnQuote, passageView } from "./standing.ts";
 import { unaskedIn } from "./unasked.ts";
-import { reasonOf, words } from "./words.ts";
+import { onDevice, reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
   readonly embedded?: true;
@@ -53,15 +52,14 @@ export interface Around {
   readonly host: Host;
   readonly fields: FieldsService;
   readonly asker: Live<Asker | null>;
-  fileOf(path: string): Promise<Key<"file">>;
-  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
-  privacy(on: Key): TargetPrivacy;
+  about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[]; readonly scope: ReturnType<CurrentPrivacy> } | null;
+  fileOf(path: string): Promise<FileKey>;
+  readonly privacy: CurrentPrivacy;
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
   readonly trash?: TrashReads;
   readonly myIds?: (by: By) => Iterable<string>;
   readonly identity?: CommentIdentity;
-  readonly agentName?: (wrote: Stamp) => string | null;
 }
 
 type ThreadRow = Rec<typeof threads>;
@@ -69,13 +67,14 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
-const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
+const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
   { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
+  const keeping = stay.workspace.kind === "team" ? onDevice : words;
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const writing = state<SelectionKey | null>(wanted ? null : input.selection ?? null), offered = state<SelectionKey | null>(wanted ? input.selection ?? null : null);
@@ -137,10 +136,11 @@ function windowOf(
     void identityTick.value;
     return creditFor(stay.by, device, identity, extraIds);
   });
-  const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
+  const canWrite = (row: ThreadRow, change: DiscussionChange = "content") =>
+    matchesScope(privacy(writeKey(about, row.on), change), row, change) && matchesScope(privacy(row.on, change), row, change);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
-    return parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value);
+    return parent && row.$.private === parent.$.private && canWrite(parent, "visibility") && canRestoreComment(row, stay.by, credit.value);
   };
   const note = derived(() => on.value && about(on.value));
   const name = derived(() => note.value?.name ?? "");
@@ -192,7 +192,6 @@ function windowOf(
       device,
       identity: reads,
       nameOf: id => stay.nameOf(id),
-      agentName: agentName ? () => agentName(made) : undefined,
     });
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
@@ -216,7 +215,7 @@ function windowOf(
 
   const undoDelete = async (kind: "comment" | "thread", id: CommentKey | ThreadKey, act: ActId | undefined, parent: ThreadRow, pathThen: string | null, from: From) => {
     try {
-      if (!canWrite(parent) || (pathThen !== null && (about(parent.on)?.path ?? null) !== pathThen)) {
+      if (!canWrite(parent, "visibility") || (pathThen !== null && (about(parent.on)?.path ?? null) !== pathThen)) {
         problem.value = words.undoUnavailable;
         toast(ground, { key: "comment-undo-refused:" + id, text: words.undoUnavailable });
         return;
@@ -303,7 +302,7 @@ function windowOf(
       onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
     }];
     const problemRight = checkDeleteRight(row, stay.by, credit.value);
-    if (canWrite(threadRow) && problemRight !== "not-yours") {
+    if (canWrite(threadRow, "visibility") && problemRight !== "not-yours") {
       actions.push({
         id: "delete", icon: "trash-2", label: words.deleteComment, danger: true, section: "danger",
         ...(problemRight ? { blocked: both(commentRefusals[problemRight]), onPress: () => {} } : { onPress: () => doDelete("comment", threadRow, row) }),
@@ -405,7 +404,7 @@ function windowOf(
       const first = view.visible.find(one => one.after === null) ?? view.visible[0];
       if (view.deletedThread) {
         goneThreads.push(trashRow("del-thread:" + row.thread, first ? previewOf(first.said.text) : say(words.deleted),
-          () => show(row.thread), canWrite(row) ? () => doRestore("thread", row) : undefined));
+          () => show(row.thread), canWrite(row, "visibility") ? () => doRestore("thread", row) : undefined));
       } else {
         goneComments.push(...view.deleted);
         if (first) visibleThreads.push({ row, first });
@@ -415,7 +414,7 @@ function windowOf(
     const scope = privacy(aboutKey);
     return [
       trouble(),
-      scope === "private" && h(AlertBar, { key: "private", text: words.privateStart }),
+      scope === "private" && h(AlertBar, { key: "private", text: keeping.privateStart }),
       readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
@@ -454,19 +453,19 @@ function windowOf(
         h(EmptyState, {
           key: "absent",
           reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
-          ...goneThread && canWrite(goneThread)
+          ...goneThread && canWrite(goneThread, "visibility")
             ? { exits: [{ label: words.restoreThread, onPress: () => doRestore("thread", goneThread) }] } : {},
         }),
       ];
     }
     const visibleComments = view.visible;
     const standing = standingOf(row).is, resolved = standing === "resolved";
-    const target = writeKey(about, row.on), scope = privacy(target), writable = canWrite(row);
+    const page = about(row.on), target = page?.key ?? row.on, scope = page?.scope ?? privacy(target), writable = canWrite(row);
     const canPoint = writable && scope === "shared";
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
-    const endActions: Child[] = !writable ? [] : [
-      ...(standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
+    const endActions: Child[] = !canWrite(row, "visibility") ? [] : [
+      ...(writable && standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
       ...(checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null ? [h(UnfoldingAction, {
         key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
         onPress: menu([{
@@ -480,9 +479,9 @@ function windowOf(
       deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.you ? words.you : deleter.label }) }),
       !barrier.value && !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
-        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
-            exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => { on.value = target; show(null); } }] })),
-      writable && row.$.private && h(AlertBar, { key: "private", text: words.privateHere }),
+        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : scope === "private" ? keeping.formerlyShared : words.earlierLocation,
+            exits: [{ label: scope === "private" ? words.startPrivate : words.startShared, onPress: () => attempt(async () => { on.value = page ? await fileOf(page.path) : target; show(null); }) }] })),
+      writable && row.$.private && h(AlertBar, { key: "private", text: keeping.privateHere }),
       writable && resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
       writable && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       trouble(),
@@ -510,13 +509,13 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 export interface Shell {
   readonly about: Around["about"];
   /** The open note and what is selected in it, taken at the moment of asking. */
-  here(): Promise<WindowInput | null>;
+  here(eye: Look): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
 export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }) {
-    const about = on ? { on: writeKey(locate, on) } : await here();
+  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
     if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(about);
     return { shown: "here" } as const;

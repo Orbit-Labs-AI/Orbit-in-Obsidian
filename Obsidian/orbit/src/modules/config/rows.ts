@@ -12,6 +12,7 @@ import type {
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { SettingField, unsavedWords } from "./field.ts";
+import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
 import {
   Checkbox,
   EditableWord,
@@ -25,6 +26,7 @@ import {
   UnfoldingAction,
   component,
   h,
+  modOf,
   mount,
   s,
   sentence,
@@ -128,7 +130,7 @@ function tellFailure(ground: Ground, error: unknown, unsaid: Words): void {
   toast(ground, { text: says ? toWords(says) : unsaid, tone: "crit" });
 }
 
-async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
+export async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
   try {
     await run();
     return true;
@@ -160,7 +162,7 @@ export const SettingRowView = component({
     setting: s.own<Setting>(),
     as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
-    mod: s.preset(s.text(), "⌘"),
+    mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
@@ -273,7 +275,8 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+    const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
@@ -317,7 +320,9 @@ export const SettingRowView = component({
             return true;
           },
         }
-      : undefined;
+      : setting.normal === null && kind === "text" && setting.says?.none
+        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
+        : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
     const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
 
@@ -456,6 +461,8 @@ export const PartRowView = component({
   props: {
     part: s.own<SettingsPartItem>(),
     stay: s.own<SettingsStay>(),
+    /** Given on the first page: there a choice stands in pictures, and what is marked beforehand waits here for the button. */
+    offers: s.optional(s.own<Offers>()),
   },
   words: {},
   role: "group",
@@ -465,7 +472,9 @@ export const PartRowView = component({
   const lines = state<readonly Line[] | null>(null);
   const slow = state(false);
   const failed = state(false);
-  const { part, stay } = ui.props.peek();
+  const { part, stay, offers } = ui.props.peek();
+  /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
+  const pictured = new Set<string>();
 
   const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
@@ -512,6 +521,11 @@ export const PartRowView = component({
         });
       }
       if (line.kind === "says") {
+        const shown = offers && (picturedIn(line.places) ?? (pictured.has(line.id) ? Object.values(line.places).find(word => "choose" in word) : undefined));
+        if (shown) {
+          pictured.add(line.id);
+          return h(PicturedChoice, { key: line.id, id: line.id, word: shown, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
+        }
         const placeMap: Record<string, Place> = {};
         for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
         return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
@@ -565,7 +579,7 @@ export function drawSettingRow(
   setting: Setting,
   as: As,
   feature: Name,
-  mod = "⌘",
+  mod: string = modOf(host),
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {
