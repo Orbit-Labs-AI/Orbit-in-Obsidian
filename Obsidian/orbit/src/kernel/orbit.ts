@@ -684,7 +684,7 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true)),
+      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
       me: by.person, workspace: this.#workspace, signal,
       role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
