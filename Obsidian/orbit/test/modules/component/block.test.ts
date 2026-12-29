@@ -4,7 +4,7 @@ import { signal as preactSignal } from "@preact/signals";
 import { createDom } from "../../../../orbit-testkit/dom.mjs";
 import {
   acts, componentModule, kinds, orbitFence,
-  type KindCode, type KindData, type NotePlace, type NotePress, type PressOutcome, type Shown,
+  type KindCode, type KindData, type NotePlace, type NotePress, type PressAct, type PressOutcome, type Shown,
 } from "../../../src/contracts/component.ts";
 import {
   contract, filesChanged, give, implement, operation, shape, signal, text,
@@ -17,7 +17,7 @@ import type { Ground } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Questions, type AskResult } from "../../../src/modules/component/ask.ts";
-import { mountBlock, type WatchNear } from "../../../src/modules/component/block.ts";
+import { mountBlock, type BlockMountOptions, type WatchNear } from "../../../src/modules/component/block.ts";
 import { archivedPath } from "../../../src/contracts/document.ts";
 import {
   blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
@@ -362,6 +362,9 @@ function createHarnessModules() {
   };
 }
 
+/** For blocks without a form; nobody presses in them unless the test says what happens then. */
+const presses = (press: PressAct = async () => { throw new Error("nobody pressed"); }): BlockMountOptions["presses"] => ({ press, drafts: { at() { throw new Error("no form here"); }, heard: () => () => {} } as never });
+
 test("mountBlock gates asks offscreen, holds last height, ignores prose edits on filesChanged, and redraws when its table changes", { tags: ["component.block"] }, async () => {
   const env = domHost();
   const harness = createHarnessModules();
@@ -418,6 +421,7 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
       context: harness.context,
       registry,
       questions: liveQuestions,
+      presses: presses(),
       watchNear: liveWatch,
       onDraw: () => { liveDraws += 1; },
     });
@@ -472,6 +476,7 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
       context: harness.context,
       registry,
       questions: liveQuestions,
+      presses: presses(),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
       onDraw: () => { echoDraws += 1; },
     });
@@ -546,7 +551,7 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
       context: harness.context,
       registry,
       questions,
-      pressAct: async () => { pressActCalls += 1; return { done: true, says: "Done" }; },
+      presses: presses(async () => { pressActCalls += 1; return { done: true, says: "Done" }; }),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
     });
     await flushMicrotasks();
@@ -579,6 +584,7 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
         context: harness.context,
         registry,
         questions,
+        presses: presses(),
         watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
       });
     }
@@ -615,10 +621,10 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
       context: harness.context,
       registry,
       questions,
-      pressAct: async (act, _pressed, _draft, hands) => {
+      presses: presses(async (act, _pressed, _form, hands) => {
         canvasStandsResult = await hands.stands(act.on);
         return { done: true, says: "Canvas ok" };
-      },
+      }),
       watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
     });
     await flushMicrotasks();

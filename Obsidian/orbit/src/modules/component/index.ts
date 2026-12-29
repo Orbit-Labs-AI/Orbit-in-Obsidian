@@ -4,11 +4,13 @@ import { screens } from "../../ui/host.ts";
 import { createAgentOperations, createNotesDoor } from "./agents.ts";
 import { Questions, type Ask, type Tell } from "./ask.ts";
 import { mountBlock } from "./block.ts";
+import { Presses } from "./press.ts";
 import { BlockRegistry, nextMidnightIso } from "./world.ts";
 
 export default implement(componentModule, context => {
   const registry = new BlockRegistry(context);
   const notes = createNotesDoor(context);
+  const presses = new Presses(context, id => registry.operation(id) ?? undefined);
 
   const scheduleFrame = (run: () => void) => {
     if (context.has(screens)) {
@@ -72,12 +74,13 @@ export default implement(componentModule, context => {
     alarms() {
       registry.refreshDay();
       if (mountedBlocks > 0) armMidnight();
+      presses.begin();
     },
-    operations,
+    operations: { ...operations, ...presses.operations },
     gives: {
-      "component.notes": given => { notes.set(given); },
+      "component.notes": given => { notes.set(given); presses.take(given); },
       "component.orbit": (text, screen, stay) => {
-        mountBlock({ text, screen, stay, context, registry, questions, onMount: trackMountedBlock });
+        mountBlock({ text, screen, stay, context, registry, questions, presses, onMount: trackMountedBlock });
       },
     },
   };

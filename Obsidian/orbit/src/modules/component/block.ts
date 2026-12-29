@@ -1,11 +1,10 @@
 import {
-  type Act, type BlockDraft, type BlockFrame, type BlockTarget, type DraftKey, type Finding, type Here,
-  type NoteHeading, type NotePlace, type NotePress, type Placed, type PressAct, type PressHands,
-  type PressOutcome, type Reading, type ReadyAct, type Repair, type Shown, type Want,
+  type Act, type BlockDraft, type BlockFrame, type BlockTarget, type Finding, type Here,
+  type NoteHeading, type NotePlace, type Placed, type PressOutcome, type Reading, type ReadyAct, type Repair, type Shown, type Want,
 } from "../../contracts/component.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { archivedPath } from "../../contracts/document.ts";
-import { Refusal, undo, type Context, type Screen, type Stay, type Stop } from "../../kernel/index.ts";
+import { Refusal, type Context, type Screen, type Stay, type Stop } from "../../kernel/index.ts";
 import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
 import { read } from "../../shared/block/read.ts";
@@ -16,9 +15,10 @@ import { hash } from "../../shared/markdown/units.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import { screens, type Host, type Screens } from "../../ui/host.ts";
-import { h, mount, state, toast, type Child, type Life, type Words } from "../../ui/index.ts";
+import { confirm, h, mount, state, toast, type Child, type Life, type Words } from "../../ui/index.ts";
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { drawBlock } from "./draw/index.ts";
+import type { Presses } from "./press.ts";
 import {
   blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableBlock, type BlockRegistry, type CodeBlock,
 } from "./world.ts";
@@ -69,7 +69,7 @@ export interface BlockMountOptions {
   readonly context: Context;
   readonly registry: BlockRegistry;
   readonly questions: Questions;
-  readonly pressAct?: PressAct;
+  readonly presses: Pick<Presses, "drafts" | "press">;
   readonly watchNear?: WatchNear;
   readonly onDraw?: () => void;
   readonly onMount?: () => Stop;
@@ -139,7 +139,7 @@ function lineSpan(text: string, line: number): { readonly from: number; readonly
 const emptyDraft: BlockDraft = { id: null, values: {}, state: "typing" };
 
 export function mountBlock(options: BlockMountOptions): void {
-  const { text, screen, stay, context, registry, questions, pressAct, watchNear = defaultWatchNear, onDraw, onMount } = options;
+  const { text, screen, stay, context, registry, questions, presses, watchNear = defaultWatchNear, onDraw, onMount } = options;
   const uiScreens: Screens | null = context.has(screens) ? context.use(screens) : null;
   const host = screen.host ?? uiScreens?.host;
   if (!host) return;
@@ -165,6 +165,8 @@ export function mountBlock(options: BlockMountOptions): void {
     let stopAsk: Stop | null = null;
     let activeAskKey: string | null = null;
     let hasDrawnContent = false;
+    let isForm = false;
+    life.own(presses.drafts.heard(() => { if (isForm) tick.value += 1; }));
 
     const applyHeldHeight = (hold: boolean) => {
       const held = lastHeights.get(heightKey);
@@ -292,6 +294,14 @@ export function mountBlock(options: BlockMountOptions): void {
         } : {}),
       });
     };
+
+    /** One question before what can't be taken back or leaves the vault. Its button is the act itself. */
+    const yesTo = (says: string, name: { readonly zh: string; readonly en: string } | undefined, event: Event) => new Promise<boolean>(resolve => {
+      let yes = false;
+      const label: Words = name ? [name.zh, name.en] : ["执行", "Do it"], at = event.currentTarget instanceof ground.win.peek().Element ? event.currentTarget : screen.el;
+      const layer = confirm({ title: label, says: [says, says], tone: "main", act: { label, onPress: () => { yes = true; } } })({ at, ground, life, event });
+      if (layer) layer.life.own(() => resolve(yes)); else resolve(false);
+    });
 
     const onRepair = async (repair: Repair, _event: Event) => {
       const current = snap.peek();
@@ -485,17 +495,24 @@ export function mountBlock(options: BlockMountOptions): void {
         text: body,
       };
 
+      const { path: note, tree: noteTree, block: ownBlock } = currentSnap, { bound, target: table } = placed;
+      const form = bound?.asked.length && note && noteTree && ownBlock
+        ? presses.drafts.at(screen.el, { note, tree: noteTree, block: ownBlock, at: blockPlace, table: table?.table.at ?? null, bound })
+        : null;
+      isForm = form !== null;
+      const nameOf = (key: string) => table && key === table.table.at ? table.called : here.nameOf(key);
+
       const frame: BlockFrame = {
         here,
-        draft: emptyDraft,
-        keep() {},
-        drop() {},
+        draft: form?.draft ?? emptyDraft,
+        keep: values => form?.keep(values),
+        drop: id => form?.drop(id),
         ready(act: Act): ReadyAct {
           const op = registry.operation(act.does);
           const says = placed.bound && act === placed.bound.act
             ? placed.bound.says
             : op && "says" in op && typeof op.says === "function"
-              ? op.says(act.with, lang, here.nameOf)
+              ? op.says(act.with, lang, nameOf)
               : op?.name[lang] ?? act.does;
           let blocked: string | undefined;
           if (archivedNow) {
@@ -528,63 +545,21 @@ export function mountBlock(options: BlockMountOptions): void {
             if (noteAct) {
               const filled = fill(noteAct, placed.bound, typed, here);
               if ("wrong" in filled) return { done: false, why: "failed", says: filled.wrong };
-              resolvedAct = { ...readyAct, with: filled.with, ...(filled.agent ? { agent: true } : {}) };
+              const { operation } = noteAct;
+              resolvedAct = { ...readyAct, with: filled.with, says: "says" in operation && operation.says ? operation.says(filled.with, lang, nameOf) : readyAct.says, ...(filled.agent ? { agent: true } : {}) };
             }
           }
-          const notePress: NotePress | undefined = stands?.pressed(event);
-          if (pressAct) {
-            const hands: PressHands = {
-              stay,
-              stands: async on => {
-                if (checkArchivedNow() !== archivedNow) return false;
-                if (!stands) return on.text === body;
-                const around = stands.around();
-                if (!around) return on.text === body;
-                const freshTree = parse(new FileText(around.text).text);
-                const freshBlock = locateBlockInTree(freshTree, on.text, { from: around.from, to: around.to });
-                return freshBlock !== null && blockBody(freshTree, freshBlock) === on.text;
-              },
-              look: async () => true,
-            };
-            return pressAct(resolvedAct, notePress, frame.draft.id as DraftKey | null, hands);
-          }
-          const op = registry.operation(resolvedAct.does);
-          if (!op) return { done: false, why: "not-allowed", says: say(here, "This action is not available.", "这个操作现在不可用。") };
-          if (op.does !== "read" && !notePress) {
-            return { done: false, why: "person-only", says: say(here, "Only a person pressing in the note can do this.", "只有本人在笔记中点击才能执行。") };
-          }
-          try {
-            const caller = notePress ? notePress.by : stay;
-            const done = await caller.call(op, resolvedAct.with, {
-              ...(notePress ? { press: notePress.press } : {}),
-              ...(resolvedAct.expect ? { expect: [resolvedAct.expect] } : {}),
-            });
-            const actId = done.act;
-            return {
-              done: true,
-              says: resolvedAct.says || op.name[lang],
-              ...(actId ? {
-                undo: async (_event?: unknown): Promise<PressOutcome> => {
-                  try {
-                    await stay.call(undo, { act: actId });
-                    return { done: true, says: say(here, "Undone.", "已撤销。") };
-                  } catch (err) {
-                    return { done: false, why: "failed", says: err instanceof Refusal ? err.says[lang] : say(here, "Could not undo.", "未能撤销。") };
-                  }
-                },
-              } : {}),
-            };
-          } catch (error) {
-            const why = error instanceof Refusal && error.code === "changed" ? "stale"
-              : error instanceof Refusal && error.code === "person-only" ? "person-only"
-              : error instanceof Refusal && (error.code === "not-allowed" || error.code === "forbidden") ? "not-allowed"
-              : "failed";
-            return {
-              done: false,
-              why,
-              says: error instanceof Refusal ? error.says[lang] : say(here, "That did not work.", "没有完成。"),
-            };
-          }
+          return presses.press(resolvedAct, stands?.pressed(event), form && typed ? { at: form, typed } : null, {
+            stands: async on => {
+              if (checkArchivedNow() !== archivedNow) return false;
+              const around = stands?.around();
+              if (!around) return on.text === body;
+              const freshTree = parse(new FileText(around.text).text);
+              const freshBlock = locateBlockInTree(freshTree, on.text, { from: around.from, to: around.to });
+              return freshBlock !== null && blockBody(freshTree, freshBlock) === on.text;
+            },
+            look: says => yesTo(says, registry.operation(resolvedAct.does)?.name, event),
+          });
         },
         go(act: Act, _event: Event) {
           const op = registry.operation(act.does);

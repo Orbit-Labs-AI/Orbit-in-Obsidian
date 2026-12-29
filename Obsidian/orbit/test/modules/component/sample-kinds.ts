@@ -1,5 +1,5 @@
 import {
-  addRow, addRowAct, kinds, nameSources,
+  kinds, nameSources,
   type KindCode, type KindData, type Shown,
 } from "../../../src/contracts/component.ts";
 import {
@@ -111,11 +111,10 @@ const demoContract = contract({
   id: "demo-blocks",
   name: words("Demo blocks", "示例块"),
   what: words("Sample kinds for Obsidian verification.", "实机验证用示例块。"),
-  operations: { readItems, addRow },
+  operations: { readItems },
   gives: [
     give(kinds, { id: "demo.items", feature: "demo.items", data: itemsKindData }),
     give(kinds, { id: "demo.form", feature: "demo.form", data: formKindData }),
-    addRowAct,
     give(nameSources, { id: "demo.projects", feature: "demo.projects", data: { space: "project" } }),
   ],
 });
@@ -139,7 +138,6 @@ export const sampleKinds: readonly Module[] = [
               { id: "i2", title: "整理观测表", status: "done" },
             ],
           }),
-          addRow: { async run() { return { path: "Showcase.md", since: "v1", back: [] }; } },
         },
         gives: {
           "demo.items": itemsKindCode,
