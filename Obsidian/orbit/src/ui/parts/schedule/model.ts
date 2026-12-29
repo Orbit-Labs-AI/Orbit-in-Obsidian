@@ -105,6 +105,23 @@ export type ScheduleIndex = {
   readonly dated: readonly ScheduleEntry[];
 };
 
+export type WeekSpanBar = {
+  readonly entry: ScheduleEntry;
+  readonly startCol: number;
+  readonly endCol: number;
+  readonly spanCols: number;
+  readonly lane: number;
+  readonly continuesBefore: boolean;
+  readonly continuesAfter: boolean;
+};
+
+export type WeekRowLayout = {
+  readonly bars: readonly WeekSpanBar[];
+  readonly laneCount: number;
+  readonly visibleByCol: readonly number[];
+  readonly hiddenByCol: readonly number[];
+};
+
 export type TimelineRow =
   | { readonly kind: "group"; readonly id: string; readonly name: Words; readonly count: number; readonly folded: boolean }
   | { readonly kind: "item"; readonly entry: ScheduleEntry; readonly depth: number; readonly hasChildren: boolean; readonly folded: boolean };
@@ -339,6 +356,85 @@ export function indexSchedule(
   dated.sort(entrySortRank);
 
   return { byId, byDay: byDayMut, overdue, undated, dated };
+}
+
+export function layoutWeekSpans(
+  week: readonly Day[],
+  index: ScheduleIndex,
+  maxLanes: number,
+): WeekRowLayout {
+  const cols = week.length;
+  const visibleByCol = Array.from({ length: cols }, () => 0);
+  const hiddenByCol = Array.from({ length: cols }, () => 0);
+  if (cols === 0) return { bars: [], laneCount: 0, visibleByCol, hiddenByCol };
+  const weekStart = week[0]!;
+  const weekEnd = week[cols - 1]!;
+
+  type Candidate = {
+    readonly entry: ScheduleEntry;
+    readonly startCol: number;
+    readonly endCol: number;
+    readonly spanCols: number;
+    readonly continuesBefore: boolean;
+    readonly continuesAfter: boolean;
+  };
+  const candidates: Candidate[] = [];
+  for (const entry of index.dated) {
+    if (!entry.span || !entry.start || !entry.end) continue;
+    if (entry.end < weekStart || entry.start > weekEnd) continue;
+    const lo = entry.start < weekStart ? weekStart : entry.start;
+    const hi = entry.end > weekEnd ? weekEnd : entry.end;
+    const startCol = Math.max(0, Math.min(cols - 1, daysBetween(weekStart, lo)));
+    const endCol = Math.max(startCol, Math.min(cols - 1, daysBetween(weekStart, hi)));
+    candidates.push({
+      entry,
+      startCol,
+      endCol,
+      spanCols: endCol - startCol + 1,
+      continuesBefore: entry.start < weekStart,
+      continuesAfter: entry.end > weekEnd,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+    if (a.spanCols !== b.spanCols) return b.spanCols - a.spanCols;
+    if (a.entry.overdue !== b.entry.overdue) return a.entry.overdue ? -1 : 1;
+    if (a.entry.done !== b.entry.done) return a.entry.done ? 1 : -1;
+    const titleCmp = a.entry.item.title.localeCompare(b.entry.item.title);
+    if (titleCmp !== 0) return titleCmp;
+    return a.entry.item.id.localeCompare(b.entry.item.id);
+  });
+
+  const occupancy: boolean[][] = [];
+  const bars: WeekSpanBar[] = [];
+  for (const cand of candidates) {
+    let lane = 0;
+    while (lane < occupancy.length) {
+      let free = true;
+      for (let c = cand.startCol; c <= cand.endCol; c += 1) {
+        if (occupancy[lane]![c]) { free = false; break; }
+      }
+      if (free) break;
+      lane += 1;
+    }
+    if (lane === occupancy.length) occupancy.push(Array.from({ length: cols }, () => false));
+    for (let c = cand.startCol; c <= cand.endCol; c += 1) occupancy[lane]![c] = true;
+
+    if (lane < maxLanes) {
+      bars.push({ ...cand, lane });
+      for (let c = cand.startCol; c <= cand.endCol; c += 1) visibleByCol[c] = visibleByCol[c]! + 1;
+    } else {
+      for (let c = cand.startCol; c <= cand.endCol; c += 1) hiddenByCol[c] = hiddenByCol[c]! + 1;
+    }
+  }
+
+  return {
+    bars,
+    laneCount: Math.min(occupancy.length, maxLanes),
+    visibleByCol,
+    hiddenByCol,
+  };
 }
 
 export function moveVerb(change: ScheduleMove, lang: Language, today: Day): string {

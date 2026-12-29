@@ -9,6 +9,7 @@ import {
   buildWeekDays,
   formatRangeTitle,
   indexSchedule,
+  layoutWeekSpans,
   planMove,
   stepAnchor,
   timelineConnectors,
@@ -204,4 +205,38 @@ test("ugly.json 200 tasks index cleanly without errors", () => {
   assert.equal(indexed.byId.size, raw.tasks.length);
   assert.ok(indexed.overdue.length > 0);
   assert.ok(indexed.undated.length > 0);
+});
+
+test("multi-week tasks produce one spanning bar per week even when overlapping across a month border", () => {
+  const weeks = buildMonthWeeks("2026-12-29", 1);
+  const flat = weeks.flat();
+  const items: readonly ScheduleItem[] = [
+    { id: "span-a", title: "Three-week survey across New Year", start: "2026-12-16", due: "2027-01-02", state: "in-progress" },
+    { id: "span-b", title: "Overlapping two-week review", start: "2026-12-22", due: "2027-01-03", state: "todo" },
+    { id: "day-1", title: "Single day task", due: "2026-12-29", state: "todo" },
+  ];
+  const indexed = indexSchedule(items, "2026-12-29", flat[0]!, flat.at(-1)!);
+  const perWeek = weeks.map(week => layoutWeekSpans(week, indexed, 3));
+
+  const aBars = perWeek.flatMap((w, wi) => w.bars.filter(b => b.entry.item.id === "span-a").map(b => ({ wi, ...b })));
+  const bBars = perWeek.flatMap((w, wi) => w.bars.filter(b => b.entry.item.id === "span-b").map(b => ({ wi, ...b })));
+
+  assert.equal(aBars.length, 3);
+  assert.equal(new Set(aBars.map(b => b.wi)).size, 3);
+  assert.deepEqual(aBars.map(b => [b.startCol, b.endCol, b.continuesBefore, b.continuesAfter]), [
+    [2, 6, false, true],
+    [0, 6, true, true],
+    [0, 5, true, false],
+  ]);
+
+  assert.equal(bBars.length, 2);
+  assert.equal(new Set(bBars.map(b => b.wi)).size, 2);
+  for (const wi of [3, 4]) {
+    const a = perWeek[wi]!.bars.find(b => b.entry.item.id === "span-a")!;
+    const b = perWeek[wi]!.bars.find(b => b.entry.item.id === "span-b")!;
+    assert.notEqual(a.lane, b.lane);
+  }
+  for (const w of perWeek) {
+    assert.equal(w.bars.some(b => b.entry.item.id === "day-1"), false);
+  }
 });

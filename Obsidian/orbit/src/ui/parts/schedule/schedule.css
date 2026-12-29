@@ -80,6 +80,7 @@
 
   .orbit-schedule-wd-row,
   .orbit-schedule-week-row {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
   }
@@ -95,12 +96,10 @@
   }
 
   .orbit-schedule-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+    display: grid;
+    grid-template-rows: subgrid;
     min-inline-size: 0;
     min-block-size: 98px;
-    padding: 4px 5px 6px;
     border-block-end: 1px solid var(--orbit-line);
     border-inline-end: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
@@ -137,6 +136,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 2px 4px;
+    padding: 4px 5px 2px;
+  }
+
+  .orbit-schedule-cell-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-inline-size: 0;
+    padding: 2px 5px 6px;
   }
 
   .orbit-schedule-day-btn {
@@ -204,8 +212,83 @@
     background: var(--orbit-near);
   }
 
-  .orbit-schedule-chip[data-span] {
-    background: color-mix(in srgb, var(--orbit-here) 7%, var(--orbit-ground));
+  .orbit-schedule-span-bar {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    align-self: center;
+    min-inline-size: 0;
+    min-block-size: 24px;
+    margin: 2px 4px;
+    padding: 2px 7px;
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--orbit-here) 8%, var(--orbit-ground));
+    color: var(--orbit-ink);
+    font-size: var(--orbit-small);
+    line-height: 1.35;
+    cursor: pointer;
+    overflow: hidden;
+    scroll-margin-block-end: 96px;
+  }
+
+  .orbit-schedule-span-bar:hover {
+    background: color-mix(in srgb, var(--orbit-here) 14%, var(--orbit-ground));
+  }
+
+  .orbit-schedule-span-bar[data-cont-start] {
+    margin-inline-start: 0;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+
+  .orbit-schedule-span-bar[data-cont-end] {
+    margin-inline-end: 0;
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  .orbit-schedule-span-bar[data-overdue] {
+    background: color-mix(in srgb, var(--orbit-crit) 8%, var(--orbit-ground));
+  }
+
+  .orbit-schedule-span-bar[data-done] {
+    color: var(--orbit-soft);
+    background: var(--orbit-near);
+  }
+
+  .orbit-schedule-span-bar[data-dragged] {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .orbit-schedule-span-bar[data-locked] {
+    cursor: default;
+  }
+
+  .orbit-schedule-span-sign {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .orbit-schedule-span-title {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .orbit-schedule-span-meta {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-start: auto;
+    color: var(--orbit-soft);
+    white-space: nowrap;
   }
 
   .orbit-schedule-chip[data-done] {
@@ -250,9 +333,7 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-schedule-chip[data-span]:not([data-detailed]) .orbit-schedule-chip-title {
-    -webkit-line-clamp: 1;
-  }
+
 
   .orbit-schedule-chip[data-detailed] .orbit-schedule-chip-title {
     -webkit-line-clamp: 3;
@@ -812,6 +893,7 @@
   @media (hover: none) {
     .orbit-schedule-day-btn,
     .orbit-schedule-chip,
+    .orbit-schedule-span-bar,
     .orbit-schedule-more-btn,
     .orbit-schedule-fold-btn,
     .orbit-schedule-fold-icon,

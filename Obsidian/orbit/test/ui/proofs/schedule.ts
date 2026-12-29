@@ -186,14 +186,22 @@ export const schedule: readonly Proof[] = [
       const stressState = await screen.run(() => {
         const jan1 = document.querySelector('.orbit-schedule-cell[data-day="2027-01-01"]')!;
         const jan31 = document.querySelector('.orbit-schedule-cell[data-day="2027-01-31"]')!;
+        const spanBars = document.querySelectorAll('.orbit-schedule-span-bar[data-schedule-item="span3"]').length;
+        const weekRows = document.querySelectorAll(".orbit-schedule-week-row").length;
+        const spanInCells = document.querySelectorAll('.orbit-schedule-cell [data-schedule-item="span3"]').length;
         return {
           jan1Chips: jan1.querySelectorAll(".orbit-schedule-chip").length,
           jan1More: jan1.querySelector(".orbit-schedule-more-btn")?.textContent,
           jan31More: jan31.querySelector(".orbit-schedule-more-btn")?.textContent,
+          spanBars,
+          weekRows,
+          spanInCells,
           firstHeaderMon: document.querySelector(".orbit-schedule-wd")?.textContent,
         };
       });
-      assert.equal(stressState.jan1Chips, 3);
+      assert.equal(stressState.jan1Chips, 2);
+      assert.equal(stressState.spanBars, stressState.weekRows);
+      assert.equal(stressState.spanInCells, 0);
       assert.equal(stressState.jan1More, "+38 项");
       assert.equal(stressState.jan31More, "+38 项");
       assert.equal(stressState.firstHeaderMon, "一");
@@ -224,6 +232,83 @@ export const schedule: readonly Proof[] = [
       await screen.rest(50);
       const afterMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
       assert.equal(afterMidnight.includes("当天任务二"), true);
+    },
+  },
+  {
+    name: "schedule draws one spanning bar per week for multi-week overlapping tasks across a month border with click, drag and keyboard",
+    async run({ screen }) {
+      await screen.run(() => {
+        orbit.clear();
+        const items = orbit.state<readonly ScheduleItem[]>([
+          { id: "w3a", title: "跨三周跨月主任务", start: "2026-12-16", due: "2027-01-02", state: "in-progress", under: "候鸟手册", owner: { name: "林澈", kind: "me" } },
+          { id: "w3b", title: "重叠跨两周审校", start: "2026-12-22", due: "2027-01-03", state: "todo", under: "TideLog", owner: { name: "周牧远", kind: "person" } },
+          { id: "d29", title: "当天单日任务", due: "2026-12-29", state: "todo" },
+        ]);
+        const moves: { id: string; start?: Day; due?: Day; deltaDays: number; trusted: boolean }[] = [];
+        const opens: string[] = [];
+        orbit.stand("span-proof", () => orbit.h(orbit.Schedule, {
+          label: ["日程", "Schedule"],
+          place: "proof-span-bars",
+          items: items.value,
+          today: "2026-12-29",
+          initialMode: "month",
+          onOpen: item => { opens.push(item.id); },
+          onMove: (item, change, event) => {
+            moves.push({ id: item.id, start: change.start, due: change.due, deltaDays: change.deltaDays, trusted: Boolean(event?.isTrusted) });
+            items.value = items.peek().map(one => one.id !== item.id ? one : { ...one, start: change.start ?? one.start, due: change.due ?? one.due });
+            return true;
+          },
+        }), "width:1060px;padding:16px");
+        Object.assign(window, { spanProof: { moves, opens } });
+      });
+      await screen.rest(80);
+      const layout = await screen.run(() => {
+        const rows = [...document.querySelectorAll(".orbit-schedule-week-row")];
+        const aPerRow = rows.map(r => r.querySelectorAll('.orbit-schedule-span-bar[data-schedule-item="w3a"]').length);
+        const bPerRow = rows.map(r => r.querySelectorAll('.orbit-schedule-span-bar[data-schedule-item="w3b"]').length);
+        const inCells = document.querySelectorAll('.orbit-schedule-cell [data-schedule-item="w3a"], .orbit-schedule-cell [data-schedule-item="w3b"]').length;
+        const lastRow = rows[4]!;
+        const barA = lastRow.querySelector<HTMLElement>('.orbit-schedule-span-bar[data-schedule-item="w3a"]')!;
+        const barB = lastRow.querySelector<HTMLElement>('.orbit-schedule-span-bar[data-schedule-item="w3b"]')!;
+        const day29 = document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-29"] .orbit-schedule-chip')!;
+        return {
+          aTotal: aPerRow.reduce((s, n) => s + n, 0),
+          aMaxPerRow: Math.max(...aPerRow),
+          bTotal: bPerRow.reduce((s, n) => s + n, 0),
+          bMaxPerRow: Math.max(...bPerRow),
+          inCells,
+          distinctLanes: barA.dataset.spanLane !== barB.dataset.spanLane,
+          barAHeight: Math.round(barA.getBoundingClientRect().height),
+          dayBelowBars: day29.getBoundingClientRect().top >= Math.max(barA.getBoundingClientRect().bottom, barB.getBoundingClientRect().bottom) - 1,
+        };
+      });
+      assert.equal(layout.aTotal, 3);
+      assert.equal(layout.aMaxPerRow, 1);
+      assert.equal(layout.bTotal, 2);
+      assert.equal(layout.bMaxPerRow, 1);
+      assert.equal(layout.inCells, 0);
+      assert.equal(layout.distinctLanes, true);
+      assert.ok(layout.barAHeight <= 34, `month span bar should be one line high, got ${layout.barAHeight}px`);
+      assert.equal(layout.dayBelowBars, true);
+
+      await screen.click(await screen.at('.orbit-schedule-span-bar[data-schedule-item="w3a"]'));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { spanProof: { opens: string[] } }).spanProof.opens[0]), "w3a");
+
+      await screen.run(() => { document.querySelector<HTMLElement>('.orbit-schedule-span-bar[data-schedule-item="w3a"]')!.focus(); });
+      await screen.key("Alt+ArrowRight");
+      await screen.rest(60);
+      assert.deepEqual(await screen.run(() => (window as unknown as { spanProof: { moves: unknown[] } }).spanProof.moves[0]), {
+        id: "w3a", start: "2026-12-17", due: "2027-01-03", deltaDays: 1, trusted: true,
+      });
+
+      const fromBar = await screen.at('.orbit-schedule-span-bar[data-schedule-item="w3b"]');
+      const toCell = await screen.at('.orbit-schedule-cell[data-day="2026-12-23"] .orbit-schedule-cell-body');
+      await screen.drag(fromBar, toCell);
+      await screen.rest(60);
+      const afterDrag = await screen.run(() => (window as unknown as { spanProof: { moves: { id: string; trusted: boolean }[] } }).spanProof.moves.at(-1));
+      assert.equal(afterDrag?.id, "w3b");
+      assert.equal(afterDrag?.trusted, true);
     },
   },
   {

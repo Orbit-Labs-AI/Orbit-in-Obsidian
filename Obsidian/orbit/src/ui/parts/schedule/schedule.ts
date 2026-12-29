@@ -25,11 +25,11 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
   addDays, buildMonthWeeks, buildTimelineDays, buildTimelineRows, buildWeekDays, clampDay,
   daysBetween, formatDay, formatRangeTitle, formatShortDay, formatSpokenDay, indexSchedule, inRange,
-  isDay, isWeekend, monthStart, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
+  isDay, isWeekend, layoutWeekSpans, monthStart, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
   todayDay, weekdayHeader, weekdayOf, weekdayOrder,
   type Day, type DayMark, type MoveRequest, type ScheduleCanMove, type ScheduleEntry, type ScheduleGroup,
   type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineRow,
-  type TimelineScale, type Weekday,
+  type TimelineScale, type Weekday, type WeekSpanBar,
 } from "./model.ts";
 
 export type {
@@ -709,7 +709,7 @@ export const Schedule = component({
     }
 
     const cellEl = target.closest<HTMLElement>("[data-day]");
-    const curDay = cellEl?.dataset.day;
+    const curDay = cellEl?.dataset.day ?? itemEl?.dataset.spanDay;
     if (!curDay || !isDay(curDay)) return;
     const ws = normalizeWeekStart(ui.props.peek().weekStart);
     const offset = (weekdayOf(curDay) - ws + 7) % 7;
@@ -732,10 +732,28 @@ export const Schedule = component({
     }
   };
 
-  ui.drawn(() => {
-    if (watched || !rootRef.current) return;
-    watched = true;
+  const fitRenderedLabels = () => {
     const rootEl = rootRef.current;
+    if (!rootEl) return;
+    for (const bar of rootEl.querySelectorAll<HTMLElement>(".orbit-schedule-span-bar[data-detailed]")) {
+      const meta = bar.querySelector<HTMLElement>("[data-span-meta]");
+      const title = bar.querySelector<HTMLElement>(".orbit-schedule-span-title");
+      if (!meta || !title) continue;
+      meta.hidden = false;
+      if (title.scrollWidth > title.clientWidth + 1 || bar.scrollWidth > bar.clientWidth + 1) {
+        meta.hidden = true;
+      }
+    }
+  };
+
+  ui.drawn(() => {
+    if (!rootRef.current) return;
+    const rootEl = rootRef.current;
+    if (watched) {
+      fitRenderedLabels();
+      return;
+    }
+    watched = true;
     width.value = rootEl.clientWidth;
     ui.life.size(rootEl, box => { width.value = box.width; });
 
@@ -746,7 +764,7 @@ export const Schedule = component({
         const entry = id ? indexed.peek().byId.get(id) : undefined;
         const lang = ui.host.language.peek();
         if (entry) {
-          const titleEl = part.querySelector<HTMLElement>(".orbit-schedule-chip-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
+          const titleEl = part.querySelector<HTMLElement>(".orbit-schedule-chip-title, .orbit-schedule-span-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
           const parts: string[] = [];
           if (!titleEl || isCut(titleEl) || entry.span || entry.conflict || entry.item.locked) parts.push(entry.item.title);
           const spanText = formatItemSpan(entry, lang, resolvedToday.peek());
@@ -794,7 +812,13 @@ export const Schedule = component({
           ? "resize-end"
           : "move";
 
-      const originDay = itemEl?.closest<HTMLElement>("[data-day]")?.dataset.day;
+      let originDay = itemEl?.closest<HTMLElement>("[data-day]")?.dataset.day;
+      if (!originDay && itemEl?.dataset.spanDay && isDay(itemEl.dataset.spanDay)) {
+        const cols = Math.max(1, Number(itemEl.dataset.spanCols ?? "1"));
+        const box = itemEl.getBoundingClientRect();
+        const colIdx = Math.max(0, Math.min(cols - 1, Math.floor(((down.clientX - box.left) / Math.max(1, box.width)) * cols)));
+        originDay = addDays(itemEl.dataset.spanDay, colIdx);
+      }
       const colPx = timelineColPx.peek();
       const baseToday = resolvedToday.peek();
       const isTimeline = activeMode.peek() === "timeline" && !narrow.peek();
@@ -806,7 +830,13 @@ export const Schedule = component({
           return { delta, targetDay: addDays(refDay, delta) };
         }
         const doc = rootEl.ownerDocument;
-        const under = doc.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-day]");
+        const stack = doc.elementsFromPoint ? doc.elementsFromPoint(event.clientX, event.clientY) : [];
+        let under: HTMLElement | null = null;
+        for (const el of stack) {
+          const found = el.closest<HTMLElement>("[data-day]");
+          if (found) { under = found; break; }
+        }
+        if (!under) under = doc.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-day]") ?? null;
         const hoverDay = under?.dataset.day;
         if (hoverDay && isDay(hoverDay)) {
           const from = originDay && isDay(originDay) ? originDay : startEntry.end!;
@@ -916,6 +946,7 @@ export const Schedule = component({
         },
       };
     }, { hold: true });
+    fitRenderedLabels();
 
     let touchHold: End | null = null;
     let touchStart: { id: number; x: number; y: number; target: HTMLElement | null } | null = null;
@@ -1024,8 +1055,6 @@ export const Schedule = component({
 
   const renderCellEntry = (entry: ScheduleEntry, day: Day, lang: Language, today: Day, detailed: boolean, solo: boolean) => {
     const isDragged = dragging.value?.id === entry.item.id;
-    const startsBefore = entry.span && entry.roleOnDay !== "start" && entry.roleOnDay !== "single";
-    const endsAfter = entry.span && entry.roleOnDay !== "end" && entry.roleOnDay !== "single";
     const spokenParts = [
       entry.item.title,
       entry.overdue ? ui.say("overdueTitle") : "",
@@ -1039,7 +1068,6 @@ export const Schedule = component({
         done: entry.done,
         overdue: entry.overdue,
         conflict: Boolean(entry.conflict),
-        span: entry.span,
         locked: Boolean(entry.item.locked),
         dragged: isDragged,
         detailed,
@@ -1068,14 +1096,81 @@ export const Schedule = component({
     createElement("span", { ...ui.at("chip-head"), "aria-hidden": "true" },
       createElement("span", ui.at("chip-sign"), entrySign(entry)),
       createElement("span", ui.at("chip-title"), entry.item.title)),
-    (startsBefore || endsAfter || entry.item.time || entry.conflict || entry.item.locked || (detailed && (entry.item.under || (!solo && entry.item.owner) || (solo && (entry.item.owner?.kind === "agent" || entry.item.owner?.kind === "me"))))) && createElement("span", { ...ui.at("chip-sub"), "aria-hidden": "true" },
-      startsBefore && createElement("span", ui.at("cont"), "←"),
+    (entry.item.time || entry.conflict || entry.item.locked || (detailed && (entry.item.under || (!solo && entry.item.owner) || (solo && (entry.item.owner?.kind === "agent" || entry.item.owner?.kind === "me"))))) && createElement("span", { ...ui.at("chip-sub"), "aria-hidden": "true" },
       entry.item.time && createElement("span", ui.at("chip-time"), entry.item.time),
       entry.conflict && createElement("span", ui.at("chip-warn"), createElement(Icon, { name: "circle-alert" })),
       entry.item.locked && createElement("span", ui.at("chip-lock"), createElement(Icon, { name: "lock" })),
-      endsAfter && createElement("span", ui.at("cont"), "→"),
       detailed && entry.item.under && createElement("span", ui.at("under"), entry.item.under),
       detailed && renderOwner(entry.item, solo)));
+  };
+
+  const renderSpanBar = (
+    bar: WeekSpanBar,
+    week: readonly Day[],
+    wi: number,
+    lang: Language,
+    today: Day,
+    detailed: boolean,
+    solo: boolean,
+  ) => {
+    const { entry } = bar;
+    const isDragged = dragging.value?.id === entry.item.id;
+    const ownerEl = detailed ? renderOwner(entry.item, solo) : null;
+    const hasMeta = detailed && Boolean(entry.item.under || ownerEl);
+    const spokenParts = [
+      entry.item.title,
+      entry.overdue ? ui.say("overdueTitle") : "",
+      formatItemSpan(entry, lang, today),
+      entry.conflict ? inLanguage(entry.conflict, lang) : "",
+      entry.item.locked ? inLanguage(entry.item.locked, lang) : "",
+    ].filter(Boolean).join(" · ");
+
+    return createElement("button", {
+      ...ui.at("span-bar", {
+        done: entry.done,
+        overdue: entry.overdue,
+        conflict: Boolean(entry.conflict),
+        locked: Boolean(entry.item.locked),
+        dragged: isDragged,
+        detailed,
+        contStart: bar.continuesBefore,
+        contEnd: bar.continuesAfter,
+      }),
+      key: `span-${wi}-${entry.item.id}`,
+      type: "button",
+      style: {
+        gridColumn: `${bar.startCol + 1} / span ${bar.spanCols}`,
+        gridRow: `${bar.lane + 2}`,
+      },
+      "data-schedule-item": entry.item.id,
+      "data-schedule-tip": "",
+      "data-span-day": week[bar.startCol]!,
+      "data-span-cols": String(bar.spanCols),
+      "data-span-lane": String(bar.lane),
+      onClick: (event: MouseEvent) => {
+        event.stopPropagation();
+        ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
+      },
+      onAuxClick: (event: MouseEvent) => {
+        if (event.button === 1) {
+          event.stopPropagation();
+          ui.props.peek().onOpen?.(entry.item, event, true);
+        }
+      },
+      onContextMenu: (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+      },
+    },
+    createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts),
+    createElement("span", { ...ui.at("span-sign"), "aria-hidden": "true" }, entrySign(entry)),
+    createElement("span", { ...ui.at("span-title"), "aria-hidden": "true" }, entry.item.title),
+    entry.conflict && createElement("span", { ...ui.at("chip-warn"), "aria-hidden": "true" }, createElement(Icon, { name: "circle-alert" })),
+    entry.item.locked && createElement("span", { ...ui.at("chip-lock"), "aria-hidden": "true" }, createElement(Icon, { name: "lock" })),
+    hasMeta && createElement("span", { ...ui.at("span-meta"), "data-span-meta": "", "aria-hidden": "true" },
+      entry.item.under && createElement("span", ui.at("under"), entry.item.under),
+      ownerEl));
   };
 
   const renderMonthOrWeek = (
@@ -1105,17 +1200,28 @@ export const Schedule = component({
         key: wd,
         role: "columnheader",
       }, weekdayHeader(wd, lang)))),
-    weeks.map((week, wi) => createElement("div", { ...ui.at("week-row"), key: `w-${wi}`, role: "row" },
-      week.map(day => {
+    weeks.map((week, wi) => {
+      const spanLayout = layoutWeekSpans(week, idx, cap);
+      const bodyRow = spanLayout.laneCount + 2;
+      const rowTemplate = spanLayout.laneCount > 0 ? `auto repeat(${spanLayout.laneCount}, auto) 1fr` : "auto 1fr";
+      return createElement("div", {
+        ...ui.at("week-row"),
+        key: `w-${wi}`,
+        role: "row",
+        style: { gridTemplateRows: rowTemplate },
+      },
+      week.map((day, ci) => {
         const dp = parseIsoParts(day)!;
         const outside = mode === "month" && dp.month !== anchorParts.month;
         const isToday = day === today;
         const isFocused = day === anchor;
         const dm = mark?.(day);
         const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
-        const entries = idx.byDay.get(day) ?? [];
-        const shown = entries.slice(0, cap);
-        const overflow = entries.length - shown.length;
+        const allEntries = idx.byDay.get(day) ?? [];
+        const singleEntries = allEntries.filter(e => !e.span);
+        const singleCap = Math.max(0, cap - spanLayout.visibleByCol[ci]!);
+        const shown = singleEntries.slice(0, singleCap);
+        const overflow = spanLayout.hiddenByCol[ci]! + (singleEntries.length - shown.length);
         const dropState = activeDrag && activeDrag.targetDay === day
           ? (activeDrag.refused ? "no" : "yes")
           : undefined;
@@ -1125,7 +1231,7 @@ export const Schedule = component({
         const spokenDay = [
           formatSpokenDay(day, lang),
           dm ? ui.say(dm.name ?? (dm.kind === "holiday" ? "holidaySpoken" : "workdaySpoken")) : "",
-          entries.length ? ui.say(fill(WORDS.countItems, { count: entries.length })) : "",
+          allEntries.length ? ui.say(fill(WORDS.countItems, { count: allEntries.length })) : "",
         ].filter(Boolean).join(" · ");
 
         return createElement("div", {
@@ -1139,6 +1245,7 @@ export const Schedule = component({
           }),
           key: day,
           role: "gridcell",
+          style: { gridColumn: String(ci + 1), gridRow: "1 / -1" },
           "data-day": day,
           "aria-current": isToday ? "date" : undefined,
           onClick: (event: MouseEvent) => {
@@ -1146,7 +1253,7 @@ export const Schedule = component({
             ui.props.peek().onAdd?.(day, event);
           },
         },
-        createElement("div", ui.at("cell-head"),
+        createElement("div", { ...ui.at("cell-head"), style: { gridRow: "1" } },
           createElement("button", {
             ...ui.at("day-btn", { today: isToday }),
             type: "button",
@@ -1164,17 +1271,20 @@ export const Schedule = component({
             ...ui.at("day-mark", { kind: dm.kind }),
             "data-schedule-tip": dm.name ? inLanguage(dm.name, lang) : ui.say(dm.kind === "holiday" ? "holidaySpoken" : "workdaySpoken"),
           }, ui.say(dm.kind === "holiday" ? "holiday" : "workday"))),
-        createElement("div", ui.at("cell-items"),
-          shown.map(entry => renderCellEntry(entry, day, lang, today, mode === "week", solo))),
-        overflow > 0 && createElement("button", {
-          ...ui.at("more-btn"),
-          type: "button",
-          onClick: (event: MouseEvent) => {
-            event.stopPropagation();
-            openDayPopover(day, event.currentTarget as HTMLElement);
-          },
-        }, ui.say(fill(WORDS.moreItems, { count: overflow }))));
-      }))));
+        createElement("div", { ...ui.at("cell-body"), style: { gridRow: String(bodyRow) } },
+          createElement("div", ui.at("cell-items"),
+            shown.map(entry => renderCellEntry(entry, day, lang, today, mode === "week", solo))),
+          overflow > 0 && createElement("button", {
+            ...ui.at("more-btn"),
+            type: "button",
+            onClick: (event: MouseEvent) => {
+              event.stopPropagation();
+              openDayPopover(day, event.currentTarget as HTMLElement);
+            },
+          }, ui.say(fill(WORDS.moreItems, { count: overflow })))));
+      }),
+      spanLayout.bars.map(bar => renderSpanBar(bar, week, wi, lang, today, mode === "week", solo)));
+    }));
   };
 
   const renderNarrow = (
