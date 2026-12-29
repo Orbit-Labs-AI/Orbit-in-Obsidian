@@ -425,3 +425,66 @@ test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileTo
   core.close();
   assert.ok(offrefCalls >= 3, "closing plain field must unregister vault listeners");
 });
+
+test("plain [[ link completion puts recently opened and recently modified notes first, deprioritizes current note, and ranks exact > prefix > contains > path", { tags: ["editor.insert-menu"] }, () => {
+  capturedSources.length = 0;
+  const { app, parent } = makePlainHost();
+  const mkFile = (path: string, mtime: number) => {
+    const slash = path.lastIndexOf("/");
+    const folder = slash >= 0 ? path.slice(0, slash) : "";
+    const name = slash >= 0 ? path.slice(slash + 1) : path;
+    const basename = name.endsWith(".md") ? name.slice(0, -3) : name;
+    return { basename, path, extension: "md", parent: folder ? { path: folder } : null, stat: { ctime: 0, mtime, size: 1 } };
+  };
+  const files = [
+    mkFile("Notes/Current.md", 500),
+    mkFile("Archive/Old.md", 10),
+    mkFile("Notes/Harbour Notes.md", 200),
+    mkFile("Notes/Harbour.md", 100),
+    mkFile("Projects/My Harbour Plan.md", 300),
+    mkFile("Harbour/Budget.md", 400),
+    mkFile("Notes/Tide.md", 250),
+  ];
+  (app.vault as Record<string, unknown>)["getMarkdownFiles"] = () => files;
+  (app.workspace as Record<string, unknown>)["getLastOpenFiles"] = () => ["Notes/Current.md", "Notes/Tide.md", "Archive/Old.md"];
+  (app as Record<string, unknown>)["metadataCache"] = { fileToLinktext: (f: { basename: string }) => f.basename };
+
+  const core = plainCore(
+    app as never,
+    parent as never,
+    {
+      parent: parent as never,
+      shape: "short",
+      text: "",
+      hint: "",
+      enterSends: false,
+      sends: false,
+      note: () => "Notes/Current.md",
+      onChange() {},
+      onSubmit: () => false,
+      onEscape: () => false,
+    },
+    [],
+  );
+
+  const linkSource = capturedSources.at(-1)?.[0];
+  assert.ok(linkSource);
+  const query = (text: string) =>
+    linkSource({
+      state: EditorState.create({ doc: text }),
+      pos: text.length,
+      matchBefore(re: RegExp) {
+        const match = re.exec(text);
+        return match ? { from: match.index, to: text.length, text: match[0] } : null;
+      },
+    }) as { options: Array<{ label: string; detail?: string }> } | null;
+
+  const empty = query("[[")!.options.map(o => o.label);
+  assert.deepEqual(empty.slice(0, 3), ["Tide", "Old", "Budget"]);
+  assert.equal(empty.at(-1), "Current");
+
+  const ranked = query("[[harbour")!.options.map(o => o.label);
+  assert.deepEqual(ranked, ["Harbour", "Harbour Notes", "My Harbour Plan", "Budget"]);
+
+  core.close();
+});

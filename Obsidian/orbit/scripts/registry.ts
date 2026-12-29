@@ -1,18 +1,8 @@
-import { realpathSync } from "node:fs";
+import { isEntryPoint } from "./entry.ts";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const rootDir = resolve(import.meta.dirname, "../../..");
-
-function isEntryPoint(): boolean {
-  if (typeof import.meta.main === "boolean") return import.meta.main;
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(resolve(process.argv[1])) === realpathSync(import.meta.filename);
-  } catch {
-    return false;
-  }
-}
 
 function formatLoadError(error: unknown): string {
   const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
@@ -75,7 +65,7 @@ async function main() {
   process.exitCode = 1;
 }
 
-if (isEntryPoint()) {
+if (isEntryPoint(import.meta)) {
   main().catch(error => {
     console.error(formatLoadError(error));
     process.exitCode = 2;
