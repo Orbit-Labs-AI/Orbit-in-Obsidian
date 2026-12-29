@@ -1,4 +1,4 @@
-import { TFile, type App, type Events } from "obsidian";
+import { TFile, TFolder, type App, type Events } from "obsidian";
 import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
 export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean }): SplitHostAdapter {
@@ -6,6 +6,7 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
     desktop: options.desktop,
+    topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {
       const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
       if (!leaf) return false;

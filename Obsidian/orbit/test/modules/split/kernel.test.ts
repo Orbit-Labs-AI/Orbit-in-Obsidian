@@ -411,6 +411,19 @@ test("legacy startup, edits and deletion replace only legacy rules and never rew
   assert.equal((await inspect("Mine/me.md")).section, "agent");
 });
 
+test("reassigning a top-level folder moves both folder and contents regardless of pane order", { tags: ["split.manage-panes"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const folders = [{ path: "Notes", icon: "folder" }];
+  for (const pane of ["upper", "middle"] as const) {
+    await world.finish(orbit.me.call(updatePane, { action: "update", pane, folders }));
+    for (const path of ["Notes", "Notes/plan.md"]) {
+      assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.pane, pane, path);
+    }
+  }
+  const rows = (await world.finish(orbit.me.call(listPanes, {}))).out.panes;
+  assert.deepEqual(rows.flatMap(({ pane }) => pane.folders.map(f => pane.id + ":" + f.path)), ["middle:Notes"]);
+});
+
 test("a folder rename carries both scopes, pane folders, kind marks and anchored patterns in one act per collection", { tags: ["split.section-rules", "split.manage-panes", "split.move-section"] }, async () => {
   const { world, orbit, emitFilesChanged } = await openSplit();
   const call = orbit.me.call;

@@ -41,6 +41,7 @@ export class SplitEngine {
     });
   }
 
+  topFolders(): string[] { return this.#host?.topFolders?.() ?? []; }
   configDir(): string { return this.#host?.configDir ?? ".obsidian"; }
   storeRoot(): string { return this.#host?.storeRoot ?? (this.context.workspace.kind === "team" ? "Collaboration" : "Orbit"); }
   isStoreRoot(path: string): boolean {
@@ -134,7 +135,7 @@ export class SplitEngine {
     const resolved = this.resolve(look);
     const { section, reason: sectionReason } = this.classifier.explainSection(path, folder);
     const { kind, reason: kindReason } = this.classifier.explainKind(path, folder);
-    const pane = resolved.paneFor(path, section);
+    const pane = resolved.paneFor(path, section, folder);
     const vis = visibilityOf(path, folder, section, kind, pane, this.visibility(look, resolved));
     return {
       path,

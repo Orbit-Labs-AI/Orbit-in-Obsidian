@@ -550,6 +550,13 @@ export default implement(splitModule, async context => {
           next = next.map(p => ({ ...p, catchAll: p.id === pane }));
         }
 
+        if (folders && (action === "update" || action === "create")) {
+          const owner = action === "create" ? next.at(-1) : next.find(p => p.id === pane);
+          const assigned = new Set(folders.map(f => f.path.toLowerCase()));
+          next = next.map(p => p === owner || p.section !== owner?.section ? p : {
+            ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
+          });
+        }
         savePanes(tx, next);
         engine.markDirty();
         return { panes: next };

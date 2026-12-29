@@ -46,7 +46,7 @@ export interface ResolvedPanes {
   readonly forcedVisible: PaneId | null;
   readonly hasAgentPane: boolean;
   readonly agentPaneId: PaneId | null;
-  paneFor(path: string, section: FileSection): PaneId;
+  paneFor(path: string, section: FileSection, folder?: boolean): PaneId;
 }
 
 /**
@@ -106,10 +106,10 @@ export function resolvePanes(
     }
   }
 
-  const paneFor = (path: string, section: FileSection): PaneId => {
+  const paneFor = (path: string, section: FileSection, folder = false): PaneId => {
     const slash = path.indexOf("/");
     const top = (slash < 0 ? path : path.slice(0, slash)).toLowerCase();
-    const isRootFile = slash < 0;
+    const isRootFile = slash < 0 && !folder;
     if (section === "agent") {
       if (!visibleAgent) return catchAllId;
       if (!isRootFile) {

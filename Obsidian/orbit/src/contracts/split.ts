@@ -95,6 +95,7 @@ export interface SplitHostAdapter {
   readonly storeRoot: string;
   readonly currentMemberFolder?: string;
   readonly desktop?: boolean;
+  topFolders?(): string[];
   showExplorer?(): Promise<boolean>;
   moveActiveFile?(path: string): boolean;
   noteMeta(path: string): NoteMeta | null;
