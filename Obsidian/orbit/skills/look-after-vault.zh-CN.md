@@ -11,7 +11,7 @@ needs: [document]
 <!-- note: document -->
 
 1. 先检查报告，再动手修改。 用 `document.check` 确认 Orbit 是否扫描某篇笔记（由 `document.watched-folders` 和 `document.excluded-folders` 决定），并用 `document.get-key` 核对文件编号与状态。不要打开或提及私密文件夹。
-2. 批量改动合并成一份计划。 移动、整理或修改多个文件前，先把所有拟做的改动列成一份计划，等本人在 Orbit 里同意后再写入。
+2. 将批量修改合并成一份计划。 移动、整理或修改多个文件前，先把所有拟做的修改列成一份计划，等本人在 Orbit 里同意后再写入。
 3. 能归档就不删除。 文件不再活跃时，优先归档，避免永久删除。
 
 <!-- with: lint -->

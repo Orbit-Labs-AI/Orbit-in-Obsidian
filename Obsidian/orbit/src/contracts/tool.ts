@@ -175,7 +175,7 @@ export const openPlan = operation({
 export const allowSteps = operation({
   id: "tool.allow-steps", feature: "agent.approval", does: "write", silent: true, agent: "asks",
   name: { zh: "允许修改", en: "Allow the changes" },
-  what: { zh: "只由 Orbit 自己调用：请本人允许选中的几项修改。", en: "Called only by Orbit itself, to ask the person for the changes that are ticked." },
+  what: { zh: "只由 Orbit 自己调用：请本人允许选中的几项修改。", en: "Called only by Orbit itself, to ask the person for the selected changes." },
   input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps), of: text(100) }),
   writes: [writes(approvals, { create: true })],
   refuses: { over: refusals.over, changed: refusals.changed, empty: refusals.empty, "not-allowed": onlyOrbit },
@@ -184,8 +184,8 @@ export const allowSteps = operation({
 export const chooseSteps = operation({
   id: "tool.choose-steps", feature: "agent.approval", does: "write", silent: true, agent: "never",
   name: { zh: "选择要做的修改", en: "Choose the changes" },
-  what: { zh: "没有选中的修改不会做，后面依赖它的也不会做。", en: "A change that isn’t ticked isn’t made, nor is one that needs it." },
-  input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps, { zh: "选中的是第几项", en: "The numbers of those that are ticked" }) }),
+  what: { zh: "没有选中的修改不会做，后面依赖它的也不会做。", en: "A change that is not selected is not made, nor is one that depends on it." },
+  input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps, { zh: "选中的是第几项", en: "The numbers of the selected changes" }) }),
   writes: [writes(plans, { fields: ["chosen"] })],
   refuses: { over: refusals.over },
 });

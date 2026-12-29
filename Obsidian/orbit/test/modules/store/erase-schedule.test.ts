@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  collection, contract, flag, gift, give, implement, key, offer, operation, Orbit, shape, text, undo, writes,
+  collection, contract, flag, give, implement, key, offer, operation, Orbit, shape, text, undo, writes,
   type Host, type Module, type Revision,
 } from "../../../src/kernel/index.ts";
 import {
