@@ -38,7 +38,7 @@ function legacyLoginFromOld(wrote: Stamp): string | null {
  * Survives cold restarts because transitions live in maintainerRoster.terms, and fails closed (null) on
  * missing timestamps across a role change, exact boundary ties, or conflicting concurrent transitions.
  */
-export function judgeStoreTerms(
+function judgeStoreTerms(
   terms: readonly RosterTerm[],
   currentMaintainers: readonly string[],
   disputed: ReadonlySet<string>,
@@ -223,7 +223,7 @@ export function createMaintainersPart(
   };
 
   const maintained = (wrote: Stamp): boolean | null => {
-    const resolvedAuthor = identity ? identity.author(wrote)
+    const resolvedAuthor = typeof identity?.author === "function" ? identity.author(wrote)
       : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;

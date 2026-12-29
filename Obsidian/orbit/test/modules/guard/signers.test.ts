@@ -12,7 +12,7 @@ import { guardModule } from "../../../src/contracts/guard.ts";
 import { inspectTeam, type TrustInput } from "../../../src/modules/guard/signers.ts";
 import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-git.ts";
 import { GitError } from "../../../src/platform/desktop/git/index.ts";
-import { guardGit, signerPin, signerStatusOp, pinSignersOp, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
+import { guardGit, handOverMaintainers, signerPin, signerStatusOp, pinSignersOp, type TeamChecks, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
 
 const signal = new AbortController().signal;
 const email = "101+alice@users.noreply.github.com";
@@ -167,28 +167,36 @@ test("a slow key waits ten times its delay, bounded to one through five minutes;
   }
 });
 
-test("a trusted root is chosen in the window and stored only on that device, never from an agent's claim", { tags: ["guard.maintainer-signatures"] }, async () => {
-  const world = new World(7), device = new Device(world, [], "alice");
-  const keys = ["SHA256:" + "a".repeat(43)];
+async function signerDevice(keys: string[], person: string, role?: "maintainer") {
+  let checks: TeamChecks | undefined;
+  const world = new World(7), device = new Device(world, [], person);
   const report: GitSignerStatus = {
     state: "ambiguous", required: null, pinned: null, untrustedKeys: [],
     candidates: [{ commit: first, fingerprints: keys, author: email, at: "2026-01-01T00:00:00.000Z" }],
     signing: { key: "", retryAt: null, unavailable: true },
   };
   const service: GuardGit = {
+    bind(value) { checks = value; },
     signerStatus: async () => report,
-    replayMaintainers: async () => ({ verified: true, genesis: first, maintainers: ["alice"], diverged: false, terms: [] }),
+    replayMaintainers: async () => ({ verified: true, genesis: null, maintainers: [person], diverged: false, terms: [] }),
     syncPreCommitHook: async () => ({ status: "skipped" }),
     checkBinaryAttributes: async () => [],
     verifyTeamFile: async () => assert.fail("no team file was requested"),
     sortPrivate: async () => assert.fail("no sort was requested"),
   };
   const orbit = await world.finish(Orbit.open(device.host(), modules.filter(m => m.of.id === "guard"), {
-    workspace: { kind: "team", name: "Studio" }, person: "alice", environment: { device: "computer", carrier: "git" },
+    workspace: { kind: "team", name: "Studio" }, person, environment: { ...(role && { role }), device: "computer", carrier: "git" },
     services: [offer(guardGit, service)],
   }));
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.still());
+  return { world, orbit, checks };
+}
+
+test("a trusted root is chosen in the window and stored only on that device, never from an agent's claim", { tags: ["guard.maintainer-signatures"] }, async () => {
+  const keys = ["SHA256:" + "a".repeat(43)];
+  const { world, orbit } = await signerDevice(keys, "alice");
   try {
-    await world.finish(orbit.still());
     const agent = orbit.as({ person: "alice", agent: { id: "helper" } }, "agent");
     const choose = { action: "trust" as const, commit: first };
     await assert.rejects(world.finish(agent.call(pinSignersOp, choose)), { code: "person-only" });
@@ -209,6 +217,41 @@ test("the first Git history a carrier supplies cannot pin itself; another device
   assert.equal(other.status.pinned?.commit, first);
   const mixed = await inspectTeam(history([[first, [], key1 + key2]]), { ...people, keys: key1 });
   assert.equal(mixed.status.pinned, null);
+});
+
+test("a native team refuses backdated files and signer changes from a demoted maintainer even with a still-listed key", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
+  const bob = "102+bob@users.noreply.github.com", bobKey = key2.replace(email, bob), both = key1 + bobKey;
+  const initial = await inspectTeam(history([[first, [], both]]), { ...people, keys: both });
+  const { world, orbit, checks } = await signerDevice([...initial.status.pinned!.fingerprints], "gh-alice", "maintainer");
+  try {
+    assert.ok(checks);
+    await world.finish(orbit.me.call(pinSignersOp, { action: "trust", commit: first }, { press: orbit.press() }));
+    await world.finish(orbit.me.call(handOverMaintainers, { add: ["gh-bob"] }, { press: orbit.press() }));
+    const during = new Date(world.now + 1_000).toISOString();
+    world.now += 2_000;
+    await world.finish(orbit.me.call(handOverMaintainers, { remove: ["gh-bob"] }, { press: orbit.press() }));
+    const ledger: SignerLedger = {
+      head: last, rosters: new Map(), signers: new Map([[first, both]]),
+      order: [
+        { id: first, parents: [], email, at: during },
+        { id: second, parents: [first], email, at: new Date(world.now + 1_000).toISOString() },
+        { id: last, parents: [second], email: bob, at: during },
+      ],
+      async verify(ids, keys) {
+        return new Map(ids.filter(id => id === last && keys === both).map(id => [id, { principal: bob, fingerprint: "SHA256:fixture" }]));
+      },
+    };
+    const files = await checks.inspect(ledger);
+    const rotation = await checks.inspect({ ...ledger, signers: new Map([[first, both], [last, bobKey]]) });
+    assert.equal(files.allows(second), true);
+    assert.equal(files.allows(last), false);
+    assert.equal(rotation.status.state, "untrusted");
+    assert.equal(rotation.status.pinned?.commit, first);
+    assert.equal(rotation.keys, both);
+    assert.notEqual(rotation.allows(last), true);
+  } finally {
+    await world.finish(orbit.close());
+  }
 });
 
 test("a past maintainer does not regain authority by signing a handover with a later wall clock", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {

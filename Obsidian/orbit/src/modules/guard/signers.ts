@@ -6,7 +6,6 @@ import { parseLegacyAllowedSigners, parseLegacySyncJson, type ParsedLegacySigner
 import { changesIn, replay, type MaintainerWrite } from "./replay.ts";
 import { gitCarries } from "../../contracts/sync.ts";
 import { personOfLogin } from "../../contracts/identity.ts";
-import { judgeStoreTerms } from "./maintainers.ts";
 import { Refusal, type Context, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { TEAM_ROSTER_KEY, resolveRoster } from "./authority.ts";
 import { GUARD_PROTECTED_KEY, GUARD_SIGNER_PIN_KEY } from "./old.ts";
@@ -22,7 +21,6 @@ export interface TrustInput {
   readonly pin: Pin;
   readonly keys: string;
   readonly maintainers: readonly string[];
-  readonly roleAt?: (login: string, at: string) => boolean | null;
   readonly genesis: string | null;
   readonly verified: boolean;
 }
@@ -73,9 +71,10 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   const entitled = (id: string, replayed: ReturnType<typeof history>) => {
     const who = login(id);
     if (!input.verified || !who) return false;
-    const then = replayed?.entitled.get(id);
-    if (!then) return !writes.size && (input.roleAt ? input.roleAt(who, records.get(id)!.at) === true : input.maintainers.includes(who));
-    return then.includes(who) && (input.maintainers.includes(who) || replayed?.lists.get(head)?.includes(who) === false);
+    const current = input.maintainers.includes(who);
+    if (!writes.size) return current;
+    if (!replayed || !replayed.entitled.get(id)?.includes(who)) return false;
+    return current || replayed.lists.get(head)?.includes(who) === false;
   };
   const chain: Version[] = [];
   const keyHistory = (stored: string) => {
@@ -239,7 +238,6 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
       pin: pin && (pin.commit || pin.fingerprints.length) ? pin : null,
       keys: activeKeys().map(row => trusted(row) ? [row.principal, row.keyType, row.publicKey].join(" ") + "\n" : "invalid\n").join(""),
       genesis: roster.genesis,
-      roleAt: (login, at) => judgeStoreTerms(roster.terms, roster.maintainers, roster.disputed, roster.logins[login] ?? personOfLogin(login), at),
       maintainers: [...new Set([
         ...Object.keys(roster.logins).filter(login => roster.maintainers.includes(roster.logins[login]!)),
         ...roster.maintainers.flatMap(person => {
