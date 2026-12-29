@@ -60,6 +60,7 @@ const facts = (remove: string) => hand.run(remove => {
     act: dialog.querySelector<HTMLElement>(".orbit-setting-sheet-act [data-tone=main]")?.innerText.trim() ?? null,
     filled: dialog.querySelectorAll("[data-tone=main]").length,
     paths: named.filter(text => text.endsWith(".md")).length,
+    chosen: [...dialog.querySelectorAll<HTMLElement>(".orbit-action-row > .orbit-sentence-pattern")].filter(one => one.getClientRects().length).map(one => one.innerText.trim()),
     removes: named.filter(text => text === remove).length,
     above: row && search ? Boolean(row.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING) : null,
   };
@@ -74,6 +75,8 @@ const stuck = () => hand.run(() => {
 });
 async function looks(language: "en" | "zh") {
   for (const dark of [false, true]) for (const [width, height, finger] of [[1100, 800, false], [390, 844, true], [360, 740, true]] as const) {
+    await night(dark);
+    await hand.until("the requested theme", dark => document.body.classList.contains(dark ? "theme-dark" : "theme-light"), dark);
     await shape(width, height, finger);
     await touch(finger);
     for (const name of ["split", "join"] as const) {
@@ -101,7 +104,10 @@ async function proves(language: "en" | "zh") {
     assert.equal(seen.filled, 1, "one filled button");
     assert.equal(seen.paths, 0, "no button is named by a path");
     assert.equal(seen.removes, name === "join" ? 5 : 0, "each chosen note is removed by its verb");
-    if (name === "join") assert.equal(seen.above, true, "the chosen order stands above the picker");
+    if (name === "join") {
+      assert.equal(seen.above, true, "the chosen order stands above the picker");
+      assert.deepEqual(seen.chosen, parts, "the selected notes are named in order");
+    }
     for (const [width, height] of [[390, 844], [360, 740]] as const) {
       await shape(width, height, true);
       await touch(true);
@@ -124,7 +130,7 @@ await walk(session, hand, "moving blocks", ready, [
     await pastFirstPage(hand);
     await looks("zh");
     await proves("zh");
-    await hand.run(() => { localStorage.removeItem("language"); });
+    await hand.run(() => { localStorage.setItem("language", "en"); });
     await session.keepStored("language");
     await session.relaunch({ enableOrbit: true });
     await ready();

@@ -4,7 +4,7 @@ import { heldPage, heldReasons, stopCauses, type HeldWhy } from "../../../contra
 import { Refusal } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { preferredGit } from "./automation.ts";
-import { bindBackupHistory } from "../history/backup.ts";
+import type { BackupHistory } from "../history/backup.ts";
 import { accepts, type BackupLoop, type GitCarrier, type GitCarrierOptions } from "../git-carrier/index.ts";
 import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
@@ -12,6 +12,7 @@ import { Recorder, type RecordHost } from "./record.ts";
 
 export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "program"> {
   carrier: GitCarrier;
+  readonly backupHistory?: BackupHistory | undefined;
 }
 
 type Setup = (options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null) =>
@@ -43,7 +44,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
   let state = off, receipt: SignedReceipt | null = null;
   let holds = new Map<string, HeldWhy>(), revision = 0;
   const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard);
-  const detachHistory = bindBackupHistory(options.root, access.approved);
+  const detachHistory = host.backupHistory?.bind(options.root, access.approved);
   const browse = catalogue(async signal => {
     const deviceDir = await options.deviceDir();
     const repo = await openGit(options.root, signal, { deviceDir, gitPath: await preferredGit(options, choice?.program) });
@@ -184,7 +185,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       return { entries, next: end < holds.size ? revision + ":" + end : null };
     },
     async close() {
-      detachHistory();
+      detachHistory?.();
       mode?.abort();
       await ready;
     },
