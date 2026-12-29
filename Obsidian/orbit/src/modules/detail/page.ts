@@ -170,6 +170,7 @@ export class Page {
   may(name: string): boolean {
     const now = this.now.peek(), item = this.item;
     if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
+    if (this.parts.find(one => one.name === name)?.data.edit) return true;
     const asked = this.#asked(name, now, item);
     return asked !== undefined && this.stay.may(asked.by).yes;
   }

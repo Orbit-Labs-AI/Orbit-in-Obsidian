@@ -135,7 +135,8 @@ export const page: Draw = (screen, stay) => {
         const rows = of(whose), says: Words = fill(folded[whose], { files: total > all.length ? fill(["{n} 多个文件", "More than {n} files"], { n: rows.length }) : files(rows.length) });
         return rows.length ? [{ id: whose, says, draw: () => [rowsOf(says, whose, rows), pages(total, all.length)] }] : [];
       });
-      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you),         restricted.length > 1 && h(ActionRow, { label: ["本页暂留的修改", "Permission holds on this page"] },
+      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you),
+        restricted.length > 1 && h(ActionRow, { label: ["本页暂留的修改", "Permission holds on this page"] },
         canAsk && h(Button, { label: fill(["申请修改 {n} 个文件", "Request access to {n} files"], { n: Math.min(50, restricted.length) }), onPress: ask(restricted.slice(0, 50)) }),
         h(Button, { label: confirmed.value === key ? ["确认保留本机副本并采用另一版本", "Keep local copies and confirm"] : fill(["{n} 个文件采用另一版本", "Take the other versions of {n} files"], { n: restricted.length }), onPress: takeAll }),
         confirmed.value === key && h(Button, { label: ["取消", "Cancel"], onPress: () => { confirmed.value = ""; } })),
@@ -166,10 +167,14 @@ export const page: Draw = (screen, stay) => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
+      const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
-        title, ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        ...through && !out?.step && { act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", tone: "quiet", onPress: button("again").onPress } },
-        ...status.by.length && { more: [{ id: "settings", icon: "settings", label: settings, onPress: openSetting }] },
+        title,
+        ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
+        ...sync ? {
+          act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          more: [{ id: "sync.settings", ...configure }],
+        } : status.by.length ? { act: configure } : {},
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),

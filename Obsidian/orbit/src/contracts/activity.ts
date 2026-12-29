@@ -90,7 +90,7 @@ export type Listed = Of<typeof listed>;
 export const listActivity = operation({
   id: "activity.list", feature: "activity.timeline", does: "read", agent: "may",
   name: { zh: "查看动态", en: "List what has happened" },
-  what: { zh: "从新到旧列出笔记、任务、评论和决策上发生过的事：谁、什么时候、做了什么。想知道某一处怎么改的，用 history 读取那篇笔记的版本。", en: "Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with history." },
+  what: { zh: "从新到旧列出笔记、任务、评论和决策上发生过的事：谁、什么时候、做了什么。想知道某一处怎么改的，用 history 读取那篇笔记的版本。", en: "Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with `history`." },
   input: shape({
     ...filters, record: maybe(text<Key>(400, { zh: "只看这个条目", en: "Only this item" })), since: maybe(moment({ zh: "只看这之后的", en: "Only what came after this" })),
     before: maybe(text(400, { zh: "上一次答案的 next，接着往前读", en: "`next` of the last answer, to read on from there" })), limit: maybe(whole(1, limits.most, { zh: "最多几条，不写是 50", en: "How many at most, 50 without it" })),

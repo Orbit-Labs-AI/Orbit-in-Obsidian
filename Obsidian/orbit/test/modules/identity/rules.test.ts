@@ -167,7 +167,7 @@ test("old by-lines keep every letter, never leak internal IDs, and no old label 
     [true, false, false],
   );
   assert.equal(oldDisplayName("personal/comments", "me", "en"), "Earlier Personal version");
-  assert.equal(oldDisplayName("personal/comments", "me", "zh"), "早先的 Personal 版");
+  assert.equal(oldDisplayName("personal/comments", "me", "zh"), "早先的个人版");
   assert.equal(oldDisplayName("team/comments", "gh-bob", "en"), "bob");
   assert.equal(oldDisplayName("personal/comments", "old:Ann", "en"), "Ann");
   assert.equal(oldDisplayName("team/comments", "unknown", "en"), "");

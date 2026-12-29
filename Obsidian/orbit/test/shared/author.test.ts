@@ -169,7 +169,7 @@ test("nameAuthor handles old Personal and Team records without leaking opaque ID
   const agent = nameAuthor({ by: { person: "me", agent: { id: "pi", model: "claude-opus" } }, device: null, old: fromPersonal }, { me: HEX_A, workspace: "solo" });
   assert.deepEqual(agent, { kind: "agent", name: ["pi", "pi"], model: "claude-opus", you: false, otherDevice: false });
   const inTeam = nameAuthor({ by: { person: "me" }, device: null, old: fromPersonal }, { me: HEX_A, workspace: "team" });
-  assert.deepEqual(inTeam.name, ["早先的 Personal 版", "Earlier Personal version"]);
+  assert.deepEqual(inTeam.name, ["早先的个人版", "Earlier Personal version"]);
 
   const oldTeamNamed = nameAuthor(
     { by: { person: "gh-alice" }, device: null, old: { from: "dev23", place: "note.md" } },

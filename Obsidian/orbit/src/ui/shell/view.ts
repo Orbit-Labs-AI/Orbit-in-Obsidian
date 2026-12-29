@@ -9,13 +9,13 @@ import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
-/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface AroundPictures {
   under(): LastPicture["under"];
   readonly storage: LastPictures;
   ending(): boolean;
   track(of: string): () => void;
 }
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
   readonly host: VisibilityAround;
   readonly looks: Looks;
@@ -123,9 +123,17 @@ export function rename({ workspace }: App, types: readonly string[], { what: { i
   for (const leaf of types.flatMap(type => workspace.getLeavesOfType(type)) as (WorkspaceLeaf & { updateHeader?(): void })[]) {
     const view = leaf.view as View & { title: string; titleEl?: HTMLElement };
     if (leaf.isDeferred) {
-      if ((view.title !== NEUTRAL.title) === belongs) continue;
-      if (!belongs) saved.set(view, { title: view.title, icon: view.icon });
-      Object.assign(view, belongs ? saved.get(view) ?? { title: inLanguage([name.zh, name.en], language), icon } : NEUTRAL);
+      if (!belongs) {
+        if (view.title === NEUTRAL.title) continue;
+        saved.set(view, { title: view.title, icon: view.icon });
+        Object.assign(view, NEUTRAL);
+      } else {
+        const original = saved.get(view) ?? view;
+        const title = original.title && original.title !== NEUTRAL.title && original.title !== name.zh && original.title !== name.en
+          ? original.title : name[language];
+        if (view.title === title) continue;
+        Object.assign(view, { title, icon: original.icon === NEUTRAL.icon ? icon : original.icon });
+      }
     } else {
       if (view.titleEl?.textContent === view.getDisplayText()) continue;
       view.titleEl?.setText(view.getDisplayText());

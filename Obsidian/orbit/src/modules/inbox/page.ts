@@ -209,12 +209,12 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
-      const writes = sourceOf(one)!.reply!(one, stay), label = fill(words.answer, { title: one.title })[language.value === "zh" ? 0 : 1];
+      const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
-        ...writes, shape: "short", label, hint: label, sendLabel: words.reply[language.value === "zh" ? 0 : 1], onCancel: closeReply,
+        ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => {
-          if (sendingReply) return { failed: language.value === "zh" ? "正在发送，请稍候" : "Already sending" };
-          if (!sourceOf(one)?.reply) return { failed: language.value === "zh" ? "回复目标暂不可用" : "Target unavailable" };
+          if (sendingReply) return { failed: language.peek() === "zh" ? "正在发送，请稍候" : "Already sending" };
+          if (!sourceOf(one)?.reply) return { failed: language.peek() === "zh" ? "回复目标暂不可用" : "Target unavailable" };
           sendingReply = true;
           try {
             const done = await writes.send(...said);
@@ -327,7 +327,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
           newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
           settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
         ],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && foot(answer),
+        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after: ask, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

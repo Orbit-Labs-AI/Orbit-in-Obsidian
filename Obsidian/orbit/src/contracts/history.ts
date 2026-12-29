@@ -33,7 +33,7 @@ export const sourceSays = {
     empty: { zh: "Obsidian Sync 还没有这篇笔记的版本。", en: "Obsidian Sync has no version of this note yet." },
     partial: { zh: "只读到 Obsidian Sync 的一部分版本，请检查网络后重试。", en: "Only some versions came from Obsidian Sync. Check the connection and try again." },
     off: { zh: "这个仓库没有开启 Obsidian Sync。", en: "Obsidian Sync isn’t on for this vault." },
-    "not-here": { zh: "这个版本的 Obsidian 不提供 Sync 的历史版本。", en: "This version of Obsidian doesn’t offer Sync’s version history." },
+    "not-here": { zh: "这个版本的 Obsidian 不提供 Obsidian Sync 的历史版本。", en: "This version of Obsidian doesn’t offer Sync’s version history." },
     unreadable: { zh: "读不到 Obsidian Sync 的历史版本，请检查网络后重试。", en: "Obsidian Sync’s versions can’t be read. Check the connection and try again." },
   },
   recovery: {

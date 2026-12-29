@@ -1,4 +1,4 @@
-import { createElement, createRef } from "preact";
+import { createElement, createRef, type RefObject } from "preact";
 import { component, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { roomOf, watchRoom } from "../../layers.ts";
@@ -8,10 +8,12 @@ import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
+import { FilterChip } from "../filter-chip/filter-chip.ts";
 import type { Line } from "../menu/lines.ts";
 import { menu, type Lines } from "../menu/menu.ts";
 import { PlainField } from "../plain-field/plain-field.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
+import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type Find = { readonly label: Words; readonly value: State<string> };
 type Views = Find & { readonly options: readonly Option[] };
@@ -22,7 +24,8 @@ type Act = {
   readonly blocked?: Words;
   readonly onPress: (from: From) => unknown;
 };
-export type Narrowed = { readonly text: Words; readonly clear: Pick<Act, "label" | "onPress"> };
+/** What stands in the line above the content, with its word where there is room and as a sign where there is less. `section` and `order` say where it goes in More when even that is too much. */
+export type Tool = Pick<Act, "label" | "onPress"> & { readonly id: string; readonly icon: string; readonly blocked?: Words | undefined; readonly count?: number | undefined; readonly note?: Words | undefined; readonly keys?: string | undefined };
 
 const visibleBar = (win: Win, bar: Element) => {
   let cs: CSSStyleDeclaration | null = null;
@@ -30,6 +33,10 @@ const visibleBar = (win: Win, bar: Element) => {
   return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
 };
 
+/** What gives way when the first line gets narrow, one after the other: the words of the tools, the field of the search, the tools, the word of the main act, the search. */
+const FOLDS = { words: 1, search: 2, tools: 3, act: 4, seek: 5 } as const;
+/** And in the second one: the signs of the views, the counts that are not chosen, the words of the views, the views. */
+const TURNS = { signs: 1, counts: 2, names: 3, views: 4 } as const;
 const searches = new WeakMap<Element, () => void>();
 export function find(within: Element) {
   const at = within.querySelector(".orbit-page-top");
@@ -39,17 +46,25 @@ export function find(within: Element) {
 export const Page = component({
   id: "page",
   name: ["页面", "Page"],
-  purpose: ["标题里换去处。视图、更多和主操作同排，窄处在更多里换视图。搜索就在原地打开。", "Choose a place from the title. Views, More and the main action share its line. Views move into More when space runs out. Search opens in place."],
+  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起文字，再移进“更多”，从不换行。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. When it gets narrow the words go first, then the rest moves into More; nothing wraps."],
   props: {
     title: s.words(),
+    /** A quiet word beside the title, such as the day of today. It is the first to go where there is no room. */
+    beside: s.optional(s.words()),
     /** A function gives the lines at the moment the menu opens, and they stay as they are until it closes: what one does with them is done to what one saw. */
     turns: s.optional(s.own<Lines>()),
     views: s.optional(s.own<Views>()),
     act: s.optional(s.own<Act>()),
+    /** What narrows the page, at the right of the views: counts that filter, and what is in effect. What is chosen is always seen. */
+    counts: s.optional(s.slot()),
+    /** What one needs here each day, such as the filter: it can be seen without opening anything. */
+    tools: s.optional(s.own<readonly Tool[]>()),
+    /** Columns and pictures take the whole pane; a list, a table and text keep to a width one can read. */
+    wide: s.preset(s.flag(), false),
     find: s.optional(s.own<Find>()),
     more: s.optional(s.own<Lines>()),
-    narrowed: s.optional(s.own<Narrowed>()),
     news: s.optional(s.slot()),
+    /** A list beside the one thing that somebody opened from it. */
     margin: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
@@ -58,15 +73,29 @@ export const Page = component({
   role: "region",
   keys: [{ press: "/", does: ["打开搜索", "Open search"] }, { press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In search: first clears it, then returns focus"] }],
   states: {
-    rest: ["标题、视图和主操作", "Title, views and main action"],
-    narrowed: ["筛选条件和清除", "The filter and how to clear it"],
+    rest: ["标题和工具一行，视图和数量一行", "Title and tools in one line, views and counts in one"],
+    narrowed: ["按搜索的文字筛选", "Narrowed by what was searched"],
     long: ["正文很长，只有它滚动", "Long, and only the content scrolls"],
-    narrow: ["窄处在更多里换视图", "In a narrow place, views are in More"],
+    narrow: ["窄处只留标题、搜索、更多和主操作", "In a narrow place title, search, More and the main act stay"],
     finding: ["搜索铺满一行", "Search over the whole line"],
+    margin: ["旁边还有一栏", "With a second column beside it"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
-  const part = (name: string) => top.current!.querySelector<HTMLElement>(`:scope > .orbit-page-${name}`);
+  const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), bar = createRef<HTMLElement>(), second = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
+  const step = () => Number(top.current?.dataset.fold ?? 0), turn = () => Number(top.current?.dataset.turn ?? 0);
+  /** The tools of the page, and the place where something waits for the person. */
+  const tools = (): readonly Tool[] => [...ui.props.value.tools ?? [], ...(ui.ground.places?.value ?? []).flatMap(({ id, label, icon, count, note, onPress }) => count === undefined ? [] : [{ id, label, icon: icon ?? "circle", count, note, onPress }])];
+  /** A view without its word says its name to whoever points at it. */
+  let pointed: Element | null = null;
+  const named = new WeakSet<HTMLElement>();
+  const namesOf = (views: HTMLElement | null) => {
+    if (!views || named.has(views)) return;
+    named.add(views);
+    hint(ui.ground, ui.life, views, {
+      at: target => (pointed = target.closest(".orbit-segmented-option")) as HTMLElement | null,
+      text: () => turn() === TURNS.names ? pointed?.querySelector(".orbit-segmented-name")?.textContent ?? null : null,
+    });
+  };
   let measured = "", watched = false, from: HTMLElement | null = null;
   let queuedBottom: End | null = null;
   let barSizes: ReturnType<typeof ui.life.sizes> | null = null;
@@ -140,17 +169,25 @@ export const Page = component({
     const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!;
     return words.scrollWidth > words.clientWidth + 1;
   };
+  const narrow = (at: HTMLElement, line: RefObject<HTMLElement | null>, mark: "fold" | "turn", from: number, most: number, fits: () => boolean) => {
+    /** A field in which somebody writes is never hidden, not even while this measures: it goes over the line instead. */
+    const writes = mark === "fold" && at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement);
+    for (let next = from; next <= most; next += 1) {
+      if (writes && next >= FOLDS.search) at.toggleAttribute("data-finding", true);
+      at.dataset[mark] = String(next);
+      if (!line.current || fits() && line.current.scrollWidth <= line.current.clientWidth + 1) break;
+    }
+  };
   const fold = () => {
-    const at = top.current;
-    if (!at || !at.clientWidth) return;
-    const actions = part("actions")!, now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font} ${at.textContent}`;
+    const at = top.current, line = bar.current;
+    if (!at || !line?.clientWidth) return;
+    /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
+    const phone = ui.host.hands.peek().form === "phone";
+    const now = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font} ${line.textContent} ${second.current?.textContent}`;
     if (measured === now) return;
     measured = now;
-    const edge = at.getBoundingClientRect().right - parseFloat(ui.ground.win.peek().getComputedStyle(at).paddingInlineEnd);
-    for (const step of [0, 1, 2, 3]) {
-      at.dataset.fold = String(step);
-      if (!cut() && actions.getBoundingClientRect().right <= edge + 1) break;
-    }
+    narrow(at, bar, "fold", phone ? FOLDS.tools : 0, FOLDS.seek, () => !cut());
+    narrow(at, second, "turn", phone ? TURNS.views : 0, TURNS.views, () => true);
     if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
     else title.current!.removeAttribute("tabindex");
   };
@@ -158,15 +195,15 @@ export const Page = component({
     const at = top.current, input = at?.querySelector<HTMLInputElement>(".orbit-page-find input");
     if (!at || !input) return;
     const here = at.ownerDocument.activeElement as HTMLElement | null;
-    if (!at.hasAttribute("data-finding")) from = here?.closest(".orbit-page") ? here : null;
-    at.toggleAttribute("data-finding", true);
+    if (here !== input) from = here?.closest(".orbit-page") ? here : null;
+    if (step() >= FOLDS.search) at.toggleAttribute("data-finding", true);
     input.focus();
   };
   const close = () => {
-    const back = from?.isConnected ? from : part("actions")!.querySelector<HTMLElement>(".orbit-page-more > button");
+    const finding = top.current!.hasAttribute("data-finding"), back = from?.isConnected ? from : top.current!.querySelector<HTMLElement>(".orbit-page-seek > button");
     top.current!.removeAttribute("data-finding");
     from = null;
-    back?.focus();
+    if (back?.getClientRects().length || finding) back?.focus(); else (top.current!.ownerDocument.activeElement as HTMLElement | null)?.blur();
   };
   const byKey = (event: KeyboardEvent) => {
     const { find } = ui.props.peek();
@@ -176,22 +213,10 @@ export const Page = component({
     if (find.value.peek()) find.value.value = "";
     else close();
   };
-  /** Without the search the page below moves up or down. While a press is on its way it stays, or the press would miss what it was meant for. */
-  let pressing = false, over = false;
-  const rest = () => { over = false; top.current?.removeAttribute("data-finding"); };
   const left = (event: FocusEvent) => {
-    if (!event.relatedTarget || (event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) return;
-    if (pressing) over = true; else rest();
+    if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
-  ui.life.effect(() => {
-    const win = ui.ground.win.value, turn = ui.life.child();
-    turn.on(win, "pointerdown", () => { pressing = true; }, { capture: true });
-    for (const type of ["pointerup", "pointercancel"] as const) turn.on(win, type, () => {
-      pressing = false;
-      if (over) ui.life.frame(() => { if (over && !part("find")?.contains(top.current!.ownerDocument.activeElement)) rest(); });
-    }, { capture: true });
-    return () => { turn.end(); };
-  });
+  ui.life.effect(() => { void ui.host.hands.value; fold(); });
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);
@@ -222,36 +247,43 @@ export const Page = component({
     return offered(from);
   }, offered);
   const choices = menu(() => {
-    const { views, find, more = [] } = ui.props.value;
+    const { views, more = [] } = ui.props.value;
     const lines: Line[] = [];
-    if (views && top.current?.dataset.fold !== "0") {
+    if (views && turn() >= TURNS.views) {
       views.options.forEach(({ id, label, icon, blocked, note }, index) => lines.push({
         id: `page.view.${id}`, label, icon: views.value.value === id ? "check" : icon, blocked, note, section: "open", order: index - views.options.length - 1,
         onPress: () => { views.value.value = id; },
       }));
     }
-    if (find) lines.push({ id: "page.find", label: find.label, icon: "search", section: "open", order: -1, keys: "/", onPress: seek });
+    const { find } = ui.props.value;
+    if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
+    if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
     return [...lines, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, turns, views, act, find, more, narrowed, news, margin, foot, children }) => {
-    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length);
-    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
+  return ({ title: name, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
+    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length), all = tools(), searched = find?.value.value.trim();
+    return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
-        createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
-          typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name)),
-        views && createElement("div", ui.at("views"), createElement(Segmented, views)),
+        createElement("div", { ...ui.at("bar"), ref: bar }, createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
+          typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
+          beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),
-          Boolean(offered || find || views) && createElement("div", ui.at("more", { folded: !offered && !find }),
-            createElement(Button, { label: ui.words("more"), icon: "ellipsis", onPress: choices })),
-          act && createElement(Button, act)),
-        find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusOut: left },
-          createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words" })),
-          createElement(Button, { label: ui.words("close"), icon: "x", onPress: close })),
-        narrowed && createElement("div", ui.at("narrowed"), createElement("span", ui.at("sentence"), ui.say(narrowed.text)), createElement(Button, { ...narrowed.clear, icon: "x" })),
+          find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusOut: left },
+            createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: true })),
+            createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
+          find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
+          all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
+            createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress }), count ? createElement("span", ui.at("count"), count) : null)),
+          Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
+            createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: choices })),
+          act && createElement(Button, act))),
+        (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
+          views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),
+          createElement("div", ui.at("counts"),
+            searched && createElement("div", ui.at("searched"), createElement(FilterChip, { label: [searched, searched], onRemove: () => { find!.value.value = ""; } })), counts)),
         news && createElement("div", ui.at("news"), news)),
-      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children),
-        margin && createElement("aside", ui.at("margin"), margin)),
+      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children), margin && createElement("aside", ui.at("margin"), margin)),
       foot && createElement("div", ui.at("foot"), foot));
   };
 });
