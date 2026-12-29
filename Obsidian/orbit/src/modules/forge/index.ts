@@ -50,7 +50,7 @@ export default implement(forgeModule, ctx => {
       importTeamPublications: oldPublicationWriter.take, importSoloPublications: oldPublicationWriter.take,
       ...doings,
       ...extra.operations,
-      ...wordsActs(lineOf, afterAct),
+      ...wordsActs(ctx, lineOf, afterAct),
       ...stateActs(lineOf, afterAct),
       checkNote: async (input, eye) => (await makePlan(ctx, session, input, eye, { forAgent: !!eye.by.agent })).plan,
       publishNote: publishNoteReach(ctx, session, afterAct),

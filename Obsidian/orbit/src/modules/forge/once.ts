@@ -53,7 +53,8 @@ export const doings: { readonly keepAttempt: Write<Of<typeof keepAttempt.input>,
  * comes with the same key again, after a crash, a silence or a refusal, looks on GitHub first and sends only what isn't there.
  */
 export const once = <I extends { readonly account: Account }, O, M extends Json = Json>(
-  lineOf: (account: Account) => Promise<Line>, act: Act<I, O, M>,
+  lineOf: (account: Account, verify?: () => void) => Promise<Line>, act: Act<I, O, M>,
+  check?: (input: I, eye: Eye) => () => void,
 ): Reach<I, O, never> => ({
   async run(input, turn) {
     const attempt: AttemptKey = `attempt:${digest(turn.key)}`, noted = () => turn.get(attempts, attempt);
@@ -62,7 +63,7 @@ export const once = <I extends { readonly account: Account }, O, M extends Json 
       const row = noted();
       if (row) await turn.call(settleAttempt, { attempt }, { expect: row.$.revision });
     };
-    const line = await lineOf(input.account), found = await act.look(input, line, (noted()?.mark ?? null) as M | null, turn);
+    const line = await lineOf(input.account, check?.(input, turn)), found = await act.look(input, line, (noted()?.mark ?? null) as M | null, turn);
     let done = "done" in found ? found : undefined;
     if ("go" in found) {
       await keep(found.go);
