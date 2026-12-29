@@ -1,5 +1,5 @@
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
-import { anonymous, writeWhole, type Host } from "./host.ts";
+import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
@@ -9,7 +9,7 @@ const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]
 async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
   try { await writeWhole(disk, name, text); }
   catch (error) {
-    if (error instanceof Refusal && error.code === "uncertain") throw error;
+    if (error instanceof Refusal || wasUnpublished(error)) throw error;
     let saved;
     try { saved = await disk.read(name); }
     catch {
@@ -241,18 +241,24 @@ export class Log {
     this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
-  async #list(): Promise<string[]> {
+  async #list(skipped?: (path: string) => void): Promise<string[]> {
     const { disk, local } = this.#host;
-    const vault = disk.logs ? [disk.logs()] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
+    const vault = disk.logs ? [disk.logs(skipped)] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
     const [here, ...folders] = await Promise.all([local.list(this.personal.folder), ...vault]);
     this.#local = new Set(here);
     return [here, ...folders].flat();
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
-    const before = this.groups.size, names = new Set(changed ?? await this.#list());
+    const skipped: string[] = [];
+    const before = this.groups.size, names = new Set(changed ?? await this.#list(path => skipped.push(path)));
+    const omitted = (name: string) => skipped.some(prefix => !prefix || name === prefix || name.startsWith(prefix + "/"));
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) {
+        if (omitted(name)) {
+          if (!this.unread.has(name)) this.unread.set(name, "cannot be read");
+          continue;
+        }
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
           const found = await this.#read(name);
           if (found !== "missing file") {
@@ -263,7 +269,7 @@ export class Log {
         this.files.delete(name);
         this.changed.add(name);
       }
-      for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
+      for (const name of this.unread.keys()) if (!names.has(name) && !this.files.has(name) && !omitted(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {

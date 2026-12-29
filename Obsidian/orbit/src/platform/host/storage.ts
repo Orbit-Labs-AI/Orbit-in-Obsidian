@@ -1,4 +1,4 @@
-import { Refusal } from "../../kernel/index.ts";
+import { markUnpublished, Refusal, wasUnpublished } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
 import { byTarget, type Disk, type Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
@@ -9,11 +9,12 @@ class UnconfirmedSave extends Error {}
 
 export function guarded(files: Storage, writable: () => boolean, tell: Tell, paused?: () => boolean): Storage {
   function confirm() {
-    if (paused?.()) throw new Refusal("read-only", {
+    if (paused?.()) throw markUnpublished(new Refusal("read-only", {
       en: "Orbit paused writes to check for team data. Your draft stays on this device.",
       zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在本机。",
-    });
-    if (!writable()) { tell(lost); throw new UnconfirmedSave(lost.en); }
+    }));
+    if (!writable()) { tell(lost); throw markUnpublished(new UnconfirmedSave(lost.en)); }
+    files.confirm?.();
   }
   async function save(change: () => Promise<void>) {
     confirm();
@@ -28,10 +29,19 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
   return {
     ...files,
     get keeps() { return files.keeps; },
+    confirm,
     async list(folder, cleanBefore, also, scan) {
       if (cleanBefore === undefined || !writable() || paused?.()) return files.list(folder, undefined, also, scan);
-      try { return await files.list(folder, cleanBefore, also, { ...scan, confirm }); }
-      catch (error) {
+      const retries: (string | undefined)[] = [];
+      try {
+        const seen = await files.list(folder, cleanBefore, also, {
+          ...scan,
+          retry: path => retries.push(path),
+          confirm,
+        });
+        for (const path of retries) scan?.retry?.(path);
+        return seen;
+      } catch (error) {
         tell(writeError(error));
         return files.list(folder, undefined, also, scan);
       }
@@ -102,6 +112,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
     async write(path, text) {
       if (!record(path)) return files.write(path, text);
       return serial(path, async () => {
+        files.confirm?.();
         const key = "recover/" + path;
         const previous = copies.has(key) ? (await local.read([key])).get(key) : undefined;
         if (previous !== undefined && previous !== text) throw new Refusal("stale", {
@@ -115,13 +126,17 @@ export async function recover(files: Storage, local: Local, changed: () => void,
         }
         try { await files.write(path, text); }
         catch (error) {
+          if (wasUnpublished(error)) {
+            if (previous === undefined) try { await forget(key); } catch { tell(lost); }
+            throw error;
+          }
           let saved;
           try { saved = await files.read(path); }
           catch (cause) {
             if (!/\bENOENT\b/.test(String(cause))) throw error;
           }
           if (saved === text) return;
-          if (previous === undefined) await forget(key);
+          if (previous === undefined) try { await forget(key); } catch { tell(lost); }
           throw error;
         }
         if (files.keeps === "power") {
@@ -132,6 +147,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
     },
     async remove(path) {
       return serial(path, async () => {
+        files.confirm?.();
         const key = "recover/" + path;
         if (copies.has(key)) await forget(key);
         await files.remove(path);

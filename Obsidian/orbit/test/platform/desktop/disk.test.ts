@@ -248,3 +248,28 @@ test("folder identity includes birthtimeNs when known and omits it when unavaila
   injected = { dev: 0n, ino: 77n, birthtimeNs: 9001n };
   assert.equal(await disk.number(), "");
 });
+
+test("replaceFile retries transient access(W_OK) holds and preserves original abort/error during temp cleanup", { tags: ["host.atomic-write", "store.atomic-staging"] }, async t => {
+  const { root } = await vault(t), target = join(root, "note.md");
+  await writeFile(target, "before");
+
+  let accessCalls = 0;
+  await replaceFile(target, new TextEncoder().encode("after"), {
+    ...fs,
+    async access() {
+      accessCalls++;
+      if (accessCalls === 1) throw fault("EBUSY");
+    },
+  }, { wait: async () => {} });
+  assert.equal(accessCalls, 2);
+  assert.equal(await readFile(target, "utf8"), "after");
+
+  const ac = new AbortController();
+  let unlinkTries = 0;
+  await assert.rejects(replaceFile(target, new TextEncoder().encode("after2"), {
+    ...fs,
+    async rename() { ac.abort(); throw fault("EBUSY"); },
+    async unlink() { unlinkTries++; throw fault("EBUSY"); },
+  }, { signal: ac.signal, wait: async () => {} }), { name: "AbortError" });
+  assert.ok(unlinkTries <= 1);
+});

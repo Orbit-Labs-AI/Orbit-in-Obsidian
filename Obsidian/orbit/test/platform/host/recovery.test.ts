@@ -1,8 +1,14 @@
 import { strict as assert } from "node:assert";
+import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { guarded, projection, recover } from "../../../src/platform/host/storage.ts";
-import { hash } from "../../../src/platform/host/device.ts";
-import type { Storage } from "../../../src/platform/host/disk.ts";
+import { Orbit, collection, contract, implement, text, type Module } from "../../../src/kernel/index.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
+import { device, hash, random } from "../../../src/platform/host/device.ts";
+import { phone, watched, type Storage } from "../../../src/platform/host/disk.ts";
+import { kernel } from "../../../src/platform/host/kernel.ts";
+import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
 
 function phoneFiles(files: Map<string, string>): Storage {
   const storage: Storage = {
@@ -228,4 +234,78 @@ test("a power-capable disk keeps its pre-write proof when folder flush or proof 
   await disk.write(path, "confirmed bytes");
   assert.deepEqual(await local.keys("recover/"), []);
   assert.equal(files.get(path), "confirmed bytes");
+});
+
+test("a write that fails before touching disk under chmod 000 clears its recovery copy and never resurrects on restart", { tags: ["host.atomic-write", "store.atomic-staging"] }, async t => {
+  const items = collection({ id: "rec.items", feature: "rec.items", key: { id: text(80) }, fields: { title: text(200) } });
+  const part = contract({ id: "rec", name: { en: "Rec", zh: "恢复" }, what: { en: "Rec", zh: "恢复" }, collections: [items] });
+  const mod: Module = { of: part, load: async () => ({ default: implement(part, () => ({})) }) };
+  const noopClock = { now: () => 1_700_000_000_000, wait: async () => {}, woke: () => {}, frame: () => Promise.resolve(), idle: () => Promise.resolve() };
+  const root = await mkdtemp(join(tmpdir(), "orbit-rec-b2-"));
+  const localMem = projection();
+  let devDir = "";
+  t.after(async () => {
+    if (devDir) await chmod(devDir, 0o755).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  });
+  async function openOnce() {
+    const raw = computer(root, undefined, { wait: async () => {} });
+    const rec = await recover(guarded(raw, () => true, () => {}), localMem, () => {}, "solo", () => {});
+    const disk = watched(rec, noopClock, () => {});
+    const dev = await device(localMem);
+    const orbit = await Orbit.open(kernel({
+      person: { id: "alice", name: "Alice" }, disk, carrier: offline(disk).carrier, local: localMem, device: dev,
+      clock: noopClock, lacks: null, form: "computer", hash, random,
+    }), [mod], { workspace: { kind: "solo", name: "Vault" }, person: "alice", language: "en" });
+    await orbit.settled;
+    await orbit.store.load(items);
+    return { orbit, dev };
+  }
+  const s1 = await openOnce();
+  await s1.orbit.store.commit({ by: { person: "alice" }, via: "window", op: "rec.create", do: [s1.orbit.store.table(items).change("t-1", { title: "Original" }, true)] });
+  devDir = join(root, "Orbit", "log", s1.dev.id);
+  const before = await readdir(devDir);
+  await chmod(devDir, 0o000);
+  await assert.rejects(
+    s1.orbit.store.commit({ by: { person: "alice" }, via: "window", op: "rec.create", do: [s1.orbit.store.table(items).change("t-fail", { title: "Failed" }, true)] }),
+    { code: "failed" },
+  );
+  assert.deepEqual(await localMem.keys("recover/"), []);
+  await chmod(devDir, 0o755);
+  assert.deepEqual(await readdir(devDir), before);
+  await s1.orbit.store.commit({ by: { person: "alice" }, via: "window", op: "rec.create", do: [s1.orbit.store.table(items).change("t-2", { title: "Replacement" }, true)] });
+  await s1.orbit.close();
+
+  const s2 = await openOnce();
+  assert.equal(s2.orbit.store.table(items).get("t-fail"), undefined);
+  assert.deepEqual([...s2.orbit.store.table(items).all()].map(r => r.id).sort(), ["t-1", "t-2"]);
+  await s2.orbit.close();
+});
+
+test("recover.write checks write permission before persisting recover/ when paused or read-only", { tags: ["host.atomic-write"] }, async () => {
+  const localMem = projection();
+  const writes: string[] = [];
+  const spyLocal = {
+    ...localMem,
+    async write(put: ReadonlyMap<string, unknown>, remove?: readonly string[]) {
+      for (const k of put.keys()) writes.push("put:" + k);
+      return localMem.write(put, remove);
+    },
+  };
+  const emptyPhone = phone({
+    async stat() { return null; },
+    async list() { return { files: [], folders: [] }; },
+    async read() { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    async write() {},
+    async rename() {},
+    async mkdir() {},
+    async remove() {},
+  });
+  const pausedGuard = guarded(emptyPhone, () => true, () => {}, () => true);
+  const pausedRec = await recover(pausedGuard, spyLocal, () => {}, "solo", () => {});
+  await assert.rejects(pausedRec.write("log/dev/a.jsonl", "refused"), { code: "read-only" });
+  const readonlyGuard = guarded(emptyPhone, () => false, () => {});
+  const readonlyRec = await recover(readonlyGuard, spyLocal, () => {}, "solo", () => {});
+  await assert.rejects(readonlyRec.write("log/dev/a.jsonl", "refused"));
+  assert.deepEqual(writes, []);
 });

@@ -1,6 +1,7 @@
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { markUnpublished } from "../../kernel/index.ts";
 import { byTarget, partial } from "../host/disk.ts";
 import { retryBusy, type Retry } from "./busy.ts";
 
@@ -74,20 +75,19 @@ export function removeFile(name: string, options: Checks) {
 
 export async function replaceFile(target: string, bytes: Uint8Array, files: FileSystem = fs, options: Checks = {}): Promise<void> {
   const resolve = async () => await present(files.realpath(target)) ?? target;
-  const place = options.check ? target : await resolve();
+  let place: string;
+  try { place = options.check ? target : await resolve(); }
+  catch (error) { throw markUnpublished(error); }
   return serial(key(place), async () => {
     const dir = dirname(place), temporary = join(dir, partial());
-    options.signal?.throwIfAborted();
-    options.confirm?.();
-    await options.check?.(place, true);
-    const before = await present(files.lstat(place));
-    if (before) {
-      if (!before.isFile()) throw new Error("Not a regular file");
-      await files.access(place, fs.constants.W_OK);
-    }
-    const handle = await files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666);
-    let opened: Stats | undefined, prepared: Stats | undefined;
+    let opened: Stats | undefined, prepared: Stats | undefined, uncertain = false;
     try {
+      options.signal?.throwIfAborted();
+      options.confirm?.();
+      await options.check?.(place, true);
+      const before = await present(files.lstat(place));
+      if (before && !before.isFile()) throw new Error("Not a regular file");
+      const handle = await files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666);
       try {
         opened = await files.lstat(temporary);
         await handle.writeFile(bytes);
@@ -109,16 +109,32 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         options.confirm?.();
         try { await files.rename(temporary, place); }
         catch (error) {
-          if (await present(files.lstat(temporary))) throw error;
-          const published = await present(files.lstat(place));
-          if (!published || !same(staged, published)) throw new Error("Could not confirm the replacement", { cause: error });
+          let stillStaged: Stats | undefined;
+          try { stillStaged = await present(files.lstat(temporary)); }
+          catch (statError) { uncertain = true; throw statError; }
+          if (stillStaged && same(staged, stillStaged)) throw error;
+          const published = await present(files.lstat(place)).catch(() => undefined);
+          if (!published || !same(staged, published)) {
+            uncertain = true;
+            throw new Error("Could not confirm the replacement", { cause: error });
+          }
         }
       }, options.signal, options.wait);
     } catch (error) {
-      const current = await present(files.lstat(temporary));
-      if (opened && current && current.ino === opened.ino && current.dev === opened.dev && (!prepared || sameRevision(prepared, current))) {
-        await unlink(files, temporary, { ...(options.check && { check: options.check }), ...(options.wait && { wait: options.wait }) }, current);
-      }
+      try {
+        if (opened) {
+          const current = await present(files.lstat(temporary));
+          if (current && current.ino === opened.ino && current.dev === opened.dev && (!prepared || sameRevision(prepared, current))) {
+            if (options.signal?.aborted) {
+              await options.check?.(temporary);
+              await files.unlink(temporary);
+            } else {
+              await unlink(files, temporary, { ...(options.check && { check: options.check }), ...(options.signal && { signal: options.signal }), ...(options.wait && { wait: options.wait }) }, current);
+            }
+          }
+        }
+      } catch {}
+      if (!uncertain) markUnpublished(error);
       throw error;
     }
     await options.flush?.(dir);

@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { Time, turn } from "../../kernel/store/disk.ts";
+import { hash } from "../../../src/platform/host/device.ts";
 import { guarded, projection, recover } from "../../../src/platform/host/storage.ts";
 import { partial, phone, watched } from "../../../src/platform/host/disk.ts";
 
@@ -231,4 +232,54 @@ test("one scan of shared and private logs carries a phone recovery retry through
   assert.equal(clock.due.size, 0);
   assert.equal(await disk.read(privatePath), "private");
   life.abort();
+});
+
+test("a 0-byte cloud stub, short-read placeholder, or mismatched log hash never retires a non-empty old copy", { tags: ["host.atomic-write", "store.busy-retry"] }, async () => {
+  const makeAdapter = (entries: Map<string, { text: string; mtime: number; size?: number }>) => ({
+    async stat(name: string) {
+      const f = entries.get(name);
+      if (f) return { type: "file" as const, size: f.size ?? Buffer.byteLength(f.text), mtime: f.mtime, ctime: f.mtime };
+      if (["Orbit", "Orbit/log", "Orbit/log/dev"].includes(name)) return { type: "folder" as const, size: 0, mtime: 1000, ctime: 1000 };
+      return null;
+    },
+    async list(dir: string) {
+      const prefix = dir + "/", outFiles: string[] = [], outFolders = new Set<string>();
+      for (const key of entries.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length), slash = rest.indexOf("/");
+        if (slash < 0) outFiles.push(key); else outFolders.add(prefix + rest.slice(0, slash));
+      }
+      return { files: outFiles, folders: [...outFolders] };
+    },
+    async read(name: string) {
+      const f = entries.get(name);
+      if (!f) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return f.text;
+    },
+    async write() {},
+    async rename() {},
+    async mkdir() {},
+    async remove(name: string) { entries.delete(name); },
+  });
+
+  const oldKey = "Orbit/log/dev/.orbit-11111111-1111-1111-1111-111111111111.old.a.jsonl";
+  const zeroStub = new Map([["Orbit/log/dev/a.jsonl", { text: "", mtime: 2_000, size: 0 }], [oldKey, { text: '{"v":1,"act":"w.1"}\n', mtime: 100 }]]);
+  await phone(makeAdapter(zeroStub), () => {}).list("log", 1_000);
+  assert.equal(zeroStub.has(oldKey), true);
+
+  const shortStub = new Map([["Orbit/log/dev/a.jsonl", { text: "stub", mtime: 2_000, size: 200 }], [oldKey, { text: '{"v":1,"act":"w.1"}\n', mtime: 100 }]]);
+  await phone(makeAdapter(shortStub), () => {}).list("log", 1_000);
+  assert.equal(shortStub.has(oldKey), true);
+
+  const validText = '{"v":1,"act":"w.1"}\n';
+  const sum = (await hash(validText)).slice(0, 20);
+  const hashedName = `abcdefghijkl-1-1.${sum}.jsonl`;
+  const oldHashed = `Orbit/log/dev/.orbit-11111111-1111-1111-1111-111111111111.old.${hashedName}`;
+  const badHashStub = new Map([[`Orbit/log/dev/${hashedName}`, { text: "placeholder-not-log", mtime: 2_000 }], [oldHashed, { text: validText, mtime: 100 }]]);
+  await phone(makeAdapter(badHashStub), () => {}).list("log", 1_000);
+  assert.equal(badHashStub.has(oldHashed), true);
+
+  badHashStub.set(`Orbit/log/dev/${hashedName}`, { text: validText, mtime: 2_000 });
+  await phone(makeAdapter(badHashStub), () => {}).list("log", 1_000);
+  assert.equal(badHashStub.has(oldHashed), false);
 });

@@ -3,7 +3,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { Orbit, settings, switchModule } from "../../../src/kernel/index.ts";
+import { Orbit, collection, contract, implement, settings, switchModule, text, type Module } from "../../../src/kernel/index.ts";
+import { phone, watched, type Disk } from "../../../src/platform/host/disk.ts";
 import { clock } from "../../../src/platform/host/clock.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
@@ -133,4 +134,112 @@ test("reading back a local file never proves delivery to another device", async 
   assert.equal(carrier.arrived(piece), "not-yet");
   assert.notEqual(carrier.arrived({ ...piece, bytes: 1 }), "yes");
   assert.notEqual(carrier.arrived({ ...piece, sum: "a".repeat(20) }), "yes");
+});
+
+function lockableAdapter(files: Map<string, { text: string; mtime: number }>, blockedPrefix: () => string | null) {
+  const err = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+  const folders = () => {
+    const set = new Set<string>(["Orbit"]);
+    for (const key of files.keys()) {
+      const segs = key.split("/");
+      for (let i = 1; i < segs.length; i++) set.add(segs.slice(0, i).join("/"));
+    }
+    return set;
+  };
+  return {
+    async stat(path: string) {
+      const b = blockedPrefix();
+      if (b && (path === b || path.startsWith(b + "/"))) throw err();
+      const f = files.get(path);
+      if (f) return { type: "file" as const, size: Buffer.byteLength(f.text), mtime: f.mtime, ctime: f.mtime };
+      if (folders().has(path)) return { type: "folder" as const, size: 0, mtime: 1000, ctime: 1000 };
+      return null;
+    },
+    async list(dir: string) {
+      const b = blockedPrefix();
+      if (b && (dir === b || dir.startsWith(b + "/"))) throw err();
+      const prefix = dir ? dir + "/" : "", outFiles: string[] = [], outFolders = new Set<string>();
+      for (const key of files.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length), slash = rest.indexOf("/");
+        if (slash < 0) outFiles.push(key); else outFolders.add(prefix + rest.slice(0, slash));
+      }
+      return { files: outFiles, folders: [...outFolders] };
+    },
+    async read(path: string) {
+      const b = blockedPrefix();
+      if (b && (path === b || path.startsWith(b + "/"))) throw err();
+      const f = files.get(path);
+      if (!f) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return f.text;
+    },
+    async write(path: string, content: string) { files.set(path, { text: content, mtime: 3_000 }); },
+    async rename(from: string, to: string) { const f = files.get(from)!; files.delete(from); files.set(to, f); },
+    async mkdir() {},
+    async remove(path: string) { files.delete(path); },
+  };
+}
+
+test("a transient folder lock during scan never deletes tracked log files or loses records after retry and restart", { tags: ["store.busy-retry"] }, async () => {
+  const items = collection({ id: "scan.items", feature: "scan.items", key: { id: text(80) }, fields: { title: text(200) } });
+  const part = contract({ id: "scan", name: { en: "Scan", zh: "扫描" }, what: { en: "Scan", zh: "扫描" }, collections: [items] });
+  const mod: Module = { of: part, load: async () => ({ default: implement(part, () => ({})) }) };
+  const vaultFiles = new Map<string, { text: string; mtime: number }>();
+  let locked: string | null = null;
+  async function openDevice(localMem = projection(), time = new Time()) {
+    const disk: Disk = watched(phone(lockableAdapter(vaultFiles, () => locked), () => {}), time, () => {});
+    const dev = await device(localMem);
+    const orbit = await Orbit.open(kernel({
+      person: { id: "alice", name: "Alice" }, disk, carrier: offline(disk).carrier, local: localMem, device: dev,
+      clock: time, lacks: null, form: "computer", hash, random,
+    }), [mod], { workspace: { kind: "solo", name: "Vault" }, person: "alice", language: "en" });
+    await orbit.settled;
+    return { orbit, dev };
+  }
+  const dev2 = await openDevice();
+  await dev2.orbit.store.load(items);
+  await dev2.orbit.store.commit({ by: { person: "alice" }, via: "window", op: "scan.create", do: [dev2.orbit.store.table(items).change("item-1", { title: "Words from device 2" }, true)] });
+  await dev2.orbit.close();
+
+  const local1 = projection(), clock1 = new Time();
+  const dev1 = await openDevice(local1, clock1);
+  locked = "Orbit/log/" + dev2.dev.id;
+  await dev1.orbit.store.look();
+  assert.equal(dev1.orbit.store.log.files.size, 1);
+  await dev1.orbit.store.load(items);
+  locked = null;
+  clock1.advance(2_000);
+  await new Promise(resolve => setImmediate(resolve));
+  await dev1.orbit.still();
+  assert.equal([...dev1.orbit.store.table(items).all()].length, 1);
+  await dev1.orbit.close();
+
+  const restarted = await openDevice(local1);
+  await restarted.orbit.store.load(items);
+  assert.equal([...restarted.orbit.store.table(items).all()].length, 1);
+  await restarted.orbit.close();
+});
+
+test("this device's own unreadable file stays marked in log.unread during a scan", { tags: ["store.busy-retry"] }, async () => {
+  const items = collection({ id: "scan.own", feature: "scan.own", key: { id: text(80) }, fields: { title: text(200) } });
+  const part = contract({ id: "scanown", name: { en: "Scan", zh: "扫描" }, what: { en: "Scan", zh: "扫描" }, collections: [items] });
+  const mod: Module = { of: part, load: async () => ({ default: implement(part, () => ({})) }) };
+  const vaultFiles = new Map<string, { text: string; mtime: number }>();
+  let locked: string | null = null;
+  const localMem = projection(), time = new Time();
+  const disk = watched(phone(lockableAdapter(vaultFiles, () => locked), () => {}), time, () => {});
+  const dev = await device(localMem);
+  const orbit = await Orbit.open(kernel({
+    person: { id: "alice", name: "Alice" }, disk, carrier: offline(disk).carrier, local: localMem, device: dev,
+    clock: time, lacks: null, form: "computer", hash, random,
+  }), [mod], { workspace: { kind: "solo", name: "Vault" }, person: "alice", language: "en" });
+  await orbit.settled;
+  await orbit.store.load(items);
+  await orbit.store.commit({ by: { person: "alice" }, via: "window", op: "scanown.create", do: [orbit.store.table(items).change("own-1", { title: "Own" }, true)] });
+  const [ownPath] = [...orbit.store.log.files.keys()];
+  locked = "Orbit/" + ownPath;
+  await orbit.store.look();
+  assert.equal(orbit.store.log.files.has(ownPath!), true);
+  assert.equal(orbit.store.log.unread.has(ownPath!), true);
+  await orbit.close();
 });
