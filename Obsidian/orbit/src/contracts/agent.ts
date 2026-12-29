@@ -33,6 +33,7 @@ export const refusals = {
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
   unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
   limit: { zh: "等候的请求已满，或额度已用完", en: "The queue is full or the limit is reached" },
+  "day-limit": { zh: "{person} 的这台设备今天接收的请求已满，本地零点后再试。", en: "{person}'s device has taken its requests for today; try after local midnight." },
   over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" },
   reused: { zh: "这个请求已经交给 Agent，内容不能再改", en: "The agent already has this request; it can’t be changed" },
   "too-long": { zh: "内容太长，Agent 无法处理", en: "This is too long for the agent" },
