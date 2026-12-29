@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Guard } from "../../../contracts/guard.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
@@ -241,7 +241,9 @@ export class GitCarrier implements Carrier, Transport {
       this.#show(this.#says(null));
     } catch (error) {
       if (signal.aborted) return;
-      if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOSPC" || code === "EDQUOT") error = new GitError("no-space");
+      if (["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(code ?? "")) error = new Trouble("volume");
       const [phase] = explained(error);
       this.#asked = clock.now();
       if (error instanceof Trouble && error.kind === "policy") {
@@ -263,6 +265,8 @@ export class GitCarrier implements Carrier, Transport {
     const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
     let release;
     try {
+      const [work, git] = await Promise.all([stat(root), stat(repo.folder)]);
+      if (work.dev !== git.dev) throw new Trouble("volume");
       release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
       if (!release) throw new Trouble("locked");
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());

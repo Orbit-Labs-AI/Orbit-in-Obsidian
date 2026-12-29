@@ -25,17 +25,28 @@ async function identity(pid: number) {
 }
 
 let own: Awaited<ReturnType<typeof identity>> | undefined;
+function gone(pid: number) {
+  try { process.kill(pid, 0); return false; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+    throw new Trouble("owner");
+  }
+}
+
 async function dead(text: string) {
   const { pid, boot, start } = JSON.parse(text);
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Trouble("owner");
   if (boot && boot !== own!.boot) return true;
-  try { process.kill(pid, 0); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return true; }
+  if (gone(pid)) return true;
   if (!boot || !start) {
     if (process.platform === "darwin" && pid === 1) return true;
     throw new Trouble("owner");
   }
-  const other = pid === process.pid ? own! : await identity(pid);
+  const other = pid === process.pid ? own! : await identity(pid).catch(error => {
+    if (gone(pid)) return null;
+    throw error;
+  });
+  if (!other) return true;
   if (!other.start) throw new Trouble("owner");
   return start !== other.start;
 }
@@ -48,6 +59,7 @@ export async function takeLock(gitDir: string, _clock: Clock, signal: AbortSigna
     if (read === owner) await rm(path);
   };
   try {
+    signal.throwIfAborted();
     own ??= await identity(process.pid);
     if (!own.boot || !own.start) throw new Trouble("owner");
     const text = JSON.stringify({ pid: process.pid, token: randomUUID(), ...own });
@@ -67,7 +79,9 @@ export async function takeLock(gitDir: string, _clock: Clock, signal: AbortSigna
     }
     return () => release(file, text);
   } catch (error) {
+    signal.throwIfAborted();
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Trouble("owner");
+    if (error instanceof SyntaxError) throw new Trouble("owner");
+    throw error;
   } finally { await rm(part, { force: true }); }
 }

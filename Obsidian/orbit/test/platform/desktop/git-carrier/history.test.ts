@@ -442,3 +442,27 @@ test("an interrupted index install follows a later peer commit on restart", { ta
   assert.equal(await again.git("rev-parse", "HEAD"), await b.git("rev-parse", "HEAD"));
   assert.equal(await again.git("status", "--short"), "");
 });
+
+test("a volume without hard links and a full disk never masquerade as another owner", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t);
+  await s.folder("A");
+  const link = fs.link;
+  const causes = [];
+  try {
+    for (const code of ["ENOTSUP", "EXDEV", "ENOSPC"]) {
+      fs.link = async () => { throw Object.assign(new Error(code), { code }); };
+      syncBuiltinESMExports();
+      const a = await s.open("A");
+      const state = await a.now();
+      causes.push(state.cause);
+      await a.stop();
+    }
+  } finally { fs.link = link; syncBuiltinESMExports(); }
+  assert.deepEqual(causes, ["volume", "volume", "no-space"]);
+});
+
+test("stopping a lock claim preserves cancellation", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t), a = await s.folder("A");
+  const signal = AbortSignal.abort();
+  await assert.rejects(takeLock(join(a.root, ".git"), clock(), signal), { name: "AbortError" });
+});

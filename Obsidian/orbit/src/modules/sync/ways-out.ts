@@ -55,6 +55,7 @@ export const waysOut: Readonly<Record<StopCause, WayOut>> = {
   policy: alone("不用做什么。", "There is nothing to do."),
   "unread-log": alone("检查未同步的日志文件和磁盘空间。Orbit 会重试。", "Check the held log files and available disk space. Orbit will retry.", "again"),
   locked: alone("完成那边的操作或关闭另一个 Obsidian 窗口后，会自动继续。", "It goes on once the other program is done or the other Obsidian window is closed.", "again"),
+  volume: helper("将仓库和 Git 目录放在同一块支持硬链接的磁盘上，再试一次。", "Keep the vault and Git directory on the same volume with hard link support, then retry."),
   owner: you("关闭打开了同一个仓库的其他 Obsidian，然后再试一次。如果还不行，重新启动电脑。", "Close any other Obsidian that has this vault open, then try again. If that doesn't help, restart the computer."),
   held: alone("不用做什么。", "There is nothing to do."),
   unknown: alone("Orbit 会自动重试。如果反复出现，请把详情发给帮你维护 Orbit 的人。", "Orbit tries again by itself. If it keeps happening, send the details to whoever helps you with Orbit.", "again"),
