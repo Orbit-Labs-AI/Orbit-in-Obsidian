@@ -98,11 +98,12 @@ async function startHarness(options: {
 
   const customModules: Module[] = registered.map(mod => {
     if (mod.of.id === commentModule.id && options.commentWindow) {
+      const win = options.commentWindow;
       return {
         of: mod.of,
         load: async () => ({
           default: createCommentModule({
-            window: options.commentWindow,
+            window: win,
             privacy: options.commentPrivacy ?? (() => "shared"),
             currentPrivacy: options.commentPrivacy ?? (() => "shared"),
             nameOf: on => options.commentNames?.[on] ?? null,
@@ -122,10 +123,10 @@ async function startHarness(options: {
                 ...handlers,
                 operations: {
                   ...handlers.operations,
-                  async openItem(input: unknown) {
+                  openItem: (async (input: unknown) => {
                     calls.push({ op: openItem.id, input });
                     return { shown: "dialog" as const };
-                  },
+                  }) as never,
                 },
               };
             },
@@ -145,10 +146,10 @@ async function startHarness(options: {
                 ...handlers,
                 operations: {
                   ...handlers.operations,
-                  async openReview(input: unknown) {
+                  openReview: (async (input: unknown) => {
                     calls.push({ op: openReview.id, input });
                     return { shown: "here" as const };
-                  },
+                  }) as never,
                 },
               };
             },
