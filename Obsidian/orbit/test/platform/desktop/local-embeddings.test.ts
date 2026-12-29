@@ -74,7 +74,7 @@ test("embeddingProgram accepts only a native executable outside the vault; a cop
   const command = embeddingCommand("weights.gguf", ["one\ntwo", "three"], () => false);
   deepEqual(command.files, { "input.txt": "one two\nthree" });
   deepEqual(command.args, []);
-  await rejects(entry({ ...command, files: { ...command.files } }, vault), { code: "forbidden" });
+  await rejects(entry({ ...command, files: { ...command.files } }, vault, "open"), { code: "forbidden" });
 });
 
 test("desktop model downloads follow only HTTPS Hugging Face redirects and forward just the byte range", { tags: ["model.search-models"] }, async t => {
