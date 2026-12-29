@@ -218,6 +218,7 @@ export class Store {
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
   readonly #deviceUnread = new Map<string, string>();
+  readonly #unavailable = new Set<string>();
   readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
   #more: () => unknown = () => undefined;
 
@@ -400,6 +401,10 @@ export class Store {
   }
   async #draft(act: Act, name: string, signal?: AbortSignal): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
+      if (this.#unavailable.has(name)) throw new Refusal("failed", {
+        en: "Device settings could not be read. Reopen the workspace before changing them.",
+        zh: "无法读取本机设置。请重新打开工作空间后再修改。",
+      });
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
@@ -410,7 +415,10 @@ export class Store {
       const isSettings = name === "config.device-settings";
       const written = isSettings ? body.slice(0, -1) + `,"sum":"${(await this.#host.hash(body)).slice(0, 20)}"}` : body;
       await writeWhole(this.#host.local, "kernel/device." + name, written);
-      if (isSettings) await writeWhole(this.#host.local, "kernel/backup/device." + name, written).catch(() => undefined);
+      if (isSettings) {
+        const backup = "kernel/backup/device." + name;
+        await writeWhole(this.#host.local, backup, written).catch(error => this.#work.report(backup, error));
+      }
       if (act.req) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
       this.#tables.set(name, next);
       this.#attach(name, next, act);
@@ -571,7 +579,10 @@ export class Store {
         const listed = files.includes(path);
         let text: string | undefined, readFailed: unknown;
         if (listed) {
-          try { text = await local.read(path); }
+          try {
+            text = await local.read(path);
+            if (text === undefined) readFailed = new Error("missing listed file");
+          }
           catch (error) { readFailed = error; }
         }
         let table: Table | undefined, reason: string | undefined;
@@ -587,20 +598,25 @@ export class Store {
         if (reason) {
           this.#deviceUnread.set(path, reason);
           this.#work.report(path, new Refusal("failed", `${path}: ${reason}`));
-          if (text !== undefined) await writeWhole(local, asidePath, text).catch(() => undefined);
+          if (text !== undefined) await writeWhole(local, asidePath, text).catch(error => this.#work.report(asidePath, error));
         }
         if (!table && (reason || files.includes(backupPath))) {
-          const backupText = await local.read(backupPath).catch(() => undefined);
-          if (backupText !== undefined) {
-            try {
+          try {
+            const backupText = await local.read(backupPath);
+            if (backupText !== undefined) {
               table = Table.from(of, await this.#unwrapDevice(backupText));
               if (!reason) {
                 this.#deviceUnread.set(path, "missing primary file; recovered from backup");
                 this.#work.report(path, new Refusal("failed", `${path}: recovered from backup`));
               }
-            } catch { }
+            } else if (files.includes(backupPath)) throw new Error("missing listed backup");
+          } catch (error) {
+            this.#deviceUnread.set(backupPath, "cannot read the backup");
+            this.#work.report(backupPath, error);
           }
         }
+        if (name === "config.device-settings" && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
+        else this.#unavailable.delete(name);
         table ??= new Table(of);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
