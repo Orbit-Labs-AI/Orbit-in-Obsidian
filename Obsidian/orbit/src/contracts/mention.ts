@@ -449,7 +449,7 @@ export const mentionModule = contract({
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
   collections: [putAway, sendings],
   reads: [comments, threads],
-  operations: { putAwayRequest, showRequest, settleSending, storeSending },
+  operations: { putAwayRequest, settleSending, showRequest, storeSending },
   points: [asking],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
