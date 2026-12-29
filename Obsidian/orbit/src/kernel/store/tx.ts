@@ -330,7 +330,7 @@ export class Tx {
     }, { in: of.id, id });
     if (row) for (const [path, heads] of covered.size ? row.heads : Object.keys(set).map(path => [path, row.heads.get(path)] as const)) {
       if ((Object.hasOwn(set, path) || covered.has(fieldOf(path))) && heads?.some(h => h.unreadable)) throw new Refusal("unreadable", {
-        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "此字段由新版 Orbit 写入，请更新后先阅读内容再决定。",
+        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "这个字段由更新版本的 Orbit 写入，请更新后先阅读内容再决定。",
       }, { in: of.id, id, field: path });
     }
     if (covered.size && table.rivals(id).some(r => covered.has(fieldOf(r.field)))) throw new Refusal("conflict", {

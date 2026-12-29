@@ -10,6 +10,7 @@ export type Reply<T = unknown> =
 /** One account's way to GitHub, which ends with the account. `get` always asks GitHub, never a copy. */
 export interface Line {
   readonly account: Account;
+  readonly base?: string;
   get(path: string, signal: AbortSignal, background?: boolean): Promise<Reply>;
   send(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body: Json, signal: AbortSignal): Promise<Reply>;
   graph(query: string, variables: Json, signal: AbortSignal, background?: boolean): Promise<Reply>;
