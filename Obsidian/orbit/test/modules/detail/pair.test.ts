@@ -19,7 +19,7 @@ function begin(roomy = true) {
 }
 const [a, b, c, d]: Key[] = ["task:a", "task:b", "task:c", "decision:d"];
 
-test("a second item opens beside the first, a third in place of nothing but in the one beside, and never the same item twice", async () => {
+test("a second item opens beside the first, a third in place of nothing but in the one beside, and never the same item twice", { tags: ["detail.beside"] }, async () => {
   const { pair, seats, fronts, stand } = begin();
   await pair.open({ item: a!, beside: true });
   deepStrictEqual(stand(), [[a]]);

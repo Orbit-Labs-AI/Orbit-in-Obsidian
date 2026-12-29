@@ -338,7 +338,7 @@ test("killed at any write while a new task is created, there is one task in the 
     void here.desk.create(here.blank(), "click").catch(() => {});
     await world.run();
     const dead = device.fuse.dead;
-    if (dead) device.cut("killed"); else await device.close();
+    if (dead) device.cut("killed"); else { device.fuse.left = Infinity; await device.close(); }
     const again = await begin(device);
     await world.run();
     const [waiting] = again.desk.waiting.peek();
