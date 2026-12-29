@@ -508,6 +508,89 @@ test("unreadable test tags are reported alongside other registry errors instead 
   }
 });
 
+test("registry/tools.jsonl is optional, allows shared at paths and valid replaces claims, and rejects invalid tool entries", async () => {
+  const emptyRoot = makeRepoFixture(dir => {
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "tools.jsonl"), "\n  \n");
+  });
+  const validRoot = makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    put("Obsidian/installer/install.sh", "#!/bin/sh\n");
+    put("Obsidian/orbit/registry/tools.jsonl", [
+      JSON.stringify({
+        id: "ops.install-one",
+        feature: "ops.dispatch",
+        at: "Obsidian/installer/install.sh",
+        zh: "安装动作一",
+        en: "Installer action one",
+        replaces: ["team/orbit-demo/command/pin-note"],
+      }),
+      JSON.stringify({
+        id: "ops.install-two",
+        feature: "sync.conflict-card",
+        at: "Obsidian/installer/install.sh",
+        zh: "安装动作二",
+        en: "Installer action two",
+      }),
+    ].join("\n") + "\n");
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src", "main.js"));
+  });
+  const badRoot = makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    put("Obsidian/installer/install.sh", "#!/bin/sh\n");
+    put("Obsidian/orbit/registry/tools.jsonl", [
+      "{not json",
+      JSON.stringify({ id: "ops.dup", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "一", en: "One" }),
+      JSON.stringify({ id: "ops.dup", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "二", en: "Two" }),
+      JSON.stringify({ id: "ops.missing-at", feature: "ops.dispatch", at: "Obsidian/installer/missing.sh", zh: "缺脚本", en: "Missing script" }),
+      JSON.stringify({ id: "ops.bad-dir", feature: "ops.dispatch", at: "Obsidian/installer", zh: "目录", en: "Directory" }),
+      JSON.stringify({ id: "ops.bad-rel", feature: "ops.dispatch", at: "../escape.sh", zh: "越界", en: "Escape" }),
+      JSON.stringify({ id: "ops.unknown-feature", feature: "ops.nope", at: "Obsidian/installer/install.sh", zh: "未知", en: "Unknown" }),
+      JSON.stringify({ id: "ops.empty-desc", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: " ", en: "Empty" }),
+      JSON.stringify({ id: "ops.extra", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "多", en: "Extra", extra: 1 }),
+      JSON.stringify({ id: "ops.bad-replaces", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "键错", en: "Bad key", replaces: ["not-a-key"] }),
+      JSON.stringify({ id: "ops.unknown-replaces", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "未发", en: "Unreleased", replaces: ["team/orbit-demo/command/missing"] }),
+      JSON.stringify({ id: "ops.claim-one", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "占一", en: "Claim one", replaces: ["team/orbit-demo/command/pin-note"] }),
+      JSON.stringify({ id: "ops.claim-two", feature: "ops.dispatch", at: "Obsidian/installer/install.sh", zh: "占二", en: "Claim two", replaces: ["team/orbit-demo/command/pin-note"] }),
+    ].join("\n") + "\n");
+  });
+  try {
+    const emptyRes = await loadRepoRegistry(emptyRoot);
+    assert.deepEqual(emptyRes.errors, []);
+    assert.equal(emptyRes.summary.tools, 0);
+
+    const validRes = await loadRepoRegistry(validRoot);
+    assert.deepEqual(validRes.errors, []);
+    assert.equal(validRes.summary.tools, 2);
+    assert.deepEqual(validRes.result.takeover, [{ from: "team/orbit-demo/command/pin-note", to: "feature:ops.dispatch" }]);
+
+    const badRes = await loadRepoRegistry(badRoot);
+    const out = badRes.errors.join("\n");
+    assert.match(out, /registry\/tools\.jsonl:1:/);
+    assert.match(out, /registry\/tools\.jsonl:3: duplicate tool id "ops\.dup"/);
+    assert.match(out, /registry\/tools\.jsonl:4: at path "Obsidian\/installer\/missing\.sh" does not exist/);
+    assert.match(out, /registry\/tools\.jsonl:5: at path "Obsidian\/installer" does not exist/);
+    assert.match(out, /registry\/tools\.jsonl:6: at must be a repo-relative POSIX file path/);
+    assert.match(out, /registry\/tools\.jsonl:7: unknown feature "ops\.nope"/);
+    assert.match(out, /registry\/tools\.jsonl:8: give both a non-empty zh and en description/);
+    assert.match(out, /registry\/tools\.jsonl:9: unknown field\(s\) extra/);
+    assert.match(out, /registry\/tools\.jsonl:10: invalid replaces old key "not-a-key"/);
+    assert.match(out, /tool:ops\.unknown-replaces: no released version has team\/orbit-demo\/command\/missing/);
+    assert.match(out, /team\/orbit-demo\/command\/pin-note: claimed by tool:ops\.claim-one and by tool:ops\.claim-two/);
+  } finally {
+    rmSync(emptyRoot, { recursive: true, force: true });
+    rmSync(validRoot, { recursive: true, force: true });
+    rmSync(badRoot, { recursive: true, force: true });
+  }
+});
+
 test("importStagingRegistry splits staging lists into features.ts and old/<module>.jsonl, refuses missing names or existing files without replace, and verifies parity", async () => {
   const root = makeRepoFixture();
   const staging = mkdtempSync(join(tmpdir(), "orbit-staging-"));

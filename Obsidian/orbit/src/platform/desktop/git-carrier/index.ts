@@ -62,6 +62,8 @@ export interface BackupLoop {
 const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
 interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
 
+type Decision = { head: string; follow: boolean; signal: AbortSignal; accepted: boolean; done(accepted: boolean): void };
+
 export class GitCarrier implements Carrier, Transport {
   readonly most = most;
   readonly #is: GitCarrierOptions;
@@ -89,6 +91,7 @@ export class GitCarrier implements Carrier, Transport {
   #busy = 0;
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
+  #decision: Decision | undefined;
   #backup: BackupLoop | undefined;
   #recording = false;
 
@@ -278,6 +281,18 @@ export class GitCarrier implements Carrier, Transport {
     return !!this.#run && !!exchange && exchange.choose(path, version, action, () => this.now(signal));
   }
 
+  keepBranch(head: string, signal: AbortSignal) { return this.#decide(head, false, signal); }
+  followAgain(head: string, signal: AbortSignal) { return this.#decide(head, true, signal); }
+
+  async #decide(head: string, follow: boolean, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!this.#run || this.#holds || this.#decision || this.#opened?.exchange.ownCommits?.head !== head) return false;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.#decision = { head, follow, signal, accepted: false, done: resolve };
+    this.#bell.abort();
+    return promise;
+  }
+
   *held(): Generator<readonly [string, HeldWhy]> {
     if (this.#run && this.#opened) yield* this.#opened.exchange.held;
   }
@@ -300,6 +315,17 @@ export class GitCarrier implements Carrier, Transport {
     const { clock } = this.#is;
     try {
       while (!signal.aborted) {
+        const decision = this.#decision;
+        if (decision) {
+          this.#decision = undefined;
+          try {
+            if (!backup && !this.#holds && !decision.signal.aborted) {
+              this.#round = this.#once(false, AbortSignal.any([signal, decision.signal]), decision);
+              await this.#round;
+            }
+          } finally { decision.done(decision.accepted); }
+          continue;
+        }
         const ms = Math.min(this.#soon, this.#edits.due) - clock.now();
         if (ms > 0 || this.#holds) {
           this.#bell = new AbortController();
@@ -331,6 +357,8 @@ export class GitCarrier implements Carrier, Transport {
         }
       }
     } finally {
+      this.#decision?.done(false);
+      this.#decision = undefined;
       if (backup) {
         this.#backup = undefined;
         this.#edits.reset();
@@ -340,7 +368,7 @@ export class GitCarrier implements Carrier, Transport {
     }
   }
 
-  async #once(all: boolean, signal: AbortSignal): Promise<void> {
+  async #once(all: boolean, signal: AbortSignal, decision?: Decision): Promise<void> {
     const { clock } = this.#is;
     let unlock: (() => Promise<void>) | null = null, state: CarrierState;
     this.#show({ ...this.#state, phase: "working", says: null, cause: null });
@@ -349,6 +377,11 @@ export class GitCarrier implements Carrier, Transport {
       const { repo, exchange, checks } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
       if (!unlock) throw new Trouble("locked");
+      if (decision) {
+        decision.accepted = await exchange.decide(decision.head, decision.follow, signal);
+        this.#show(this.#says(null));
+        return;
+      }
       const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       if (signal.aborted) return;
@@ -422,19 +455,27 @@ export class GitCarrier implements Carrier, Transport {
 
   #says(error: unknown): CarrierState {
     const waiting = this.#opened?.exchange.waiting ?? 0;
+    const ownCommits = this.#run && this.#opened?.exchange.ownCommits;
     const at = (phase: CarrierState["phase"], says: Name | null): CarrierState => {
       const since = this.#state?.phase === phase && this.#state.since ? this.#state.since : new Date(this.#is.clock.now()).toISOString();
       const kind = error instanceof Trouble || error instanceof GitError ? error.kind : null;
-      return { phase, waiting, since, says, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
+      return { phase, waiting, since, says, ...ownCommits && { ownCommits }, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
     const exchange = this.#opened?.exchange;
+    if (ownCommits && !ownCommits.kept) {
+      const reason = heldReasons[ownCommits.reason];
+      return at("settled", {
+        zh: "此分支有无法共享的本地提交。" + reason.zh,
+        en: "This branch has commits of its own that can't be shared. " + reason.en,
+      });
+    }
     if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
       zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
       en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
     });
-    if (exchange?.apart) return at("settled", {
+    if (exchange?.apart && !ownCommits) return at("settled", {
       zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
       en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
     });
