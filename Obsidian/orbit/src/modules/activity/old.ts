@@ -35,7 +35,7 @@ export const oldTasks: OldKind<typeof taskChanges> = {
         continue;
       }
       const author = { at: change.at, ...change.person && { by: { person: change.person } } };
-      yield { key: "task-change:" + digest(source.edition + "/" + change.id), private: mine, record: {
+      yield { key: `task-change:${digest(source.edition + "/" + change.id)}`, private: mine, record: {
         from: source.edition + ":activity", place: change.path, ...author, made: author,
         values: { task: key.value, event: eventOf(change) },
       } };

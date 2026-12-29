@@ -24,7 +24,7 @@ export const recordsSource = (context: Context, things: Things): HappenedSource 
     for (const past of look.all(taskChanges)) {
       const { task: key, $: { made: stamp } } = past, at = moment(stamp), line = "old/" + past.change;
       const event = things.events.get(past.event);
-      if (!event || !at || record && key !== record || until && at < until) continue;
+      if (!key || !event || !at || record && key !== record || until && at < until) continue;
       const row = seen.get(tasks, key) ?? rowOf(look.deleted(tasks, key)), mine = past.$.private || !!row?.$.private;
       if (look.by.agent && (mine || !row)) continue;
       explicit.add(key + "/" + at);

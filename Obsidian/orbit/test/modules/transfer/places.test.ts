@@ -1,4 +1,4 @@
-import { deepStrictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { stop, updateRemark, type OldPlace } from "../../../src/contracts/transfer.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -60,11 +60,12 @@ test("whatever an old build has kept is taken over by somebody or stays for a re
 
 test("every listed reader is registered and can unblock a switch", { tags: ["transfer.import-records"] }, async () => {
   const readers = registeredReaders(modules);
-  const ready = () => loadTransferSupport({ readers, details: async () => ({ team: false, sync: false, git: false, policy: false }) });
-  deepStrictEqual(await (await ready()).unread(), []);
+  const ready = await loadTransferSupport({ readers, details: async () => ({ team: false, sync: false, git: false, policy: false }) });
+  ok(ready.unread);
+  deepStrictEqual(await ready.unread(), []);
   for (const id of ["activity.old", "activity.take-over"]) {
     readers.delete(id);
-    deepStrictEqual(await (await ready()).unread(), oldPlaces.filter(place => place.by === id).map(place => place.name));
+    deepStrictEqual(await ready.unread(), oldPlaces.filter(place => place.by === id).map(place => place.name));
     readers.add(id);
   }
 });

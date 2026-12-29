@@ -68,7 +68,7 @@ export const taskChanges = collection({
     "team/orbit-identity/record/Collaboration/log/history/<uuid>.json",
     "team/orbit-identity/record/Collaboration/log/packs/history/<uuid>.json",
   ],
-  fields: { task: tasks.key.key, event: one(["task.created", "task.updated", "task.finished", "task.submitted", "task.deleted", "task.restored", "task.moved"]) },
+  fields: { task: maybe(tasks.key.key), event: one(["task.created", "task.updated", "task.finished", "task.submitted", "task.deleted", "task.restored", "task.moved"]) },
 });
 export const taskChangeWriter = oldWriter(taskChanges, "activity.partial-history");
 
@@ -164,21 +164,21 @@ export const activityModule = contract({
   /** Notes change while nobody has opened Activity. */
   alarms: true, uses: [files, vaultHistory],
   collections: [here, noteDays, taskChanges],
-  operations: { listActivity, markSeen, noteChanged, openActivity, takeOver, importTeam: taskChangeWriter.team, importSolo: taskChangeWriter.solo },
+  operations: { importTeam: taskChangeWriter.team, importSolo: taskChangeWriter.solo, listActivity, markSeen, noteChanged, openActivity, takeOver },
   settings: [openOnStart],
   /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
   reads: [comments, conflicts, decisions, moves, places, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],
   gives: [
-    give(oldKinds, { id: "activity.old", feature: "activity.partial-history", data: { feature: "activity.partial-history" } }),
-    give(deviceTakers, { id: takeOver.id, feature: "activity.personal-log", data: { name: takeOver.name, take: takeOver } }),
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),
     give(happened, { id: "activity.commits", feature: "activity.history-catchup", data: { name: { zh: "Git 历史", en: "The history of Git" } } }),
     way("link", openActivity, { id: "activity.link" }),
     activityMain,
     give(happened, { id: "activity.notes", feature: "activity.personal-log", data: { name: { zh: "笔记的修改", en: "Changes of notes" } } }),
+    give(oldKinds, { id: "activity.old", feature: "activity.partial-history", data: { feature: "activity.partial-history" } }),
     command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
     give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
+    give(deviceTakers, { id: takeOver.id, feature: "activity.personal-log", data: { name: takeOver.name, take: takeOver } }),
   ],
   skill: {
     zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说明发生过什么；待处理的事项用 inbox.list，某天的安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告知记录从什么时候起完整以及缺少哪一部分。",

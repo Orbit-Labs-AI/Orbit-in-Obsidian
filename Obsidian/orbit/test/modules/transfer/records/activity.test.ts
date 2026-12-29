@@ -69,7 +69,7 @@ test("only the recognized device reads the Personal log; bad lines stay reported
   await device.close();
   await device.open();
   assert.equal((await take()).taken, 0);
-  const list = async (who = device.orbit.me) => (await world.finish(who.call(listActivity, { each: true, git: false }))).out.lines;
+  const list = async (who: Pick<typeof orbit.me, "call"> = device.orbit.me) => (await world.finish(who.call(listActivity, { each: true, git: false }))).out.lines;
   const lines = await list();
   assert.deepEqual(lines.filter(line => line.path === path && line.at === at).map(line => [line.at, line.private, line.times]), [[at, true, 1]]);
   assert.ok(lines.some(line => line.path === path && line.at === now));
