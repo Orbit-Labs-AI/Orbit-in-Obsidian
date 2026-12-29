@@ -171,7 +171,7 @@ export const withdrawTold = operation({
   name: { zh: "撤回没能发出的通知记录", en: "Withdraw receipts for a refused banner" },
   what: { zh: "系统拒绝横幅时，让其中的事能在下次重新通知。", en: "When the system refuses a banner, make those matters eligible for another try." },
   input: shape({ back: list(matter, limits.atOnce) }),
-  writes: [writes(told, { delete: true }), writes(here, { create: true, fields: ["refused"] })],
+  writes: [writes(told, { delete: true })],
 });
 
 // Whether banners work here
