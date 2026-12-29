@@ -7,7 +7,8 @@ import {
   collection, contract, implement, key, operation, Refusal, shape, text, writes, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
-import { clip, normalizeAddress, stripSecrets } from "../../../src/modules/logs/sanitize.ts";
+import { clip, normalizeAddress } from "../../../src/modules/logs/sanitize.ts";
+import { stripSecrets } from "../../../src/shared/secret.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const logs: Module = { of: logsModule, load: () => import("../../../src/modules/logs/index.ts") };

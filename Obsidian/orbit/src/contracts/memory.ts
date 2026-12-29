@@ -33,8 +33,9 @@ export function subjectOf(about: string): Subject {
   return { in: own, name: name || null, key: null };
 }
 
-/** How a source stands on this device. The quoted words decide it: `same` while they still stand at their place. */
+/** How a source stands on this device. The quoted words decide it: `same` while they still stand at their place. `unchecked` says that nobody has looked, and is no reason to doubt an entry. */
 export const standings = {
+  unchecked: { zh: "还没有核对过", en: "Not looked at yet" },
   same: { zh: "原话还在那里", en: "The words still stand there" }, changed: { zh: "那里的原话已经改过", en: "The words there have changed" },
   gone: { zh: "那个位置已经不在了", en: "That place is gone" }, "not-here": { zh: "还没有同步到这台设备", en: "Not on this device yet" },
 } as const satisfies Record<string, Name>;
@@ -59,7 +60,7 @@ const always = flag({ zh: "只要问到它所归的人或事就一定带上；�
 
 /**
  * What is remembered. Always made with `{ private: true }`, alone as well, so that nobody gets it by joining the workspace later; `memory.share` alone makes one that all can read.
- * An agent that its person has asked writes here at once (briefs/few-asks.md): its stamp names it, `request` the question it was answering, and Undo takes it back.
+ * An agent that its person has asked writes here at once (briefs/few-asks.md): its stamp names it and the run that was answering, and Undo takes it back.
  * An entry with another one among its `sources` rests on it, as a summary does. `merged` names those that were made one with it, so that whatever rests on them or follows them finds it.
  * `lent` is the field of core/lent-rows: a run may use the entry where others read the answer.
  */
@@ -69,13 +70,14 @@ export const entries = collection({
     text: sentence, details: long(limits.details, details.says), about, since: maybe(since), until: maybe(until), sources,
     replaces: each(key("memory"), limits.sources, { zh: "之前的情况是哪几条", en: "The entries that held before it" }), merged: each(key("memory"), limits.atOnce, { zh: "并进来的是哪几条", en: "The entries that became one with it" }),
     always, lent: flag({ zh: "也可以用在别人能看到的回答里", en: "May also be used where others read the answer" }),
-    request: maybe(key("request", { zh: "Agent 是在回答哪个问题时记下的；由 Orbit 填写", en: "The question that an agent was answering when it remembered this; Orbit fills it in" })),
   },
   quiet: ["always"], furthest: { lent: [true, false] },
 });
 export type Memory = Rec<typeof entries>;
 export const holdsOn = ({ since, until }: Pick<Memory, "since" | "until">, today: string): boolean => (!since || since <= today) && (!until || until >= today);
-/** The entries that this one was made from. When one of them is forgotten, this one goes too. One that was merged stands for all in its `merged`. */
+/** An entry and those that became one with it: whatever names one of these keys means this entry. */
+export const keysOf = ({ key, merged }: Pick<Memory, "key" | "merged">): readonly MemoryKey[] => [key, ...merged];
+/** The entries that this one was made from, one of the `keysOf` each. When one of them is forgotten, this one goes too. */
 export const restsOn = ({ sources }: Pick<Memory, "sources">): readonly MemoryKey[] => sources.flatMap(({ at }) => at.startsWith("memory:") ? [at as MemoryKey] : []);
 
 /**
@@ -98,13 +100,16 @@ export const looks = collection({
 export const memoryRefusals = {
   empty: { zh: "请写下要记住的事", en: "Write down what should be remembered" },
   backwards: { zh: "结束的日子不能早于开始的日子", en: "It can't end before it begins" },
+  "not-before": { zh: "原来的一条在这一天或之后才开始，没有更早的情况可留。请用更正", en: "The old entry begins on that day or later, so nothing held before it. Correct it instead" },
   "two-versions": { zh: "这条记忆有两个版本，请先选定一个", en: "There are two versions of this memory. Choose one first" },
   unread: { zh: "这里有还没读过的说明。请先用 memory.get 读完，再交回它的 detailsDigest", en: "There are details here that weren't read. Read them with memory.get first and pass its detailsDigest back" },
   "details-changed": { zh: "说明在读过之后又改了，请重新读一遍", en: "The details have changed since they were read. Read them again" },
   "no-name": { zh: "请写下归在哪里", en: "Say what it is about" },
   "no-person": { zh: "找不到这个人。没有账号的人写成 people/名字", en: "Nobody is known by that ID. For somebody without an account write people/NAME" },
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
+  "no-time": { zh: "时间请写成 2026-12、2026-W52 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
+  "own-act": { zh: "共享由本人来做", en: "Sharing is up to the person himself" },
   alone: { zh: "这个工作空间里只有你一个人，没有人可以共享", en: "You are alone in this workspace, so there is nobody to share it with" },
   "own-page": { zh: "成员和项目请在各自的页面改名", en: "Members and projects are renamed on their own pages" },
   "own-name": { zh: "人员、项目和时间这三个维度不能改名", en: "People, projects and time keep their names" },
@@ -133,7 +138,7 @@ const given = { details: maybe(details), about: maybe(about), since: maybe(since
 const readDetails = text(40, { zh: "memory.get 给出的 detailsDigest，说明全文已经读过", en: "The detailsDigest from memory.get, which shows that all of its details were read" });
 /** What an agent has to keep to when it writes a new entry. */
 const agentRules = ["no-source", "not-there", "forgotten", "enough", "not-asked", "not-wanted"] as const;
-const namesOf = ["no-name", "no-person", "no-project"] as const;
+const namesOf = ["no-name", "no-person", "no-project", "no-time"] as const;
 const quoted = (words: string, language: Language): string => language === "zh" ? `“${words}”` : `"${words}"`;
 type Said = { readonly entries: readonly string[] };
 const says = (verb: Name) => ({ entries }: Said, language: Language, nameOf: (key: string) => string): string =>
@@ -149,9 +154,9 @@ export const createEntry = operation({
     en: "Keeps one thing that will still matter later, for this person alone; the same sentence is never kept twice. An agent has to name each source with the exact words that stand there. It never writes again what the person took back or let be forgotten, and keeps at most 5 with one answer and 20 in a day.",
   },
   input: shape({ text: sentence, ...given, always: maybe(always), shared: maybe(flag({ zh: "让这个工作空间里的每个人都能看到；不写就只有本人", en: "Lets everybody in this workspace read it; without it only the person himself" })) }),
-  output: shape({ entry: key("memory"), already: flag({ zh: "之前已经记下", en: "It was there before" }) }),
+  output: shape({ entry: key("memory"), already: flag({ zh: "之前已经记下，这次什么都没改", en: "It was there before, and nothing was changed" }) }),
   writes: [writes(entries, { create: true }), writes(forgotten, { fields: ["lifted"] })],
-  refuses: refuses("empty", "backwards", "secret", "alone", ...namesOf, ...agentRules),
+  refuses: refuses("empty", "backwards", "secret", "alone", "own-act", ...namesOf, ...agentRules),
   says: ({ text }, language) => language === "zh" ? `记住${quoted(text, language)}` : `Remember ${quoted(text, language)}`,
   example: { input: { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04", sources: [{ at: "comment:72a294ccff2e740bb22a", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] } },
 });
@@ -165,7 +170,7 @@ export const updateEntry = operation({
   },
   input: shape({ entry: it, set: patch(entries, ["text", "details", "about", "since", "until", "sources", "always"]), detailsDigest: maybe(readDetails) }),
   writes: [writes(entries, { fields: ["text", "details", "about", "since", "until", "sources", "always"] })],
-  refuses: refuses("empty", "backwards", "two-versions", "unread", "details-changed", "secret", ...namesOf),
+  refuses: refuses("empty", "backwards", "two-versions", "unread", "details-changed", "secret", "forgotten", ...namesOf),
   says: saysOf({ zh: "更正记忆", en: "Correct" }),
   example: { input: { entry: example, set: { until: "2027-01-04" } } },
 });
@@ -178,8 +183,8 @@ export const replaceEntry = operation({
     en: "For something that has changed: the old entry ends the day before, the new one begins on this day, today unless said otherwise, and is about the same if nothing else is given. Both can be read in their order. If it was wrong from the start, use memory.update. An agent has to name each source with its exact words.",
   },
   input: shape({ entry: it, text: sentence, ...given }), output: made,
-  writes: [writes(entries, { create: true, fields: ["until", "replaces", "sources"] })],
-  refuses: { ...refuses("empty", "two-versions", "secret", ...namesOf, ...agentRules), backwards: { zh: "原来的一条在这一天或之后才开始，没有更早的情况可留。请用更正", en: "The old entry begins on that day or later, so nothing held before. Correct it instead" } },
+  writes: [writes(entries, { create: true, fields: ["until", "replaces", "about", "sources"] }), writes(forgotten, { fields: ["lifted"] })],
+  refuses: refuses("empty", "backwards", "not-before", "two-versions", "secret", ...namesOf, ...agentRules),
   says: ({ entry, text }, language, nameOf) => language === "zh" ? `把${quoted(nameOf(entry), language)}改为现在的情况${quoted(text, language)}` : `Instead of ${quoted(nameOf(entry), language)} it now holds that ${quoted(text, language)}`,
   example: { input: { entry: example, text: "Ann leads Atlas.", since: "2027-01-01" } },
 });
@@ -193,7 +198,7 @@ export const mergeEntries = operation({
   },
   input: shape({ entries: which, text: sentence, details: maybe(details), detailsDigests: maybe(list(readDetails, limits.atOnce)) }), output: made,
   writes: [writes(entries, { delete: true, fields: ["text", "details", "about", "since", "until", "sources", "replaces", "merged", "always"], only: { lent: [false] } })],
-  refuses: refuses("empty", "two-versions", "secret", "not-several", "unread", "details-changed", "too-much"),
+  refuses: refuses("empty", "two-versions", "secret", "not-several", "unread", "details-changed", "too-much", "forgotten"),
   says: says({ zh: "合并记忆", en: "Merge" }),
   example: { input: { entries: [example, another], text: "Lin reviews on Mondays and answers by phone." } },
 });
@@ -214,7 +219,7 @@ export const renameSubject = operation({
   what: { zh: "一次改掉所有归在这里的记忆；新名字已经存在时两处合在一起。Agent 须带上每一条看到的 revision。", en: "Changes every entry that is about it at once; if the new name is there already, the two become one. An agent passes the revision that it saw of each." },
   input: shape({ from: subject, to: subject }), output: shape({ entries: whole(0, 1_000_000, { zh: "改了几条", en: "How many entries were changed" }) }),
   writes: [writes(entries, { fields: ["about"] })],
-  refuses: refuses(...namesOf, "own-page", "own-name", "names-inside"),
+  refuses: refuses(...namesOf, "own-page", "own-name", "names-inside", "secret"),
   says: ({ from, to }, language) => language === "zh" ? `把归类“${from}”改为“${to}”` : `Rename "${from}" to "${to}"`,
   example: { input: { from: "Suppliers", to: "Printers" } },
 });
@@ -302,7 +307,8 @@ export const listEntries = operation({
   input: shape({
     search: maybe(text(200, { zh: "内容、归类或来源里的文字", en: "Words in the entry, in what it is about or in its source" })), about: maybe(subject), on: onDay,
     only: maybe(one({
-      holds: { zh: "当天成立的", en: "What holds on that day" }, ended: { zh: "已经结束的", en: "What has ended" }, look: { zh: "来源有变化的", en: "What has a changed source" },
+      holds: { zh: "当天成立的", en: "What holds on that day" }, ended: { zh: "已经结束的", en: "What has ended" },
+      coming: { zh: "以后才开始的", en: "What begins later" }, look: { zh: "来源有变化的", en: "What has a changed source" },
       agents: { zh: "成立的，由 Agent 记下的", en: "What holds and was remembered by an agent" }, all: { zh: "全部", en: "All of it" },
     }, { zh: "不写就是当天成立的", en: "Without it: what holds on that day" })),
     limit: maybe(whole(1, limits.page, { zh: "最多几条，默认 50", en: "How many at most, 50 unless said otherwise" })), after: maybe(text(400, { zh: "上一次回答中的 more", en: "`more` of the answer before" })),
@@ -319,8 +325,8 @@ export const listSubjects = operation({
   },
   input: shape({ on: onDay }),
   output: shape({
-    subjects: list(shape({ ...named.fields, holds: whole(0, 1_000_000, { zh: "成立的有几条", en: "How many hold" }), ended: whole(0, 1_000_000, { zh: "已经结束的有几条", en: "How many have ended" }) }), 10_000),
-    holds: whole(0, 1_000_000), ended: whole(0, 1_000_000), look: whole(0, 1_000_000, { zh: "来源有变化的有几条", en: "How many have a changed source" }),
+    subjects: list(shape({ ...named.fields, holds: whole(0, 1_000_000, { zh: "成立的有几条", en: "How many hold" }), ended: whole(0, 1_000_000, { zh: "已经结束的有几条", en: "How many have ended" }), coming: whole(0, 1_000_000, { zh: "以后才开始的有几条", en: "How many begin later" }) }), 20_000),
+    holds: whole(0, 1_000_000), ended: whole(0, 1_000_000), coming: whole(0, 1_000_000), look: whole(0, 1_000_000, { zh: "来源有变化的有几条", en: "How many have a changed source" }),
   }),
   example: { input: {} },
 });

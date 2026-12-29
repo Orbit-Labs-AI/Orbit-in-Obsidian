@@ -22,7 +22,7 @@ export { Checkbox } from "./parts/checkbox/checkbox.ts";
 export { Chip } from "./parts/chip/chip.ts";
 export { confirm, type ConfirmSpec } from "./parts/confirm/confirm.ts";
 export type { Day } from "../shared/day.ts";
-export { CN_HOLIDAYS, formatDay, formatRepeat, formatRepeatValue, parseNaturalDate, parseRepeat, quickDateChoices, type DateCue, type DayMark, type RepeatSpec } from "./parts/date-field/calendar.ts";
+export { CN_HOLIDAYS, formatDay, formatMonthTitle, formatRepeat, formatRepeatValue, parseNaturalDate, parseRepeat, quickDateChoices, type DateCue, type DayMark, type RepeatSpec } from "./parts/date-field/calendar.ts";
 export { DateField, DateSlip, dateSlip, type DateSlipOptions, type DateSlipSpec } from "./parts/date-field/date-field.ts";
 export { Diagram, type DiagramError } from "./parts/diagram/diagram.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
