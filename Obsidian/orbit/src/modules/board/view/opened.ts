@@ -6,7 +6,8 @@ import { lookOf } from "../looks.ts"
 import { changedBetween, mayChange, patchBetween, rebase, savedView, savedViews, startOf, taking, viewOf, type Saved, type ViewContext } from "../views.ts"
 
 const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
-export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined }
+/** What both have changed; `base` is the view before either did, and stays until the person has decided, also over a restart. */
+export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined; readonly base: BoardView }
 /** How a change of a view is taken back: by its act, or on this device, where the kernel keeps none, by the opposite change. */
 export type Back = ({ readonly act: ActId } | { readonly run: (event: Event) => PromiseLike<unknown> }) & { readonly after?: () => void }
 
@@ -53,6 +54,7 @@ export class Opened {
       this.view.value
       this.start.value
       this.today.value
+      this.clash.value
       if (first || this.#visit) { first = false; return }
       this.#waits ??= life.after(SAVE_MS, () => void this.keep())
     })
@@ -60,8 +62,11 @@ export class Opened {
   }
 
   #show(found: ReturnType<typeof startOf>, [draft, base]: readonly BoardView[] = []) {
+    if (!found) {
+      this.gone.value = { draft: draft && changedBetween(base ?? ALL, draft).size ? draft : null }
+      draft = undefined
+    }
     const { start, view, saved } = found ?? { start: "all", view: ALL }, today = view.layout === "today"
-    if (!found) this.gone.value = { draft: null }
     this.#seen = saved ? { view: viewOf(saved), revision: saved.$.revision } : null
     this.clash.value = null
     this.start.value = today ? "all" : start
@@ -81,7 +86,7 @@ export class Opened {
   }
   #over(base: BoardView, mine: BoardView, row: Saved): BoardView {
     const now = viewOf(row), { view, clash } = rebase(base, mine, now), before = this.clash.peek(), paths = new Set([...before?.paths ?? [], ...clash].filter(path => changedBetween(view, now).has(path)))
-    this.clash.value = paths.size ? { paths, by: clash.size ? row.$.last.by : before?.by } : null
+    this.clash.value = paths.size ? { paths, by: clash.size ? row.$.last.by : before?.by, base: taking(now, paths, before ? taking(base, before.paths, before.base) : base) } : null
     this.#seen = { view: now, revision: row.$.revision }
     return view
   }
@@ -106,7 +111,7 @@ export class Opened {
     if (!this.#waits) return
     this.#waits()
     this.#waits = null
-    const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.#seen?.view ?? null : null }
+    const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.clash.peek()?.base ?? this.#seen?.view ?? null : null }
     await Promise.all([this.#stay.call(updateLook, { place: this.#stay.me, opened: this.today.peek() ? "today" : start }), this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, ...kept })])
   }
   #forget(start: string) { return this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, changed: null, base: null }) }
@@ -132,22 +137,30 @@ export class Opened {
     if (theirs && clash && seen) this.view.value = taking(this.view.peek(), clash.paths, seen.view)
   }
 
-  async create(name: string, view: BoardView, shared: boolean, event?: Event) {
-    const from = this.start.peek(), moves = !this.#visit && this.changed.peek() && view === this.view.peek()
+  async create(name: string, view: BoardView, shared: boolean, event?: Event): Promise<Back> {
+    const from = this.start.peek(), shown = view === this.view.peek(), moves = !this.#visit && this.changed.peek() && shown
     const { out: { view: key } } = await this.#call({ by: createView, input: { name, view, ...this.#context.workspace === "team" && { shared } } }, event)
     this.select(key)
     if (moves) await this.#forget(from)
+    const row = this.saved.peek()!
+    return { run: async event => {
+      const open = this.start.peek() === key
+      await this.delete(row, event)
+      if (!open) return
+      this.select(from)
+      if (shown) this.view.value = view; else this.gone.value = { draft: view }
+    } }
   }
   /** Writes only what I changed, over the revision that I have before me. */
   async save(event?: Event): Promise<Back | null> {
     const row = this.saved.peek(), seen = this.#seen
     if (!row || !seen || this.clash.peek()) return null
     const before = seen.view, after = this.view.peek(), { act: done } = await this.#call(act(updateView, { view: row.view, ...patchBetween(before, after) }, [seen.revision]), event)
-    return this.#back(row, done, event => this.#again(row, patchBetween(after, before), event))
+    return this.#back(row, done, patchBetween(after, before))
   }
   async rename(row: Saved, name: string, event?: Event): Promise<Back> {
     const { act: done } = await this.#call(act(updateView, { view: row.view, name }, [row.$.revision]), event)
-    return this.#back(row, done, event => this.#again(row, { name: row.name }, event))
+    return this.#back(row, done, { name: row.name })
   }
   async delete(row: Saved, event?: Event): Promise<Back> {
     const draft = this.start.peek() === row.view && this.changed.peek() ? this.view.peek() : null
@@ -158,12 +171,15 @@ export class Opened {
         this.#leave(draft && { draft })
       }
       void this.#forget(row.view)
-      return { ...this.#back(row, done, event => this.create(row.name, viewOf(row), false, event)), ...!("owner" in row) && { after: () => this.select(row.view) } }
+      return done && !("owner" in row) ? { act: done, after: () => this.select(row.view) } : { run: event => this.create(row.name, viewOf(row), false, event) }
     } finally {
       this.#deleting = null
       this.#follow(this.saved.peek())
     }
   }
-  #again({ view }: Saved, what: object, event: Event) { return this.#call(act(updateView, { view, ...what }, [savedView(this.#stay, this.#context, view)!.$.revision]), event) }
-  #back(row: Saved, act: ActId | null | undefined, run: (event: Event) => PromiseLike<unknown>): Back { return act && !("owner" in row) ? { act } : { run } }
+  /** Without an act in the kernel the opposite change goes over exactly the revision that this one has left. */
+  #back(row: Saved, done: ActId | null | undefined, opposite: object): Back {
+    const left = savedView(this.#stay, this.#context, row.view)?.$.revision ?? row.$.revision
+    return done && !("owner" in row) ? { act: done } : { run: event => this.#call(act(updateView, { view: row.view, ...opposite }, [left]), event) }
+  }
 }

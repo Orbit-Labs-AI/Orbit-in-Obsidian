@@ -68,8 +68,7 @@ const NameForm = component({
         if (now.name !== shown.name) { shown = now; problem.value = fill(words.renamedMeanwhile, { name: now.name }); return }
         board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(now, typed, event))
       } else {
-        await board.opened.create(typed, view, shared.peek(), event)
-        toast(board.surface.ground, { key: KEY, text: fill(words.saved, { name: typed }) })
+        board.did(KEY, fill(words.saved, { name: typed }), await board.opened.create(typed, view, shared.peek(), event))
       }
       close()
     } catch (error) {
