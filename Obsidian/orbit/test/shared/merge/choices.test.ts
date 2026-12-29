@@ -44,11 +44,11 @@ test("a missing origin and consecutive saves never create two copies of what was
   }
 })
 
-test("a task page cannot be rewritten as ordinary prose without its format rules", () => {
+test("after takeover, an old task block is ordinary Markdown", () => {
   const base = "<!-- orbit-tasks:begin -->\nold\n<!-- orbit-tasks:end -->"
   const result = merge("note", {base,ours:base.replace("old","first"),theirs:base.replace("old","second")})
-  assert.equal(result.clashes[0]!.reason, "managed")
-  assert.equal(apply(result.text, result.clashes[0]!, "theirs"), null)
+  assert.equal(result.clashes[0]!.reason, "changed")
+  assert.equal(apply(result.text, result.clashes[0]!, "theirs"), base.replace("old","second"))
 })
 
 test("a horizontal rule is not a properties block; a property-only note retains its last line ending", () => {
