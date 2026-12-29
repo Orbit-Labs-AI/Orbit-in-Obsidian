@@ -6,6 +6,7 @@ import {
 import { implement, Refusal, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
+import { questions } from "./conflict/waiting.ts";
 import { page } from "./page.ts";
 import { together, turns } from "./said.ts";
 import { statusItem } from "./status-item.ts";
@@ -71,8 +72,8 @@ export default implement(syncModule, context => {
         const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
         const place = file === undefined ? null : now?.place(file) ?? null;
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
-        const { total, entries } = await review.ledger.list({}, eye, false);
-        const offered = new Set(entries.map(entry => entry.path));
+        const entries = await questions(review.ledger, eye, false);
+        const total = entries.length, offered = new Set(entries.map(entry => entry.path));
         const decisions = held.filter(([path, why]) => turns[why] === "you" && !together(why) && (why !== "clash" || !offered.has(path))).length;
         return {
           by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],

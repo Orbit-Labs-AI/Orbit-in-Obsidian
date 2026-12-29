@@ -5,7 +5,6 @@ import type { Guard } from "../../../../src/contracts/guard.ts";
 import { simpleGuard } from "./simple-guard.ts";
 import { shared, type Setup, type Side } from "./two.ts";
 
-const tags = ["sync.merge-text", "sync.conflict-records"];
 const path = "Plan.txt";
 const secret = "Private.txt";
 const encode = (words: string) => new TextEncoder().encode(words);
@@ -32,7 +31,7 @@ async function pair(t: TestContext, join: JoinConflicts, guard = simpleGuard) {
   return { repo, left, right };
 }
 
-test("a remote deletion and a local edit reach review as distinct alternatives, never raw send or take", { tags }, async t => {
+test("a remote deletion and a local edit reach review as distinct alternatives, never raw send or take", { tags: ["sync.merge-text", "sync.conflict-records"] }, async t => {
   const seen: Divergence[] = [];
   const { repo, left, right } = await pair(t, async batch => { seen.push(...batch); return batch.map(hold); });
   await left.remove(path);
@@ -48,7 +47,7 @@ test("a remote deletion and a local edit reach review as distinct alternatives, 
   assert.equal(right.carrier.choices(path)?.actions.length ?? 0, 0);
 });
 
-test("a word typed while comparison is saving cannot be overwritten or published from the old snapshot", { tags }, async t => {
+test("a word typed while comparison is saving cannot be overwritten or published from the old snapshot", { tags: ["sync.merge-text", "sync.conflict-records"] }, async t => {
   let device: Side, changed = false;
   const { repo, left, right } = await pair(t, async batch => {
     if (changed || !batch.some(item => item.path === path)) return batch.map(hold);
@@ -66,7 +65,7 @@ test("a word typed while comparison is saving cannot be overwritten or published
   assert.equal(await repo.there(path), "remote");
 });
 
-test("a going-only restriction is applied before the joining callback sees either side", { tags }, async t => {
+test("a going-only restriction is applied before the joining callback sees either side", { tags: ["sync.merge-text", "sync.conflict-records"] }, async t => {
   let restricted = false;
   const offered: string[] = [];
   const guard: Guard = {
@@ -94,7 +93,7 @@ test("a going-only restriction is applied before the joining callback sees eithe
   assert.equal(await repo.there(secret), "published earlier");
 });
 
-test("after a held comparison and a restart the original common bytes still reach the joiner", { tags }, async t => {
+test("after a held comparison and a restart the original common bytes still reach the joiner", { tags: ["sync.merge-text", "sync.conflict-records"] }, async t => {
   let first = false;
   const { repo, left, right } = await pair(t, async batch => {
     first ||= batch.some(item => item.path === path);

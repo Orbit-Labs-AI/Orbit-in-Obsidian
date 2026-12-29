@@ -7,7 +7,6 @@ import type { WaitingSource } from "../../../../src/contracts/inbox.ts";
 import type { Eye } from "../../../../src/kernel/index.ts";
 import { waiting } from "../../../../src/modules/sync/conflict/waiting.ts";
 
-const tags = ["sync.conflict-todo"];
 const row = (id: number): ConflictEntry => ({
   conflict: `conflict:note-${id}`, path: `Notes/Plan-${id}.md`, kind: "text", at: null,
   preview: "Tuesday or Wednesday?", round: "first", state: "open",
@@ -31,7 +30,7 @@ function feed(mine: ConflictEntry[], others: ConflictEntry[] = []) {
   return { read: async () => (await source.read(eye)).entries, source };
 }
 
-test("my private conflict after a full page is still private and other people's questions do not fill my inbox", { tags }, async () => {
+test("my private conflict after a full page is still private and other people's questions do not fill my inbox", { tags: ["sync.conflict-todo"] }, async () => {
   const mine = Array.from({ length: conflictLimits.page + 1 }, (_, i) => row(i));
   const others = Array.from({ length: conflictLimits.page }, (_, i) => row(1000 + i));
   const { read } = feed(mine, others);
@@ -45,7 +44,7 @@ test("my private conflict after a full page is still private and other people's 
   assert.equal(last?.private, true);
 });
 
-test("a rename, a decision and a rival reopen the same inbox item once, linked to the conflict rather than the reused path", { tags }, async () => {
+test("a rename, a decision and a rival reopen the same inbox item once, linked to the conflict rather than the reused path", { tags: ["sync.conflict-todo"] }, async () => {
   const original = row(5);
   const mine = [original];
   const { read, source } = feed(mine);
