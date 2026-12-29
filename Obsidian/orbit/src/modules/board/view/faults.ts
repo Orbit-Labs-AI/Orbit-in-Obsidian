@@ -90,14 +90,14 @@ export function collectFaults(board: Board): readonly FaultEntry[] {
       action: canSplit
         ? {
             label: words.splitCopy,
-            onPress: async ({ event }: From) => {
+            onPress: async () => {
               const { act } = await board.stay.call(createTask, {
                 title: second.title,
-                ...(second.status !== "done" && second.status !== "canceled" && { status: second.status }),
+                ...(second.status === "backlog" || second.status === "todo" || second.status === "in-progress" ? { status: second.status } : {}),
                 priority: second.priority,
                 due: second.due,
-                ...(second.project && { project: second.project }),
-              }, { press: board.surface.host.pressed(event) })
+                ...(second.project ? { project: second.project } : {}),
+              })
               if (act) board.did(`duplicate-id:${issue.id}`, fill(words.splitDone, { title: second.title }), { act })
             },
           }

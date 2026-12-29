@@ -142,7 +142,7 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (change.field === "archived") return may(change.new ? "archive" : "unarchive") ? yes : notYours;
   const takesBack = (change.field === "status" || change.field === "accepted") && before.status === "done" && !by.agent && acceptorOf(held) === by.person && stood(wrote)?.person === by.person;
   if (takesBack) return yes;
-  if (by.agent && before.status === "done" && (change.field === "status" || change.field === "accepted")) return { yes: false, code: "person-only", says: { zh: "只有本人能重新打开已完成或已验收的任务。", en: "Only a person can reopen finished or accepted work." } };
+  if (by.agent && before.status === "done" && (change.field === "status" || change.field === "accepted")) return notYours;
   if (change.field === "accepted" && !change.new) return may("reopen") ? yes : notYours;
   if (change.field === "files" && may("submit")) return yes;
   const action = change.field === "status" ? stepBetween(change.old, change.new) ?? stepBetween("todo", change.new)! : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";
