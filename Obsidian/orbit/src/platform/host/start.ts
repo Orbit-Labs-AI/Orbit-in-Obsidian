@@ -21,7 +21,7 @@ import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
-import { monitor } from "./location.ts";
+import { markTeam, monitor, teamMarker } from "./location.ts";
 import { abortable, owner } from "./owner.ts";
 import {
   changePerson,
@@ -39,6 +39,7 @@ import {
 import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+import { vaultPrivacy } from "./privacy.ts";
 import { attachRole } from "./role.ts";
 import { guarded, offline, projection, recover } from "./storage.ts";
 
@@ -314,6 +315,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
     const method = options.carrier ?? setup.environment?.carrier;
+    if (space.kind === "team" && !provisional && await markTeam(app.vault.adapter, tell)) git?.touched(orbitFolder + teamMarker);
     if (!provisional && memory.writable()) {
       let proof: Promise<boolean> | undefined;
       const excluded = async () => {
@@ -413,7 +415,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
-        privacy: { tell },
+        privacy: vaultPrivacy(git, method, signal, tell),
         lacks: null, form: formBase, hash, random,
       };
       const opened = orbit = await open(host, {
@@ -526,7 +528,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       person: who, profile: account,
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       local, device: guardedDevice, clock: time,
-      privacy: { tell },
+      privacy: vaultPrivacy(git, method, signal, tell),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };
