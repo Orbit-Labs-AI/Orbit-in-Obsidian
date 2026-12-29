@@ -233,6 +233,7 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
   interface Acc {
     id: string;
     lastDay: string;
+    lastAt: string;
     called: { n: number; value: string } | null;
     devices: Map<string, FormerDevice>;
     groups: Set<string>;
@@ -241,7 +242,7 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
   const ensure = (id: string): Acc => {
     let acc = byPerson.get(id);
     if (!acc) {
-      acc = { id, lastDay: "", called: null, devices: new Map(), groups: new Set() };
+      acc = { id, lastDay: "", lastAt: "", called: null, devices: new Map(), groups: new Set() };
       byPerson.set(id, acc);
     }
     return acc;
@@ -279,6 +280,7 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
         if (typeof parsed.at === "string" && parsed.at.length >= 10) {
           const day = parsed.at.slice(0, 10);
           if (day > acc.lastDay) acc.lastDay = day;
+          if (parsed.at > acc.lastAt) acc.lastAt = parsed.at;
         }
         if (isPrivate && typeof parsed.solo === "string" && parsed.solo) acc.groups.add(parsed.solo);
         const link = parsed.link as { groups?: unknown } | undefined;
@@ -307,14 +309,24 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
   }
   await Promise.all(cardChecks);
   return [...byPerson.values()]
-    .map((acc): VaultPerson => ({
-      id: acc.id,
-      name: acc.called?.value ?? (!anonymous(acc.id) && !isOpaqueId(acc.id) ? acc.id : null),
-      lastDay: acc.lastDay || isoDay(),
-      devices: [...acc.devices.values()],
-      groups: [...acc.groups],
+    .map(acc => ({
+      lastAt: acc.lastAt,
+      person: {
+        id: acc.id,
+        name: acc.called?.value ?? (!anonymous(acc.id) && !isOpaqueId(acc.id) ? acc.id : null),
+        lastDay: acc.lastDay || isoDay(),
+        devices: [...acc.devices.values()],
+        groups: [...acc.groups],
+      } satisfies VaultPerson,
     }))
-    .sort((a, b) => (b.lastDay > a.lastDay ? 1 : b.lastDay < a.lastDay ? -1 : a.id < b.id ? -1 : 1));
+    .sort((a, b) => {
+      if (b.person.lastDay !== a.person.lastDay) return b.person.lastDay > a.person.lastDay ? 1 : -1;
+      const aNamed = a.person.name ? 1 : 0, bNamed = b.person.name ? 1 : 0;
+      if (bNamed !== aNamed) return bNamed - aNamed;
+      if (b.lastAt !== a.lastAt) return b.lastAt > a.lastAt ? 1 : -1;
+      return a.person.id < b.person.id ? -1 : 1;
+    })
+    .map(entry => entry.person);
 }
 
 function uniquePrefix(id: string, used: ReadonlySet<string>): string {

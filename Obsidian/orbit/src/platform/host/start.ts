@@ -375,11 +375,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         privacy: { tell },
         lacks: null, form: formBase, hash, random,
       };
-      orbit = await Orbit.open(kernel(host), modules, {
+      const opened = orbit = await Orbit.open(kernel(host), modules, {
         ...setup, workspace: space, person: host.person.id, language: options.language,
         environment: { ...setup.environment, device: host.form },
       });
-      await orbit.settled;
+      await opened.settled;
       const pendingIdentity: PendingIdentity = {
         kind: space.kind,
         candidates: pendingCandidates,
@@ -396,7 +396,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         },
       };
       if (!signal.aborted && !lifetime.signal.aborted) options.askIdentity?.(pendingIdentity);
-      return { host, orbit, pendingIdentity, changePerson: performPersonChange, close };
+      return { host, orbit: opened, pendingIdentity, changePerson: performPersonChange, close };
     }
 
     const storage = guarded(place.files, memory.writable, tell, status.paused);
@@ -482,13 +482,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     signal.throwIfAborted();
     const called = current.name ?? "";
     const services = memory.writable() ? deviceServices(guardedDevice, { name: deviceName, form, called }) : [];
-    orbit = await Orbit.open(kernel(host), modules, {
+    const opened = orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
       services: [...setup.services ?? [], ...services],
     });
-    orbit.me.items(identityReads, items => { identityReader = items[0]?.code; });
-    await orbit.settled;
+    opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    await opened.settled;
     if (contestedOffer && contestedOffer.device !== identity.id) {
       await askContestedIdentity(contestedOffer, options, lifetime.signal, tell);
     }
@@ -510,7 +510,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       });
     }
-    return { host, orbit, changePerson: performPersonChange, close };
+    return { host, orbit: opened, changePerson: performPersonChange, close };
   } catch (error) {
     await close();
     throw error;
