@@ -73,10 +73,10 @@ export const markOf = (person: string, agent: string | null, entry: string, alon
 
 const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
   record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)
-    : record && record.round === round && record.read !== undefined ? record.read : undefined;
+    : record && record.round === round && record.read !== null ? record.read : undefined;
 const awayValue = (record: MarkRecord | undefined, round: string): { readonly away: boolean; readonly until: string | null } | undefined =>
   record?.awayMark ? (record.awayMark.round === round ? { away: record.awayMark.away, until: record.awayMark.until } : undefined)
-    : record && record.round === round && (record.away !== undefined || record.until !== undefined) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
+    : record && record.round === round && (record.away !== null || record.until !== null) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
 
 export function readMarkState(
   look: Pick<Eye, "get">,
