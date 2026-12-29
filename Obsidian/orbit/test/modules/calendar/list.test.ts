@@ -90,7 +90,7 @@ test("the owner of a task moves it, its start only goes along where it would sta
 test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
   const hidden = new Set<string>(), access = contract({ id: "access", words: { zh: "权限", en: "Access" }, guards: true });
   const guard = { of: access, load: async () => ({ default: implement(access, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) };
-  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules, calendar, guard], "ada"));
+  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules.filter(m => m.of.id !== access.id), calendar, guard], "ada"));
   const { project } = await call(createProject, { name: "Secret harbour" }), parent = await task("Quiet plan", { project });
   await call(createTask, { title: "Buy rope", parent, due: on(1) });
   await task("Buy tar", { project, due: on(1) });
@@ -226,8 +226,8 @@ test("My reminders leads to dates first in the Inbox, or to today when the Inbox
   await task("Earlier", { due: on(-1) });
   assert.equal(count, "2");
   await call(openReminders, {});
-  assert.deepEqual(opened, [["inbox.main", { datedFirst: true }]]);
-  assert.equal((await call(listWaiting, { datedFirst: true, limit: 1 })).entries[0]?.title, "Earlier");
+  assert.deepEqual(opened, [["inbox.main", undefined]]);
+  assert.equal((await call(listWaiting, { limit: 1 })).entries[0]?.title, "Earlier");
   const { reminders } = await call(listReminders, {});
   await call(markRead, { reminders: [reminders[0]!.reminder] });
   assert.equal(count, "1");

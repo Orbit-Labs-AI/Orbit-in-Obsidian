@@ -2,7 +2,7 @@ import {
   DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
   type LayoutHost, type RenderedStatusEntry, type TextWidthSliderState,
 } from "../../contracts/layout.ts";
-import { statusItems, type Context, type Item, type StatusData, type Stay } from "../../kernel/index.ts";
+import { statusItems, type Context, type Item, type StatusData, type Stay, type Way } from "../../kernel/index.ts";
 import { menu, type Line, type Screens } from "../../ui/index.ts";
 
 type StatusHandler = (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => unknown;
@@ -82,7 +82,11 @@ export function createStatusBarHost(options: {
       try {
         if (onPress && await onPress(id, event)) return;
         const target = live.get(id)?.item.data.opens;
-        if (target && ui) await ui.open(target as never);
+        if (!target || !ui) return;
+        if (target.kind === "command") {
+          const { invokes, input } = target.data as Way;
+          await ui.stay(context.signal).call(invokes, input ?? {}, { press: ui.pressed(event) });
+        } else await ui.open(target as never);
       } catch (error) { ui?.host.report(error, ui.here); }
     })();
   };

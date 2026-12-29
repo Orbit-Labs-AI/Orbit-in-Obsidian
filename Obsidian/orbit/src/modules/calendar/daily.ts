@@ -1,7 +1,6 @@
-import { announce, announced, listReminders, markRead, remind, reminded, type Reminding } from "../../contracts/calendar.ts";
+import { announce, announced, listReminders, markRead, openReminders, remind, reminded, reminderCount, type Reminding } from "../../contracts/calendar.ts";
 import { openItem } from "../../contracts/detail.ts";
-import { openInbox } from "../../contracts/inbox.ts";
-import type { Context, Day, Stop } from "../../kernel/index.ts";
+import type { Context, Day, Stay, Stop } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { beginningOf } from "../../shared/due.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -10,8 +9,17 @@ import { message, speaker, totals } from "./reminders.ts";
 
 export function daily(context: Context, dates: Dates) {
   let today: Day | undefined, stop: Stop | undefined, notice: ReturnType<typeof toast> | undefined;
+  let person: Stay | undefined;
   let unread: readonly Reminding[] = [];
   const told = new Set<string>();
+  const watches = new Set<() => void>();
+  function status(stay: Stay, render: (state: { words: string }) => void) {
+    const refresh = () => render({ words: unread.length && context.setting(reminderCount) ? String(unread.length) : "" });
+    watches.add(refresh);
+    stay.signal.addEventListener("abort", () => watches.delete(refresh), { once: true });
+    refresh();
+  }
+  const count = () => { for (const refresh of watches) refresh(); };
   const withdraw = () => { notice?.close(); notice = undefined; };
 
   function show() {
@@ -28,18 +36,18 @@ export function daily(context: Context, dates: Dates) {
       });
     }
     if (!context.has(screens) || !notice?.open && unread.every(row => told.has(row.reminder))) return;
-    const ui = context.use(screens), rows = unread;
+    const ui = context.use(screens), rows = unread, me = person ??= ui.stay(context.signal);
     for (const row of rows) told.add(row.reminder);
     const read = async (event: Event) => {
-      if (day === dates.today) await context.own.call(markRead, { reminders: rows.map(one => one.reminder) }, { press: ui.pressed(event) });
+      if (day === dates.today) await me.call(markRead, { reminders: rows.map(one => one.reminder) }, { press: ui.pressed(event) });
     };
     notice = toast(ui.here, {
       key: "calendar.day", text: message(rows), lasting: true,
       closed: event => { void read(event).catch(error => ui.host.report(error, ui.here)); },
       action: { label: ["查看", "Show"], onPress: async ({ event }) => {
         await read(event);
-        if (rows.length === 1) await context.own.call(openItem, { item: rows[0]!.item });
-        else await context.own.call(openInbox, {});
+        if (rows.length === 1) await me.call(openItem, { item: rows[0]!.item });
+        else await me.call(openReminders, {});
       } },
     });
   }
@@ -55,6 +63,7 @@ export function daily(context: Context, dates: Dates) {
       stop = context.answer(listReminders, { day }, answer => {
         if (answer.day !== today) return;
         unread = answer.reminders.filter(one => !one.read);
+        count();
         show();
       });
     }
@@ -62,6 +71,7 @@ export function daily(context: Context, dates: Dates) {
   }
 
   context.settings([remind], show);
+  context.settings([reminderCount], count);
   context.defer(withdraw);
-  return arm;
+  return { arm, status };
 }
