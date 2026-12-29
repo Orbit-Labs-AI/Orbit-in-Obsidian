@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getBlocks, getOutline, patchNote } from "../../../src/contracts/docmodel.ts"
+import { getBlocks, getOutline, intents, patchNote } from "../../../src/contracts/docmodel.ts"
 import { noNote } from "../../../src/modules/docmodel/words.ts"
 import { DELTA, deskWithRuns, registered, TEXT } from "./desk.ts"
 
@@ -13,6 +13,45 @@ const missing = (near: string[] = []) => ({
     zh: "没有这篇笔记。" + (near.length ? "是不是" + near.map(name => "“" + name + "”").join("或") + "？" : ""),
   },
   detail: { near },
+})
+
+test("a shared run cannot list or open device receipts, even when given the key of a private undo", { tags: ["docmodel.patch"] }, async t => {
+  const { one, bounded, entry, context } = await deskWithRuns({ [diary]: secret })
+  t.after(() => one.close())
+  const { file } = await registered(one, diary), { me } = one.orbit
+  const { version, blocks } = await one.finish(me.call(getBlocks, { file }))
+  await one.finish(me.call(patchNote, { file, since: version, key: "receipt", edits: [{ do: "replace", at: blocks[1]!.at, text: "Updated" }] }))
+  const [row] = me.all(intents)
+  assert.ok(row && row.path === diary && row.file === file && row.back.includes("Medical details"))
+  const reader = bounded("ao", () => true, shared).speaker, eye = context.look(reader)
+  assert.deepEqual([...eye.all(intents)], [])
+  assert.equal(eye.get(intents, row.key), undefined)
+  assert.equal(entry.get(reader, intents, row.key), undefined)
+  assert.equal(entry.drew(reader), false)
+})
+
+test("one agent can reuse a work key across private and shared answers without probing the other receipt", { tags: ["docmodel.patch"] }, async t => {
+  const { one, bounded } = await deskWithRuns()
+  t.after(() => one.close())
+  const own = bounded("ao", () => true, { at: "own-chat" }).speaker, team = bounded("ao", () => true, shared).speaker
+  for (const [speaker, text] of [[own, "Private request"], [team, "Shared request"]] as const) {
+    const put = () => one.finish(speaker.call(patchNote, { file: DELTA, key: "repeat", edits: [{ do: "insert", text }] }))
+    assert.equal((await put()).already, false)
+    assert.equal((await put()).already, true)
+  }
+  assert.equal([...one.orbit.me.all(intents)].length, 2)
+})
+
+test("a private draft does not reserve a shared draft key for the same agent", { tags: ["docmodel.drafts"] }, async t => {
+  const { one, bounded, answers } = await deskWithRuns()
+  t.after(() => one.close())
+  const input = { file: DELTA, key: "draft", at: "", where: "end" } as const
+  const own = bounded("ao", () => true, { at: "own-chat" }).speaker, team = bounded("ao", () => true, shared).speaker
+  const first = await one.world.finish(answers.begin(input, own)), second = await one.world.finish(answers.begin(input, team))
+  assert.ok("drop" in first && "drop" in second)
+  first.drop()
+  assert.equal(second.state, "open")
+  second.drop()
 })
 
 test("a shared answer cannot read a private note by key, spelling, place or suggestion, while its owner and own chat still can", { tags: ["docmodel.read-by-places"] }, async t => {

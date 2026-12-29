@@ -62,7 +62,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
-  look(from: Speaker): Look;
+  look(from: Speaker): Look & { readonly sharedAnswer: boolean };
   readonly keptSoloSettings: boolean;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -679,7 +679,7 @@ export class Orbit {
       if (turn.own && (!job || turn.own !== part)) throw denied();
       return turn;
     };
-    const look = (from: Speaker): Look => {
+    const look: Context["look"] = from => {
       living();
       const turn = from && source(from);
       if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
@@ -699,7 +699,7 @@ export class Orbit {
         return false;
       };
       return {
-        by, nameOf, deleted, deletedOf, fate, wrote,
+        by, nameOf, deleted, deletedOf, fate, wrote, sharedAnswer: turn.run?.shared === true,
         get: (of, id) => known(of) ? get(of, id) : undefined,
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };

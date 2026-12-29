@@ -3,7 +3,7 @@ import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { By, Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
+import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
@@ -20,10 +20,13 @@ import { elsewhere, mistake, refuse, stale } from "./words.ts"
 /** Once in two frames is as often as somebody can read. */
 const SOON = 32
 const isWhole = (at: string | undefined) => at === undefined || at === "" || at === "/"
-/** One key of two people, or of a person and his agent, is two pieces of work. */
-const keyOfWork = ({ person, agent }: By, key: string) => digest(JSON.stringify([person, agent?.id ?? null, key]))
 
 export default implement(docmodelModule, context => {
+  /** One key of two people, of a person and his agent, or of a private and a shared answer, is two pieces of work. */
+  const keyOfWork = (from: Caller, key: string) => {
+    const { by: { person, agent }, sharedAnswer } = context.look(from)
+    return digest(JSON.stringify([person, agent?.id ?? null, key, ...(sharedAnswer ? ["shared"] : [])]))
+  }
   let guards: readonly Guard[] = []
   /** What others give is listed a moment after the start. The first call waits for it. */
   const listed = <Data, Code>(point: Point<Data, Code>) => {
@@ -48,13 +51,13 @@ export default implement(docmodelModule, context => {
     },
     intents: {
       get(key) {
-        const row = context.get(intents, key)
+        const row = context.own.get(intents, key)
         return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], state: row.state }
       },
       /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
       async set(key, intent) { await context.work.run({ lane: "now", from: context.own }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
       async drop(key) {
-        const row = context.get(intents, key)
+        const row = context.own.get(intents, key)
         if (row) await context.work.run({ lane: "now", from: context.own }, turn => turn.call(dropIntent, { key }, { expect: row.$.revision }))
       },
     },
@@ -103,7 +106,7 @@ export default implement(docmodelModule, context => {
   }
   const house: House = {
     notes, noteAt: managed,
-    keyFor: ({ by }, module, key) => (key === undefined ? undefined : keyOfWork(by, JSON.stringify([module, key]))),
+    keyFor: (turn, module, key) => (key === undefined ? undefined : keyOfWork(turn, JSON.stringify([module, key]))),
     filesFor: turn => context.use(files, turn),
   }
   /** Whoever gives a function to the point is named by the kernel, not by himself. */
@@ -118,6 +121,7 @@ export default implement(docmodelModule, context => {
   }))
 
   return {
+    guard: { may: () => ({ yes: true }), sees: () => false },
     gives: {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
@@ -128,7 +132,7 @@ export default implement(docmodelModule, context => {
             try { return note.check(path) }
             catch (error) { draft?.drop(); throw error }
           }
-          const begun = await notes.begin({ path: note.path, check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
+          const begun = await notes.begin({ path: note.path, check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           if (begun instanceof Draft) draft = begun
           check()
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -164,7 +168,7 @@ export default implement(docmodelModule, context => {
           const { file, since, edits, key, dryRun } = input
           const note = await noteAt(file, turn), { path, check } = note, asked = editsIn(note, edits)
           await loadGuards()
-          const result = await notes!.patch({ path, check, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
+          const result = await notes!.patch({ path, check, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
           check()
           return answered(path, result)
         },

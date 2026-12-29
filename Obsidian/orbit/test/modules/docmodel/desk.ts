@@ -93,7 +93,7 @@ export async function deskWithRuns(texts?: Readonly<Record<string, string>>, mor
     return { stop, speaker: entry.open({ from: one.orbit.me, agent: { id }, signal: stop.signal, bounds, ...(answer && { answer }) }) }
   }
   const run = (id: string, allows: readonly Operation<any, any>[] = [getBlocks, patchNote]) => bounded(id, ({ operation }) => allows.includes(operation))
-  return { one, run, bounded, answers: answers!, entry }
+  return { one, run, bounded, answers: answers!, entry, context: context! }
 }
 
 export async function registered(one: Desk, path: string) {

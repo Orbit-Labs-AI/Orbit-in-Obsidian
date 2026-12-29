@@ -329,6 +329,7 @@ export const noteRegions = point<{ readonly use: string }, (text: string) => Ite
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
+  guards: "shared",
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],

@@ -14,7 +14,7 @@
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
-- `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。
+- `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。回答会被他人看到的运行始终看不到这些记录。同一智能体在私密回答和共享回答中使用相同的 key，仍算作两项工作，写入和草稿都是如此。
 
 笔记只通过宿主的 `Pages` 访问。没有它时，操作会说明当前无法读写笔记。
 
