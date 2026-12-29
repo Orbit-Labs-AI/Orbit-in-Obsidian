@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { BUILT_IN, requests } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, cannot, requests } from "../../../src/contracts/agent.ts";
 import { chatOf, chats, createQuestion, deleteChat, restoreChat, turnOf, turns } from "../../../src/contracts/alphaino.ts";
 import type { PickedItem } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
@@ -37,12 +37,13 @@ async function chatBox(t: TestContext, otherwise: Recipient = here) {
   let gift: Promise<Asker> | undefined;
   const stop = me.items(asking, ([one]) => { if (one) gift = one.load(); });
   await bench.pass();
-  const { box } = await gift!;
+  const asker = await gift!, { box } = asker;
   stop();
   const el = win.document.createElement("div"), line = win.document.createElement("div");
   win.document.body.append(el, line);
+  let chosen = otherwise;
   const field: AskingField = {
-    source: turnOf, about: () => [along], otherwise: () => otherwise,
+    source: turnOf, about: () => [along], otherwise: () => chosen,
     write: async ({ source, words, names, about }, key) => {
       assert.equal(source, turnOf(key));
       await me.call(createQuestion, { turn: turnOf(key), words, names, about }, { key });
@@ -53,7 +54,7 @@ async function chatBox(t: TestContext, otherwise: Recipient = here) {
     bench.soon(send(words, { key, picks, lapsed: [], action: "send", base: undefined, question: "none" }));
   const press = () => el.dispatchEvent(new win.Event("click", { bubbles: true }));
   const show = async (to = here) => { life.own(box.line(to, line)); await bench.pass(); };
-  return { bench, me, box, life, win, line, show, write, press };
+  return { bench, me, box, asker, life, win, line, show, write, press, choose(to: Recipient) { chosen = to; } };
 }
 
 test("a chat asks its own agent about its posted turn, not a pasted name, then asks again without another turn", { tags: ["mention.ask", "mention.recipients"] }, async t => {
@@ -110,6 +111,48 @@ test("a chat is never offered to a remote device or another person, even from a 
     assert.ok("failed" in await write("@AlphainO private cargo?", [picked(to)]));
   }
   assert.deepEqual([bench.program.asked, bench.program.runs.length, [...me.all(turns)].length], [0, 0, 0]);
+});
+
+test("another previously shown choice cannot take over a press while the draft is being saved", { tags: ["mention.wish"] }, async t => {
+  const { bench, me, show, press, write, choose } = await chatBox(t);
+  const second = { ...here, wish: { model: "small-1", thinking: null } };
+  await show(second);
+  await show();
+  press();
+  choose(second);
+  assert.ok("failed" in await write("Private cargo?"));
+  assert.deepEqual([bench.program.runs.length, [...me.all(turns)].length], [0, 0]);
+});
+
+test("a pending Go on belongs to its original turn and follows chat deletion and restore", { tags: ["mention.unasked"] }, async t => {
+  const { bench, me, show, write, press, box, asker, win, life } = await chatBox(t);
+  await show();
+  press();
+  assert.ok("done" in await write("How many?"));
+  const terms = bench.program.terms;
+  let reads = 0;
+  bench.program.terms = async (...args) => {
+    if (args[0].ask.words === "How many?" && ++reads === 2) throw cannot("unavailable");
+    return terms(...args);
+  };
+  assert.ok(await bench.soon(box.again(source, here, new win.Event("click"))));
+  bench.program.terms = terms;
+  const pane = win.document.createElement("div");
+  life.own(box.under(source, pane));
+  const visible = async () => { await bench.pass(); await new Promise(done => setImmediate(done)); return pane.textContent!; };
+  assert.match(await visible(), /not asked yet|还没有请求/);
+  const [pending] = await bench.soon(asker.unfinished());
+  assert.ok(pending);
+  await bench.soon(me.call(deleteChat, { chat }, { expect: me.get(chats, chat)!.$.revision }));
+  assert.equal(await visible(), "");
+  assert.equal((await bench.soon(asker.unfinished())).length, 0);
+  const again = () => bench.soon(asker.again(pending.sending.key, asker.terms(), me.signal, bench.orbit.press()));
+  assert.ok("stopped" in await again());
+  await bench.soon(me.call(restoreChat, { chat }, { expect: bench.orbit.store.lookUp.deleted(chats, chat)!.$.revision }));
+  assert.match(await visible(), /not asked yet|还没有请求/);
+  assert.ok("asked" in await again());
+  assert.equal(bench.program.runs.length, 2);
+  assert.equal(await visible(), "");
 });
 
 test("a hidden chat cannot be asked again", { tags: ["mention.unasked"] }, async t => {
