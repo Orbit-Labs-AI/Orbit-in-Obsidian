@@ -3166,7 +3166,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]

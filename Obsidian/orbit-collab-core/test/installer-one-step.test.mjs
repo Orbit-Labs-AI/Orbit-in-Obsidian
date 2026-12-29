@@ -52,7 +52,7 @@ describe("one-step installer for Windows", () => {
   });
   it("the installer of a development build carries the name of its release and takes it unless -Pre, -Version or another edition says otherwise", () => {
     const own = TEAM.tagPrefix + LABEL;
-    assert.ok(installerText("install.ps1", "team", own).includes(`\n$PinnedRelease = '${own}'\n`));
+    assert.ok(installerText("install.ps1", "team", own).includes(`\r\n$PinnedRelease = '${own}'\r\n`));
     assert.ok(text.includes("if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = "));
   });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
