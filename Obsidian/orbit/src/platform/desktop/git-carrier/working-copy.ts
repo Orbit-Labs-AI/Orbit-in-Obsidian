@@ -19,7 +19,7 @@ export class WorkingCopy {
   #branch = "";
   #head = "";
   get head() { return this.#head; }
-  get apart() { return !!this.points.track && this.#head !== this.points.track && this.#head !== this.points.shared; }
+  get apart() { return !!this.points.shared && this.#head !== this.points.shared; }
   readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
   #mark = "";
   #policy = "";
@@ -39,7 +39,8 @@ export class WorkingCopy {
     if (entries.includes("HEAD.lock") || !ownLock && entries.includes("index.lock")) throw new Trouble("locked");
     if (entries.some(name => operation.test(name))) throw new Trouble("unfinished");
     const paths = [...this.#watch, join(folder, "HEAD"), join(folder, "config.worktree"),
-      join(common, "config"), join(common, "packed-refs"), join(folder, "index"), join(common, "refs/heads", this.#branch)];
+      join(common, "config"), join(common, "packed-refs"),
+      ...this.#repo.refFormat === "reftable" ? [join(common, "reftable/tables.list")] : [], join(folder, "index"), join(common, "refs/heads", this.#branch)];
     return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s =>
       path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : s.isDirectory() && path.endsWith(".git") ? s.dev + ":" + s.ino : String(s.ctimeNs), error => {
       if (error.code !== "ENOENT") throw error;
@@ -59,9 +60,9 @@ export class WorkingCopy {
       repo.settings(signal, this.#watch), repo.head(signal), repo.unresolved(signal), this.#alone(),
     ]);
     if (unresolved) throw new Trouble("unfinished");
-    if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head || !remote)) throw new Trouble("moved");
     if (!branch) throw new Trouble("detached");
     if (!remote) throw new Trouble("no-remote");
+    if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head)) throw new Trouble("moved");
     if (!head) throw new Trouble("no-branch");
     if (remote.fetch !== remote.push) throw new Trouble("addresses");
     if (!author) throw new Trouble("no-author");

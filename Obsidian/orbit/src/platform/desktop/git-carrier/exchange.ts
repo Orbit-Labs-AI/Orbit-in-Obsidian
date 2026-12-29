@@ -67,6 +67,7 @@ export class Exchange {
   constructor(parts: Parts) { this.#is = parts; }
   get tip() { return this.#tip; }
   get apart() { return this.#is.copy.apart; }
+  get pendingIncoming() { return this.#apart.size > 0; }
   get waiting() { return this.#open.size - this.held.size; }
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
