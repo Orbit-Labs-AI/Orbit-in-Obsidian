@@ -126,7 +126,7 @@ export const updatePeople = operation({
   name: { zh: "修改作者和审阅人", en: "Change authors and reviewers" },
   what: { zh: "加入或去掉作者、审阅人，或改成指定的名单。Agent 可以是作者，写作 agent；不能是审阅人。", en: "Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, written as agent, never a reviewer." },
   input: shape({ path: notePath, authors: maybe(listChange(person)), reviewers: maybe(listChange(person)) }),
-  refuses: peopleRefusals,
+  refuses: { ...peopleRefusals, "not-yours": { zh: "这篇笔记没有所有者，不能把自己加为作者并获得转交权限", en: "You cannot give yourself the right to hand over an unowned note by adding yourself as an author" } },
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的作者或审阅人` : `Change the authors or reviewers of "${path}"`,
   replaces: ["team/orbit-identity/operation/document.author", "team/orbit-identity/operation/document.authors", "team/orbit-identity/operation/document.reviewers"],
 });
@@ -296,7 +296,7 @@ const running = {
   "no-properties": refusals["no-properties"],
   "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
 } as const;
-const ofMany = { does: "reach", agent: "asks", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
+const ofMany = { does: "reach", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
 export const tidyAll = operation({
   id: "property.tidy-all", feature: "property.normalize-all", ...ofMany,
   name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },

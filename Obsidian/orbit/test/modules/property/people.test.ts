@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { patchNote } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { changed, getProperties, handOver, handovers, saveHandover, updatePeople, updateProperties, type PropertyHost } from "../../../src/contracts/property.ts";
 import { Refusal, undo } from "../../../src/kernel/index.ts";
@@ -195,4 +196,39 @@ test("property.change-reviewers: a second edit at the file joins a delta but sto
       assert.deepEqual(result?.people?.reviewers, ["old", "cy", "ada", "bo"]);
     }
   }
+});
+
+test("on an unowned note an editor cannot grant himself the right to hand it over by naming himself an author", { tags: ["property.change-authors", "property.transfer-owner"] }, async () => {
+  const source = note("Author: [cy]"), { desk } = await open(source);
+  await refuses(desk, desk.orbit.me.call(updatePeople, { path, authors: { add: ["ada"] } }), "not-yours");
+  await refuses(desk, desk.orbit.me.call(updatePeople, { path, authors: { set: ["ada"], was: ["cy"] } }), "not-yours");
+  await refuses(desk, desk.orbit.me.call(handOver, { ...request, from: null }), "not-yours");
+  assert.equal(desk.text(path), source);
+});
+
+test("ordinary note edits cannot confer the right to hand over an unowned note", transfer, async () => {
+  const source = note("Author: [cy]"), { desk } = await open(source);
+  const { version, blocks } = await desk.read({ file: path });
+  const at = blocks.find(block => block.kind === "properties")!.at;
+  await refuses(desk, desk.agent.call(patchNote, { file: path, since: version, edits: [{ do: "words", at, find: "cy", text: "ada" }] }), "managed");
+  assert.equal(desk.text(path), source);
+});
+
+test("a maintainer whose role ends after the intent can no longer transfer another person's note", transfer, async () => {
+  const source = note("Owner: cy"), { desk } = await open(source);
+  desk.orbit.setRole("maintainer");
+  desk.pages.meanwhile = moment => {
+    if (moment === "read" && history(desk).length) desk.orbit.setRole(null);
+  };
+  await refuses(desk, desk.orbit.me.call(handOver, { ...request, from: "cy" }), "not-yours");
+  assert.equal(desk.text(path), source);
+  assert.deepEqual(history(desk).map(row => row.done), [false]);
+});
+
+test("a key that already handed the note over cannot name another recipient", transfer, async () => {
+  const { desk } = await open(), key = "handover-key";
+  await desk.finish(desk.orbit.me.call(handOver, request, { key }));
+  await desk.finish(desk.orbit.me.call(handOver, request, { key }));
+  await refuses(desk, desk.orbit.me.call(handOver, { ...request, to: "cy" }, { key }), "reused");
+  assert.deepEqual(history(desk).map(row => row.to), ["bo"]);
 });

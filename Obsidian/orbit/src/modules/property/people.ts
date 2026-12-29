@@ -36,7 +36,7 @@ function member(desk: Desk, key: string): string {
   return id;
 }
 
-function peopleEdit(desk: Desk, { authors, reviewers }: Of<typeof updatePeople.input>): Update {
+function peopleEdit(desk: Desk, turn: Caller, { authors, reviewers }: Of<typeof updatePeople.input>): Update {
   return now => {
     if (!authors && !reviewers) refuse("nothing");
     if (!now.people) return refuse("no-properties");
@@ -51,8 +51,11 @@ function peopleEdit(desk: Desk, { authors, reviewers }: Of<typeof updatePeople.i
     };
     const Author = authors && change("Author", now.people.authors, authors);
     const Reviewer = reviewers && change("Reviewer", now.people.reviewers, reviewers);
-    const writesAuthor = Author && !same(Author, now.people.authors ?? []);
-    const writesReviewer = Reviewer && !same(Reviewer, now.people.reviewers ?? []);
+    const by = turn.by.person;
+    if (!now.people.owner && Author?.includes(by) && !now.people.authors?.includes(by) && !localRights(desk.context, turn.by).maintains)
+      throw new Refusal("not-yours", updatePeople.refuses["not-yours"]!);
+    const writesAuthor = Author && (!now.people.authors || !same(Author, now.people.authors));
+    const writesReviewer = Reviewer && (!now.people.reviewers || !same(Reviewer, now.people.reviewers));
     if (!writesAuthor && !writesReviewer) return {};
     return { ...writesAuthor && { Author }, ...writesReviewer && { Reviewer }, updated: localDay(desk.context.now()) as Day };
   };
@@ -133,7 +136,7 @@ export const people: PeoplePart = desk => {
     reads, getProperties,
     saveHandover: history.save,
     updatePeople: { run(input, turn) {
-      return write(desk, input.path, turn.key, { operation: updatePeople, input, turn }, peopleEdit(desk, input));
+      return write(desk, input.path, turn.key, { operation: updatePeople, input, turn }, peopleEdit(desk, turn, input));
     } },
     updateProperties: { run(input, turn) {
       return write(desk, input.path, turn.key, { operation: updateProperties, input, turn }, propertiesEdit(input), input.dryRun);
@@ -162,6 +165,7 @@ export const people: PeoplePart = desk => {
       }
       const destination = plan.result.people!.owner!;
       const file = previous?.file ?? (await turn.call(ensureFile, { path: now.path })).out.file;
+      if (!shared(now.path, turn)) refuse("left");
       if (!previous) await history.begin(turn, key, { file, ...from && { from }, to: destination });
       const result = await write(desk, file, turn.key, { operation: handOver, input, turn }, update);
       if (result.people?.owner !== destination) return refuse("changed");
