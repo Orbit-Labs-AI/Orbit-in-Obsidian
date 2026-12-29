@@ -19,7 +19,7 @@ export interface Known {
 }
 type Payer = Known["payers"]["accounts"][number];
 
-const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>> = {}): Extract<Line, { kind: "says" }> => ({ kind: "says", id, says: { zh, en }, places });
+const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>> = {}): Line => ({ kind: "says", id, says: { zh, en }, places });
 const called = (name: string): Words => ({ zh: name, en: name });
 const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
@@ -62,13 +62,13 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
   const lines: Line[] = [], option = models.models.find(({ chosen }) => chosen);
   if (choice) {
     const model: LineWord = { words: called(choice.name), act: { opens: choosing, input: {}, name: { zh: "模型", en: "Model" } } }, { level } = choice;
-    if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push({ lead: true, ...say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
+    if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push(say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
       model,
       level: { now: level, name: { zh: "思考档位", en: "Thinking level" }, choose: option.levels.map(id => ({
         id, words: levelName(id), caption: levelName(id), act: { by: choose, input: { model: choice.model, level: id } },
       })) },
-    }) });
-    else lines.push({ lead: true, ...say("model.answers", "由{model}回答。", "{model} answers.", { model }) });
+    }));
+    else lines.push(say("model.answers", "由{model}回答。", "{model} answers.", { model }));
   }
   const there = payers.accounts.filter(one => one.provider === option?.provider), used = there.find(({ inUse }) => inUse);
   if (used && option) lines.push(there.length === 1 && used.label === option.providerName ? say("model.pays", `费用由你的 ${option.providerName} 账号支付。`, `Your ${option.providerName} account pays.`)
@@ -105,13 +105,10 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
 export function linesOf(known: Known): readonly Line[] {
   const next = todo(known), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one]));
   if (blocked && next) return [next];
-  const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting, waits = accounts.some(({ account, state }) => state !== "ready" && !payers.get(account)?.inUse);
+  const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting;
   return [
-    ...next ? [next] : [], ...sentences(known),
-    ...accounts.length ? [{
-      kind: "fold", id: "model.kept-accounts", says: { zh: `${accounts.length} 个账号`, en: accounts.length === 1 ? "1 account" : `${accounts.length} accounts` }, ...waits && { waits },
-      lines: [...accounts.map(one => rowOf(one, payers.get(one.account))), ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const]],
-    } as const] : [],
+    ...next ? [next] : [], ...sentences(known), ...accounts.map(one => rowOf(one, payers.get(one.account))),
+    ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
   ];
 }
 
