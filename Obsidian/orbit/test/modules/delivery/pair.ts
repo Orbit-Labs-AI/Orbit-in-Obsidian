@@ -62,6 +62,7 @@ export class Mac {
       notes: { picked: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
       stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
       open: async () => { throw new Error("unexpected window"); },
+      again: () => { throw new Error("unexpected redraw request"); },
     };
     this.orbit = await Orbit.open({
       disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
