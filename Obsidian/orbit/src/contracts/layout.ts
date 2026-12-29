@@ -357,7 +357,7 @@ const legacySliderToHidden = (old: Json): readonly string[] | undefined => old =
 
 export const settingStatusBarEntries = setting({
   id: "layout.status-bar-entries", feature: "layout.status-bar", type: list(idText, 64), normal: [],
-  for: "device", level: "advanced", when: { device: "computer" }, at: "general/window", order: 20,
+  for: "device", level: "advanced", agent: "may", when: { device: "computer" }, at: "general/window", order: 20,
   name: { zh: "状态栏里不显示的条目", en: "Left out of the status bar" },
   what: { zh: "列在这里的条目不出现在窗口底部的状态栏里，请照条目的名称填写，例如“正文宽度”。", en: "Entries named here, such as Text width, don't show in the status bar at the bottom." },
   says: {
@@ -374,7 +374,7 @@ export const settingStatusBarEntries = setting({
 export const settingTextWidthDefault = setting({
   id: "layout.text-width-default", feature: "layout.text-width",
   type: { ...whole(TEXT_WIDTH_BASE_PX, TEXT_WIDTH_MAX_PX), step: TEXT_WIDTH_STEP_PX, unit: { zh: "像素", en: "px" } },
-  normal: TEXT_WIDTH_BASE_PX, for: "device", level: "main", at: "general/basics", order: 40,
+  normal: TEXT_WIDTH_BASE_PX, for: "device", level: "main", agent: "may", at: "general/basics", order: 40,
   name: { zh: "正文默认宽度", en: "Default text width" },
   what: { zh: "单篇笔记可以另设宽度，那一篇以它自己的为准。", en: "A single note can have a width of its own, which then counts for it." },
   says: { some: { zh: "这台设备上，笔记正文最宽 {<n> 像素}，窗口变窄时跟着变窄。", en: "On this device, note text is at most {<n> px} wide and narrows with the window." } },
