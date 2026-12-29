@@ -1,8 +1,6 @@
-name: Daily next checks
+name: Full platform checks by request
 
 on:
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,8 +12,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Daily checks (${{ matrix.os }})
-    if: github.event_name != 'schedule' || github.repository == 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    name: Full checks (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'schedule' && 'next' || '' }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -36,8 +32,7 @@ jobs:
         run: node scripts/ci.mjs --phase daily
 
   package-tests:
-    name: Daily tests (${{ matrix.os }} / ${{ matrix.group }})
-    if: github.event_name != 'schedule' || github.repository == 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    name: Full tests (${{ matrix.os }} / ${{ matrix.group }})
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +43,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'schedule' && 'next' || '' }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
