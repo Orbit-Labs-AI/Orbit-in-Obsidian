@@ -1,3 +1,4 @@
+import { followWords, type Transit } from "./compose-follow.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
@@ -19,7 +20,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
+import type { Eye, Key, Moment, Name, Of, Rec, Tx } from "../kernel/index.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
@@ -387,7 +388,19 @@ export interface Shown {
   readonly now: PassageNow;
 }
 
+export const followAnchor = operation({
+  ...followWords, id: "anchor.follow-move", feature: "anchor.share-step",
+  name: { zh: "随原文移动锚点", en: "Move anchors with their passage" },
+  writes: [writes(passages, { fields: ["file", "step"] })],
+});
+
+export interface AnchorTransit {
+  readonly prior: string;
+  apply(tx: Tx): void;
+}
+
 export interface Anchors {
+  follow?(route: Transit, rows: readonly PassageRow[], prior?: string): AnchorTransit | null;
   read(at: Place, since: Version, span?: Selection["span"]): Promise<{ readonly file: FileKey; readonly read: Evidence }>;
   watch(file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): () => void;
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
@@ -448,7 +461,7 @@ export const anchorModule = contract({
   collections: [passages, seen],
   reads: [registeredFiles],
   operations: {
-    createAnchor, getPassage,
+    createAnchor, followAnchor, getPassage,
     importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
     moveAnchor, setSeen, setStep,
   },

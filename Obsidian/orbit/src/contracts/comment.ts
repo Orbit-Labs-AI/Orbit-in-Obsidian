@@ -1,10 +1,11 @@
 import { itemSources } from "./search.ts";
+import { followers, followWords } from "./compose-follow.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
-import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, followAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, noteMarks } from "./editor.ts";
 import { versionMarks } from "./history.ts";
@@ -880,6 +881,12 @@ const metrics: readonly Metric[] = [
   { id: "comment.resolved", name: { zh: "解决的讨论", en: "Threads resolved" }, unit: units.threads, how: { zh: "现在是“已解决”的讨论，算在标为已解决的那一天。之后又有回复的不再算。", en: "Threads that are resolved now, on the day they were. One with a later reply no longer counts." } },
 ];
 
+export const followThread = operation({
+  ...followWords, id: "comment.follow-move", feature: "comment.write",
+  name: { zh: "随原文移动讨论", en: "Move threads with their passage" },
+  writes: [writes(threads, { fields: ["on"] })], with: [followAnchor],
+});
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
@@ -891,6 +898,7 @@ export const commentModule = contract({
     createComment,
     deleteComment,
     deleteThread,
+    followThread,
     forgetSelection,
     getThread,
     importTeamComments: oldCommentsWriter.team,
@@ -913,6 +921,7 @@ export const commentModule = contract({
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(draftPlaces, { id: "comment.draft-place", feature: "editor.find-drafts", data: { module: "comment" } }),
+    give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),

@@ -191,6 +191,7 @@ export interface Screens {
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
+  dragSelection?(label: string, onPress: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End;
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
   standIns?(given: StandIns): { again(): void; readonly end: End };
   pasting?(given: Pasting): End;

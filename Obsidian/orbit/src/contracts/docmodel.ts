@@ -332,6 +332,7 @@ export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
 
 /** A note as it reads at this moment, with what is typed and not saved yet. Line ends are LF, and every offset counts in `text`. */
 export interface NoteText {
+  readonly raw?: string;
   readonly path: string;
   readonly version: string;
   readonly text: string;
@@ -347,6 +348,7 @@ export interface ManagedWork<Input = unknown> {
 }
 export type ManagedReceipt = NoteWritten & { readonly rawBack?: readonly NoteChange[] | undefined };
 export interface ManagedWrite {
+  readonly dryRun?: boolean;
   readonly rawBack?: ManagedReceipt["rawBack"];
   /** Path of the note or its lasting key. */
   readonly file: string;
@@ -358,6 +360,7 @@ export interface ManagedWrite {
   make(now: NoteText): readonly NoteChange[];
 }
 export interface ManagedCreate {
+  readonly raw?: string;
   /** Path in the vault, with `.md`. Missing folders are made. */
   readonly path: string;
   readonly key?: string | undefined;
@@ -371,7 +374,7 @@ export interface ManagedCreate {
  * Regions of other modules can be neither changed nor made.
  */
 export interface ManagedNotes {
-  read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
+  read(request: { readonly file: string; readonly snapshot?: boolean }, turn: Caller): Promise<NoteText>;
   write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<ManagedReceipt>;
   /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
   create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;

@@ -11,7 +11,7 @@ export const initial = { [old]: "# Field notes\n\n" + passage + "\n\nAfter.\n", 
 const module = { of: composeModule, load: () => import("../../../src/modules/compose/index.ts") };
 
 export class MoveDesk extends Desk {
-  constructor(extra: readonly Module[] = []) { super(new World(), undefined, true, [module, ...extra]); }
+  constructor(extra: readonly Module[] = [], world = new World()) { super(world, undefined, true, [module, ...extra]); }
   incoming: string[] = [third];
   complete = true;
   readonly backlinks = new Map<string, readonly string[]>();

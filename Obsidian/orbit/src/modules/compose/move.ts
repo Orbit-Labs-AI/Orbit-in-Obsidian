@@ -5,65 +5,19 @@ import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
 import { digest, files, Refusal, type Caller, type Of } from "../../kernel/index.ts";
 import { Edits } from "../../shared/markdown/edits.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
-import { find, idOf, limitOf, placeOf, read, spanOf, spotOf, type Place, type Spot } from "../../shared/markdown/place.ts";
+import { idOf, spotOf, type Spot } from "../../shared/markdown/place.ts";
 import { apply } from "../../shared/markdown/text.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { dress } from "../../shared/markdown/units.ts";
+import { resumePlan } from "./plan.ts";
+import { insert, mapping, selected } from "./places.ts";
 import { carry, type Carried } from "./carry.ts";
-import { Journal, refused, stepOf, titleOf, workKey } from "./journal.ts";
+import { Journal, refused, stepOf, terminal, titleOf, update, workKey } from "./journal.ts";
 import { leadsIn, leaveBehind, redirected } from "./links.ts";
 
 type Move = Of<typeof moveBlocks.input>;
 type Take = Of<typeof takeOut.input>;
 type Job<I extends Move | Take> = ManagedWork<I>;
 const order = (a: Change, b: Change) => a.from - b.from || a.to - b.to;
-const terminal = (error: unknown) => !(error instanceof Refusal) || ["stopped", "cancelled", "failed", "over", "uncertain", "too-long"].includes(error.code);
-
-function at(tree: MarkdownTree, name: string, file: string | undefined, moving: boolean): Spot {
-  const place = name as Place, reference = read(place);
-  if (!reference || !reference.first || reference.file && reference.file !== file || limitOf(place)) refused("unsure");
-  const found = find(tree, place, true);
-  if (found.state === "gone" || found.state === "unsure") refused(found.state);
-  if (found.state !== "same" && !(reference.first.id && !reference.whole)) refused("changed");
-  const spot = found.at, first = spot.blocks[0];
-  if (spot.words || first.kind === "cell" || first.kind === "row" || first.kind === "properties") refused("managed");
-  return moving && first.kind === "heading" && spot.blocks.length === 1 ? spotOf(spot.blocks, true) : spot;
-}
-
-function selected(tree: MarkdownTree, places: readonly string[], file?: string) {
-  if (!places.length) refused("empty");
-  const items = places.map(was => {
-    const spot = at(tree, was, file, true);
-    return { was, spot, ...spanOf(tree, spot) };
-  }).sort((a, b) => a.from - b.from);
-  if (items.some((item, i) => i > 0 && item.from < items[i - 1]!.to)) refused("overlap");
-  return items;
-}
-
-function insert(tree: MarkdownTree, input: Move | Take, file: string | undefined, body: string, definitions: string) {
-  const spot = "at" in input && input.at ? at(tree, input.at, file, false) : null;
-  const where = "where" in input && input.where || (spot ? "after" : "end");
-  const first = spot?.blocks[0], last = spot?.blocks.at(-1);
-  let prefix = "", offset = tree.text.length;
-  if (spot && first && last) {
-    const span = spanOf(tree, spot);
-    offset = where === "before" ? span.from : span.to;
-    prefix = tree.prefix(where === "before" ? first : last);
-    if (where === "end" && first.kind === "heading") offset = tree.section(first).to;
-    else if (where === "end" && first.children.length) prefix = tree.prefix(first.children[0]!);
-  }
-  const line = "\n" + prefix;
-  const before = tree.text.slice(0, offset), after = tree.text.slice(offset);
-  const top = !before || before.endsWith("\n\n") ? "" : where === "before" && spot ? "" : before.endsWith("\n") ? line : line + line;
-  const end = !after ? (!tree.text || tree.text.endsWith("\n") ? "\n" : "") : after.startsWith("\n\n") ? "" : after.startsWith("\n") ? line : line + line;
-  const edit = { from: offset, to: offset, insert: top + dress(body, prefix) + end };
-  const edits = [edit];
-  if (definitions) {
-    if (!after.trim()) edit.insert = top + dress(body, prefix) + "\n\n" + definitions + end;
-    else edits.push({ from: tree.text.length, to: tree.text.length, insert: (tree.text.endsWith("\n") ? "\n" : "\n\n") + definitions + "\n" });
-  }
-  return { edits, offset, start: top.length, prefix };
-}
 
 function label(tree: MarkdownTree, spot: Spot) {
   return tree.plainText(spot.blocks[0]).trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, " ").replace(/\s+/g, " ").slice(0, 72).replace(/[. ]+$/, "");
@@ -126,9 +80,9 @@ async function begin<I extends Move | Take>(journal: Journal, job: Job<I>, key: 
     const named = next.blockAt(offset);
     if (!named) refused("unsure");
     const block = [...next.blocks(offset, offset + 1)].find(one => one.kind === spot.blocks[0].kind && next.locate(one).from === offset) ?? named;
-    const name = placeOf(next, "" as FileKey, spotOf([block], spot.section && block.kind === "heading"));
-    if (was.length > 400 || name.length > 400) refused("unsure");
-    return { was, is: name };
+    const pair = mapping(tree, spot, next, spotOf([block], spot.section && block.kind === "heading"), was);
+    if (was.length > 400 || pair.is.length > 400) refused("unsure");
+    return pair;
   });
   return journal.save({
     work: key, receipt, does: made ? "take-out" : "move", title: titleOf(target.path).slice(0, 500), state: "begun",
@@ -140,7 +94,6 @@ async function begin<I extends Move | Take>(journal: Journal, job: Job<I>, key: 
   });
 }
 
-const update = (row: Work, at: number, step: WorkStep) => ({ ...row, steps: row.steps.with(at, step) });
 const stayed = (row: Work, path: string) => row.stayed.includes(path) || row.stayed.length === 50 ? row.stayed : [...row.stayed, path.slice(0, 500)];
 
 async function others<I extends Move | Take>(journal: Journal, job: Job<I>, row: Work, links: NoteLinks, parts: Carried["parts"]) {
@@ -242,7 +195,7 @@ async function advance<I extends Move | Take>(journal: Journal, job: Job<I>, ori
     row = await journal.save(update(row, -1, source));
   }
   if (await journal.side(target, turn) !== "after" || await journal.side(source, turn) !== "after") return finish("twice");
-  await journal.publish(row, turn, false);
+  row = await journal.publish(row, turn, false);
   return finish("done");
 }
 
@@ -260,23 +213,27 @@ export async function moving<I extends Move | Take>(journal: Journal, job: Job<I
 export async function undoing(journal: Journal, job: ManagedWork<Of<typeof undoWork.input>>, original: Work) {
   if (original.state === "undone" || original.state === "stopped") return { stayed: original.stayed };
   let row = await journal.save({ ...original, agent: !!job.turn.by.agent, state: "undoing", stayed: [] });
-  const source = row.steps.at(-1)!;
-  let restored = source.is === "reverted";
+  const release = row.release ?? row.steps.length - 1;
+  async function restored() {
+    for (const source of row.steps.slice(release)) {
+      if (source.is !== "reverted" || !journal.valid(source, job.turn, row.shared) || await journal.side(source, job.turn) !== "before") return false;
+    }
+    return true;
+  }
   for (let index = row.steps.length - 1; index >= 0; index--) {
     const step = row.steps[index]!;
     if (step.is === "refused" || step.is === "reverted") continue;
     const side = await journal.side(step, job.turn);
     let next: WorkStep | undefined;
     if (side === "before" && await journal.saved(step, job, row.shared) || step.does === "make" && side === "missing") next = { ...step, is: "reverted" };
-    else if (side === "after" && (step.path === source.path || restored && await journal.side(source, job.turn) === "before" && journal.valid(source, job.turn, row.shared))) {
+    else if ((side === "after" || step.does === "trash" && side === "missing") && (index >= release || await restored())) {
       try { next = await journal.write(step, job, row.shared, true); }
       catch (error) { if (terminal(error) || error instanceof Refusal && error.code === "private") throw error; }
     }
-    if (step.path === source.path) restored = !!next;
     row = next ? update(row, index, next) : { ...row, stayed: stayed(row, step.path) };
     row = await journal.save(row);
   }
-  if (restored && row.steps[0]!.is === "reverted") await journal.publish(row, job.turn, true);
+  if (!row.stayed.length && await restored()) row = await journal.publish(row, job.turn, true);
   await journal.save({ ...row, state: row.stayed.length ? "twice" : "undone" });
   return { stayed: row.stayed };
 }
@@ -290,6 +247,7 @@ export async function recover(journal: Journal, turn: Caller, row: Work) {
   if (row.state === "undoing") return undoing(journal, { turn, operation: undoWork, input: { work: row.work } }, row);
   if (row.state !== "begun") return;
   const asked: unknown = JSON.parse(row.asked);
+  if (row.release !== undefined) return resumePlan(journal, turn, row, asked);
   return row.does === "take-out"
     ? advance(journal, { turn, operation: takeOut, input: takeOut.input.check(asked, "") }, row, true)
     : advance(journal, { turn, operation: moveBlocks, input: moveBlocks.input.check(asked, "") }, row, true);

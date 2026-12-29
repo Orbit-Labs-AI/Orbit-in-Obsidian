@@ -25,8 +25,8 @@ import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.t
 import { createStandInsExtension } from "../note-layer/stand-ins.ts";
 import { readingStandIns } from "./stand-ins.ts";
 import { StandInRegistry } from "../stand-ins.ts";
-import { noteTop, openNote } from "./note.ts";
 import { openPasteStrip } from "./paste-strip.ts";
+import { dragSelection, noteTop, openNote } from "./note.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
 import { guardBlock, Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -202,6 +202,7 @@ export class Shell extends Component {
           this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
+      dragSelection: (label, press, move) => session.life.own(dragSelection(this.#plugin.app, session.host, label, press, move)),
       noteTop: setup => noteTop(this.#plugin.app, session.host, session.life, setup),
       noteMargin: setup => session.life.ended ? () => {} : session.life.own(this.#margins.keep(setup)),
       standIns: given => {

@@ -14,7 +14,7 @@ export interface Leads {
   now(as: LinkKind): string;
 }
 /** What can be linked to in the blocks that moved. An ID has its name in the new note as value. */
-export interface Parts { readonly headings: ReadonlySet<string>; readonly ids: ReadonlyMap<string, string> }
+export interface Parts { readonly whole?: string; readonly headings: ReadonlySet<string>; readonly ids: ReadonlyMap<string, string> }
 export interface Carried {
   readonly starts: readonly number[];
   /** The blocks as they read in the new note. */
@@ -99,7 +99,9 @@ export function relead(tree: MarkdownTree, isOld: (target: string, as: LinkKind)
   const changes: Change[] = [];
   for (const block of among) for (const one of tree.inline(block)) {
     const target = targetOf(tree.text, one);
-    if (target?.part && isOld(target.to, target.as) && holds(parts, target.part)) changes.push({ ...target.span, insert: target.write(now(target.as)) }, ...renamed(parts, target.part));
+    if (!target || !isOld(target.to, target.as)) continue;
+    if (target.part && holds(parts, target.part)) changes.push({ ...target.span, insert: target.write(now(target.as)) }, ...renamed(parts, target.part));
+    else if (!target.part && parts.whole !== undefined) changes.push({ ...target.span, insert: target.write(now(target.as) + (parts.whole ? "#" + parts.whole : "")) });
   }
   return changes;
 }
@@ -136,7 +138,7 @@ function merged(text: string, removals: readonly Change[]): Change[] {
  * What blocks need to read the same in another note, and what the old note needs to read the same without them.
  * `leave` is what stands in their place. The spots come from one note, in its order, and don't overlap.
  */
-export function carry(source: MarkdownTree, spots: readonly Spot[], target: MarkdownTree, leads: Leads, leave = ""): Carried {
+export function carry(source: MarkdownTree, spots: readonly Spot[], target: MarkdownTree, leads: Leads, leave: string | readonly string[] = ""): Carried {
   const { text } = source, spans = spots.map(spot => spanOf(source, spot)), blocks = [...source.blocks()], known = definitionsOf(source), there = definitionsOf(target);
   const moving = blocks.filter(block => within(spans, source.locate(block))), staying = blocks.filter(block => !within(spans, source.locate(block)));
   const wanted = needed(source, moving, known), kept = needed(source, staying.filter(block => !around(source, block)), known);
@@ -213,9 +215,10 @@ export function carry(source: MarkdownTree, spots: readonly Spot[], target: Mark
   const isGone = along.filter(one => !kept.has(keyOf(one))), left = carried.filter(one => isMoving(one) && kept.has(keyOf(one)));
   const isTold = (to: string, as: LinkKind) => !to || leads.of(to, as) === "old";
   const removed = merged(text, [
-    ...spots.map((spot, index) => leave && !index
-      ? { ...spans[0]!, insert: dress(leave, source.prefix(spot.blocks[0])) }
-      : { ...linesOf(text, spans[index]!), insert: "" }),
+    ...spots.map((spot, index) => {
+      const mark = typeof leave === "string" ? (!index && leave) : leave[index];
+      return mark ? { ...spans[index]!, insert: dress(mark, source.prefix(spot.blocks[0])) } : { ...linesOf(text, spans[index]!), insert: "" };
+    }),
     ...isGone.map(one => ({ ...linesOf(text, source.locate(one)), insert: "" })),
   ]);
   const told = relead(source, isTold, parts, leads.now, staying.filter(block => !isGone.some(one => within([source.locate(one)], source.locate(block)))));

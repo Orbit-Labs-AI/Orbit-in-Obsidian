@@ -35,9 +35,15 @@ Unsent words stay on this device until you send or discard them, so closing a wi
 
 ## Move, split and reuse blocks
 
-Ask Orbit to move a paragraph or section to another note, or to make it a note of its own. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
+Select a passage and choose **Move to another note…**. Search for a note or heading, then press Enter. Your last destination appears first. To make a new note, type a title and choose the option to create a note. On a computer you can also drag the selection handle in the note header to a block in another open note. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
 
 Orbit copies the passage before removing it. If another editor changes the source in between, look in both notes: Orbit keeps the copy and leaves the changed source alone. Press **Undo** in the short notice to take the move back. Orbit will not erase the copy if it cannot first restore the original.
+
+Split at a heading level to make a note for each section. Orbit checks all the names before writing. Links between sections follow them. Join all the untouched sections back into the original note in order to restore its text. Join notes in the order you want, with the destination first. Orbit keeps its properties, combines tags and alternative note names, and moves the other notes to the trash only after saving the combined note. Undo restores those notes before removing the copy. If a name is taken, the new note and the combined text both stay. If a note has unfinished Markdown, such as an unclosed code block, fix it before joining. Orbit checks each source before moving any of them to the trash.
+
+A discussion moves only when all its selected words move together and both notes are shared. A task follows its checkbox by ID, or by its unique position if it has no ID. A move or undo does not post a reply or wake an agent. Private discussions and tasks stay in place.
+
+Show a passage live to keep one editable original. Orbit adds a block ID if needed. A dated copy keeps the text and a source link, but editing it does not change the original.
 
 ## When the note changes while you write
 
