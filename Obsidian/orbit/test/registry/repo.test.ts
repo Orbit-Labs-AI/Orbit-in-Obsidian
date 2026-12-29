@@ -425,6 +425,10 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     writeFileSync(opsOld, JSON.stringify({ old: "kernel/events.push", why: "Given up." }) + "\n");
     assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
     rmSync(opsOld);
+    const originsFile = join(regDir, "origins.txt"), allOrigins = readFileSync(originsFile, "utf8");
+    writeFileSync(originsFile, allOrigins.replace("kernel/ops.dispatch\n", ""));
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    writeFileSync(originsFile, allOrigins);
 
     const blob = git("rev-parse", "HEAD:Obsidian/orbit/registry/old/ops.jsonl"), object = join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2));
     const kept = readFileSync(object);
