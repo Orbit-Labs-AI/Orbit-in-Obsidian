@@ -147,6 +147,8 @@ test("a mixed vault reads Personal notification data only for the recognized sou
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
     ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
     [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
+    [`.obsidian/plugins/orbit-notify/activity/${soloId}/log.jsonl`, "local changes"],
+    [`.obsidian/plugins/orbit-notify/activity/${soloId}/stats/days.json`, "daily words"],
   ]);
   const app = { loadLocalStorage: (key: string) => here[key], vault: { configDir: ".obsidian", adapter: {
     stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
@@ -164,11 +166,19 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
   await rejects(mixed.file("orbit-identity", "data.json"), { code: "forbidden" });
   await rejects(mixed.file("orbit-notify", "../data.json"), { code: "forbidden" });
+  equal(await mixed.file("orbit-notify", `activity/${soloId}/log.jsonl`), "local changes");
+  equal(await mixed.file("orbit-notify", `activity/${soloId}/stats/days.json`), "daily words");
+  for (const name of [`activity/${teamId}/log.jsonl`, `activity/${soloId}/snapshot.json`, `activity/${soloId}/../log.jsonl`, "activity/device/stats/days.json"]) {
+    await rejects(mixed.file("orbit-notify", name), { code: "forbidden" });
+  }
+  await rejects(mixed.list("orbit-notify", "activity"), { code: "forbidden" });
+  await rejects(mixed.file("orbit-identity", `activity/${soloId}/stats/days.json`), { code: "forbidden" });
   files.delete("Orbit/store.json");
   const team = (await source.records(new AbortController().signal))!.host.device!;
   deepStrictEqual(team.ids, [teamId]);
   deepStrictEqual(await devices(), [[teamId, "ada"]]);
   await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
+  await rejects(team.file("orbit-notify", `activity/${soloId}/log.jsonl`), { code: "forbidden" });
 });
 
 test("old move chains follow the original document, not the new note at its former path", { tags: ["document.move-tracking"] }, async () => {
@@ -183,15 +193,24 @@ test("old move chains follow the original document, not the new note at its form
   deepStrictEqual(paths, [...files.keys()]);
   equal(trail.moved("A.md", "2026-09-01T00:00:00Z"), "C.md");
   equal(trail.moved("A.md", "2026-09-04T00:00:00Z"), "D.md");
+  equal(trail.moved("A.md", "2026-09-05T00:00:00Z", false), "D.md");
   const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
     progress() {}, report() {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "D.md" ? "file:later" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");
   equal(scans[1]!.source(one).input.person("me"), "self");
   equal(input.private("A.md"), true);
   equal(input.file("A.md", "2026-09-01T00:00:00Z"), "file:secret");
+  equal(input.file("A.md", "2026-09-04T00:00:00Z"), "file:later");
+  equal(input.file("A.md", "2026-09-05T00:00:00Z"), "file:reused");
+  files.set("Collaboration/log/documents/2.json", JSON.stringify({ schema: 1, id: "2", documentId: "two", event: "deleted", path: "A.md", to: "", by: "mira", at: "2026-09-04T10:00:00Z" }));
+  const deleted = trackMoves(host);
+  const remaining = [];
+  for await (const path of deleted.paths()) remaining.push(path);
+  deepStrictEqual(remaining, [...files.keys()]);
+  equal(deleted.moved("A.md", "2026-09-05T00:00:00Z", false), null);
 });

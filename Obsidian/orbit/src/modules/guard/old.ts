@@ -95,6 +95,7 @@ export const oldMaintainersKind: OldKind<typeof maintainerRoster> = {
 };
 
 export const oldProtectedKind: OldKind<typeof protectedRules> = {
+  before: "privacy",
   feature: "guard.protected-paths",
   writer: importProtected,
   accepts: path => PROTECTION_PATH_RE.test(path),

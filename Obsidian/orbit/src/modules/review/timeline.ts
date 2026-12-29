@@ -43,20 +43,20 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
 
       for (const request of held.requests) {
         add({
-          id: `req:${request.id}`, kind: requestKind[request.kind], at: request.at, person: request.by || null, agent: request.agent ?? null,
+          id: `req:${request.id}`, kind: requestKind[request.kind], at: request.at || null, person: request.by || null, agent: request.agent ?? null,
           round: request.round, words: cut(request.note, reviewLimits.reason), version: digestOrNull(request.version), opens: reviewKey, counts: request.round === roundNow,
         });
       }
       for (const decision of held.decisions) {
         add({
-          id: `dec:${decision.id}`, kind: decision.kind, at: decision.at, person: decision.by, agent: null,
+          id: `dec:${decision.id}`, kind: decision.kind, at: decision.at || null, person: decision.by, agent: null,
           round: decision.round, words: cut(decision.reason, reviewLimits.reason), version: digestOrNull(decision.version), opens: reviewKey, counts: decision.round === roundNow,
         });
       }
       for (const decision of held.void) {
         const why = context.say({ zh: "不计入当前结果（并非受邀审阅人本人给出的结论）", en: "Does not count toward the present standing (not given by an invited reviewer)" });
         add({
-          id: `void:${decision.id}`, kind: decision.kind, at: decision.at, person: decision.by, agent: null,
+          id: `void:${decision.id}`, kind: decision.kind, at: decision.at || null, person: decision.by, agent: null,
           round: decision.round, words: cut(decision.reason ? `${why}: ${decision.reason}` : why, reviewLimits.reason),
           version: digestOrNull(decision.version), opens: reviewKey, counts: false,
         });
