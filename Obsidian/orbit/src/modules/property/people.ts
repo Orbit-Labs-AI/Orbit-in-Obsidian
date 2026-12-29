@@ -112,13 +112,16 @@ async function write<Input>(desk: Desk, file: string, key: string, work: Managed
 export const people: PeoplePart = desk => {
   const { context } = desk, history = handoverHistory();
   const { reads, getProperties, shared } = readProperties(desk);
-  async function resume(caller: Caller) {
+  async function resume(caller: Caller, session?: AbortSignal) {
+    if (session?.aborted) return;
     const eye = context.look(caller);
     for (const row of eye.all(handovers)) {
       await context.work.breathe(caller);
+      if (session?.aborted) return;
       if (!row.file || row.done || row.$.made.device !== context.device || row.$.made.by?.person !== context.me) continue;
       try {
         const now = await (await desk.notes).read({ file: row.file }, caller);
+        if (session?.aborted) return;
         if (!shared(now.path, eye) || desk.isLeftAlone(now.path)) continue;
         const current = read(desk, { ...now, scheme: desk.schemeOf(now.path) });
         if (current.people?.owner === row.to && !unclear(current, ...ownerNames)) await history.complete(caller, row.key);
@@ -133,7 +136,7 @@ export const people: PeoplePart = desk => {
     const start = (session?: AbortSignal) => {
       if (started || context.signal.aborted || session?.aborted) return;
       started = true;
-      context.work.once("handovers", "idle", caller => session?.aborted ? undefined : resume(caller));
+      context.work.once("handovers", "idle", caller => resume(caller, session));
     };
     if (ui?.whenAttached) context.defer(ui.whenAttached(start));
     else start();
