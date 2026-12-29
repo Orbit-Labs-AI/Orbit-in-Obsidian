@@ -17,6 +17,10 @@ export type DetailForm = Form<Empty>;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
+const momentOf = (at: string): Words => {
+  const time = new Date(at);
+  return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+};
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
 
@@ -278,10 +282,7 @@ export class PageView extends View {
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
-    const when = at ? (() => {
-      const time = new Date(at);
-      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    })() : null;
+    const when = at ? momentOf(at) : null;
     if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
     const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
     return when ? fill(words.wroteBy, { who, when }) : who;
@@ -319,7 +320,7 @@ export class PageView extends View {
   readonly #other = state(true);
 
   lineWords(line: Line): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "at" in one ? momentOf(one.at) : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
   }
   line(line: Line, at: number): Child {
     const items = Object.values(line.with ?? {}).flatMap(one => typeof one === "object" && "item" in one ? [one] : []), said = this.lineWords(line);
@@ -507,6 +508,7 @@ export class PageView extends View {
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
       this.rivals(),
       this.troubles(),
+      page.report.value && this.line(page.report.value, -1),
       page.question.value && !this.#confirming.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
       this.facts(facts),
       ...parts(main),

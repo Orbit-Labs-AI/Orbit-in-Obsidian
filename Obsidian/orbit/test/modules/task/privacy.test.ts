@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ItemCode, ItemNow } from "../../../src/contracts/detail.ts";
+import { listChanges, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { archiveProject, createProject, updateProject } from "../../../src/contracts/project.ts";
 import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, implement } from "../../../src/kernel/index.ts";
@@ -27,6 +27,10 @@ test("only the words of the act that still sets this field are visible, and only
   assert.equal(changes.acts.some(one => one.act.act === act), false);
   assert.doesNotMatch(JSON.stringify(changes), /All pages are numbered/);
   assert.deepEqual((await world.finish(bob.past({ most: 1, acts: [act!] }))).acts, []);
+  assert.equal((await world.finish(agent.call(getTask, { task: key }))).out.said, null);
+  const history = (await world.finish(agent.call(listChanges, { item: key }))).out;
+  assert.equal(history.changes.some(one => one.act === act), false);
+  assert.doesNotMatch(JSON.stringify(history), /All pages are numbered/);
   hidden.clear();
   const all = await world.finish(bob.past({ records: [key], most: 10 }));
   const submitted = all.acts.find(one => one.act.act === act);

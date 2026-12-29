@@ -1,5 +1,5 @@
-import { act, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { act, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -19,6 +19,12 @@ export interface Trouble { readonly says: Name; readonly wanted?: { readonly val
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
+export function homesOf(all: readonly ModuleState[]) {
+  return new Map<string, Home>(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => {
+    const kind = Object.values(of.key)[0]?.prefix;
+    return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : [];
+  })));
+}
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
 export interface Question extends Asked { readonly fields: readonly string[] }
@@ -92,6 +98,8 @@ export class Page {
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
+  readonly report = state<Line | null>(null);
+  #reading = 0;
   readonly rivals = state<readonly Rival[]>([]);
   readonly news = state<readonly string[]>([]);
   readonly #ports: Ports;
@@ -121,6 +129,7 @@ export class Page {
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows").map(part => [part.name, state<readonly Row[] | null>(null)]));
     code.watch(key, this.stay, now => { this.#show(now); });
+    if (code.report) this.stay.rights(() => this.#report());
     for (const { name, data, code } of this.parts) if (data.as === "rows") code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#compare(); this.#wake(); });
   }
 
@@ -332,8 +341,18 @@ export class Page {
     const now = shownOf(this.now.peek());
     return !now || Object.entries(this.data.fields).every(([name, field]) => field.in !== "text" || now.texts[name]?.revision === now.item.revision);
   }
+  #report(): void {
+    const next = ++this.#reading;
+    this.report.value = null;
+    if (this.now.peek()?.fate !== "here" || !this.code.report) return;
+    void this.code.report(this.key, this.stay).then(line => {
+      if (!this.#left && next === this.#reading) this.report.value = line;
+    }).catch(error => { if (!this.#left) this.#ports.report(error); });
+  }
+
   #show(now: ItemNow): void {
     this.now.value = now;
+    this.#report();
     const was = this.#settled, next = this.#isSettled() ? shownOf(now) : null;
     if (next) this.#settled = next;
     if (was && next) {
