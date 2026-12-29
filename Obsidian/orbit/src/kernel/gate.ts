@@ -212,7 +212,8 @@ export class Gate {
   #available({ by, via }: Pick<Caller, "by" | "via">, operation: Operation): May {
     if (!namedAuthor(by)) return no("invalid", "a named author is required", "需要有效的作者身份");
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
+    if (found?.operation !== operation) return no("unknown", `there is no operation "${operation.id}"`, "找不到该操作");
+    if (!found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), module: found.home.id };
     const missing = found.home.missing(operation);
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");

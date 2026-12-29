@@ -49,6 +49,20 @@ test("the window, the command line and an agent's tool come through one gate and
 
 async function collect(orbit: Orbit) { const acts = []; for await (const some of orbit.store.log.all()) acts.push(...some); return acts.sort((a, b) => a.n - b.n); }
 
+test("a copy of a registered operation is unknown, not a request to switch its module on", { tags: ["ops.check-access"] }, async () => {
+  const { world, orbit } = await start(13), copy = { ...createTask };
+  ok(orbit.me.may(createTask).yes);
+  const may = orbit.me.may(copy);
+  ok(!may.yes);
+  strictEqual(may.code, "unknown");
+  strictEqual(may.module, undefined);
+  await rejects(world.finish(orbit.me.call(copy, { title: "no" })), reason("unknown"));
+  await world.finish(orbit.me.call(switchModule, { module: "tasks", on: false, for: "person" }, { press: orbit.press() }));
+  const off = orbit.me.may(createTask);
+  ok(!off.yes);
+  deepStrictEqual([off.code, off.module], ["off", "tasks"]);
+});
+
 test("only the person in the window does what only a person may do", async () => {
   const { world, orbit } = await start(2), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
   const { out: { id } } = await world.finish(agent.call(createTask, { title: "Work" }));
