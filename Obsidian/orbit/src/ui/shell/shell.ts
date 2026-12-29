@@ -542,7 +542,7 @@ export class Shell extends Component {
   #told(work: Promise<unknown>, context?: RefusalContext) {
     const { here } = this;
     work.catch(error => {
-      if (isUnsaid(error)) console.error(error);
+      if (isUnsaid(error) && !isQuiet(error)) console.error(error);
       this.#refused(error, here, context);
     });
   }

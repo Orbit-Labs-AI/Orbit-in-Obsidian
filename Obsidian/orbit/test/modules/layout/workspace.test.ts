@@ -21,8 +21,10 @@ import {
   type SidebarSnapshot,
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
-import { contract, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
+import { guardModule, pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { contract, give, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
+import guardImpl from "../../../src/modules/guard/index.ts";
 import { undoLayout } from "../../../src/modules/layout/feedback.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import {
@@ -107,6 +109,7 @@ function createFakeWorkspaceHost(options: {
   let rightTabs = [...(options.rightTabs ?? ["backlink", "orbit-inbox.main"])];
   let watchHandlers: Parameters<NonNullable<LayoutHost["watchWorkspace"]>>[0] | null = null;
   let lastOpenMode: "append" | "replace" | null = null;
+  const openCalls: { readonly paths: readonly string[]; readonly active: string | null; readonly mode: "append" | "replace" }[] = [];
 
   const host: LayoutHost = {
     desktop: options.desktop ?? true,
@@ -120,9 +123,11 @@ function createFakeWorkspaceHost(options: {
     saveEditors: async () => { editorsSaved += 1; },
     getWorkspaceLayout: () => JSON.parse(JSON.stringify(layout)) as Record<string, unknown>,
     changeWorkspaceLayout: async next => { layout = JSON.parse(JSON.stringify(next)) as Record<string, unknown>; },
+    hasNote: path => existing.has(path),
     getOpenMarkdownTabs: () => ({ paths: [...openPaths], active: activePath }),
     openMarkdownTabs: async (paths, active, mode) => {
       lastOpenMode = mode;
+      openCalls.push({ paths: [...paths], active, mode });
       let opened = 0;
       let skippedMissing = 0;
       if (mode === "replace") openPaths = [];
@@ -165,6 +170,7 @@ function createFakeWorkspaceHost(options: {
     getRightTabs: () => rightTabs,
     getOpenPaths: () => openPaths,
     getLastOpenMode: () => lastOpenMode,
+    getOpenCalls: () => openCalls,
     setDragging: (v: boolean) => { dragging = v; },
     setUnsavedDraft: (v: boolean) => { unsavedDraft = v; },
     setOpenPaths: (p: string[], a: string | null) => { openPaths = p; activePath = a; },
@@ -182,10 +188,45 @@ async function bootDevice(
     role?: "member" | "maintainer";
     device?: Device;
     panels?: readonly Module[];
+    privateFolders?: readonly string[];
   } = {},
 ) {
-  const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }, ...options.panels ?? []];
-  const dev = options.device ?? new Device(world, modules);
+  const extraPrivate = options.privateFolders;
+  const guardMod: readonly Module[] = extraPrivate ? [{
+    of: contract({
+      id: "guard",
+      name: { zh: "保护", en: "Guard" },
+      what: { zh: "保护", en: "Guard" },
+      gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
+    }),
+    load: async () => ({
+      default: implement(
+        contract({
+          id: "guard",
+          name: { zh: "保护", en: "Guard" },
+          what: { zh: "保护", en: "Guard" },
+          gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
+        }),
+        () => ({
+          gives: {
+            "guard.check": {
+              generation: 1,
+              limit: 0,
+              excluded: () => false,
+              beforeWrite: async () => {},
+              privacy: (path, ignored = false) => pathPrivacy(path, { folder: "", additional: extraPrivate, ignored }),
+              ignoresChanged() {},
+              delivered() {},
+              going: async () => new Map(),
+              coming: async () => new Map(),
+            } satisfies Guard,
+          },
+        }),
+      ),
+    }),
+  }] : [{ of: guardModule, load: async () => ({ default: guardImpl }) }];
+  const modules: readonly Module[] = [...guardMod, { of: layoutModule, load: async () => ({ default: layoutImpl }) }, ...options.panels ?? []];
+  const dev = options.device ?? new Device(world, modules, "me", { carrier: { ...carrier(() => false), kind: "obsidian-sync" } });
   let orbit!: Orbit;
   const base = dev.setup();
   orbit = await world.finish(Orbit.open(dev.host(), modules, {
@@ -194,6 +235,7 @@ async function bootDevice(
     environment: { device: fake.host.desktop ? "computer" : "phone", ...(options.role === "maintainer" ? { role: "maintainer" as const } : {}) },
     services: [...(base.services ?? []), offer(layoutHost, fake.host), offer(screens, fakeScreens(() => orbit))],
   }));
+  await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
   return { dev, orbit };
@@ -478,9 +520,15 @@ describe("in a team, what one person has open or opens stays on the device", { t
     assert.deepEqual(set, { count: 1, leftOut: [1] });
     await assert.rejects(
       () => world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [pay] }, { press: orbit.press() })),
-      (e: unknown) => e instanceof Refusal && e.reason === "not-shared" && e.says.en.includes("Private/Secret pay.md"),
-      "an empty list never takes the place of the one that stands",
+      (e: unknown) => e instanceof Refusal && e.reason === "not-shared"
+        && !e.says.en.includes("Secret pay") && !e.says.zh.includes("Secret pay") && !e.message.includes("Secret pay"),
+      "an empty list never takes the place of the one that stands and never repeats the private path",
     );
+    const sharedNote = { kind: "note", target: "Notes/Team welcome.md", place: "tab" } as const;
+    const withShared = (await world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [sharedNote, pay] }, { press: orbit.press(), key: "team-list-shared" }))).out;
+    assert.deepEqual(withShared, { count: 1, leftOut: [2] });
+    const resetBack = (await world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [board] }, { press: orbit.press(), key: "team-list-board" }))).out;
+    assert.deepEqual(resetBack, { count: 1, leftOut: [] });
     assert.deepEqual((await world.finish(orbit.me.call(openStartupViews, { scope: "team" }))).out.opened, ["board.view"]);
 
     const sidebars = sampleSnapshot("Files");
@@ -519,7 +567,7 @@ describe("after the start is over", { tags: ["layout.account-tabs", "layout.side
 describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
   it("only the same person's other device sees private handoffs; a later team sees no note in the shared log", async () => {
     const world = new World(112), hub = new Hub(world), fake = createFakeWorkspaceHost({ openPaths: ["Notes/First.md"] });
-    const a = await bootDevice(world, fake), b = await bootDevice(world, createFakeWorkspaceHost());
+    const a = await bootDevice(world, fake), b = await bootDevice(world, createFakeWorkspaceHost({ existingFiles: ["Notes/First.md", "Notes/Second.md"] }));
     for (const path of ["Notes/First.md", "Notes/Second.md"]) {
       fake.setOpenPaths([path], path);
       fake.triggerLayoutChange();
@@ -565,7 +613,7 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
 
   it("Git alone keeps tabs local and offers none, even after switching from Sync", async () => {
     const world = new World(117), route = { ...carrier(() => false), kind: "obsidian-sync" as "obsidian-sync" | "git" };
-    const dev = new Device(world, [], "me", { carrier: route }), fake = createFakeWorkspaceHost({ openPaths: ["Notes/Here.md"] });
+    const dev = new Device(world, [], "me", { carrier: route }), fake = createFakeWorkspaceHost({ openPaths: ["Notes/Here.md"], existingFiles: ["Notes/Here.md", "Notes/There.md"] });
     const { orbit } = await bootDevice(world, fake, { device: dev });
     const other = await bootDevice(world, createFakeWorkspaceHost({ openPaths: ["Notes/There.md"] }));
     const hub = new Hub(world);
@@ -573,7 +621,8 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     await world.finish(hub.meet(other.dev, "sync"));
     await world.finish(hub.meet(dev, "sync"));
     await world.finish(orbit.store.look());
-    assert.equal((await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots.length, 1);
+    const initial = (await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots;
+    assert.equal(initial.length, 1);
     route.kind = "git";
     const settings: Line[] = [];
     orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
@@ -582,6 +631,10 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     await world.finish(orbit.leaving());
     await world.finish(orbit.still());
     assert.deepEqual((await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots, []);
+    await assert.rejects(
+      () => world.finish(orbit.me.call(openDeviceTabs, { snapshotKey: initial[0]!.snapshotKey }, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "missing-snapshot",
+    );
     assert.ok([...orbit.me.all(deviceState)].some(row => row.openTabs.includes("Notes/Here.md")));
     assert.ok(!dev.disk.names().some(name => name.startsWith("log/") && dev.disk.peek(name)?.includes("Notes/Here.md")));
     assert.ok(dev.disk.names().some(name => name.startsWith("private/log/") && dev.disk.peek(name)?.includes("Notes/Here.md")));
@@ -621,7 +674,7 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
 
     const offers = (await world.finish(b.orbit.me.call(listDeviceTabs, {}))).out.snapshots;
     assert.equal(offers.length, 1);
-    assert.deepEqual(offers[0]!.paths, ["Notes/a.md", "Notes/missing.md"]);
+    assert.deepEqual(offers[0]!.paths, ["Notes/a.md"]);
     assert.equal(offers[0]!.paths.includes("Private/secret.md"), false);
     assert.ok(JSON.stringify(offers[0]).length <= 2048);
 
@@ -653,14 +706,16 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     await world.finish(agent.call(saveTabHandoff, {
       deviceName: "Desk",
       form: "computer",
-      paths: ["Notes/a.md", "Private/secret.md", "Notes/a.md"],
+      paths: ["Notes/a.md", "Private/secret.md", "私有/日记.md", "Notes/a.md"],
       active: "Private/secret.md",
     }));
     const key = orbit.person + "--" + orbit.store.device;
     const row = orbit.me.get(tabHandoff, key);
+    assert.equal(row?.$.private, true);
     assert.deepEqual(row?.paths, ["Notes/a.md"]);
     assert.equal(row?.active, "Notes/a.md");
     assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Private/secret.md")));
+    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("私有/日记.md")));
 
     await world.finish(agent.call(saveTabHandoff, {
       deviceName: "Desk",
@@ -673,5 +728,79 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     assert.equal(cleared?.active, null);
     assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Private/only.md")));
     await world.finish(orbit.close());
+  });
+
+  it("openDeviceTabs filters private paths and private active tab before calling the host and counts them as skipped", async () => {
+    const world = new World(145);
+    const fakeB = createFakeWorkspaceHost({
+      openPaths: ["Notes/b.md"],
+      existingFiles: ["Notes/a.md", "Notes/b.md", "Private/secret.md", "私有/日记.md", "Diaries/today.md"],
+    });
+    const b = await bootDevice(world, fakeB, { workspace: { kind: "solo", name: "Mine" }, privateFolders: ["Diaries"] });
+    const mixedKey = `${b.orbit.person}--remote-mixed`;
+    await world.finish(b.orbit.store.commit({
+      by: { person: b.orbit.person }, via: "sync", op: saveTabHandoff.id,
+      do: [{
+        in: tabHandoff.id, id: mixedKey, made: true, seen: [],
+        set: {
+          key: mixedKey, person: b.orbit.person, device: "remote-mixed", deviceName: "Studio Mac", form: "computer",
+          paths: ["Notes/a.md", "Private/secret.md", "私有/日记.md", "Diaries/today.md", "Notes/missing.md"],
+          active: "Private/secret.md",
+          savedAt: new Date(world.now + 1_000).toISOString(),
+        },
+      }],
+    }, undefined, undefined, true));
+
+    const listed = (await world.finish(b.orbit.me.call(listDeviceTabs, {}))).out.snapshots;
+    assert.deepEqual(listed.map(one => ({ paths: one.paths, active: one.active })), [{ paths: ["Notes/a.md"], active: "Notes/a.md" }]);
+
+    const opened = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: mixedKey }, { press: b.orbit.press() }))).out;
+    assert.deepEqual(fakeB.getOpenCalls(), [{ paths: ["Notes/a.md"], active: "Notes/a.md", mode: "append" }]);
+    assert.deepEqual(opened, { opened: 1, skippedMissing: 4 });
+    assert.deepEqual(fakeB.getOpenPaths(), ["Notes/b.md", "Notes/a.md"]);
+
+    const allPrivateKey = `${b.orbit.person}--remote-private`;
+    await world.finish(b.orbit.store.commit({
+      by: { person: b.orbit.person }, via: "sync", op: saveTabHandoff.id,
+      do: [{
+        in: tabHandoff.id, id: allPrivateKey, made: true, seen: [],
+        set: {
+          key: allPrivateKey, person: b.orbit.person, device: "remote-private", deviceName: "Phone", form: "phone",
+          paths: ["Private/secret.md", "Diaries/today.md"],
+          active: "Private/secret.md",
+          savedAt: new Date(world.now + 2_000).toISOString(),
+        },
+      }],
+    }, undefined, undefined, true));
+    const skippedAll = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: allPrivateKey, mode: "replace" }, { press: b.orbit.press() }))).out;
+    assert.equal(fakeB.getOpenCalls().length, 1);
+    assert.deepEqual(skippedAll, { opened: 0, skippedMissing: 2 });
+    assert.deepEqual(fakeB.getOpenPaths(), ["Notes/b.md", "Notes/a.md"]);
+
+    const strayActiveKey = `${b.orbit.person}--remote-stray-active`;
+    await world.finish(b.orbit.store.commit({
+      by: { person: b.orbit.person }, via: "sync", op: saveTabHandoff.id,
+      do: [{
+        in: tabHandoff.id, id: strayActiveKey, made: true, seen: [],
+        set: {
+          key: strayActiveKey, person: b.orbit.person, device: "remote-stray-active", deviceName: "Tablet", form: "computer",
+          paths: ["Notes/a.md"],
+          active: "Private/not-in-paths.md",
+          savedAt: new Date(world.now + 3_000).toISOString(),
+        },
+      }],
+    }, undefined, undefined, true));
+    const strayResult = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: strayActiveKey }, { press: b.orbit.press() }))).out;
+    assert.deepEqual(fakeB.getOpenCalls().at(-1), { paths: ["Notes/a.md"], active: "Notes/a.md", mode: "append" });
+    assert.deepEqual(strayResult, { opened: 1, skippedMissing: 0 });
+
+    await world.finish(b.orbit.me.call(saveTabHandoff, {
+      deviceName: "Desk", form: "computer", paths: ["Notes/a.md", "Diaries/today.md"], active: "Diaries/today.md",
+    }));
+    const savedHere = b.orbit.me.get(tabHandoff, `${b.orbit.person}--${b.orbit.store.device}`);
+    assert.deepEqual(savedHere?.paths, ["Notes/a.md"]);
+    assert.equal(savedHere?.active, "Notes/a.md");
+
+    await world.finish(b.orbit.close());
   });
 });

@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
+import { guardModule } from "../../../src/contracts/guard.ts";
 import {
   layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, tabHandoff,
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, Refusal, type Act, type Module } from "../../../src/kernel/index.ts";
+import guard from "../../../src/modules/guard/index.ts";
 import layout from "../../../src/modules/layout/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layout }) }];
+const modules: readonly Module[] = [
+  { of: guardModule, load: async () => ({ default: guard }) },
+  { of: layoutModule, load: async () => ({ default: layout }) },
+];
 const first = "Notes/Salary review.md", second = "Notes/未发布预算.md", hidden = "Private/Care plan.md";
 const deviceName = "Studio laptop";
 const tabDetails = /Salary review|未发布预算|Care plan|Studio laptop|layout\.(?:save-tab-handoff|tab-handoff)/;
@@ -33,6 +38,7 @@ async function start(t: TestContext, device: Device, options: {
     })],
   }));
   t.after(async () => { await world.finish(orbit.close()); });
+  await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
   return {

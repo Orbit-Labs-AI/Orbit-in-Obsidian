@@ -76,10 +76,11 @@ export function withStartup(sides: { readonly left: SketchSide; readonly right: 
 const MOST_NOTES = 8;
 /** Notes of another device beside those that are open here. */
 export function notesOf(paths: readonly string[], open: ReadonlySet<string>, naming: Naming): readonly SketchPanel[] {
-  const names = paths.map(pageName), twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
-  const rows = paths.map((path, index): SketchPanel => ({
+  const present = paths.filter(path => naming.has(path));
+  const names = present.map(pageName), twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  const rows = present.map((path, index): SketchPanel => ({
     name: written(twice.has(names[index]!) ? withoutMarkdownExtension(path) : names[index]!),
-    ...(naming.has(path) ? open.has(path) ? {} : { is: "new" as const } : { is: "missing" as const }),
+    ...(open.has(path) ? {} : { is: "new" as const }),
   }));
   const rest = rows.length - MOST_NOTES;
   return rest > 1 ? [...rows.slice(0, MOST_NOTES), { name: [`还有 ${rest} 篇`, `and ${rest} more`], icon: "ellipsis" }] : rows;

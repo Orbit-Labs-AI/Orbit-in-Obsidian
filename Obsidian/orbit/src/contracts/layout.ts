@@ -40,6 +40,7 @@ const leftOut = list(whole(1, 20), 20, {
 const layoutGuardsRefuses = {
   "drag-in-progress": { zh: "正在拖放中，请松手后再切换布局。", en: "A drag is in progress; change layout when it ends." },
   "unsaved-draft": { zh: "笔记之外存在未保存的草稿，请先保存或关闭后再继续。", en: "Unsaved text is open outside a note; save or close it first." },
+  "save-failed": { zh: "未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。", en: "Could not save open notes, so the current window was left unchanged to avoid losing work." },
 } as const;
 
 export const startupEntryShape = shape({ kind: one("view", "note"), target: text(400), place: one("tab", "left", "right"), state: maybe(json(4_000)) });
@@ -106,7 +107,7 @@ export interface LayoutHost {
   getWorkspaceLayout?(): Record<string, unknown> | null;
   changeWorkspaceLayout?(next: Record<string, unknown>): Promise<void>;
   getOpenMarkdownTabs?(): { readonly paths: readonly string[]; readonly active: string | null };
-  openMarkdownTabs?(paths: readonly string[], active: string | null, mode: "append" | "replace"): Promise<{ readonly opened: number; readonly skippedMissing: number }>;
+  openMarkdownTabs?(paths: readonly string[], active: string | null, mode: "append" | "replace", allow?: (path: string) => boolean): Promise<{ readonly opened: number; readonly skippedMissing: number }>;
   openStartupEntry?(entry: StartupEntry): Promise<boolean>;
   registeredViews?(): readonly string[];
   rightSidebarTypes?(): readonly string[];
@@ -229,7 +230,7 @@ export const openDeviceTabs = operation({
   what: { zh: "按追加（默认）或替换方式打开其他设备的非私有现有笔记；替换前检查拖放与未保存草稿并先保存编辑器。", en: "Opens non-private existing notes from another device (append by default; replace checks drag/draft guards and saves editors first)." },
   input: shape({ snapshotKey: text(180), mode: maybe(one({ append: { zh: "在旁边打开", en: "Open alongside" }, replace: { zh: "替换当前标签页", en: "Replace open tabs" } })) }),
   output: shape({ opened: whole(0, 40), skippedMissing: whole(0, 40) }),
-  refuses: { ...layoutGuardsRefuses, "missing-snapshot": { zh: "找不到该设备的标签页记录。", en: "No tab handoff record found for that device." } },
+  refuses: { ...layoutGuardsRefuses, "missing-snapshot": { zh: "找不到该设备的标签页记录。", en: "No tab handoff record found for that device." }, "open-failed": { zh: "未能打开所选笔记，请稍后重试。", en: "Could not open the selected notes; try again later." } },
   says: ({ mode }, lang) => lang === "zh" ? (mode === "replace" ? "用其他设备的标签页替换当前标签页" : "在旁边打开其他设备的标签页") : (mode === "replace" ? "Replace current tabs with tabs from another device" : "Open tabs from another device alongside current tabs"),
 });
 export const openOffers = operation({
