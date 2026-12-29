@@ -47,6 +47,8 @@ export type Example = {
   readonly press?: true;
   /** Height of the view into which the example is mounted, as a pane has one. */
   readonly height?: string;
+  /** A person opens a second column beside the first one here, which the one-centre check allows from 900 px on. */
+  readonly beside?: true;
 };
 export const Standing = createContext<Ground | null>(null);
 
