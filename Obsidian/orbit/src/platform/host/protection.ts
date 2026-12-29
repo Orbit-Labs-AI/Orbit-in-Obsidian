@@ -14,7 +14,7 @@ export interface Protection extends KeptVersions {
 const note = /\.(?:md|markdown)[. ]*$/i;
 const changed = () => new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已变化，请检查后重试。" });
 
-export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean): Protection {
+export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean, desktop?: boolean): Protection {
   const { vault } = app;
   const local = () => {
     const open = storage();
@@ -22,7 +22,7 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
     return open;
   };
   const configDir = vault.configDir || ".obsidian";
-  const physical = physicalVaultCheck(vault.adapter, configDir);
+  const physical = physicalVaultCheck(vault.adapter, configDir, desktop);
   const excluded = (path: string, origin?: Origin) => {
     if (isProtectedVaultPath(path, configDir)) return true;
     if (origin?.is === "typed") return false;

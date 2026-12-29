@@ -196,7 +196,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const time = createClock(window, document, signal, !desktop);
 
   let guard: Guard | undefined;
-  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true);
+  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
   const filesCtrl = createObsidianFiles({
     protection: protectedFiles,
     app,
