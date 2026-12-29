@@ -36,7 +36,6 @@
 {"old":"team/orbit-sync/record/<config>/plugins/orbit-sync/config-state.json","reader":"Obsidian/orbit/src/modules/transfer/surface.ts#readSources","test":"Obsidian/orbit/test/platform/host/review.test.ts#config-state.json"}
 {"old":"team/orbit-sync/record/<config>/plugins/orbit-sync/local.json","reader":"Obsidian/orbit/src/modules/transfer/surface.ts#readSources","test":"Obsidian/orbit/test/platform/host/review.test.ts#local.json"}
 {"old":"team/orbit-sync/record/Tools/obsidian/plugins/<id>.json","reader":"Obsidian/orbit/src/platform/host/location.ts#workspace","test":"Obsidian/orbit/test/modules/transfer/places.test.ts#Tools/obsidian/plugins/orbit-board.json"}
-{"old":"team/orbit-sync/record/Tools/obsidian/registries.json","reader":"Obsidian/orbit/src/modules/transfer/surface.ts#TEAM_MANAGED_FILES","test":"Obsidian/orbit/test/modules/transfer/places.test.ts#whatever an old build has kept is taken over by somebody or stays for a reason"}
 {"old":"work/decision.manual-result","why":"Gone since 0.0.2; the reader of old votes keeps a typed result that it still meets as the outcome."}
 {"old":"work/task.keep-both","to":"transfer.keep-both-tasks"}
 {"old":"work/task.legacy-list","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
