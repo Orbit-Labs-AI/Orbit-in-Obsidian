@@ -12,6 +12,6 @@ A suggestion leaves the choice to each person. If somebody has already made a ch
 
 ## Say what everybody sees first
 
-Any member in the team space can share a board starting point: set up the view, press its name and choose **Save view…**, or **Save as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
+Any member in the team space can share a board starting point: set up the view, open **More** at the top of the board and choose **Save view…**, or **Save view as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
 
 A recommended startup list opens automatically only where there is no saved window yet. On a computer, open **Window layout and tabs** to see a proposed layout. Each person can compare it with their own and choose **Apply this layout** or **Keep mine**. If they try it, **Undo** brings their sidebars back.

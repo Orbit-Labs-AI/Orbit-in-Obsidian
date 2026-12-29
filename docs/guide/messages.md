@@ -10,7 +10,7 @@ In the command palette, run **Open the message board**. Agent reports and notice
 
 Opening a message on the board marks it read in the [inbox](waiting.md) too. Choose **Put away** to move it into the folded group, or **Put back** to return it to the board. You can also mark it unread.
 
-Use the views **To me**, **To my agents** and **From me** above the list to see only those messages. At the right, **Unread** and **Waiting for a reply** show how many there are; press one to see only those. Search by title or text to find messages even after they leave the board.
+Use the views **To me** and **To my agents** above the list to see only those messages. What you wrote stands folded under **Written by me**. At the right, **Unread** and **Waiting for a reply** show how many there are; press one to see only those. Search by title or text to find messages even after they leave the board.
 
 ## Write a message
 

@@ -96,7 +96,6 @@ const audienceOptions = [
   { id: "all", label: words.all },
   { id: "to-me", label: words.toMe },
   { id: "to-my-agents", label: words.toMyAgents },
-  { id: "from-me", label: words.fromMe },
 ] as const;
 
 function bucketOrder(a: string, b: string): number {

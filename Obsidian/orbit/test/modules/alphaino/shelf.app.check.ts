@@ -65,6 +65,11 @@ await walk(session, hand, "chat shelf", async () => {
     await desk("say", "The harbour mooring fee is **40 crowns** at low tide and 55 at high tide.");
     await desk("finish");
     await said("40 crowns");
+    const below = await hand.run(() => [".orbit-chat-clip button", ".orbit-chat-line", ".orbit-composer-foot button"].map(part => {
+      const box = document.querySelector<HTMLElement>(".orbit-chat-writing " + part)!.getBoundingClientRect();
+      return Math.round(box.top + box.height / 2);
+    }));
+    assert.ok(Math.max(...below) - Math.min(...below) <= 2, "the clip, the model and Send stand in one line: " + below.join(", "));
     await hand.picture("1-centre");
 
     await hand.press("All chats", "All chats");
