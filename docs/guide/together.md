@@ -21,6 +21,8 @@ Orbit checks edit permissions before applying a choice: if you may not edit that
 
 ## Know who is in charge of a note
 
+If your team uses seven properties but has **Auto-record note authors** off, choose **New note**, pick the folder and check **Credit me on this note only**. Orbit lists you as the author, owner and reviewer. The next note starts unchecked, and your team’s setting stays off.
+
 Team notes keep seven ordered properties (`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`; see [Keep properties tidy](properties.md)). In Obsidian's Properties panel (or the note title bar while Properties is folded), open **Authors** or **Reviewers** to add or remove registered members (former members who left cannot be newly added, and **Authors** also offers the Agent marker), then close the list to save in one step. On an unowned note, adding yourself as an author does not grant handover rights.
 
 Only the current **Owner** or a maintainer (or an author while nobody owns the note) can choose another registered human member as **Owner** and confirm **Hand over**. An agent can never become owner. The handover is recorded in shared history and cannot be reversed by editor undo.

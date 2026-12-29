@@ -11,12 +11,13 @@ test("new note previews an existing folder, flags reserved names and offers auth
   const chrome = await openChrome();
   t.after(() => chrome.close());
   for (const [lang, theme, width, team] of [["en", "light", 1100, false], ["zh", "dark", 390, true], ["en", "dark", 390, false], ["zh", "light", 1100, true]] as const) {
-    const page = await chrome.page(server.url + "/test/modules/document/page/index.html?lang=" + lang + "&theme=orbit-" + theme + (team ? "&team" : ""));
+    const manual = team && width === 390;
+    const page = await chrome.page(server.url + "/test/modules/document/page/index.html?lang=" + lang + "&theme=orbit-" + theme + (team ? "&team" : "") + (manual ? "&manual" : ""));
     try {
       await page.size(width, width === 390 ? 844 : 800, width === 390);
-      const until = async (what: string) => {
+      const until = async (what: string, present = true) => {
         for (let step = 0; step < 120; step++) {
-          if (await page.run((word: string) => document.body.innerText.includes(word), what)) return;
+          if (await page.run((word: string) => document.body.innerText.includes(word), what) === present) return;
           await page.rest(40);
         }
         assert.fail(what + ": " + await page.run(() => document.body.innerText) + chrome.logs.slice(-4).join("\n"));
@@ -30,8 +31,14 @@ test("new note previews an existing folder, flags reserved names and offers auth
       await page.type(lang === "en" ? "Plan" : "计划");
       await until(lang === "en" ? "Harbour/Plan.md" : "港口/计划.md");
       await until(lang === "en" ? "Harbour" : "港口");
-      await page.run(() => new Promise<void>(done => { const look = () => /Windows/.test(document.body.innerText) ? setTimeout(look, 40) : done(); look(); }));
+      await until("Windows", false);
       assert.equal(await page.run(() => /合著|co-author/i.test(document.body.innerText)), team);
+      assert.equal(await page.run(() => document.querySelector<HTMLInputElement>(".orbit-checkbox input")?.checked ?? null), manual ? false : null);
+      if (manual) {
+        await until("仅为这篇笔记署名");
+        await page.click(await page.at(".orbit-checkbox input"));
+        assert.ok(await page.run(() => document.querySelector<HTMLInputElement>(".orbit-checkbox input")!.checked));
+      }
       const overflow = await page.run(() => {
         const box = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
         const content = document.querySelector(".orbit-dialog-body")!;
