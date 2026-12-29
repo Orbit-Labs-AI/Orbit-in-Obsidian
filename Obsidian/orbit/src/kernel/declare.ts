@@ -7,7 +7,10 @@ import { checked, Refusal, type Json, type Type, type Words } from "./store/sche
 import { freeze } from "./store/table.ts";
 
 export type Feature = `${string}.${string}`;
-export interface Stamp { readonly act: ActId; readonly n: number; readonly at: string; readonly by: By; readonly device: string }
+export interface Stamp {
+  readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
+  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
+}
 
 export interface Property<T = any> {
   readonly kind: "property";
@@ -46,6 +49,7 @@ interface Base<I, O, P> {
   readonly with?: readonly Operation[];
   readonly feature: Feature;
   readonly agent: "may" | "asks" | "never";
+  readonly shown?: true;
   readonly refuses?: Readonly<Record<string, Words>>;
   readonly uses?: readonly Service[];
   readonly when?: When;
@@ -103,7 +107,7 @@ export interface Event<C extends AnyCollection = AnyCollection> {
   readonly replaces?: readonly string[];
 }
 export const event = <C extends AnyCollection>(spec: Omit<Event<C>, "kind">): Event<C> => ({ ...spec, kind: "event" });
-export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
+export type Happened<C = any> = Changed<C> & Pick<Act, "by" | "at" | "device" | "n"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
   readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
@@ -276,6 +280,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
   : [T] extends [string] ? (string extends T ? { readonly some: Words; readonly none?: Words } : { readonly [Option in T]: Words })
+  : [T] extends [string | null] ? { readonly some: Words; readonly none: Words; readonly undecided: Words }
   : [T] extends [number] ? { readonly some: Words; readonly none?: Words }
   : { readonly none: Words; readonly one: Words; readonly some: Words };
 export interface Setting<T = any> extends Meta {
@@ -299,6 +304,7 @@ export interface Contract {
   readonly guards?: true;
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
+  readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;

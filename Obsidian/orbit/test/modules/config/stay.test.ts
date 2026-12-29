@@ -8,23 +8,31 @@ import { firstLines } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { cards, holds } from "./registered.ts";
+import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
 const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
-async function open(person?: string) {
-  const world = new World(5), mac = new Device(world, modules, person), opened: unknown[] = [];
+async function open(person?: string, kind: "team" | "solo" = "solo") {
+  const all = [...modules, ...teamModules];
+  const world = new World(5), mac = new Device(world, all, person), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
+
+test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
+  for (const kind of ["solo", "team"] as const) {
+    const { rows } = await open("me", kind);
+    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+  }
+});
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
   const { world, orbit, opened, pages } = await open();

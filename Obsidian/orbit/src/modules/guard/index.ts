@@ -1,10 +1,10 @@
 import {
-  decideDeletions, deletionDecided, deletionLimit, guardModule, guardReasons, pathPrivacy, privateFolder,
-  setupFolder, validFolder, type Guard, type GuardReason, type Moving,
+  decideDeletions, deletionDecided, deletionLimit, guardModule, guardReasons, oldFolder, pathPrivacy, policyChanged, privateFolder,
+  setupFolder, type Guard, type GuardReason, type Moving,
 } from "../../contracts/guard.ts";
-import { digest, implement, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 
-type Direction = keyof Guard;
+type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
 type Loss = { path: string; device: string | null; version: string | undefined; record: boolean };
 interface Review {
@@ -22,25 +22,44 @@ const sharedRecord = (path: string) => /^Orbit\/log\//i.test(path) ||
   (/^(?:Agent\/)?Collaboration\//i.test(path) && !path.endsWith(".tmp"));
 
 function policy(context: Context) {
-  const team = context.workspace.kind === "team", row = context.get(settings, "guard");
-  const folder = row?.values[privateFolder.id] ?? (team ? null : "");
-  const additional = [context.setting(privateFolder)];
-  const limits: unknown[] = [context.setting(deletionLimit), row?.values[deletionLimit.id] ?? deletionLimit.normal];
-  let known = validFolder(folder);
-  for (const other of row?.$.open ?? []) {
-    if (other.is !== "other-value") known = false;
-    else if (other.field === "values/" + privateFolder.id) {
-      if (validFolder(other.value)) additional.push(other.value);
-      else known = false;
-    } else if (other.field === "values/" + deletionLimit.id) limits.push(other.value);
+  const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
+  const base = context.get(settings, "guard"), folders = new Set<string>();
+  let known = !team || base?.values[privateFolder.id] != null, limit = deletionLimit.normal;
+  function add(key: string, value: unknown) {
+    if (value == null) return;
+    if (key === privateFolder.id) {
+      const name = oldFolder(value);
+      if (name === undefined) known = false;
+      else if (name) folders.add(name.normalize("NFC").toLowerCase());
+    } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  const limit = Math.min(...limits.map(n => typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : 0), deletionLimit.normal);
-  return { folder: known && validFolder(folder) && additional.every(validFolder) ? folder : null, additional, limit };
+  for (const row of [base, me && context.get(settings, me), context.get(deviceSettings, "guard")]) {
+    if (!row) continue;
+    for (const [key, value] of Object.entries(row.values)) add(key, value);
+    for (const rival of row.$.open) {
+      if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
+      else known = false;
+    }
+  }
+  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit };
 }
 
 export default implement(guardModule, context => {
   const reviews = new Map<Direction, Review>();
-  let next = 0;
+  let next = 0, rules = policy(context), generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const changed = () => {
+    generation++;
+    reviews.clear();
+    context.emit(policyChanged, null);
+  };
+  const refresh = () => {
+    const updated = policy(context);
+    if (JSON.stringify(updated) === JSON.stringify(rules)) return;
+    rules = updated;
+    changed();
+  };
+  for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
+  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => pathPrivacy(path, { ...rules, ignored });
   const current = (rules: ReturnType<typeof policy>) => {
     const key = JSON.stringify(rules);
     return [...reviews.values()].filter(one => one.policy === key);
@@ -49,9 +68,9 @@ export default implement(guardModule, context => {
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
-    const rules = policy(context), held = new Map<string, GuardReason>(), missing = new Map<string, Loss>();
+    const held = new Map<string, GuardReason>(), missing = new Map<string, Loss>();
     const outgoing = direction === "going", old = reviews.get(direction);
-    const key = JSON.stringify(rules);
+    const key = JSON.stringify(rules), before = generation;
     let unexpected = false, overlapping = false, same = old?.policy === key;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
@@ -60,9 +79,9 @@ export default implement(guardModule, context => {
         context.signal.throwIfAborted();
       }
       const { path, ignored, tracked, gone, version } = file;
-      const privacy = pathPrivacy(path, { ...rules, ignored });
-      if (privacy === "private") held.set(path, tracked ? "shared-before" : ignored ? "excluded" : "private");
-      else if (privacy === "unknown" && outgoing) held.set(path, "unknown");
+      const scope = privacy(path, ignored);
+      if (scope === "private") held.set(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
+      else if (scope === "unknown" && (outgoing || ignored === null)) held.set(path, "unknown");
       else if (gone) {
         const record = sharedRecord(path);
         if (record && file.byOrbit && version) continue;
@@ -73,7 +92,7 @@ export default implement(guardModule, context => {
         same &&= !!version && previous?.version === version && previous.device === device;
       }
     }
-    if (old !== reviews.get(direction) || key !== JSON.stringify(policy(context)))
+    if (old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
     same &&= old?.files.size === missing.size;
     if (same && old?.decided) {
@@ -92,12 +111,15 @@ export default implement(guardModule, context => {
   };
 
   return {
-    gives: { "guard.check": { going: check("going"), coming: check("coming") } },
+    gives: { "guard.check": {
+      get generation() { return generation; }, privacy,
+      ignoresChanged(read) { lookup = read; changed(); },
+      going: check("going"), coming: check("coming"),
+    } },
     operations: {
       guardStatus({ offset = 0 }) {
-        const rules = policy(context);
         return {
-          limit: rules.limit, setup: rules.folder === null ? setupFolder : null,
+          limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
           git: { zh: "Git 同步和备份会先检查私有文件和删除。", en: "Git sync and backup check private files and deletions before sending." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
@@ -108,7 +130,7 @@ export default implement(guardModule, context => {
         };
       },
       decideDeletions: { async run({ batch, action }, turn) {
-        const review = current(policy(context)).find(one => one.batch === batch);
+        const review = current(rules).find(one => one.batch === batch);
         if (!review || review.decided) throw new Refusal("stale", decideDeletions.refuses!["stale"]!);
         review.decided = action;
         try { context.emit(deletionDecided, null, turn); }

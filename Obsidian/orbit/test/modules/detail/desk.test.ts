@@ -11,6 +11,7 @@ import { Page, type Rival } from "../../../src/modules/detail/page.ts";
 import { controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -157,7 +158,7 @@ test("Done on a page that somebody else has changed since one opened it asks fir
   strictEqual(me.get(tasks, key!)?.status, "done");
 });
 
-test("the tick of a subtask with open ones below asks the same question, and what is over since then is said", { tags: ["detail.subtasks"] }, async () => {
+test("the tick of a subtask with open ones below asks the same question, and what is over since then is said", async () => {
   const { world, me, make, open } = await alone(), [root, child] = await make({ title: "Book", subtasks: [{ title: "Chapter" }] }), [deep] = await make({ title: "Picture", parent: child }), page = await open(root!);
   const tick = page.rows["subtasks"]!.peek()![0]!.tick!.step!;
   await world.finish(page.take(tick, "click"));
@@ -195,7 +196,7 @@ test("a step is told with a way back, and undo takes back the last thing one did
   strictEqual(await world.finish(page.undo()), false);
 });
 
-test("subtasks are added at the end, moved by hand and taken out; five prerequisites are five steps, and one refusal stops no other", { tags: ["detail.subtasks"] }, async () => {
+test("subtasks are added at the end, moved by hand and taken out; five prerequisites are five steps, and one refusal stops no other", async () => {
   const { world, me, make, open } = await alone(), [key] = await make({ title: "Book" }), page = await open(key!), titles = () => page.rows["subtasks"]!.peek()!.map(row => row.title);
   for (const words of ["one", "two", "three"]) strictEqual(await world.finish(page.add("subtasks", { words })), true);
   deepStrictEqual(titles(), ["one", "two", "three"]);
@@ -297,7 +298,7 @@ test("killed at any write while a new task is created, there is one task in the 
   throw new Error("it was never finished");
 });
 
-test("next follows the list, a link comes back, and the list hears what is shown and where one ended", { tags: ["detail.trail"] }, async () => {
+test("next follows the list, a link comes back, and the list hears what is shown and where one ended", async () => {
   const { world, desk, said, shown, make, open } = await alone(), keys = [(await make({ title: "a" }))[0]!, (await make({ title: "b" }))[0]!, (await make({ title: "c" }))[0]!];
   await open(keys[0]!, keys);
   strictEqual(await world.finish(desk.go(1)), true);
@@ -413,7 +414,7 @@ test("a new task that is made only after one has gone on closes no other page, a
   strictEqual(desk.top?.key, other);
 });
 
-test("a task that lies below already is come back to, never shown twice: what the keys do is done to the one in sight", { tags: ["detail.trail"] }, async () => {
+test("a task that lies below already is come back to, never shown twice: what the keys do is done to the one in sight", async () => {
   const { world, me, desk, shown, make, open } = await alone(), [parent] = await make({ title: "Parent" }), [child] = await make({ title: "Child" });
   const first = await open(child!, [parent!, child!]);
   await open(parent!);
@@ -424,7 +425,7 @@ test("a task that lies below already is come back to, never shown twice: what th
   deepStrictEqual([me.get(tasks, child!)?.status, me.get(tasks, parent!)?.status], ["in-progress", "todo"]);
 });
 
-test("jumping two levels back over a page with unkept words asks once and lands on the chosen ancestor", { tags: ["detail.trail"] }, async () => {
+test("jumping two levels back over a page with unkept words asks once and lands on the chosen ancestor", async () => {
   const { world, desk, stays, make, open } = await alone();
   const [grand, parent] = await make({ title: "Grandparent", subtasks: [{ title: "Parent" }] }), [child] = await make({ title: "Child", parent });
   await open(grand!);
@@ -500,7 +501,7 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
-  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
   for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
@@ -779,4 +780,45 @@ test("the word for the state offers only states; Delete stands in All actions al
   const one = await alone(), [key] = await one.make({ title: "One" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page), of = (lines: readonly { readonly id: string; readonly section?: string }[]) => lines.filter(line => line.id === "detail.delete").map(line => line.section);
   deepStrictEqual([of(view.states() as never), of(view.rare() as never)], [[], ["danger"]]);
   ok(view.states().length > 2);
+});
+
+test("unknown writers and times say unknown in a team and never mention others alone", async () => {
+  const solo = await alone(), [sKey] = await solo.make({ title: "Solo" }) as [TaskKey], sView = viewOf(solo, await solo.open(sKey));
+  const unknownStamp = { act: "a.1", n: 1, device: null, old: { from: "dev23", place: "old.md", broughtBy: { person: "gh-bob" } } };
+  const datedUnknown = { ...unknownStamp, at: "2027-01-05T09:30:00Z" };
+  deepStrictEqual(sView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(!sView.wrote(datedUnknown)[1]!.includes("unknown"));
+  ok(!sView.wrote(datedUnknown)[1]!.includes("gh-bob"));
+  const { a } = await pair(), [tKey] = await a.make({ title: "Team" }) as [TaskKey], tView = viewOf(a, await a.open(tKey));
+  deepStrictEqual(tView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(tView.wrote(datedUnknown)[1]!.startsWith("unknown, "));
+  ok(!tView.wrote(datedUnknown)[1]!.includes("gh-bob"));
+});
+
+test("#4371: a live imported task without a known author shows Unknown for askedBy and unknown acceptor in a team, stays quiet alone, and omits askedBy on blank pages", async () => {
+  const { arrange } = await import("../../../src/modules/detail/rules.ts");
+  const { taskItem } = await import("../../../src/contracts/task.ts");
+  for (const mode of ["team", "solo"] as const) {
+    const one = mode === "team" ? await team() : await alone(), key = "task:old-live" as TaskKey;
+    const set = { title: "Old draft", status: "in-review", priority: "none", rank: "s", archived: false, editing: "asker" };
+    const sum = await one.orbit.store.hash(["book.md", null, null, null, set]);
+    await one.world.finish(one.orbit.store.commit({ by: { person: "gh-bob" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }));
+    const page = await one.open(key), now = page.now.peek()!;
+    if (now.fate !== "here") throw new Error(now.fate);
+    const ui = arrange(taskItem, taskItem.parts, now.values, new Set(), name => !now.mayNot.includes(name), mode);
+    const view = viewOf(one, page);
+    if (mode === "team") {
+      deepStrictEqual([now.values["askedBy"], now.values["acceptor"]], [null, null]);
+      ok(ui.facts.includes("askedBy"));
+      const list = view.facts(ui.facts) as { props?: { properties?: readonly { id: string; draw?: readonly [string, string] }[] } };
+      deepStrictEqual(list.props?.properties?.find(p => p.id === "askedBy")?.draw, ["未知", "Unknown"]);
+      ok(now.lines.some(line => line.words.en === "It waits for acceptance; the acceptor is unknown."));
+      await one.world.finish(one.desk.openNew("task.create", {}));
+      const blankUi = arrange(taskItem, {}, one.blank().values.peek(), new Set(), name => one.blank().may(name), "team");
+      strictEqual(blankUi.facts.includes("askedBy"), false);
+    } else {
+      strictEqual(ui.facts.includes("askedBy"), false);
+      ok(now.lines.every(line => !/unknown/i.test(line.words.en)));
+    }
+  }
 });

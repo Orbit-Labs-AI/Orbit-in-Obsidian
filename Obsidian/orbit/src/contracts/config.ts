@@ -180,6 +180,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Name | undefined>>
   : [T] extends [boolean] ? { readonly on: Name; readonly off: Name }
   : [T] extends [string] ? (string extends T ? { readonly some: Name; readonly none?: Name } : { readonly [Option in T]: Name })
+  : [T] extends [string | null] ? { readonly some: Name; readonly none: Name; readonly undecided: Name }
   : [T] extends [number] ? { readonly some: Name; readonly none?: Name }
   : { readonly none: Name; readonly one: Name; readonly some: Name };
 
@@ -481,7 +482,7 @@ const about = { feature: "config.unified-settings", agent: "may" } as const;
 export const openSettings = operation({
   ...about,
   id: "config.open",
-  name: { zh: "在 Orbit 的设置中查找", en: "Find in Orbit's settings" },
+  name: { zh: "在设置中查找", en: "Find in settings" },
   what: { zh: "打开 Obsidian 设置里的 Orbit in Obsidian，可以直接到某一页或某一项设置。", en: "Opens Orbit in Obsidian in Obsidian's settings, at a page or a setting if one is named." },
   does: "read",
   input: shape({ page: maybe(line(40)), setting: maybe(line(160)) }),
