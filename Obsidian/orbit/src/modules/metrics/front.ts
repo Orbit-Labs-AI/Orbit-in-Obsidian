@@ -40,10 +40,10 @@ export function front(place: string, widgets: readonly Widget[], seenBy: (widget
   });
   const overview = widgets.find(one => one.id === "overview"), daily = widgets.find(one => one.id === "daily");
   const now = overview && seenBy(overview), details = daily && seenBy(daily);
-  const beside = rest.length > 0 && h(ActionRow, { label: others, end: [
-    ...rest.slice(0, 2).map(({ id, label, onPress }) => h(Button, { key: id, label, onPress })),
-    rest.length > 2 && h(UnfoldingAction, { icon: "ellipsis", label: others, words: "icon", onPress: menu(rest.slice(2)) }),
-  ] }, main.draw(seen));
+  const button = ({ id, label, onPress }: (typeof rest)[number]) => h(Button, { key: id, label, onPress });
+  const beside = rest.length > 0 && h(ActionRow, { label: others, end: rest.length > 2
+    ? [button(rest[0]!), button(rest[1]!), h(UnfoldingAction, { icon: "ellipsis", label: others, words: "icon", onPress: menu(rest.slice(2)) })]
+    : [button(rest[0]!), rest.length === 2 && button(rest[1]!)] }, main.draw(seen));
   return [
     beside || main.draw(seen),
     trace(main, seen, annual),
