@@ -82,6 +82,8 @@ export interface Ready { act: Act; past: boolean; twin: boolean }
 export class Order {
   readonly erasedPrivate = new Map<string, Set<ActId>>();
   readonly erasedShared = new Map<string, Set<ActId>>();
+  readonly erasedDigests = new Map<ActId, string>();
+  readonly withheld = new Map<ActId, Set<string>>();
   erasedScope = (mine: boolean): Map<string, Set<ActId>> => mine ? this.erasedPrivate : this.erasedShared;
   hasErased = (): boolean => this.erasedPrivate.size > 0 || this.erasedShared.size > 0;
   isErased = (key: string, mine?: boolean): boolean => mine === undefined
@@ -172,7 +174,10 @@ export class Order {
 
   *replay(acts: Iterable<Act>): Iterable<Act> {
     const lines = new Map<ActId, Act>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
-    for (const act of acts) if (this.seen.has(act.act)) lines.set(this.name(act.act), act);
+    for (const act of acts) if (this.seen.has(act.act)) {
+      const root = this.name(act.act), prev = lines.get(root);
+      if (!prev || act.do.length > prev.do.length) lines.set(root, act);
+    }
     for (const [id, act] of lines) {
       const need = new Set(act.do.flatMap(parents).map(this.name).filter(key => lines.has(key) && key !== id));
       if (!need.size) ready.push(id); else wait.set(id, need.size);

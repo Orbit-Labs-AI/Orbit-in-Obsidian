@@ -1,5 +1,5 @@
 import type { Stamp } from "../declare.ts";
-import type { Act, By } from "./act.ts";
+import { canonical, type Act, type ActId, type By } from "./act.ts";
 import { targetKey, type Target } from "./erase.ts";
 import type { Log } from "./log.ts";
 
@@ -24,10 +24,10 @@ interface Evidence {
   readonly parents: Set<string>;
 }
 
-export async function evidenceFor(log: Log, targets: readonly Target[]): Promise<Map<string, Evidence>> {
+export async function evidenceFor(log: Log, targets: readonly Target[], handovers?: Act[]): Promise<Map<string, Evidence>> {
   const found = new Map<string, Evidence>();
   for (const target of targets) found.set(targetKey(target), { parents: new Set() });
-  for await (const act of log.sharedChanges(found)) {
+  for await (const act of log.sharedChanges(found, handovers)) {
     for (const change of act.do) {
       const proof = found.get(targetKey(change));
       if (!proof) continue;
@@ -45,10 +45,43 @@ export function confirmed(change: Act["do"][number], proof: Evidence, person: st
   return proof.author !== undefined && (admin || proof.author === person) && change.seen.some(id => proof.parents.has(id));
 }
 
-export async function reviewShared(log: Log, markers: readonly Act[], rights: EraseRights): Promise<Set<Act>> {
-  const found = await evidenceFor(log, markers.flatMap(act => act.do));
-  return new Set(markers.filter(marker => {
-    const admin = rights.maintains(marker.by.person) === true;
-    return marker.do.every(change => confirmed(change, found.get(targetKey(change))!, marker.by.person, admin));
-  }));
+function attestedFrom(handovers: readonly Act[], rights: EraseRights): Map<ActId, Set<string>> {
+  const attested = new Map<ActId, Set<string>>();
+  for (const act of handovers) {
+    if (act.by.agent || rights.maintains(act.by.person) !== true) continue;
+    for (const change of act.do) {
+      if (change.in !== "guard.maintainers" || change.id !== "roster:team") continue;
+      for (const [path, value] of Object.entries(change.set)) {
+        if (!path.startsWith("terms/") || !value || typeof value !== "object" || Array.isArray(value)) continue;
+        const list = (value as { erased?: unknown }).erased;
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+          const { act: id, sum } = item as { act?: unknown; sum?: unknown };
+          if (typeof id !== "string" || typeof sum !== "string" || !/^[0-9a-f]{64}$/.test(sum)) continue;
+          let sums = attested.get(id);
+          if (!sums) attested.set(id, sums = new Set());
+          sums.add(sum);
+        }
+      }
+    }
+  }
+  return attested;
+}
+
+export async function reviewShared(log: Log, markers: readonly Act[], rights: EraseRights): Promise<Map<Act, string>> {
+  const handovers: Act[] = [];
+  const found = await evidenceFor(log, markers.flatMap(act => act.do), handovers);
+  const attested = attestedFrom(handovers, rights);
+  const approved = new Map<Act, string>();
+  for (const marker of markers) {
+    const sum = await log.fullHash(canonical(marker));
+    const named = attested.get(marker.act)?.has(sum) === true;
+    if (!named && !log.signed.has(marker)) continue;
+    const admin = named || rights.maintains(marker.by.person) === true;
+    if (named || marker.do.every(change => confirmed(change, found.get(targetKey(change))!, marker.by.person, admin))) {
+      approved.set(marker, sum);
+    }
+  }
+  return approved;
 }

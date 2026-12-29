@@ -270,17 +270,19 @@ export function createMaintainersPart(
     const at = new Date(context.now()).toISOString();
     const changedMembers = !samePeople(current.maintainers, plan.members);
 
-    let termsPatch: Record<string, { at: string; before: string[]; after: string[] } | null> | undefined;
+    type TermPatch = { at: string; before: string[]; after: string[]; erased?: { act: string; sum: string }[] };
+    let termsPatch: Record<string, TermPatch | null> | undefined;
     if (changedMembers) {
       const currentTerms = existing?.terms ?? {};
       const entries = Object.entries(currentTerms);
-      const patch: Record<string, { at: string; before: string[]; after: string[] } | null> = {};
+      const patch: Record<string, TermPatch | null> = {};
       if (entries.length >= MAX_TERMS) {
         entries.sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
         for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
       }
+      const erased = [...context.acceptedErases()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([act, sum]) => ({ act, sum }));
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members] };
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 
@@ -299,7 +301,7 @@ export function createMaintainersPart(
       });
     } else {
       const initialTerms = termsPatch
-        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, { at: string; before: string[]; after: string[] }] => entry[1] !== null))
+        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, TermPatch] => entry[1] !== null))
         : {};
       tx.create(maintainerRoster, {
         administrator: plan.administrator,

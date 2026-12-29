@@ -256,3 +256,96 @@ test("private and shared erasures stay isolated even when record IDs collide", {
   equal(ann5bWarm.store.table(tasks).fate("task:p1"), "here");
   equal(ann5bWarm.store.table(tasks).get("task:p1")?.$.private, false);
 });
+
+test("handover attestation survives warm restart and multi-hop handover while rejecting forged handovers and altered marker digests", { tags: ["store.erase-shared"] }, async t => {
+  const open = team(t), adminDisk = new Disk(), adminLocal = new Disk();
+  const admin = await open("admin", { admin: "admin", disk: adminDisk, local: adminLocal });
+  const bob = await open("bob", { admin: "admin" }), carol = await open("carol", { admin: "admin" }), cy = await open("cy", { admin: "admin" });
+  const id = await cy.comment("must stay erased");
+  const keepId = await cy.create("must not be erased", "task:keep");
+  await admin.handOver({ add: ["bob", "carol"] });
+  await admin.receive(cy.files());
+  await bob.receive([...cy.files(), ...admin.files()]);
+  await bob.erase(id, comments.id);
+  const bobMarker = decode(bob.files().find(f => decode(f).some(a => a.erase))!)[0]!;
+  await admin.receive(bob.files());
+  await admin.store.saveNow();
+  await admin.orbit.close();
+  const admin2 = await open("admin", { admin: "admin", disk: adminDisk, local: adminLocal });
+  await admin2.handOver({ remove: ["bob"] });
+  await carol.receive([...cy.files(), ...bob.files(), ...admin2.files()]);
+  equal(carol.store.isErased(comments.id, id), true);
+  await admin2.handOver({ successor: "carol" });
+  await carol.receive(admin2.files());
+  await carol.handOver({ remove: ["admin"] });
+  const forgedErase = {
+    v: 1, act: "ffffffffffff.1", n: 99, at: "2026-01-01T12:00:00.000Z", device: bob.store.device,
+    by: { person: "bob" }, via: "window", op: "store.erase", erase: [{ in: tasks.id, id: keepId }],
+    do: [bob.store.table(tasks).change(keepId, { $gone: true })],
+  };
+  const alteredMarker = {
+    ...bobMarker, erase: [{ in: tasks.id, id: keepId }],
+    do: [bob.store.table(tasks).change(keepId, { $gone: true })],
+  };
+  const signAct = async (who: typeof bob, act: unknown, name: string): Promise<[string, string]> => {
+    const line = JSON.stringify(act) + "\n";
+    const raw = line + JSON.stringify({
+      seal: who.keys.id, of: 1, sum: hash(line).slice(0, 20), sig: await who.keys.sign("orbit/log/1\n" + line),
+    }) + "\n";
+    return ["log/" + who.store.device + "/" + name + "." + hash(raw).slice(0, 20) + ".jsonl", raw];
+  };
+  const forgedHandover = {
+    v: 1, act: "ffffffffffff.2", n: 100, at: "2026-01-01T12:00:01.000Z", device: bob.store.device,
+    by: { person: "bob" }, via: "window", op: "guard.hand-over-maintainers",
+    do: [{
+      in: "guard.maintainers", id: "roster:team", seen: [],
+      set: {
+        "terms/forged": {
+          at: "2026-01-01T12:00:01.000Z", before: ["admin", "bob"], after: ["carol"],
+          erased: [{ act: forgedErase.act, sum: hash(JSON.stringify(forgedErase)) }],
+        },
+      },
+    }],
+  };
+  const forgedFiles = [
+    await signAct(bob, forgedErase, "ffffffffffff-1-1"),
+    await signAct(bob, forgedHandover, "ffffffffffff-2-2"),
+    await signAct(bob, alteredMarker, "altered-1-1"),
+  ];
+  const late = await open("late", { admin: "admin", disk: carol.disk.fork() });
+  await late.receive(forgedFiles);
+  equal(late.store.isErased(comments.id, id), true);
+  equal(late.store.table(comments).get(id), undefined);
+  equal(late.store.isErased(tasks.id, keepId), false);
+  equal(late.title(keepId), "must not be erased");
+});
+
+test("an unauthorized redacted act keeps siblings visible while a later whole copy still wins across edits, restarts, and cold rebuilds", { tags: ["store.erase-shared"] }, async t => {
+  const open = team(t), ann = await open("ann");
+  const id = await ann.create("whole original words"), whole = ann.piece(id);
+  await ann.store.commit({ by: { person: "ann" }, op: "tasks.edit", via: "window", do: [
+    ann.store.table(tasks).change(id, { status: "done" }),
+  ] });
+  const editFile = ann.files().find(f => decode(f).some(a => a.op === "tasks.edit"))!;
+  await ann.erase(id);
+  const masked = ann.piece(id);
+  const forged = encode(decode(masked), "log/" + ann.store.device + "/joined");
+  const disk = new Disk(), local = new Disk();
+  const peer = await open("bob", { disk, local });
+  await peer.receive([forged]);
+  equal(peer.title(id + "-sibling"), "still here");
+  equal(peer.title(id), undefined);
+  await peer.receive([editFile]);
+  await peer.store.saveNow();
+  await peer.orbit.close();
+  const warm = await open("bob", { disk, local });
+  equal(warm.title(id + "-sibling"), "still here");
+  await warm.receive([whole]);
+  equal(warm.title(id), "whole original words");
+  equal(warm.store.table(tasks).get(id)?.status, "done");
+  equal(warm.title(id + "-sibling"), "still here");
+  const cold = await open("cy", { disk: warm.disk.fork() });
+  equal(cold.title(id), "whole original words");
+  equal(cold.store.table(tasks).get(id)?.status, "done");
+  equal(cold.title(id + "-sibling"), "still here");
+});

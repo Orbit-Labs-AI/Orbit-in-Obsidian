@@ -20,6 +20,8 @@ type File = [name: string, holds: string | null, length: number, joined?: number
 export interface Head {
   erased?: [string, ActId | ActId[]][];
   erasedShared?: [string, ActId[]][];
+  eraseDigests?: [ActId, string][];
+  withheld?: [ActId, string[]][];
   copyWork?: { readonly device: string; readonly pending: ActId[] };
   pendingEraseFiles?: string[];
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
@@ -111,8 +113,15 @@ export class Store {
   readonly #sharedFiles = new Set<string>();
   readonly #recheck = new Set<string>();
   readonly #neededForErase = new Set<string>();
+  readonly #seenEvidence = new Set<ActId>();
   readonly #sharedMasks = new Map<ActId, [Act, boolean]>();
   readonly #approved = new WeakSet<Act>();
+
+  acceptedErases(): ReadonlyMap<ActId, string> {
+    const out = new Map<ActId, string>();
+    for (const [id, sum] of this.#order.erasedDigests) if (!this.privateAct(id)) out.set(id, sum);
+    return out;
+  }
 
   shareErase(rights: EraseRights, signal: AbortSignal): () => void {
     this.log.rights = rights;
@@ -150,12 +159,14 @@ export class Store {
     if (this.#stop.aborted) return;
     for (const [act, past, file] of markers) {
       if (this.knows(act.act)) continue;
-      if (rights !== this.log.rights || !valid?.has(act)) {
+      const sum = rights === this.log.rights ? valid?.get(act) : undefined;
+      if (!sum) {
         this.#sharedFiles.add(file);
         for (const change of act.do) this.#neededForErase.add(targetKey(change));
         continue;
       }
       if (act.do.some(c => c.seen.some(id => this.privateAct(id)))) continue;
+      this.#order.erasedDigests.set(act.act, sum);
       this.#approved.add(act);
       this.#receive(act, past, false);
     }
@@ -200,10 +211,27 @@ export class Store {
     if (act.op === "store.erase" && !act.erase && act.do.some(c => c.in !== "ops.reaches")) return;
     if (mine && act.erase && (act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
       || !this.#eraseTrusted(act) || !this.#privateTargets(act))) return;
-    if (!mine && act.erase && !this.#approved.has(act) && (!this.log.signed.has(act) ||
+    if (!mine && act.erase && !this.#approved.has(act) && (!this.#order.erasedDigests.has(act.act) && !this.log.signed.has(act) ||
       !act.do.every(c => this.#order.erasedBy(targetKey(c), act.act, false)))) return;
-    if (act.redacted && (!mine && !this.log.signed.has(act) ||
-      act.do.some(c => c.redacted && !this.#order.erasedBy(targetKey(c), c.redacted.by, mine)))) return;
+    if (act.redacted) {
+      if (mine) {
+        if (act.do.some(c => c.redacted && !this.#order.erasedBy(targetKey(c), c.redacted.by, true))) return;
+      } else {
+        const signed = this.log.signed.has(act);
+        const kept = act.do.filter(c => !c.redacted || signed && this.#order.erasedBy(targetKey(c), c.redacted.by, false));
+        if (kept.length < act.do.length) {
+          if (!kept.length) return;
+          const by = [...new Set(kept.flatMap(c => c.redacted ? [c.redacted.by] : []))].sort();
+          const { redacted, ...rest } = act;
+          const partial: Act = by.length
+            ? { ...rest, do: kept, redacted: { ...redacted, by } }
+            : redacted.job
+              ? { ...rest, do: kept, redacted: { ...redacted, by: [] } }
+              : { ...rest, do: kept };
+          return redact(partial, this.#order.erasedShared, this.#order.name);
+        }
+      }
+    }
     return redact(act, this.#order.erasedScope(mine), this.#order.name);
   };
   async #ensureLoaded(collectionId: string): Promise<{ readonly table: Table | undefined; readonly loaded: AnyCollection | undefined }> {
@@ -262,6 +290,7 @@ export class Store {
       if (!mine) this.#approved.add(saved);
       input.onCommitted?.(saved.act);
     });
+    if (!mine) this.#order.erasedDigests.set(act.act, await this.log.fullHash(canonical(act)));
     this.#redacting = true;
     try { await this.#scrubErased(); }
     finally { this.#redacting = false; }
@@ -425,10 +454,16 @@ export class Store {
       this.#deferred.delete(id);
       this.#receive(line, past, true);
     }
-    if (!mine) for (const [id, [line, past]] of this.#sharedMasks) {
-      if (!this.#readAct(line, false)) continue;
-      this.#sharedMasks.delete(id);
-      this.#receive(line, past, false);
+    if (!mine) {
+      for (const [id, missed] of this.#order.withheld) {
+        for (const target of act.erase!) missed.delete(targetKey(target));
+        if (!missed.size) this.#order.withheld.delete(id);
+      }
+      for (const [id, [line, past]] of this.#sharedMasks) {
+        if (!this.#readAct(line, false)) continue;
+        this.#sharedMasks.delete(id);
+        this.#receive(line, past, false);
+      }
     }
     for (const entry of [...this.#incoming, ...this.#order.blocked.values()]) {
       entry[0] = redact(entry[0], this.#order.erasedScope(this.privateAct(entry[0].act)), this.#order.name);
@@ -439,7 +474,7 @@ export class Store {
       const epoch = this.#scrubEpoch;
       let failed = false;
       for await (const batch of this.log.all(() => { failed = true; })) {
-        for (const act of batch) if (act.req && act.redacted) {
+        for (const act of batch) if (act.req && act.redacted?.by.length) {
           const receipt = this.keys.get(act.req);
           if (receipt) receipt.out = undefined;
         }
@@ -588,6 +623,8 @@ export class Store {
     const pending = head.copyWork?.device === this.device && Array.isArray(head.copyWork.pending) ? new Set(head.copyWork.pending) : undefined;
     this.#loadErased(head.erased, undefined, pending);
     this.#loadErased(head.erasedShared, false, pending);
+    for (const [id, sum] of head.eraseDigests ?? []) order.erasedDigests.set(id, sum);
+    for (const [id, keys] of head.withheld ?? []) if (keys.length) order.withheld.set(id, new Set(keys));
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
     for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
@@ -621,28 +658,39 @@ export class Store {
       const startup = !this.ready;
       if (startup) await this.log.clean();
       const first = !this.#began, scan = !this.ready || this.#scan, verify = this.#audit;
+      const rechecking = new Set(this.#recheck);
       const paths = scan ? undefined : [...new Set([...this.#paths, ...this.#recheck])];
       const extra = scan ? [...this.#recheck] : [];
       this.#scan = this.#audit = false;
       this.#paths.clear();
       this.#recheck.clear();
       const markers: [Act, boolean, string][] = [], visited = new Set<string>();
+      let retryNeeded = false;
       const ingest = async (batch?: Iterable<string>) => {
         for await (const [name, acts] of this.log.look(batch, verify)) {
           visited.add(name);
           this.#sharedFiles.delete(name);
-          const mine = name.startsWith("private/");
+          const mine = name.startsWith("private/"), isRecheck = rechecking.has(name);
           for (const act of acts) try {
-            if (!mine && !act.erase && this.#neededForErase.size && act.do.some(c => this.#neededForErase.has(targetKey(c)))) this.#retryShared();
-            if (!mine && (act.erase || act.redacted)) {
-              if (!this.log.signed.has(act) || !this.log.rights) {
+            if (!mine && !isRecheck && !act.erase && !this.knows(act.act) && !this.#order.blocked.has(act.act)
+              && !this.#sharedMasks.has(act.act) && !this.#seenEvidence.has(act.act)
+              && (this.#neededForErase.size && act.do.some(c => this.#neededForErase.has(targetKey(c)))
+                || this.#sharedFiles.size && act.op === "guard.hand-over-maintainers")) {
+              this.#seenEvidence.add(act.act);
+              retryNeeded = true;
+            }
+            if (!mine && act.erase) {
+              if (!this.log.rights) {
                 this.#sharedFiles.add(name);
                 continue;
               }
-              if (act.erase && !this.knows(act.act)) {
+              if (!this.knows(act.act)) {
                 if (sharedMarker(act, this.log.rights)) markers.push([act, first && !this.origin(act), name]);
                 continue;
               }
+            }
+            if (!mine && act.redacted && (!this.log.signed.has(act) || !this.log.rights) && !this.knows(act.act)) {
+              if (!this.#readAct(act, false)) this.#sharedFiles.add(name);
             }
             if (mine && act.erase && this.#host.keys && !this.log.owns(act) && !this.#provenErase.has(act.act) && await this.log.proven(act.act)) {
               this.#provenErase.add(act.act);
@@ -655,9 +703,14 @@ export class Store {
       await ingest(paths);
       const pending = extra.filter(name => !visited.has(name));
       if (pending.length) await ingest(pending);
-      if (!this.#sharedFiles.size) this.#neededForErase.clear();
+      if (retryNeeded && this.#sharedFiles.size) {
+        const recheckNow = [...this.#sharedFiles].filter(name => !visited.has(name) && !rechecking.has(name));
+        for (const name of recheckNow) rechecking.add(name);
+        if (recheckNow.length) await ingest(recheckNow);
+      }
       if (markers.length) this.#lives.flush("guard.maintainers");
       await this.#reviewShared(markers);
+      if (!this.#sharedFiles.size) { this.#neededForErase.clear(); this.#seenEvidence.clear(); }
       for (const [id, [marker, past]] of this.#deferred) if (marker.erase && this.#readAct(marker, true)) {
         this.#deferred.delete(id);
         this.#receive(marker, past, true);
@@ -698,14 +751,61 @@ export class Store {
       if (row) { row.shown = undefined; this.#lives.touch(name, id, act); }
     }
   };
+  #fillWithheld(raw: Act, line: Act, history: boolean): void {
+    const order = this.#order, missed = order.withheld.get(line.act);
+    if (!missed) return;
+    if (order.blocked.has(line.act)) {
+      const prior = order.blocked.get(line.act)![0];
+      if (line.do.length <= prior.do.length) return;
+      order.blocked.delete(line.act);
+      for (const [id, waiting] of order.waiting) {
+        waiting.delete(line.act);
+        if (!waiting.size) order.waiting.delete(id);
+      }
+      for (const c of prior.do) {
+        const key = c.in + "/" + c.id, pending = this.#partial.get(key);
+        if (pending?.delete(line.act) && !pending.size) this.#partial.delete(key);
+      }
+      order.withheld.delete(line.act);
+      this.#receive(raw, history, false);
+      return;
+    }
+    const restored = line.do.filter(c => missed.has(targetKey(c)));
+    if (!restored.length) return;
+    const stamp = stampOf(line), twin = order.name(line.act) !== line.act;
+    for (const c of restored) {
+      missed.delete(targetKey(c));
+      const table = this.#tables.get(c.in);
+      if (!table) {
+        const img = this.#images.get(c.in);
+        if (img) { if (img.file) this.#obsolete.add(img.file); this.#images.delete(c.in); }
+      } else if (table.of.place !== "device") {
+        if (parents(c).some(order.absent) || table.rows.has(c.id)) this.#late = true;
+        else { table.fold(stamp, c, twin); this.#lives.touch(c.in, c.id, line); }
+      }
+    }
+    if (!missed.size) order.withheld.delete(line.act);
+    this.#lives.settle(line);
+    if (this.ready) this.keep();
+  }
   #receive(raw: Act, history: boolean, mine = this.privateAct(raw.act)): void {
     const order = this.#order;
+    if (!mine && order.withheld.has(raw.act) && (order.seen.has(raw.act) || order.blocked.has(raw.act))) {
+      const line = this.#readAct(raw, false);
+      if (line) this.#fillWithheld(raw, line, history);
+      return;
+    }
     if (order.seen.has(raw.act) || order.blocked.has(raw.act)) return;
     const line = this.#readAct(raw, mine);
     if (!line) {
       if (!mine && raw.redacted && this.log.signed.has(raw)) this.#sharedMasks.set(raw.act, [raw, history]);
       if (mine && (raw.redacted || raw.erase && !raw.by.agent && (raw.by.person === this.person || raw.by.person === this.log.linked) && this.#eraseTrusted(raw))) this.#deferred.set(raw.act, [raw, history]);
       return;
+    }
+    if (!mine && raw.redacted && line.do.length < raw.do.length) {
+      const keptKeys = new Set(line.do.map(targetKey));
+      const missed = new Set(raw.do.filter(c => c.redacted && !keptKeys.has(targetKey(c))).map(targetKey));
+      if (missed.size) order.withheld.set(raw.act, missed);
     }
     this.#deferred.delete(line.act);
     this.#sharedMasks.delete(line.act);
@@ -890,13 +990,18 @@ export class Store {
     return held;
   }
   #restore(acts: Act[]): void {
-    const { personal, privateIds, erasedPrivate, erasedShared } = this.#order;
-    this.#order = Object.assign(new Order(), { personal, privateIds, erasedPrivate, erasedShared });
+    const { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld } = this.#order;
+    this.#order = Object.assign(new Order(), { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld });
     this.#partial.clear();
     this.#since.clear();
     this.#missing.clear();
+    const best = new Map<ActId, Act>();
+    for (const line of acts) {
+      const prev = best.get(line.act);
+      if (!prev || line.do.length > prev.do.length) best.set(line.act, line);
+    }
     let shared: Act | undefined, mine: Act | undefined;
-    for (const line of acts) for (const { act } of this.#order.take(line, true, this.#mark)) {
+    for (const line of best.values()) for (const { act } of this.#order.take(line, true, this.#mark)) {
       if (act.after && this.#order.absent(act.after)) this.#missing.add(act.after);
       this.#missing.delete(act.act);
       this.#since.delete(act.act);
@@ -1184,6 +1289,8 @@ export class Store {
       ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       ...(order.erasedPrivate.size && { erased: [...order.erasedPrivate].map(([k, ids]) => [k, [...ids]] as [string, ActId[]]) }),
       ...(order.erasedShared.size && { erasedShared: [...order.erasedShared].map(([k, ids]) => [k, [...ids]] as [string, ActId[]]) }),
+      ...(order.erasedDigests.size && { eraseDigests: [...order.erasedDigests] }),
+      ...(order.withheld.size && { withheld: [...order.withheld].map(([k, keys]) => [k, [...keys]] as [ActId, string[]]) }),
       ...(order.hasErased() && { copyWork: { device: this.device, pending: [...this.#copyWork.keys()] } }),
       ...(this.#pendingEraseFiles().length && { pendingEraseFiles: this.#pendingEraseFiles() }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,

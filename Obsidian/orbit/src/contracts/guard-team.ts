@@ -25,10 +25,14 @@ const fingerprintText = text(120, { zh: "SSH 密钥指纹（SHA256:...）", en: 
 const wordsShape = shape({ zh: text(600), en: text(600) });
 const count = whole(0, Number.MAX_SAFE_INTEGER);
 const termId = text(120, { zh: "维护者变更记录编号", en: "Maintainer transition ID" });
+const eraseActId = text(80, { zh: "已接受抹除操作编号", en: "Accepted erase act ID" });
+const eraseDigest = text(64, { zh: "已接受抹除操作摘要", en: "Accepted erase act digest" });
+const acceptedErase = shape({ act: eraseActId, sum: eraseDigest });
 const termEntry = shape({
   at: moment(),
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
+  erased: maybe(list(acceptedErase, 10_000)),
 });
 
 /**

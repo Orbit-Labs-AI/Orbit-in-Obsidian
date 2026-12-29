@@ -245,14 +245,18 @@ export class Log {
   }
 
   async #hash(text: string): Promise<string> { return (await this.#host.hash(text)).slice(0, 20); }
+  fullHash(text: string): Promise<string> { return this.#host.hash(text); }
 
-  async *sharedChanges(targets: ReadonlyMap<string, unknown>): AsyncIterable<Act> {
+  async *sharedChanges(targets: ReadonlyMap<string, unknown>, handovers?: Act[]): AsyncIterable<Act> {
     for (const name of this.files.keys()) {
       if (!name.startsWith("log/")) continue;
       const content = await this.#read(name, targets);
       if (typeof content === "string" || content.warning) continue;
-      for (const act of content.acts) if (!act.erase && (!act.redacted || this.signed.has(act)) &&
-        act.do.some(change => targets.has(targetKey(change)))) yield act;
+      for (const act of content.acts) {
+        if (handovers && act.op === "guard.hand-over-maintainers" && !act.by.agent && this.signed.has(act)) handovers.push(act);
+        if (!act.erase && (!act.redacted || this.signed.has(act)) &&
+          act.do.some(change => targets.has(targetKey(change)))) yield act;
+      }
     }
   }
 
@@ -270,7 +274,7 @@ export class Log {
     return decodeLog(name, raw, text => this.#host.hash(text), async (entry, seal, previous, group, damaged) => {
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice &&
-        (entry.erase || entry.redacted || verify === true || verify && entry.do.some(c => c.made && verify.has(targetKey(c)))) &&
+        (entry.erase || entry.redacted || verify === true || verify && (entry.op === "guard.hand-over-maintainers" || entry.do.some(c => c.made && verify.has(targetKey(c))))) &&
         await this.#host.keys?.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, this.rights?.vouches)) this.signed.add(entry);
       if (learn && seal.sum && this.#markers.has(seal.sum)) {
         if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
@@ -374,14 +378,18 @@ export class Log {
   async find(id: ActId): Promise<Act | undefined> { return (await this.findAll(new Set([id]))).get(id); }
 
   async findAll(ids: ReadonlySet<ActId>): Promise<Map<ActId, Act>> {
-    const found = new Map<ActId, Act>();
+    const found = new Map<ActId, Act>(), partial = new Set<ActId>();
     for (const [name, file] of [...this.files]) {
-      if (found.size === ids.size) break;
-      if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
+      if (found.size === ids.size && !partial.size) break;
+      if (![...ids].some(id => (!found.has(id) || partial.has(id)) && file.holds.has(id))) continue;
       const content = await this.#read(name);
       if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
         const seen = this.#view(act, this.#writer(name) === this.personal);
-        if (seen) found.set(act.act, seen);
+        if (!seen) continue;
+        const prev = found.get(act.act);
+        if (!prev || seen.do.length > prev.do.length) found.set(act.act, seen);
+        if (seen.do.length < act.do.length) { if (!prev || prev.do.length < act.do.length) partial.add(act.act); }
+        else partial.delete(act.act);
       }
     }
     return found;
