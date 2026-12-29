@@ -1,19 +1,13 @@
 import type { ListRow } from "../../contracts/split.ts";
 
 const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_.-])/;
-const DATE_CACHE = new Map<string, string | null>();
 
 export function dateKey(name: string): string | null {
   if (name.length < 7) return null;
   const first = name.charCodeAt(0);
   if (first < 48 || first > 57) return null;
-  const cached = DATE_CACHE.get(name);
-  if (cached !== undefined) return cached;
   const match = DATED_NAME.exec(name);
-  const key = match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : null;
-  if (DATE_CACHE.size >= 8192) DATE_CACHE.clear();
-  DATE_CACHE.set(name, key);
-  return key;
+  return match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : null;
 }
 
 export function newestFirst<T extends ListRow>(rows: readonly T[]): readonly T[] {

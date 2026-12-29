@@ -20,33 +20,45 @@ interface ClipboardSlot {
   readonly views: Set<List>;
 }
 
-const slots = new WeakMap<App, ClipboardSlot>();
-const slotFor = (app: App): ClipboardSlot => {
-  let slot = slots.get(app);
-  if (!slot) slots.set(app, slot = { views: new Set() });
-  return slot;
-};
+function isList(value: unknown): value is List {
+  return Boolean(value) && typeof value === "object" && "fileItems" in value && "tree" in value && "revealInFolder" in value;
+}
+
+class ClipboardRegistry {
+  readonly #slots = new WeakMap<App, ClipboardSlot>();
+
+  slot(app: App): ClipboardSlot {
+    let found = this.#slots.get(app);
+    if (!found) this.#slots.set(app, found = { views: new Set() });
+    return found;
+  }
+
+  handler(app: App): ClipboardActions | undefined {
+    return this.#slots.get(app)?.handler;
+  }
+}
+
+const registry = new ClipboardRegistry();
 
 export function hearClipboard(app: App, handler: ClipboardActions) {
-  const slot = slotFor(app);
+  const slot = registry.slot(app);
   slot.handler = handler;
   return () => { if (slot.handler === handler) slot.handler = undefined; };
 }
 
 export function acceptClipboard(app: App, view: List, area: HTMLElement, pane: string) {
-  const slot = slotFor(app);
+  const slot = registry.slot(app);
   slot.views.add(view);
   const target = (file?: TAbstractFile) => file ? ("children" in file ? file : file.parent)?.path : undefined;
   const allViews = (): List[] => {
     const seen = new Set<List>([view, ...slot.views]);
     for (const leaf of app.workspace?.getLeavesOfType?.("file-explorer") ?? []) {
-      const candidate = leaf.view as unknown as List | undefined;
-      if (candidate && typeof candidate === "object") seen.add(candidate);
+      if (isList(leaf.view)) seen.add(leaf.view);
     }
     return [...seen];
   };
   const paste = (event: ClipboardEvent) => {
-    const raw = event.clipboardData?.getData("obsidian/files"), act = slots.get(app)?.handler;
+    const raw = event.clipboardData?.getData("obsidian/files"), act = registry.handler(app);
     if (!raw || !act) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -77,7 +89,7 @@ export function acceptClipboard(app: App, view: List, area: HTMLElement, pane: s
     })().catch(act.report);
   };
   const importing = (event: DragEvent) => {
-    const act = slots.get(app)?.handler;
+    const act = registry.handler(app);
     if (!act || !event.dataTransfer?.types.includes("Files") || (app as App & { dragManager?: { draggable?: unknown } }).dragManager?.draggable) return;
     const el = (event.target as Element | null)?.closest<HTMLElement>("[data-path]");
     const path = el?.dataset.path, file = path ? app.vault.getAbstractFileByPath(path) : null;

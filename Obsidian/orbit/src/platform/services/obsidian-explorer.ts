@@ -1,7 +1,8 @@
 import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 import type { NativeLists, PaneId, PaneList, PaneShows, SplitHostAdapter } from "../../contracts/split.ts";
 import { acceptClipboard } from "./explorer-paste.ts";
-import { replace, shareBar, type OpenPane, type OpenPanes } from "./explorer-parts.ts";
+import { shareBar, type OpenPane, type OpenPanes } from "./explorer-parts.ts";
+import { replace } from "./patch.ts";
 import { patchCoreReveal } from "./explorer-reveal.ts";
 
 type Reconcile = (real: string, path: string, recursive?: boolean) => Promise<void>;

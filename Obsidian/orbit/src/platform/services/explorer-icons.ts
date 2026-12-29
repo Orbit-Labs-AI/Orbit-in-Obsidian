@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
-import { replace, type ListPart } from "./explorer-parts.ts";
+import type { ListPart } from "./explorer-parts.ts";
+import { replace } from "./patch.ts";
 import type { Explorer } from "./obsidian-explorer.ts";
 
 interface IconicManager {

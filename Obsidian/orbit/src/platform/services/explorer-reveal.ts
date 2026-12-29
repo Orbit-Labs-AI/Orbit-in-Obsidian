@@ -1,5 +1,6 @@
 import type { App, TAbstractFile } from "obsidian";
-import { replace, type ListPart, type OpenPanes } from "./explorer-parts.ts";
+import type { ListPart, OpenPanes } from "./explorer-parts.ts";
+import { replace } from "./patch.ts";
 
 interface CoreExplorerInstance {
   revealInFolder?(file: TAbstractFile): unknown;
