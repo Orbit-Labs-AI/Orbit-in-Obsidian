@@ -20,11 +20,14 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ### Changed
 
 - **Installer takeover**: The unified installer now installs and enables `orbit` beside enabled old Team or Personal plugins, leaving every old plugin folder, `data.json` and `community-plugins.json` entry byte for byte, and tells the person to choose **Orbit is asleep. Check the switch** in Obsidian's status bar. In a team vault that shares its plugin list through Orbit Sync or Git, it leaves the shared list unchanged and says how to proceed. Unsupported Personal 0.0.1 stores, including its `Orbit Personal` manifest and `Collaboration/store.json`, stay refused; `main.js` is written last among program files and `community-plugins.json` after it.
+- **Search by meaning and ranking**: A ranking model you chose keeps working beside the local EmbeddingGemma 2. Switching the local model on binds the ranking terms to that choice: an agreement from before the switch does not count, and the text of a new agreement says that the finds come from the local model and where they go. Removing or turning off the local model does not bring an older agreement back.
+- **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Added
 
+- **Message board agent wake and replies**: Messages can explicitly call a picked local or colleague agent (via **To** or `@` outside quotes and code) with selectable model and thinking level before sending, first-time confirmation for a colleague’s agent, live local and remote status under the message, replies displayed below the message strictly within its circle of readers, single-wake enforcement across restarts and duplicate deliveries, and automatic cancellation of queued or running requests when the message is withdrawn. The `agents-of` wildcard is retired from recipient pickers (API callers expand to today’s concrete agents while legacy records remain readable and never wake remote agents).
 - **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 
 ## [0.1.0-dev.24] — 2026-12-30
