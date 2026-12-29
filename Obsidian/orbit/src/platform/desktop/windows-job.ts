@@ -93,7 +93,6 @@ class OrbitJob {
 }`;
 
 const remove = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-let compiling: Promise<Buffer> | undefined;
 
 async function compile() {
   const root = process.env.SystemRoot;
@@ -111,15 +110,24 @@ async function compile() {
   } finally { await remove(folder); }
 }
 
-export async function windowsJob() {
-  compiling ??= compile().catch(() => {
-    compiling = undefined;
-    throw new Refusal("off", {
-      en: "Windows could not prepare a private job for this program. Check that the .NET Framework compiler (csc.exe) is available.",
-      zh: "Windows 无法为此程序准备专用作业。请检查 .NET Framework 编译器（csc.exe）是否可用。",
+class JobImage {
+  #compiling: Promise<Buffer> | undefined;
+
+  get(): Promise<Buffer> {
+    return this.#compiling ??= compile().catch(() => {
+      this.#compiling = undefined;
+      throw new Refusal("off", {
+        en: "Windows could not prepare a private job for this program. Check that the .NET Framework compiler (csc.exe) is available.",
+        zh: "Windows 无法为此程序准备专用作业。请检查 .NET Framework 编译器（csc.exe）是否可用。",
+      });
     });
-  });
-  const image = await compiling;
+  }
+}
+
+const executable = new JobImage();
+
+export async function windowsJob() {
+  const image = await executable.get();
   const folder = await mkdtemp(join(tmpdir(), "orbit-job-"));
   const file = join(folder, "job.exe");
   try {
