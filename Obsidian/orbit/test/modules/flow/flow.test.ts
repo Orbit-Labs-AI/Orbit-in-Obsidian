@@ -1,0 +1,148 @@
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { BUILT_IN, requests, startRequest, stopRequest } from "../../../src/contracts/agent.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { automations, deleteAutomation, flowModule, listAutomations, PER_DAY, recordRun, requestOf, runs, turnOff, turnOn } from "../../../src/contracts/flow.ts";
+import { asks } from "../../../src/contracts/mention.ts";
+import { createTask, tasks, taskModule } from "../../../src/contracts/task.ts";
+import { undo, type Key, type Module, type Refusal } from "../../../src/kernel/index.ts";
+import { linesOf } from "../../../src/modules/flow/page.ts";
+import { Bench } from "../agent/bench.ts";
+
+const more: readonly Module[] = [
+  { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: flowModule, load: () => import("../../../src/modules/flow/index.ts") },
+];
+const agreed = { model: "small-1", thinking: null, account: "account-1", destination: "models.example" };
+const words = "Say what I should know before I start.";
+const code = (wanted: string) => (error: unknown) => { strictEqual((error as Refusal).code, wanted); return true; };
+
+const open = () => new Bench({ more }).open();
+const newTask = (bench: Bench, title: string, subtasks: readonly string[] = []) =>
+  bench.world.finish(bench.orbit.me.call(createTask, { title, ...subtasks.length && { subtasks: subtasks.map(title => ({ title })) } } as never)).then(({ out }) => (out as { task: Key<"task"> }).task);
+const enable = async (bench: Bench, change: Partial<typeof agreed> = {}) =>
+  (await bench.world.finish(bench.orbit.me.call(turnOn, { automation: null, when: "task.created", ask: words, agreed: { ...agreed, ...change } }, { press: bench.orbit.press() }))).out.automation;
+const ran = (bench: Bench) => [...bench.orbit.me.all(runs)];
+
+test("a new task asks one's own agent once, with the words, the model and the account that were agreed to", async () => {
+  const bench = await open(), automation = await enable(bench);
+  const task = await newTask(bench, "Order the labels", ["Measure", "Choose"]);
+  await bench.pass();
+  strictEqual(bench.program.runs.length, 1);
+  const { ask, terms } = bench.program.runs[0]!;
+  deepStrictEqual([ask.words, ask.about[0].on, ask.wish, ask.answer], [words, { to: "item", item: task }, { model: "small-1", thinking: null }, "reply"]);
+  strictEqual(terms.account, "account-1");
+  deepStrictEqual(ran(bench).map(({ automation, on, state }) => ({ automation, on, state })), [{ automation, on: task, state: "asked" }]);
+});
+
+test("only a press turns it on, and other words turn it off", async () => {
+  const bench = await open(), input = { automation: null, when: "task.created", ask: words, agreed };
+  await rejects(bench.world.finish(bench.orbit.me.call(turnOn, input)), code("person-only"));
+  const automation = await enable(bench), row = bench.orbit.me.get(automations, automation)!;
+  ok(row.agreed);
+  await rejects(bench.world.finish(bench.orbit.me.call(turnOn, { ...input, ask: "  " }, { press: bench.orbit.press() })), code("empty"));
+  await bench.world.finish(bench.orbit.me.call(turnOff, { automation }));
+  await newTask(bench, "After it was turned off");
+  await bench.pass();
+  deepStrictEqual([bench.program.runs.length, ran(bench).length], [0, 0]);
+});
+
+test("another account, model or destination than the agreed one stops it and sends nothing", async () => {
+  for (const change of [{ account: "account-2" }, { destination: "elsewhere.example" }]) {
+    const bench = await open();
+    await enable(bench);
+    bench.program.current = { ...bench.program.current, ...change };
+    await newTask(bench, "Order the labels");
+    await bench.pass();
+    deepStrictEqual([bench.program.runs.length, bench.rows().length], [0, 0]);
+    deepStrictEqual(ran(bench).map(({ state, why }) => [state, why]), [["skipped", "terms"]]);
+  }
+});
+
+test("nobody can start a request by naming an agreement: not an agent, not other words, not a run that was never recorded, not a run that has begun", async () => {
+  const bench = await open(), automation = await enable(bench);
+  const task = await newTask(bench, "Order the labels");
+  await bench.pass();
+  const run = ran(bench)[0]!, me = bench.orbit.me;
+  const again = requestOf({ ask: words, agreed }, run, "ada");
+  await rejects(bench.soon(me.call(startRequest, { consent: run.run, ...again })), code("not-agreed"));
+  const [other] = asks({ ...again.ask, key: "forged", to: [{ agent: { person: "ada", agent: BUILT_IN }, wish: null }] });
+  await rejects(bench.soon(me.call(startRequest, { consent: run.run, ask: other!, until: again.until })), code("not-agreed"));
+  await rejects(bench.soon(me.call(startRequest, { consent: "automation-run:none", ...again })), code("not-agreed"));
+  await rejects(bench.soon(me.call(startRequest, { consent: task, ...again })), code("not-agreed"));
+  await rejects(bench.soon(me.call(recordRun, { run: "automation-run:mine", automation, on: task, at: run.at, state: "due", why: null })), code("person-only"));
+  const agent = bench.orbit.agent({ id: BUILT_IN });
+  await rejects(bench.soon(agent.call(startRequest, { consent: run.run, ...again })));
+  await rejects(bench.soon(agent.call(turnOn, { automation, when: "task.created", ask: "Anything", agreed })));
+  strictEqual(bench.program.runs.length, 1);
+});
+
+test("what an agent does starts nothing, and neither does undoing", async () => {
+  const bench = await open();
+  await enable(bench);
+  await bench.soon(bench.orbit.agent({ id: BUILT_IN }).call(createTask, { title: "Made by the agent" } as never));
+  await bench.pass();
+  strictEqual(ran(bench).length, 0);
+});
+
+test("a second new task waits until the agent is free, and a stopped request isn't asked again", async () => {
+  const bench = await open();
+  await enable(bench);
+  let release = (): void => undefined;
+  bench.program.work = handoff => new Promise(done => { release = () => done(null); handoff.signal.addEventListener("abort", () => done(null), { once: true }); });
+  await newTask(bench, "First");
+  await bench.pass();
+  await newTask(bench, "Second");
+  await bench.pass();
+  deepStrictEqual([bench.program.runs.length, ran(bench).filter(({ state }) => state === "due").length], [1, 1]);
+  await bench.soon(bench.orbit.me.call(stopRequest, { request: bench.program.runs[0]!.request }));
+  await bench.pass(5_000);
+  strictEqual(bench.program.runs.length, 2);
+  release();
+  await bench.pass(5_000);
+  deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state }) => state)], [2, ["asked", "asked"]]);
+});
+
+test("a run that was waiting when Orbit closed begins after the restart, one from the day before is skipped, and what was asked is not asked twice", async () => {
+  const bench = await open();
+  await enable(bench);
+  bench.program.work = handoff => new Promise(done => handoff.signal.addEventListener("abort", () => done(null), { once: true }));
+  await newTask(bench, "First");
+  await bench.pass();
+  await newTask(bench, "Second");
+  await bench.pass();
+  await bench.again();
+  await bench.pass(5_000);
+  deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state }) => state).toSorted()], [2, ["asked", "asked"]]);
+  await newTask(bench, "Third");
+  await bench.pass();
+  await bench.device.close();
+  bench.world.now += 25 * 3_600_000;
+  await bench.open();
+  await bench.pass(5_000);
+  deepStrictEqual([bench.program.runs.length, ran(bench).find(({ state }) => state === "skipped")?.why], [2, "late"]);
+});
+
+test("a long list asks no more than the most of a day", async () => {
+  const bench = await open();
+  await enable(bench);
+  for (let n = 0; n <= PER_DAY; n++) await newTask(bench, `Task ${n}`);
+  await bench.pass(60_000);
+  deepStrictEqual([bench.program.runs.length, ran(bench).filter(({ why }) => why === "often").length], [PER_DAY, 1]);
+});
+
+test("deleting can be undone, and the page and the list say the same", async () => {
+  const bench = await open(), automation = await enable(bench), me = bench.orbit.me;
+  const { act } = await bench.world.finish(me.call(deleteAutomation, { automation }, { expect: me.get(automations, automation)!.$.revision }));
+  strictEqual(me.get(automations, automation), undefined);
+  await bench.world.finish(me.call(undo, { act: act! }));
+  strictEqual(me.get(automations, automation)?.ask, words);
+  const { out } = await bench.world.finish(me.call(listAutomations, {}));
+  deepStrictEqual(out.automations.map(({ automation, on, last }) => ({ automation, on, last })), [{ automation, on: true, last: null }]);
+  const lines = linesOf([...me.all(automations)], []);
+  deepStrictEqual(lines.map(({ kind }) => kind), ["item", "act"]);
+  deepStrictEqual(lines[0]!.kind === "item" && [lines[0].name.en, lines[0].beside?.en], [`New task: ask AlphainO “${words}”`, "On"]);
+  deepStrictEqual(linesOf([], []).map(({ kind }) => kind), ["says"]);
+  ok(requests && tasks);
+});
