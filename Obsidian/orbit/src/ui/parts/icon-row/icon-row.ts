@@ -108,7 +108,7 @@ export const IconRow = component({
     }, { passive: false });
     hint(ui.ground, ui.life, group.current, {
       at: target => target.closest<HTMLElement>("[data-choice]"),
-      text: part => { const words = part.lastElementChild as HTMLElement; return part.dataset.chosen === undefined || words.scrollWidth > words.clientWidth + 1 ? words.textContent : null; },
+      text: part => { const words = part.lastElementChild as HTMLElement; return part.dataset.chosen === undefined || words.getClientRects().length === 0 || words.scrollWidth > words.clientWidth + 1 ? words.textContent : null; },
     });
   });
   return ({ label, chosen }) => {

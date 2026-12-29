@@ -106,7 +106,7 @@
     content: "";
     position: absolute;
     inset-inline: 0;
-    inset-block: -18px;
+    inset-block: -8px;
   }
 
   .orbit-split > [role=separator]:is(:hover, :focus-visible, :active)::before {
@@ -117,6 +117,14 @@
   @media (pointer: coarse) {
     .orbit-split-head .orbit-action-row {
       min-block-size: 44px;
+    }
+
+    .orbit-split > [role=separator] {
+      flex-basis: 16px;
+    }
+
+    .orbit-split > [role=separator]::after {
+      inset-block: -14px;
     }
   }
 }

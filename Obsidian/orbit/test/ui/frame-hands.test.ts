@@ -7,6 +7,7 @@ import { createElement } from "preact";
 import { h, state } from "../../src/ui/component.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { EmptyState } from "../../src/ui/parts/empty-state/empty-state.ts";
+import { IconRow } from "../../src/ui/parts/icon-row/icon-row.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
 import { SettingListEditor } from "../../src/ui/settings-row/settings-row.ts";
 import { absence, explain } from "../../src/ui/shell/absence.ts";
@@ -274,5 +275,47 @@ describe("frame-sight", () => {
     css.value += 1;
     assert.equal(top.dataset.fold, "1");
     assert.equal(top.dataset.turn, "1");
+  });
+
+  it("IconRow shows a tooltip for the chosen item when its label is hidden via display:none", t => {
+    const env = domHost();
+    t.after(() => env.dispose());
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(box);
+    const mounted = mount(env.host, box, () => h(IconRow, {
+      label: ["文件夹", "Folders"],
+      choices: [
+        { id: "Notes", label: ["笔记", "Notes"], icon: "folder" },
+        { id: "Archive", label: ["归档", "Archive"], icon: "archive" },
+      ],
+      chosen: "Notes",
+      onChoose: () => {},
+    }));
+    t.after(() => mounted.end());
+
+    const chosen = box.querySelector<HTMLElement>('[data-choice="Notes"]')!;
+    const words = chosen.lastElementChild as HTMLElement;
+    let hidden = true;
+    Object.defineProperty(words, "scrollWidth", { configurable: true, get: () => (hidden ? 0 : 40) });
+    Object.defineProperty(words, "clientWidth", { configurable: true, get: () => (hidden ? 0 : 40) });
+    words.getClientRects = (() => (hidden ? [] : [{ width: 40, height: 16 }])) as unknown as typeof words.getClientRects;
+
+    const pointer = (type: string) => {
+      const event = new env.win.Event(type, { bubbles: true }) as Event & { pointerType: string };
+      event.pointerType = "mouse";
+      return event;
+    };
+
+    chosen.dispatchEvent(pointer("pointerover"));
+    env.clock.pass(500);
+    const hintLayer = env.dom.document.querySelector<HTMLElement>('.orbit-layer[data-kind="hint"]');
+    assert.ok(hintLayer, "expected tooltip layer when chosen label is hidden");
+    assert.equal(hintLayer.textContent?.trim(), "Notes");
+
+    chosen.dispatchEvent(pointer("pointerleave"));
+    hidden = false;
+    chosen.dispatchEvent(pointer("pointerover"));
+    env.clock.pass(500);
+    assert.equal(env.dom.document.querySelector('.orbit-layer[data-kind="hint"]'), null);
   });
 });
