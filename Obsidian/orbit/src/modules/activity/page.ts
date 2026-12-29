@@ -142,7 +142,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
     type Set = { readonly [K in keyof Filters]?: Filters[K] | null };
     const change = (more: Set) => { filters.value = Object.fromEntries(Object.entries({ ...filters.peek(), ...more }).filter(([, one]) => one !== null)) as Filters; };
     const clear = () => { filters.value = {}; search.value = ""; };
-    const choice = (id: string, label: Words, on: boolean, set: Set): Line => ({ id: `activity.${id}`, label, icon: on ? "check" : undefined, onPress: () => change(set) });
+    const choice = (id: string, label: Words, on: boolean, set: Set): Line => ({ id: `activity.${id}`, label, current: on, onPress: () => change(set) });
     const people = (): readonly { readonly id: string; readonly label: Words }[] => {
       const all: readonly Listed["by"][] = [...reel.lines.map(one => one.by), ...(reel.answer?.who ?? []).flatMap(({ person, agent }) => person ? [{ person, agent }] : [])], met = [...new Map(all.flatMap(by => by ? [[whoOf({ by, from: "here" }), by] as const] : []))], agents = met.filter(([, by]) => by.agent);
       return [
@@ -172,7 +172,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
     const more = (): readonly Line[] => {
       return [
         ...byFinger() ? narrowing() : [],
-        { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), icon: id === group.peek() ? "check" : undefined, onPress: () => { group.value = id; } }))) },
+        { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), current: id === group.peek(), onPress: () => { group.value = id; } }))) },
         ...heads.length > 1 ? [folds()] : [],
         { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
       ];

@@ -52,7 +52,7 @@ async function desk(ground?: Ground) {
     const stops: (() => void)[] = [], shown = boardOn(orbit, me, new AbortController().signal, stops, input)
     await world.finish(orbit.still())
     const titles = () => shown.shown.value!.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.title] : []).sort()
-    return { shown, titles, title: () => shown.name.value[1], lines: () => belongsLines(shown).map(line => `${line.level ? "  " : ""}${line.label[1]}: ${line.note?.[1] ?? ""}${line.icon === "check" ? " *" : ""}`), close: () => { for (const stop of stops) stop() } }
+    return { shown, titles, title: () => shown.name.value[1], lines: () => belongsLines(shown).map(line => `${line.level ? "  " : ""}${line.label[1]}: ${line.note?.[1] ?? ""}${line.current ? " *" : ""}`), close: () => { for (const stop of stops) stop() } }
   }
   return { world, device, orbit, me, call, file, make, show, window }
 }
