@@ -117,7 +117,7 @@ const Results = component({
         return h(SettingFound, {
           key: "part:" + hit.of.id,
           where,
-          ...(available ? { onOpen: go(loc.page.id, loc.advanced, `part:${hit.of.id}`) } : {}),
+          ...(available ? { onOpen: go(loc.page.id, `part:${hit.of.id}`) } : {}),
         }, h(SettingItemRow, {
           key: hit.of.id,
           name: available ? name : worksOn({ name, on: hit.of.data.when?.device ?? "computer" }),
