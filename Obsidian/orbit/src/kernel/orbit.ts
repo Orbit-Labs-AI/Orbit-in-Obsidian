@@ -55,6 +55,8 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  readonly keptSoloSettings: boolean;
+  inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly device: string;
   readonly work: Jobs;
   has(service: Service): boolean;
@@ -656,6 +658,8 @@ export class Orbit {
     };
     const context: Context = {
       ...watch, device: this.store.device,
+      keptSoloSettings: this.#soloPerson === this.person,
+      inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named);
         return turn => this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn }));

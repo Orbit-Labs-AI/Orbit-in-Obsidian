@@ -12,6 +12,7 @@ Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 - `getBlocks` (`docmodel.get`): blocks with their places, page by page from one version. Text that is not saved yet counts.
 - `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
 - `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.
+- `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. The rights of the one for whom the module works count, and of all regions only the module's own is open to it.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
 - `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key.
 
@@ -25,9 +26,11 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 - An `^id` is the block that carries it, as in Obsidian. If somebody copies a block with its `^id` and deletes the first one, the copy is meant.
 - A version names one moment of a note. A note that comes back to an old text gets a new version.
 - Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
+- What is given is written as it was given. Only line ends, the blank lines around a block, the spaces around a cell and the prefix of the quote or list may differ. No list is numbered anew, and an open code block, formula or comment isn't closed: what can't be written as given is refused.
 - With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
 - One key is one call: the note, the version, the places, the texts. Calls with the same key wait for each other. The same call again never writes twice; any other one is refused with `reused`.
 - `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if the note still reads exactly so, and is a `conflict` otherwise.
+- If the file on the disk reads exactly as the write with a `key` left it, that write is `saved`, also while the note is open and somebody has typed on. A dry run with the same request and `key` tells this and changes nothing: `kept` is what was noted, `meant`, `pending` or `saved`; it is missing if nothing was begun. `conflict` means here that it was `meant` and nobody can tell what became of it.
 - `already` means that it was written once before, not that it still stands: a person may have undone it. `wrote` is the version right after that write. If it is another one than `version`, the note has changed since, and `back` is empty.
 - Line ends, a byte order mark and everything outside the change stay as they are, byte for byte.
 

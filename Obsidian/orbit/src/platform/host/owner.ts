@@ -23,12 +23,13 @@ async function claim(image: string, signal: AbortSignal, tell: Tell) {
 
 export interface Owner {
   local: Local;
+  versions?: Local;
   registration?: Awaited<ReturnType<typeof register>>;
   writable(): boolean;
   close(): void | Promise<void>;
 }
 
-export async function owner(place: Place, signal: AbortSignal, tell: Tell): Promise<Owner> {
+export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId?: string): Promise<Owner> {
   const { folder, files } = place;
   const spot = files.number ? { folder, number: await files.number() } : { folder };
   const devices = files.devices ? await files.devices() : [];
@@ -47,6 +48,7 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell): Prom
     } catch (error) { await release(); throw error; }
     return {
       registration, local: local(db, image, fail),
+      ...(appId && { versions: local(db, "transfer/" + appId, error => { if (!(error instanceof DOMException) || error.name !== "QuotaExceededError") fail(); }) }),
       writable: () => active,
       close() { active = false; db!.close(); return release(); },
     };
