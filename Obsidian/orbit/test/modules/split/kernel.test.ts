@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deviceRules, deviceState, vaultRules, restoreStep, createInPane, createSnapshot, inspectPath,
+  deviceRules, deviceState, vaultRules, restoreStep, importRules, followPaths, createInPane, createSnapshot, inspectPath,
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
@@ -67,9 +67,11 @@ async function openSplit(options: {
   host?: Partial<SplitHostAdapter>;
   workspace?: { kind: "solo" } | { kind: "team"; name: string };
   world?: World;
+  device?: Device;
+  teamSettings?: (person: string) => boolean;
   person?: string;
 } = {}) {
-  const world = options.world ?? new World(10);
+  const world = options.device?.world ?? options.world ?? new World(10);
   const mem = memoryFiles(options.files ?? {
     "Notes/plan.md": "# Plan",
     "Notes/log.md": "# Log",
@@ -87,13 +89,28 @@ async function openSplit(options: {
     load: async () => ({ default: implement(emitterContract, ctx => { emitterCtx = ctx; return {}; }) }),
   };
   const mods = [splitMod, emitterMod];
-  const dev = new Device(world, mods, options.person ?? "alice");
+  if (options.teamSettings) {
+    const rights = contract({ id: "test-team-permissions", guards: true });
+    mods.push({ of: rights, load: async () => ({ default: implement(rights, () => ({
+      guard: {
+        may({ by, operation, input }) {
+          if (operation === updateSettings && (input as { for?: string })?.for === "team" && !options.teamSettings!(by.person)) {
+            return { yes: false, code: "forbidden", says: { zh: "无权修改团队设置。", en: "Cannot change team settings." } };
+          }
+          return { yes: true };
+        },
+        sees() { return true; },
+      },
+    })) }) });
+  }
+  const dev = options.device ?? new Device(world, mods, options.person ?? "alice");
   const orbit = await world.finish(Orbit.open(dev.host(), mods, {
     ...dev.setup(),
     workspace: options.workspace ? { kind: options.workspace.kind, name: options.workspace.kind === "team" ? options.workspace.name : "Solo" } : { kind: "solo", name: "Solo" },
     services: [offer(files, mem.service), offer(splitHost, host)],
   }));
   await world.finish(orbit.part("test-files-emitter").start());
+  await world.finish(orbit.settled);
   const emitFilesChanged = (change: FileChange) => {
     emitterCtx!.emit(filesChanged, change);
   };
@@ -210,13 +227,14 @@ test("file, folder and multi-selection menus reflect the available destinations"
   const folderIds = linesOf(offers, allWays, "folder", { path: "Notes" }, press).map(l => l.id).sort();
   const multiIds = linesOf(offers, allWays, "files-multi", { paths: ["Notes/plan.md", "Drafts/idea.md"] }, press).map(l => l.id).sort();
 
-  for (const expected of ["split.menu-switch-agent", "split.menu-switch-human", "split.menu-mark-log", "split.menu-mark-agent-note"]) {
+  for (const expected of ["split.menu-switch-agent", "split.menu-mark-log", "split.menu-mark-agent-note"]) {
     assert.ok(fileIds.includes(expected), `file menu missing ${expected}`);
     assert.ok(folderIds.includes(expected), `folder menu missing ${expected}`);
     assert.ok(multiIds.includes(expected), `files-multi menu missing ${expected}`);
   }
   assert.ok(folderIds.includes("split.menu-new-note"));
   assert.ok(folderIds.includes("split.menu-new-folder"));
+  for (const ids of [fileIds, folderIds, multiIds]) assert.ok(!ids.includes("split.menu-switch-human"));
   assert.ok(folderIds.includes("split.menu-show-logs"));
   assert.ok(folderIds.includes("split.menu-show-agent-notes"));
   assert.ok(!multiIds.includes("split.menu-new-note"), "single-folder actions must not appear in files-multi");
@@ -233,7 +251,8 @@ test("file, folder and multi-selection menus reflect the available destinations"
     assert.ok(!hiddenMultiIds.includes(agentOnly), `files-multi menu must omit ${agentOnly} when Agent pane hidden`);
   }
   assert.ok(!hiddenCmdIds.includes("split.move-to-agent"), "commands must omit split.move-to-agent when Agent pane hidden");
-  assert.ok(hiddenFileIds.includes("split.menu-switch-human"), "Human switch stays offered");
+  assert.ok(!hiddenFileIds.includes("split.menu-switch-human"));
+  assert.ok(!hiddenFolderIds.includes("split.menu-show-logs"));
   assert.ok(hiddenFolderIds.includes("split.menu-new-note"), "New note stays offered");
 
   await world.finish(orbit.me.call(updatePane, { action: "show", pane: "agent", scope: "device" }));
@@ -610,8 +629,7 @@ test("device pattern promotion keeps its effect over an older vault assignment",
   const { world, orbit } = await openSplit();
   const path = "Notes/plan.md";
   const inspect = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
-  await world.finish(orbit.me.call(switchSection, { paths: [path], section: "human", scope: "vault" }));
-  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", scope: "vault" }));
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [], places: { [path]: { section: "human", kind: "record" } } }));
   await world.finish(orbit.me.call(updateRules, { scope: "device", patterns: [
     { pattern: "plan*", target: "agent", negated: false, foldersOnly: false },
     { pattern: "plan*", target: "audit", negated: false, foldersOnly: false },
@@ -721,5 +739,217 @@ test("the undo command keeps a concurrent identical assignment made offline by a
     if (orbit.me.get(places, path)!.$.last.by?.person !== orbit.me.me) continue;
     await assert.rejects(world.finish(orbit.me.call(undoLastChange, {})), { code: "conflict" });
     assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
+  }
+});
+
+test("different unchanged dot files cannot take turns replacing shared rules at restart", { tags: ["split.section-rules"] }, async () => {
+  const world = new World(29), hub = new Hub(world);
+  const workspace = { kind: "team", name: "Team" } as const;
+  const open = (person: string, text: string, device?: Device) => openSplit({
+    world, workspace, person, ...(device && { device }), files: { ".split-explorer": text },
+  });
+  let a = await open("ann", "/Drafts"), b = await open("ben", "/Drafts");
+  const meet = async () => {
+    for (const d of [a.dev, b.dev, a.dev, b.dev]) await world.finish(hub.meet(d, "git"));
+    for (const d of [a, b]) await world.finish(d.orbit.still());
+  };
+  await meet();
+  b.mem.set(".split-explorer", "/Notes\n/B");
+  b.emitFilesChanged({ files: [{ path: ".split-explorer", is: "changed", origin: { is: "other" } }], moved: [] });
+  await world.run(world.now + 300);
+  await meet();
+  a.emitFilesChanged({ files: [], moved: [{ from: "Notes", to: "Papers", folder: true, origin: { is: "other" } }] });
+  await world.run(world.now + 300);
+  await meet();
+  assert.equal((await world.finish(a.orbit.me.call(inspectPath, { path: "Papers/a.md" }))).out.section, "agent");
+  const act = a.orbit.me.get(vaultRules, "default")!.$.last.act;
+  for (const person of ["ann", "ben", "ann"]) {
+    const d = person === "ann" ? a : b;
+    await world.finish(d.orbit.close());
+    const again = await open(person, d.mem.map.get(".split-explorer")!, d.dev);
+    if (person === "ann") a = again; else b = again;
+    await meet();
+    for (const { orbit } of [a, b]) {
+      assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, act, person);
+      for (const path of ["Papers/a.md", "B/b.md", "Drafts/c.md", "Notes/new.md"]) {
+        const section = (await world.finish(orbit.me.call(inspectPath, { path }))).out.section;
+        assert.equal(section, /^(Papers|B)\//.test(path) ? "agent" : "human", path);
+      }
+    }
+  }
+});
+
+test("an old writer can add, reorder and delete lines without reversing a rename", { tags: ["split.section-rules"] }, async () => {
+  const file = ".split-explorer", original = "/Notes/plan.md\nrecord: /Notes/sub\n/Notes/*.test";
+  const { world, orbit, mem, emitFilesChanged } = await openSplit({ files: { [file]: original } });
+  const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  const write = async (text: string) => {
+    mem.set(file, text);
+    emitFilesChanged({ moved: [], files: [{ path: file, is: "changed", origin: { is: "carrier" } }] });
+    await world.run(world.now + 300);
+    assert.equal(mem.map.get(file), text);
+  };
+  for (const [from, to] of [["Notes", "Papers"], ["Papers", "Deep/Papers"]] as const) {
+    emitFilesChanged({ files: [], moved: [{ from, to, folder: true, origin: { is: "other" } }] });
+    await world.run(world.now + 300);
+  }
+  assert.equal((await inspect("Deep/Papers/plan.md")).section, "agent");
+  await write(original + "\n/B");
+  assert.equal((await inspect("Deep/Papers/plan.md")).section, "agent");
+  assert.equal((await inspect("Deep/Papers/item.test")).section, "agent");
+  assert.equal((await inspect("Deep/Papers/sub/log.md")).kind, "record");
+  assert.equal((await inspect("Notes/plan.md")).section, "human");
+  assert.equal((await inspect("B/b.md")).section, "agent");
+  await write("audit: /Notes/sub\n/B");
+  assert.equal((await inspect("Deep/Papers/plan.md")).section, "human");
+  assert.equal((await inspect("Deep/Papers/sub/log.md")).kind, "audit");
+  await write("");
+  await write("/Notes/plan.md");
+  assert.equal((await inspect("Notes/plan.md")).section, "agent");
+  assert.equal((await inspect("Deep/Papers/plan.md")).section, "human");
+});
+
+test("restoring a pre-rename snapshot keeps current paths in both stores and in the pane layout", { tags: ["split.section-history"] }, async () => {
+  const { world, orbit, emitFilesChanged } = await openSplit();
+  const call = orbit.me.call;
+  const inspect = async (path: string) => (await world.finish(call(inspectPath, { path }))).out;
+  await world.finish(call(switchSection, { paths: ["Notes/plan.md"], section: "agent", scope: "vault" }));
+  await world.finish(call(markKind, { paths: ["Notes/sub"], kind: "record", scope: "vault" }));
+  await world.finish(call(markKind, { paths: ["Notes/sub/log.md"], kind: "ordinary", scope: "device" }));
+  await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "star" }] }));
+  await world.finish(call(scopePane, { pane: "upper", folder: "Notes" }));
+  await world.finish(call(toggleKindVisibility, { kind: "record", pane: "upper", folder: "Notes/sub" }));
+  for (const scope of ["vault", "device"] as const) {
+    await world.finish(call(updateRules, { scope, hiddenExceptions: ["/Notes/.cache"],
+      patterns: [{ pattern: "/Notes/*." + scope, target: "agent", negated: false, foldersOnly: false }] }));
+  }
+  const snapshot = (await world.finish(call(createSnapshot, { name: "original" }))).out.snapshot;
+  emitFilesChanged({ files: [], moved: [{ from: "Notes", to: "Papers", folder: true, origin: { is: "other" } }] });
+  await world.run(world.now + 300);
+  await world.finish(call(scopePane, { pane: "upper", folder: null }));
+  await world.finish(call(switchSection, { paths: ["Papers/plan.md"], section: "human" }));
+  await world.finish(call(restoreSnapshot, { snapshot }));
+  for (const name of ["plan.md", "x.device", "y.vault"]) assert.equal((await inspect("Papers/" + name)).section, "agent");
+  assert.equal((await inspect("Papers/sub/x.md")).kind, "record");
+  assert.equal((await inspect("Papers/sub/log.md")).kind, null);
+  assert.equal((await inspect("Papers/new.md")).pane, "upper");
+  assert.equal((await inspect("Notes/plan.md")).section, "human");
+  assert.equal((await inspect("Notes/sub/x.md")).kind, null);
+  const state = [...orbit.me.all(deviceState)][0]!;
+  assert.equal(state.scope["upper"], "Papers");
+  assert.deepEqual(state.reveals, ["record:upper:Papers/sub"]);
+  assert.deepEqual(orbit.me.get(vaultRules, "default")!.hiddenExceptions, ["/Papers/.cache"]);
+  assert.deepEqual([...orbit.me.all(deviceRules)][0]!.hiddenExceptions, ["/Papers/.cache"]);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+});
+
+test("team changes check the caller's right to change team settings, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" }, teamSettings: person => person === "alice" });
+  const bob = orbit.as({ person: "bob" }, "window");
+  const { snapshot } = (await world.finish(orbit.me.call(createSnapshot, { name: "initial" }))).out;
+  const shared = { scope: "vault" as const, patterns: [{ pattern: "/Shared", target: "agent" as const, negated: false, foldersOnly: false }] };
+  const change = { action: "update" as const, pane: "upper" as const, folders: [{ path: "Shared", icon: "folder" }] };
+  for (const run of [
+    () => bob.call(updatePane, change),
+    () => bob.call(updatePane, { ...change, scope: "device" }),
+    () => bob.call(updateRules, shared),
+    () => bob.call(importRules, shared),
+    () => bob.call(followPaths, { scope: "vault", moves: [{ from: "Notes", to: "Other" }] }),
+    () => bob.call(restoreSnapshot, { snapshot }),
+    () => bob.call(moveDeviceRulesToVault, {}),
+  ]) {
+    await assert.rejects(world.finish(Promise.resolve(run())), (err: unknown) => err instanceof Error && /maintainer/i.test(err.message));
+  }
+  assert.equal(orbit.me.get(panes, "default"), undefined);
+  assert.equal(orbit.me.get(vaultRules, "default"), undefined);
+  assert.ok(![...orbit.me.all(deviceState)][0]?.pending);
+  await world.finish(bob.call(updatePane, { action: "hide", pane: "upper", scope: "device" }));
+  await world.finish(bob.call(updateRules, { ...shared, scope: "device" }));
+  assert.equal((await world.finish(bob.call(inspectPath, { path: "Shared/x" }))).out.section, "agent");
+  assert.ok(!(await world.finish(bob.call(listPanes, {}))).out.panes.some(p => p.pane.id === "upper"));
+  await world.finish(orbit.me.call(updatePane, change));
+  await world.finish(orbit.me.call(updateRules, shared));
+  assert.equal(orbit.me.get(panes, "default")?.panes[0]?.folders[0]?.path, "Shared");
+  assert.equal(orbit.me.get(vaultRules, "default")?.patterns[0]?.pattern, "/Shared");
+});
+
+test("a member keeps local decisions and does not publish the old file or see a startup refusal", { tags: ["split.section-rules"] }, async () => {
+  const files = { ".split-explorer": "/Drafts\nrecord: /Logs" };
+  const world = new World(45), hub = new Hub(world), workspace = { kind: "team" as const, name: "T" };
+  const teamSettings = (person: string) => person === "ann";
+  const b = await openSplit({ files, world, workspace, teamSettings, person: "ben" });
+  const inspect = async (path: string) => (await world.finish(b.orbit.me.call(inspectPath, { path }))).out;
+  assert.deepEqual(b.orbit.problems.map(p => String(p.error)), []);
+  assert.equal(b.orbit.me.get(vaultRules, "default"), undefined);
+  assert.equal((await inspect("Drafts/f.md")).section, "agent");
+  await world.finish(b.orbit.me.call(switchSection, { paths: ["Drafts/f.md"], section: "human", scope: "device" }));
+  await assert.rejects(world.finish(b.orbit.me.call(updatePane, { action: "hide", pane: "middle" })), (err: unknown) => err instanceof Error && /maintainer/i.test(err.message));
+  const a = await openSplit({ files, world, workspace, teamSettings, person: "ann" });
+  for (const d of [a.dev, b.dev, a.dev, b.dev]) await world.finish(hub.meet(d, "git"));
+  assert.equal(b.orbit.me.get(vaultRules, "default")?.$.made.by?.person, "ann");
+  assert.equal((await inspect("Drafts/f.md")).section, "human");
+  assert.equal((await inspect("Logs/x.md")).kind, "record");
+  assert.deepEqual(b.orbit.problems.map(p => String(p.error)), []);
+});
+
+test("solo setup never asks for team rights, even for shared rules, pane edits and restore", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  let asked = 0;
+  const { orbit, world } = await openSplit({ files: { ".split-explorer": "/Drafts" }, teamSettings: () => { asked++; return false; } });
+  await world.finish(orbit.me.call(updatePane, { action: "create", name: { zh: "资料", en: "Reference" } }));
+  const snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "solo" }))).out.snapshot;
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [] }));
+  await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/f.md" }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.length, 4);
+  assert.equal(asked, 0);
+});
+
+test("granting team settings rights publishes the local legacy file once", { tags: ["split.section-rules"] }, async () => {
+  let allowed = false;
+  const { orbit, world } = await openSplit({
+    files: { ".split-explorer": "/Notes" }, workspace: { kind: "team", name: "T" }, teamSettings: () => allowed,
+  });
+  assert.equal(orbit.me.get(vaultRules, "default"), undefined);
+  allowed = true;
+  orbit.rightsChanged();
+  await world.run(world.now + 300);
+  const first = orbit.me.get(vaultRules, "default")!;
+  assert.equal(first.legacy?.patterns[0]?.pattern, "/Notes");
+  orbit.rightsChanged();
+  await world.run(world.now + 300);
+  assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, first.$.last.act);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+});
+
+test("switches skip unchanged paths in a mixed selection rather than pinning them to the current section", { tags: ["split.move-section"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const path = "Notes/plan.md", draft = "Drafts/idea.md";
+  await assert.rejects(world.finish(orbit.me.call(switchSection, { paths: [path], section: "human" })), { code: "unchanged" });
+  await world.finish(orbit.me.call(switchSection, { paths: [draft], section: "agent" }));
+  await world.finish(orbit.me.call(switchSection, { paths: [path, draft], section: "human" }));
+  await world.finish(orbit.me.call(switchSection, { paths: ["Notes"], section: "agent" }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: draft }))).out.section, "human");
+});
+
+test("folder actions alternate between showing and hiding each kind and change what the folder shows", { tags: ["split.logs-and-agent-notes", "split.pane-options"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const path = "Notes/log.md";
+  let ways: readonly AnyWay[] = [];
+  orbit.me.items(waysPoint, items => { ways = items; });
+  await world.finish(orbit.still());
+  const offers: Offers = { orbit, dialogs: [], open: async () => {} }, about = { path: "Notes" };
+  for (const [kind, label] of [["record", "logs"], ["audit", "agent-notes"]] as const) {
+    await world.finish(orbit.me.call(markKind, { paths: [path], kind }));
+    for (const visible of [true, false]) {
+      const matches = linesOf(offers, ways, "folder", about, async () => {})
+        .map(line => line.id).filter(id => id.endsWith("-" + label));
+      const expected = "split.menu-" + (visible ? "show-" : "hide-") + label;
+      assert.deepEqual(matches, [expected]);
+      const go = ask(offers, ways.find(w => w.id === expected)!, about);
+      assert.equal(typeof go, "function");
+      if (typeof go === "function") await world.finish(go(undefined));
+      assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.visible, visible);
+    }
   }
 });

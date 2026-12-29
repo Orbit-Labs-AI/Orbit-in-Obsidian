@@ -1,6 +1,6 @@
-import { deviceRules, deviceState, panes, places, vaultRules, type GlobRule, type PaneConfig, type PlaceEntry } from "../../contracts/split.ts";
+import { deviceRules, deviceState, panes, places, snapshots, vaultRules, type GlobRule, type PaneConfig, type PlaceEntry } from "../../contracts/split.ts";
 import type { Tx } from "../../kernel/index.ts";
-import { compileRules, ruleMatch, ruleSection } from "./rules.ts";
+import { compileRules, ruleSection } from "./rules.ts";
 import type { SplitEngine } from "./engine.ts";
 
 type Places = Readonly<Record<string, PlaceEntry>>;
@@ -41,19 +41,32 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     }
     return path;
   };
-  const patterns = (rules: readonly GlobRule[]) => rules.map(r => {
-    const pattern = r.pattern;
-    if (!pattern.includes("/")) return r;
-    return { ...r, pattern: pattern.startsWith("/") ? "/" + rename(pattern.slice(1)) : rename(pattern) };
-  });
+  const relocate = (pattern: string) => !pattern.includes("/") ? pattern
+    : pattern.startsWith("/") ? "/" + rename(pattern.slice(1)) : rename(pattern);
+  const patterns = (rules: readonly GlobRule[]) => rules.map(r => ({ ...r, pattern: relocate(r.pattern) }));
+  const arranged = (rows: readonly PaneConfig[]) => rows.map(p => ({
+    ...p, folders: p.folders.map(f => ({ ...f, path: rename(f.path) })),
+  }));
   const hidden = (lines: readonly string[]) => lines.map(line => line.replace(/^(!?\/?)(.+)$/, (_, prefix, path) => prefix + rename(path)));
   const mapped = (entries: Places) => Object.fromEntries(Object.entries(entries).map(([p, value]) => [rename(p), value]));
 
+  const layout = (row: { scope: Readonly<Record<string, string | null>>; reveals: readonly string[] }) => ({
+    scope: Object.fromEntries(Object.entries(row.scope).map(([k, p]) => [k, p && rename(p)])),
+    reveals: row.reveals.map(k => k.replace(/^([^:]+:(?:pane:)?[^:]+:)(.+)$/, (_, prefix, p) => prefix + rename(p))),
+  });
+
   if (scope === "state") {
     const row = tx.get(deviceState, device);
-    if (row) tx.change(deviceState, device, {
-      scope: Object.fromEntries(Object.entries(row.scope).map(([k, p]) => [k, p && rename(p)])),
-      reveals: row.reveals.map(k => k.replace(/^([^:]+:(?:pane:)?[^:]+:)(.+)$/, (_, prefix, p) => prefix + rename(p))),
+    if (row) tx.change(deviceState, device, layout(row));
+  } else if (scope === "snapshots") {
+    for (const row of [...tx.all(snapshots)]) tx.change(snapshots, row.key, {
+      panes: arranged(row.panes),
+      ...(row.layout && { layout: { ...row.layout, ...layout(row.layout) } }),
+      vaultPlaces: replaceMap(row.vaultPlaces, mapped(row.vaultPlaces)),
+      devicePlaces: replaceMap(row.devicePlaces, mapped(row.devicePlaces)),
+      vaultPatterns: patterns(row.vaultPatterns), devicePatterns: patterns(row.devicePatterns),
+      ...(row.vaultHidden && { vaultHidden: hidden(row.vaultHidden) }),
+      ...(row.deviceHidden && { deviceHidden: hidden(row.deviceHidden) }),
     });
   } else if (scope === "device") {
     const row = tx.get(deviceRules, device);
@@ -77,26 +90,24 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
       if (tx.get(places, path)) tx.change(places, path, { section: null, kind: null, ...entry });
       else tx.create(places, entry, { key: path });
     }
-    if (configs) savePanes(tx, configs.panes.map(p => ({
-      ...p, folders: p.folders.map(f => ({ ...f, path: rename(f.path) })),
-    })));
+    if (configs) savePanes(tx, arranged(configs.panes));
     if (rules) tx.change(vaultRules, "default", {
       patterns: patterns(rules.patterns), hiddenExceptions: { remove: rules.hiddenExceptions, add: hidden(rules.hiddenExceptions) },
-      ...(rules.legacy && { legacy: { ...rules.legacy, patterns: patterns(rules.legacy.patterns) } }),
+      ...(rules.legacy && { legacy: { ...rules.legacy, patterns: rules.legacy.patterns.map(rule => {
+        const pattern = relocate(rule.pattern);
+        return pattern === rule.pattern ? rule : { ...rule, original: rule.original ?? rule.pattern, pattern };
+      }) } }),
     });
   }
 }
 
 export function promotedPlaces(engine: SplitEngine, local: Places, rules: readonly GlobRule[]) {
-  const sections = compileRules(rules), kinds = compileRules(rules, true);
+  const sections = compileRules(rules);
   const next = { ...local };
   for (const row of engine.context.all(places)) {
     const path = row.path, item = { path, name: path.slice(path.lastIndexOf("/") + 1), folder: !!engine.files?.get(path)?.folder };
     const section = row.section && ruleSection(sections, item);
-    const kind = row.kind ? ruleMatch(kinds, item)?.kind : undefined;
-    if (section || kind !== undefined) next[path] = {
-      ...(section && { section }), ...(kind !== undefined && { kind: kind ?? "ordinary" }), ...local[path],
-    };
+    if (section) next[path] = { section, ...local[path] };
   }
   return next;
 }

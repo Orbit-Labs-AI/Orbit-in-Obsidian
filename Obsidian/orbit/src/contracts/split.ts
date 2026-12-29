@@ -1,6 +1,6 @@
 import {
   collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
-  operation, orNull, property, service, setting, settingsPart, shape, signal, text, way, whole, writes,
+  operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Of } from "../kernel/index.ts";
 
@@ -199,7 +199,7 @@ export const vaultRules = collection({
   key: { key: one(["default"]) },
   fields: {
     patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500),
-    legacy: maybe(shape({ source: text(100), patterns: list(globRuleShape, 10_000) })),
+    legacy: maybe(shape({ source: text(100), patterns: list(shape({ ...globRuleShape.fields, original: maybe(pathText) }), 10_000) })),
   },
   replaces: ["team/orbit-split-explorer/record/.split-explorer", "personal/orbit-split-explorer/record/.split-explorer"],
 });
@@ -245,7 +245,7 @@ export const splitChangedSignal = signal<{ readonly reason: "panes" | "rules" | 
 const emptyInput = shape({});
 
 export const restoreStep = operation({
-  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks",
+  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "继续恢复分区快照", en: "Resume restoring a split snapshot" },
   what: { zh: "每次恢复一个存储位置，最后清除本机恢复标记。", en: "Restore one store at a time and clear the device marker last." },
   input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
@@ -491,7 +491,7 @@ export const undoDeviceChange = operation({
 });
 
 export const updatePane = operation({
-  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "asks",
+  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "管理分栏名称与顺序", en: "Manage split view panes" },
   what: {
     zh: "可视化创建、重命名、排序、分配文件夹、指定兜底栏、隐藏或删除分栏；读取时始终保证恰好一个可见人工栏接收其余所有文件，并发发布的布局作为冲突呈现。",
@@ -513,22 +513,23 @@ export const updatePane = operation({
 });
 
 export const followPaths = operation({
-  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "跟随文件改名", en: "Follow renamed files" },
   what: { zh: "改名时保留分区、标记和分栏文件夹。", en: "Keep sections, marks and pane folders when files move." },
-  input: shape({ scope: one(["vault", "device", "state"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
+  input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
     writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind"] }),
     writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy"] }),
     writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
     writes(deviceState, { fields: ["scope", "reveals"] }),
+    writes(snapshots, { fields: ["layout", "panes", "vaultPlaces", "devicePlaces", "vaultPatterns", "devicePatterns", "vaultHidden", "deviceHidden"] }),
   ],
   says: ({ moves }, lang) => lang === "zh" ? `跟随 ${moves.length} 项改名` : `Follow ${moves.length} renames`,
 });
 
 export const importRules = operation({
-  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
   what: { zh: "只更新旧版文件中的规则。", en: "Replace only the rules read from .split-explorer." },
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
@@ -538,7 +539,7 @@ export const importRules = operation({
 });
 
 export const updateRules = operation({
-  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "asks",
+  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
   name: { zh: "保存分区通配符规则", en: "Save file section glob rules" },
   what: { zh: "保存仓库或本机的通配符规则与精确路径归属（不支持正则表达式）。", en: "Saves vault or device glob rules and optional exact path places (regular expressions rejected)." },
   input: shape({
@@ -761,19 +762,18 @@ export const menuNewNote = way("menu", createInPane, {
   input: { kind: "note" },
 });
 
-export const menuShowAgentNotes = way("menu", toggleKindVisibility, {
-  id: "split.menu-show-agent-notes",
-  at: "folder", group: "open", order: 23,
-  name: { zh: "在此显示 Agent 笔记", en: "Show Agent notes here" },
-  input: { kind: "audit" },
-});
-
-export const menuShowLogs = way("menu", toggleKindVisibility, {
-  id: "split.menu-show-logs",
-  at: "folder", group: "open", order: 22,
-  name: { zh: "在此显示 Agent 日志", en: "Show Agent logs here" },
-  input: { kind: "record" },
-});
+const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
+  const logs = kind === "record";
+  return way("menu", toggleKindVisibility, {
+    id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
+    at: "folder", group: "open", order: logs ? 22 : 23,
+    name: {
+      zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
+      en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
+    },
+    input: { kind, visible },
+  });
+};
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
@@ -827,14 +827,14 @@ export const splitModule = contract({
   gives: [
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
+    visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
     menuNewFolder,
     menuNewNote,
     kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
-    menuShowAgentNotes,
-    menuShowLogs,
+    visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
     command(switchSection, {

@@ -1,11 +1,11 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
-  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, togglePane,
+  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout,
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
@@ -19,7 +19,14 @@ function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
 }
 
-export default implement(splitModule, async context => {
+const teamSettings = { for: "team", set: {} } as const;
+const maintainers = {
+  zh: "只有维护者可以更改团队共用的分栏和规则。",
+  en: "Only maintainers can change shared panes and rules.",
+};
+const denied = () => new Refusal("forbidden", maintainers);
+
+export default implement(splitModule, (context, owner) => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host);
@@ -60,35 +67,48 @@ export default implement(splitModule, async context => {
   watchChanged(deviceRules, "rules");
   watchChanged(deviceState, "unified");
 
-  const readLegacy = async () => {
+  const team = context.workspace.kind === "team";
+  const canManage = (caller: Speaker) => !team || caller.may(updateSettings, teamSettings).yes;
+  const checkTeam = (tx: Tx) => {
+    if (!team) return;
+    try { tx.do(updateSettings, teamSettings); }
+    catch (error) {
+      if (error instanceof Refusal && ["forbidden", "not-allowed"].includes(error.code)) throw denied();
+      throw error;
+    }
+  };
+
+  let ready = false;
+  const importLegacy = async (caller: Speaker) => {
     const file = LEGACY_VAULT_RULES_FILE;
     const text = host?.readLegacyRules ? await host.readLegacyRules()
       : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
     const seen = context.get(deviceState, context.device)?.legacySource;
-    if (text === null && !seen) return undefined;
+    if (text === null && !seen && !engine.localLegacy.length) return;
     const { patterns } = takeoverLegacyRules(text ?? "");
-    return digest(JSON.stringify(patterns)) === seen ? undefined : patterns;
-  };
-  const importLegacy = async (caller: Speaker) => {
-    const patterns = engine.pendingLegacy;
-    if (!patterns) return;
-    if (context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(patterns))) {
+    if (!canManage(caller)) {
+      engine.localLegacy = patterns;
+      engine.markDirty();
+      engine.notify("rules");
+      return;
+    }
+    engine.localLegacy = [];
+    const source = digest(JSON.stringify(patterns));
+    if (source === seen) return;
+    if (context.get(vaultRules, "default")?.legacy?.source !== source) {
       await caller.call(importRules, { scope: "vault", patterns });
     }
     await caller.call(importRules, { scope: "device", patterns });
-    engine.pendingLegacy = undefined;
-    engine.markDirty();
   };
-  const refreshRules = () => context.work.once("legacy", "soon", async caller => {
-    engine.pendingLegacy = await readLegacy();
-    await importLegacy(caller);
-  });
+  const refreshRules = () => { if (ready) context.work.once("legacy", "soon", importLegacy); };
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
-  engine.pendingLegacy = await readLegacy();
   if (host?.explorer && context.has(screens)) mountSidebar(engine, context.use(screens), host.explorer);
   if (host?.watchMeta) context.defer(host.watchMeta(path => {
     engine.classifier.forgetPath(path);
     engine.notify("place", [path]);
+  }));
+  if (team) context.defer(context.rights(caller => {
+    if (engine.localLegacy.length && canManage(caller)) refreshRules();
   }));
 
   context.hear(filesChanged, async (change, caller) => {
@@ -101,9 +121,8 @@ export default implement(splitModule, async context => {
       engine.classifier.invalidate();
       const moves = change.moved.map(({ from, to }) => ({ from, to }));
       const shared = moves.filter((m, i) => change.moved[i]!.origin.is !== "carrier" && !engine.isPrivate(m.to));
-      if (shared.length) await caller.call(followPaths, { scope: "vault", moves: shared });
-      await caller.call(followPaths, { scope: "device", moves });
-      await caller.call(followPaths, { scope: "state", moves });
+      if (shared.length && canManage(caller)) await caller.call(followPaths, { scope: "vault", moves: shared });
+      for (const scope of ["device", "state", "snapshots"] as const) await caller.call(followPaths, { scope, moves });
     }
 
     if (change.files.length || change.moved.length) {
@@ -130,7 +149,9 @@ export default implement(splitModule, async context => {
   };
 
   const changePlace = (tx: Tx, input: Of<typeof switchSection.input> | Of<typeof markKind.input>) => {
-    const updated = outermostPaths(input.paths);
+    engine.syncClassifier(tx);
+    const updated = outermostPaths(input.paths).filter(path =>
+      !("section" in input) || engine.classifier.sectionOf(path, vaultFiles?.get(path)?.folder) !== input.section);
     const devicePlaces = engine.readDeviceRules(tx).places;
     const ownMark = "kind" in input && updated.some(path => devicePlaces[path]?.kind);
     const scope = input.scope ?? (ownMark ? "device" : engine.defaultMoveScope());
@@ -138,7 +159,6 @@ export default implement(splitModule, async context => {
     if (scope === "vault" && updated.some(path => engine.isPrivate(path))) {
       throw new Refusal("private-in-vault", switchSection.refuses!["private-in-vault"]!);
     }
-    engine.syncClassifier(tx);
     const local = scope === "device" ? engine.ensureDeviceRules(tx) : null;
     const patch: Record<string, PlaceEntry | null> = {};
     const choice = tx.fresh(choiceKey);
@@ -151,16 +171,14 @@ export default implement(splitModule, async context => {
         zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
       });
       if ("section" in input) {
-        const { section, reason } = engine.classifier.explainSection(path, folder);
-        if (input.section !== section) {
-          if (reason.by === "store-root") throw blocked(reason.root);
-          if (reason.by === "property" && context.workspace.kind !== "team") throw blocked(reason.key);
-          if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
-        }
+        const { reason } = engine.classifier.explainSection(path, folder);
+        if (reason.by === "store-root") throw blocked(reason.root);
+        if (reason.by === "property" && context.workspace.kind !== "team") throw blocked(reason.key);
+        if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
         next.section = input.section;
       } else {
         const { kind, reason } = engine.classifier.explainKind(path, folder);
-        if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
+        if (!local && reason.by === "place" && reason.scope === "device") throw blocked("device rules");
         if (input.kind === "inherit") delete next.kind;
         else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
@@ -181,14 +199,20 @@ export default implement(splitModule, async context => {
   return {
     async alarms(caller) {
       const pending = context.get(deviceState, context.device)?.pending;
-      if (pending) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
-      await context.work.run({ keys: ["legacy"], from: caller }, async turn => {
-        if (!engine.pendingLegacy && context.get(deviceState, context.device)?.legacySource) engine.pendingLegacy = await readLegacy();
-        await importLegacy(turn);
-      });
+      if (pending && canManage(caller)) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
+      ready = true;
+      await context.work.run({ keys: ["legacy"], from: caller }, importLegacy);
     },
     guard: {
       may(asked) {
+        if (team && asked.by.person === context.me) {
+          const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
+          const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
+            op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
+            (op === updateRules || op === importRules || op === followPaths) && input?.scope === "vault" ||
+            op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
+          if (shared && !canManage(owner)) return { yes: false, code: "forbidden", says: maintainers };
+        }
         if (asked.operation === markKind) {
           if (!engine.resolve(context).hasAgentPane) {
             return { yes: false, code: "no-agent-pane", says: splitModule.operations.markKind.refuses!["no-agent-pane"]! };
@@ -205,9 +229,25 @@ export default implement(splitModule, async context => {
           }
         }
         if (asked.operation === switchSection) {
-          const input = asked.input as { readonly section?: string } | undefined;
+          const input = asked.input as Of<typeof switchSection.input> | undefined;
           if (input?.section === "agent" && !engine.resolve(context).hasAgentPane) {
             return { yes: false, code: "no-agent-pane", says: splitModule.operations.switchSection.refuses!["no-agent-pane"]! };
+          }
+          if (!asked.past && input?.paths?.length) {
+            engine.syncClassifier(context);
+            if (input.paths.every(p => engine.classifier.sectionOf(p, vaultFiles?.get(p)?.folder) === input.section)) {
+              return { yes: false, code: "unchanged", says: { zh: "所选项目已在该分区。", en: "The selection is already in that file section." } };
+            }
+          }
+        }
+        if (asked.operation === toggleKindVisibility && !asked.past) {
+          const input = asked.input as Of<typeof toggleKindVisibility.input> | undefined;
+          if (input?.folder && input.visible !== undefined) {
+            const key = revealKey(input.kind, input.pane ?? null, input.folder);
+            const shown = engine.readDeviceState(context).reveals.includes(key);
+            if (shown === input.visible || !engine.resolve(context).hasAgentPane) {
+              return { yes: false, code: "unchanged", says: { zh: "无需更改显示状态。", en: "Visibility would not change." } };
+            }
           }
         }
         return { yes: true };
@@ -217,6 +257,7 @@ export default implement(splitModule, async context => {
 
     operations: {
       restoreStep(tx, { snapshot, stage }) {
+        if (stage === "begin" || stage === "vault") checkTeam(tx);
         const rec = tx.need(snapshots, snapshot);
         const id = context.device;
         const state = tx.get(deviceState, id);
@@ -311,6 +352,7 @@ export default implement(splitModule, async context => {
       },
 
       followPaths(tx, { scope, moves }) {
+        if (scope === "vault") checkTeam(tx);
         if (scope === "vault" && moves.some(m => engine.isPrivate(m.to))) {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
@@ -325,11 +367,20 @@ export default implement(splitModule, async context => {
           tx.change(deviceState, context.device, { legacySource: digest(JSON.stringify(patterns)) });
           return {};
         }
+        checkTeam(tx);
         if (patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
-        const legacy = { source: digest(JSON.stringify(patterns)), patterns };
-        if (tx.get(vaultRules, "default")) tx.change(vaultRules, "default", { legacy });
+        const rules = tx.get(vaultRules, "default");
+        const moved = new Map(rules?.legacy?.patterns.filter(r => r.original).map(r => [r.original, r.pattern]));
+        const legacy = {
+          source: digest(JSON.stringify(patterns)),
+          patterns: patterns.map(rule => {
+            const pattern = moved.get(rule.pattern);
+            return pattern ? { ...rule, original: rule.pattern, pattern } : rule;
+          }),
+        };
+        if (rules) tx.change(vaultRules, "default", { legacy });
         else tx.create(vaultRules, { patterns: [], hiddenExceptions: [], legacy }, { key: "default" });
         engine.markDirty();
         return {};
@@ -395,6 +446,7 @@ export default implement(splitModule, async context => {
 
       moveDeviceRulesToVault: {
         async run(_input, caller) {
+          if (!canManage(caller)) throw denied();
           const dRec = engine.readDeviceRules(caller);
           const allDevicePaths = Object.keys(dRec.places);
           if (allDevicePaths.some(p => engine.isPrivate(p)) || dRec.patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
@@ -462,6 +514,7 @@ export default implement(splitModule, async context => {
 
       restoreSnapshot: {
         async run({ snapshot }, caller) {
+          if (!canManage(caller)) throw denied();
           const rec = caller.get(snapshots, snapshot);
           if (!rec) throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
           const { token } = (await caller.call(restoreStep, { snapshot, stage: "begin" })).out;
@@ -530,6 +583,7 @@ export default implement(splitModule, async context => {
           return { panes: current };
         }
 
+        checkTeam(tx);
         const localHidden = engine.readDeviceState(tx).localHidden;
 
         let next: PaneConfig[] = current.map(p => ({ ...p }));
@@ -596,6 +650,7 @@ export default implement(splitModule, async context => {
         }
 
         if (scope === "vault") {
+          checkTeam(tx);
           const placeKeys = nextPlaces ? Object.keys(nextPlaces) : [];
           if (placeKeys.some(p => engine.isPrivate(p)) || patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
             throw new Refusal("private-in-vault", splitModule.operations.updateRules.refuses!["private-in-vault"]!);
