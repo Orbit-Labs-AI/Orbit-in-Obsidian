@@ -18,6 +18,8 @@ export type RowStay = { current: string | null; top: string | null; focused: boo
 type Given = Entries<Row> & { readonly chosen?: State<ReadonlySet<string>> | undefined };
 
 export type Rowset = {
+  readonly ground: Ground;
+  readonly life: Life;
   readonly lines: Live<readonly Line<Row>[]>;
   readonly rows: Long;
   readonly steps: Walk;
@@ -128,7 +130,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
   life.effect(() => { if (!rows.under.value) news.value = 0; });
   let known: ReadonlySet<string> | null = null, counted: readonly Line<Row>[] | null = null, restored = false;
   return {
-    lines, rows, steps, asked, path, news, pick, actions,
+    ground, life, lines, rows, steps, asked, path, news, pick, actions,
     foldable: derived(() => lines.value.some(line => line.open !== null)),
     fold(line) { turn(line); steps.to(rows.index(line.id)); },
     on: {

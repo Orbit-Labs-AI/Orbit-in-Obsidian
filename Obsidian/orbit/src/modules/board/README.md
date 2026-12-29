@@ -7,6 +7,7 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 ## What it does
 
 - Today shows what waits for you, what is overdue, what to go on with, what can begin and what waits. It takes no filter; a search, or a press on a person, leads to the list.
+- **Repeats** filters the board to [repeating tasks](../../../README.md#repeating-tasks). The sign after a title names the rule.
 - The list groups by project and shows levels, the path to what a task belongs to, and what it waits for. A task names its project wherever neither its heading, a column nor the row above says it, also without levels.
 - The table shows single-height rows with every chosen field as a column. The line after a column, the title's too, is its handle: it goes with the pointer both ways, the other columns keep their width, and the table scrolls sideways. Shift with an arrow does the same by key, a double click fits the content, a drag or Alt with an arrow moves a column, and a click on a head sorts. The widths belong to the person and the view; below 510 px the list takes its place.
 - A value that somebody else changes while it is being edited is not overwritten: the draft stays, the new value stands beside it with who changed it, and the person decides.
