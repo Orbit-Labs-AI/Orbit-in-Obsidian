@@ -19,12 +19,17 @@ export const forgeModules = [
 ];
 
 export async function seedProject({ world, orbit }: Device, name: string) {
-  const team = orbit.me.workspace.kind === "team";
-  if (team) orbit.setRole("maintainer");
+  return asMaintainer(orbit, async () => (await world.finish(orbit.me.call(createProject, { name, repositories: [repo] }))).out.project);
+}
+
+export async function asMaintainer<T>(orbit: Orbit, seed: () => Promise<T>): Promise<T> {
+  if (orbit.me.workspace.kind === "solo") return seed();
+  const role = orbit.me.role();
+  orbit.setRole("maintainer");
   try {
-    return (await world.finish(orbit.me.call(createProject, { name, repositories: [repo] }))).out.project;
+    return await seed();
   } finally {
-    if (team) orbit.setRole(null);
+    orbit.setRole(role);
   }
 }
 
