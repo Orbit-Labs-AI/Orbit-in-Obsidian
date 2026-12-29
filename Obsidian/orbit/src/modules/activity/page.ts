@@ -19,7 +19,7 @@ const LOOKED = 5_000, REST = 1_000, STEP = 100, FULL = 30, FILLS = 4, NEAR = 900
 const words = {
   title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
   when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
-  concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
+  concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
   many: ["“{title}”等 {n} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], on: ["{what} · {where}", "{what} · {where}"], untitled: ["没有标题", "Untitled"],
   at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
@@ -173,7 +173,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const actions = ({ line }: Row): readonly ToolbarAction[] => {
       const by = who(line), { place } = line;
       return [
-        ...by ? [{ id: "only-who", icon: "user", label: fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
+        ...by ? [{ id: "only-who", icon: "user", label: line.from !== "mine" && line.by?.person === stay.me && !line.by.agent ? words.onlyMine : fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
         { id: "only-what", icon: "shapes", label: fill(words.onlyWhat, { what: pair(line.says) }), onPress: () => change({ what: [line.event] }) },
         ...place ? [{ id: "only-where", icon: "folder", label: fill(words.onlyWhere, { where: placeOf(place) }), onPress: () => change({ where: place }) }] : [],
       ];
