@@ -1,6 +1,5 @@
 @layer orbit.parts {
   .orbit-guide-pointed {
-    border-radius: var(--radius-s);
     outline: 2px solid var(--interactive-accent);
     outline-offset: 2px;
   }
