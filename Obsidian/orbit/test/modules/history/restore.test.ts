@@ -524,6 +524,12 @@ test("whole-note restore brings back versions with gained or lost paragraphs, la
     readonly expectedRaw: string;
   }[] = [
     {
+      name: "front matter replaces a list below leading blank lines",
+      nowRaw: "\n\n- red\n- pink",
+      oldLf: "---\ntags: [draft]\n---\n",
+      expectedRaw: "---\ntags: [draft]\n---\n",
+    },
+    {
       name: "paragraph lost and tail line dropped (core-135)",
       nowRaw: "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n",
       oldLf: "# Plan\n\nAlpha line.\nBeta line.\n",
@@ -650,8 +656,8 @@ test("whole-note restore succeeds when a protected region is identical in both v
   const path = "Projects/Guarded.md";
   const blockSame = "```orbit-decision\nid: 7\nstatus: open\n```";
   const blockDiff = "```orbit-decision\nid: 7\nstatus: draft\n```";
-  const current = "# Plan\n\nAdded intro.\n\n" + blockSame + "\n\nTail now.\n";
-  const oldSame = "# Plan\n\nOriginal intro.\n\nSecond intro.\n\n" + blockSame + "\n\nTail old.\n";
+  const current = "# Plan\n\nAdded intro.\n\n" + blockSame + "\n\nOne.\n\nTwo.\n\nTail now.\n";
+  const oldSame = "# Plan\n\nOriginal intro.\n\nOne.\n\nTwo.\n\n" + blockSame + "\n\nTail old.\n";
   const oldModified = "# Plan\n\nOriginal intro.\n\n" + blockDiff + "\n\nTail old.\n";
   const oldRemoved = "# Plan\n\nOriginal intro.\n\nTail old.\n";
   const noRegionNow = "# Plan\n\nPlain body.\n";
@@ -798,7 +804,7 @@ test("passage restore followed by whole-note restore works end-to-end and enforc
   assert.equal(h.engine.readRaw(path), earlier);
 });
 
-test("whole-note restore matches unique unchanged protected regions even in large notes above the LCS cell budget", { tags: ["history.restore"] }, async t => {
+test("whole-note restore keeps protected regions anchored even above the shared diff budget", { tags: ["history.restore"] }, async t => {
   const path = "Projects/Large.md";
   const guard = "```orbit-decision\nid: 999\n```";
   const nowBlocks = Array.from({ length: 520 }, (_, i) => i === 260 ? guard : "Now paragraph " + i + ".");

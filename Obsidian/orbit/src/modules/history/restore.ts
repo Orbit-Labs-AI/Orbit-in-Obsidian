@@ -1,7 +1,8 @@
-import type { ManagedNotes, NoteChange, NoteText } from "../../contracts/docmodel.ts";
+import { noteRegions, type ManagedNotes, type NoteChange, type NoteRegion, type NoteText } from "../../contracts/docmodel.ts";
 import type { FileRegister } from "../../contracts/document.ts";
 import { restoreVersion } from "../../contracts/history.ts";
 import { files, Refusal, type Context, type Eye, type Files, type Of, type Speaker } from "../../kernel/index.ts";
+import { diffKeys } from "../../shared/diff.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { FileText, splitsCharacter } from "../../shared/markdown/text.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
@@ -53,8 +54,6 @@ interface RootSlice {
   readonly text: string;
 }
 
-const MAX_LCS_CELLS = 250_000;
-
 function rootSlices(text: string): readonly RootSlice[] {
   const tree = parse(text);
   return tree.roots.map(block => {
@@ -63,106 +62,32 @@ function rootSlices(text: string): readonly RootSlice[] {
   });
 }
 
-function sameRoot(a: RootSlice, b: RootSlice): boolean {
-  return a.kind === b.kind && a.text === b.text;
-}
-
-function uniqueRootMatches(
-  a: readonly RootSlice[],
-  b: readonly RootSlice[],
-  head: number,
-  m: number,
-  n: number,
-): readonly (readonly [number, number])[] {
-  const keyOf = (root: RootSlice) => root.kind + "\0" + root.text;
-  const aPos = new Map<string, number>();
-  for (let i = 0; i < m; i++) {
-    const key = keyOf(a[head + i]!);
-    aPos.set(key, aPos.has(key) ? -1 : i);
-  }
-  const bPos = new Map<string, number>();
-  for (let j = 0; j < n; j++) {
-    const key = keyOf(b[head + j]!);
-    bPos.set(key, bPos.has(key) ? -1 : j);
-  }
-  const candidates: [number, number][] = [];
-  for (let i = 0; i < m; i++) {
-    const key = keyOf(a[head + i]!);
-    if (aPos.get(key) !== i) continue;
-    const j = bPos.get(key);
-    if (j !== undefined && j >= 0) candidates.push([i, j]);
-  }
-  if (!candidates.length) return [];
-  const tails: number[] = [];
-  const prev = new Int32Array(candidates.length).fill(-1);
-  for (let k = 0; k < candidates.length; k++) {
-    const j = candidates[k]![1];
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (candidates[tails[mid]!]![1] < j) lo = mid + 1;
-      else hi = mid;
+function matchRoots(a: readonly RootSlice[], b: readonly RootSlice[], protectedParts: readonly NoteRegion[]): [number, number][] {
+  const key = (root: RootSlice) => root.kind + "\0" + root.text;
+  const before = a.map(key), after = b.map(key), matches: [number, number][] = [];
+  let left = 0, right = 0;
+  const compareUntil = (endA: number, endB: number) => {
+    const hunks = diffKeys(before.slice(left, endA), after.slice(right, endB));
+    let i = left, j = right;
+    for (const hunk of hunks) {
+      while (i < left + hunk.a0) matches.push([i++, j++]);
+      i = left + hunk.a1;
+      j = right + hunk.b1;
     }
-    if (lo > 0) prev[k] = tails[lo - 1]!;
-    tails[lo] = k;
+    while (i < endA) matches.push([i++, j++]);
+  };
+  for (let i = 0; i < a.length && protectedParts.length; i++) {
+    const root = a[i]!;
+    if (!protectedParts.some(part => part.from < root.to && part.to > root.from)) continue;
+    const j = after.indexOf(before[i]!, right);
+    if (j < 0) break;
+    compareUntil(i, j);
+    matches.push([i, j]);
+    left = i + 1;
+    right = j + 1;
   }
-  const out: [number, number][] = [];
-  for (let k = tails[tails.length - 1]!; k >= 0; k = prev[k]!) {
-    const [i, j] = candidates[k]!;
-    out.push([head + i, head + j]);
-  }
-  out.reverse();
-  return out;
-}
-
-function matchRoots(a: readonly RootSlice[], b: readonly RootSlice[]): readonly (readonly [number, number])[] {
-  let head = 0;
-  while (head < a.length && head < b.length && sameRoot(a[head]!, b[head]!)) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && sameRoot(a[a.length - 1 - tail]!, b[b.length - 1 - tail]!)) tail++;
-
-  const pairs: [number, number][] = [];
-  for (let i = 0; i < head; i++) pairs.push([i, i]);
-
-  const m = a.length - head - tail;
-  const n = b.length - head - tail;
-  if (m > 0 && n > 0) {
-    if (m * n <= MAX_LCS_CELLS) {
-      const width = n + 1;
-      const dp = new Int32Array((m + 1) * width);
-      for (let i = m - 1; i >= 0; i--) {
-        const aRoot = a[head + i]!;
-        const row = i * width;
-        const nextRow = (i + 1) * width;
-        for (let j = n - 1; j >= 0; j--) {
-          dp[row + j] = sameRoot(aRoot, b[head + j]!)
-            ? dp[nextRow + j + 1]! + 1
-            : Math.max(dp[nextRow + j]!, dp[row + j + 1]!);
-        }
-      }
-      let i = 0;
-      let j = 0;
-      while (i < m && j < n) {
-        if (sameRoot(a[head + i]!, b[head + j]!)) {
-          pairs.push([head + i, head + j]);
-          i++;
-          j++;
-        } else if (dp[(i + 1) * width + j]! >= dp[i * width + j + 1]!) {
-          i++;
-        } else {
-          j++;
-        }
-      }
-    } else {
-      for (const pair of uniqueRootMatches(a, b, head, m, n)) pairs.push([pair[0], pair[1]]);
-    }
-  }
-
-  for (let k = tail - 1; k >= 0; k--) {
-    pairs.push([a.length - 1 - k, b.length - 1 - k]);
-  }
-  return pairs;
+  compareUntil(a.length, b.length);
+  return matches;
 }
 
 function safeBounds(before: string, change: NoteChange): NoteChange {
@@ -208,11 +133,11 @@ function gapChange(
   });
 }
 
-function wholeNoteChanges(before: string, after: string): readonly NoteChange[] {
+function wholeNoteChanges(before: string, after: string, protectedParts: readonly NoteRegion[]): readonly NoteChange[] {
   if (before === after) return [];
   const a = rootSlices(before);
   const b = rootSlices(after);
-  const pairs = matchRoots(a, b);
+  const pairs = matchRoots(a, b, protectedParts);
   const out: NoteChange[] = [];
   let prevAIndex = -1;
   let prevAEnd = 0;
@@ -264,6 +189,10 @@ async function diskState(
 
 export function createRestoreHandler(deps: RestoreDeps) {
   let waitSeq = 0;
+  let protectedParts = (_text: string): NoteRegion[] => [];
+  deps.context.defer(deps.context.items(noteRegions, items => {
+    protectedParts = text => items.flatMap(({ code }) => code ? [...code(text)] : []);
+  }));
 
   async function waitForSaveEvent(path: string, ms: number, signal: AbortSignal): Promise<void> {
     if (ms <= 0 || signal.aborted) return;
@@ -345,7 +274,7 @@ export function createRestoreHandler(deps: RestoreDeps) {
             if (now.text.slice(from, to) === insertText) return [];
             return [{ from, to, insert: insertText }];
           }
-          return wholeNoteChanges(now.text, insertText);
+          return wholeNoteChanges(now.text, insertText, protectedParts(now.text));
         },
       }, { operation: restoreVersion, input, turn });
     } catch (error) {

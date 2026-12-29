@@ -253,7 +253,7 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
     const block = spot.blocks[0], text = spot.words ? edit.text : bare(edit.text)
     if (!(spot.words ? text : text.trim())) throw new Refused({ edit: index, why: "broken" })
     const alone = spot.words ? null : parse(text)
-    const from = !spot.words && block === tree.roots[0] && alone?.roots[0]?.kind === "properties" ? 0 : span.from
+    const from = !spot.words && alone?.roots[0]?.kind === "properties" && !tree.text.slice(0, span.from).trim() ? 0 : span.from
     const lead = loose && !spot.words && from > 0 ? `\n${prefix}` : ""
     const atEnd = !loose && alone && tree.text.endsWith("\n")
     const ending = atEnd && span.to === tree.text.length ? /\n+$/.exec(source)?.[0] ?? "" : ""
