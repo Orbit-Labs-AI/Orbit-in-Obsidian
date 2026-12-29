@@ -10,7 +10,7 @@ import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { planDrop } from "../rows/drop.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
-import { knownIn, sourceOf, Tasks, valueOf, type Item } from "../tasks.ts"
+import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
 import { Opened, type Back } from "./opened.ts"
 
@@ -68,6 +68,7 @@ export class Board {
   readonly trash = state(0)
   readonly inTrash = state<{ readonly tasks: readonly InTrash[]; readonly more: string | null } | null>(null)
   readonly #projects = state<readonly Project[] | null>(null)
+  readonly #sharedNames: Live<string>
   readonly #rights = state(0)
   readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
@@ -125,6 +126,7 @@ export class Board {
     this.tasks = derived(() => {
       this.#rights.value
       changed.value
+      this.#projects.value
       const rows = this.rows.value
       return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }, before))
     })
@@ -134,6 +136,7 @@ export class Board {
       return now.length === named.length && now.every((one, at) => one === named[at]) ? named : named = now
     })
     this.known = derived(() => knownIn(this.tasks.value?.items ?? [], stay.me, stay.workspace.kind))
+    this.#sharedNames = derived(() => [...sharedNames(this.known.value)].sort().join("\n"))
     this.source = derived(() => {
       const language = host.language.value
       return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
@@ -159,7 +162,10 @@ export class Board {
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
-  person(one: Assignee) { return this.code.value?.nameOf("assignees", one, this.stay) ?? valueOf(one) }
+  person(one: Assignee): string {
+    const name = this.code.value?.nameOf("assignees", one, this.stay) ?? (one.to === "agent" ? one.agent : one.person)
+    return one.to === "agent" && this.#sharedNames.value.split("\n").includes(one.agent) ? `${name} (${this.person({ to: "person", person: one.person })})` : name
+  }
   personOf(id: string) { return this.code.value?.nameOf("person", id, this.stay) ?? id }
   fileName(key: string) { const name = this.stay.nameOf(key as Key); return name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name }
 

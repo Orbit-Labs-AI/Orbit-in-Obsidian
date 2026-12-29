@@ -1,5 +1,5 @@
 import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
-import { tasks as taskRecords, TieSources } from "../../contracts/task.ts"
+import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
@@ -15,6 +15,12 @@ const words = { offered: ["Agent 想给你看看板", "Your agent wants to show 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
+  /** Where the deleted tasks stood, once: only the module of the tasks reads them. What the caller may not see is left out by `Tasks`. */
+  const deleted = async (signal: AbortSignal) => {
+    const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(), stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject), over = () => reject(signal.reason)
+    signal.addEventListener("abort", over, { once: true })
+    try { return await promise } finally { stop(); signal.removeEventListener("abort", over) }
+  }
   return {
     operations: {
       async openBoard(input, { by }) {
@@ -59,8 +65,9 @@ export default implement(boardModule, context => {
         ofTasks(input.of)
         return { views: listViewsOf(eye, info(), info().say) }
       },
-      listBoard(input, eye) {
-        return listBoardRows(eye, { ...info(), now: context.now(), ties }, input)
+      async listBoard(input, eye) {
+        const places = await deleted(eye.signal)
+        return listBoardRows(eye, { ...info(), now: context.now(), ties, places }, input)
       },
     },
     gives: {

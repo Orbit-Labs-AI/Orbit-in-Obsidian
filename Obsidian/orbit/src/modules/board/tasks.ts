@@ -1,6 +1,6 @@
 import { taskKind, todayParts, type BoardField, type Field, type FilterContext, type Name, type RowSource, type TodayPart, type Value } from "../../contracts/board.ts"
 import type { Seen } from "../../contracts/detail.ts"
-import type { Project, ProjectKey } from "../../contracts/project.ts"
+import { projects as projectRecords, type Project, type ProjectKey } from "../../contracts/project.ts"
 import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type DeletedPlace, type Status, type Task, type TaskKey, type TieSources, type Waiting } from "../../contracts/task.ts"
 import type { Look } from "../../kernel/index.ts"
 import { addDays, localDay } from "../../shared/day.ts"
@@ -52,14 +52,19 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key), ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
+    const index = this.index = new TaskIndex(rows, { today, deleted: key => look.fate(taskRecords, key) === "deleted" ? deleted?.get(key) : undefined, ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
+    const sees = new Map<ProjectKey, boolean>(), projectOf = (key: TaskKey) => {
+      const project = index.project(key)
+      if (project && !sees.has(project)) sees.set(project, look.get(projectRecords, project) !== undefined)
+      return project && sees.get(project) ? project : null
+    }
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
-      const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title, project: index.project(key) }))
+      const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title, project: projectOf(key) }))
       const kids = (index.children.get(row.key) ?? []).map(key => index.rows.get(key)!).filter(child => !child.archived)
       return {
-        key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: index.project(row.key), due: row.due,
+        key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: projectOf(row.key), due: row.due,
         finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
         acceptance, acceptor: acceptorOf(held), askedBy: held.askedBy, subtasks: { done: kids.filter(child => child.status === "done").length, all: kids.length },
@@ -85,7 +90,13 @@ export class Tasks {
 
 const factsOf = ({ row: _, ...facts }: Item) => JSON.stringify(facts)
 
-export const valueOf = (one: Assignee): string => one.to === "agent" ? one.agent : one.person
+/** An agent is known by whose it is and its name, since two people may both have one of that name. */
+export const valueOf = (one: Assignee): string => one.to === "agent" ? `${one.person}/${one.agent}` : one.person
+export function sharedNames(known: readonly Assignee[]): ReadonlySet<string> {
+  const owners = new Map<string, string>(), shared = new Set<string>()
+  for (const one of known) if (one.to === "agent") { if ((owners.get(one.agent) ?? one.person) !== one.person) shared.add(one.agent); owners.set(one.agent, one.person) }
+  return shared
+}
 
 export interface Naming {
   readonly say: (name: Name) => string

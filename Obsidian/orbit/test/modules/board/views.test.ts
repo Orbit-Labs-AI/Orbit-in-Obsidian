@@ -4,8 +4,8 @@ import { boardModule, createView, deleteOwnView, deleteView, listBoard, listView
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, cancelTask, createTask, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
-import type { Module, Orbit, Refusal } from "../../../src/kernel/index.ts"
+import { archiveTask, cancelTask, createTask, deleteTask, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
+import { contract, implement, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } from "../../../src/modules/board/views.ts"
 import { boardOn } from "./stand.ts"
@@ -138,6 +138,72 @@ test("what both of us have changed is asked, with who did it, before anything is
     await world.finish(opened.save(event))
     deepStrictEqual([viewOf(me.get(views, key)!).search, viewOf(me.get(views, key)!).levels], [theirs ? `theirs ${theirs}` : "mine", false])
     await world.finish(me.call(updateView, { view: key, clear: ["search", "levels"] }))
+    await close()
+  }
+})
+
+test("a clash that nobody has settled is asked again after every restart and holds back Keep; what is settled is not asked again", async () => {
+  const from = await desk(Member), { world, me } = from, key = await saved(from, "High", { layout: "list" }, true), first = await open(from)
+  first.opened.select(key)
+  first.board.set({ search: "mine" })
+  await world.finish(me.call(updateView, { view: key, set: { search: "theirs", levels: false } }))
+  await world.run()
+  deepStrictEqual([...first.opened.clash.value!.paths], ["search"])
+  await first.close()
+  await world.finish(me.call(updateView, { view: key, set: { levels: true } }))
+  for (let round = 0; round < 2; round++) {
+    const { board, opened, event, close } = await open(from)
+    deepStrictEqual([[...opened.clash.value!.paths], board.view.value.search, board.view.value.levels, opened.seen().search], [["search"], "mine", true, "theirs"])
+    strictEqual(await world.finish(opened.save(event)), null)
+    if (round) opened.settle(false)
+    await close()
+  }
+  const { board, opened, close } = await open(from)
+  deepStrictEqual([opened.clash.value, board.view.value.search, opened.changed.value], [null, "mine", true])
+  await close()
+})
+
+test("a draft whose view was deleted while the board was closed is offered as a new view, and All tasks opens plain", async () => {
+  for (const change of [true, false]) {
+    const from = await desk(), { world, me } = from, key = await saved(from, "High", { layout: "columns", filters: { priority: ["high"] } }), first = await open(from)
+    first.opened.select(key)
+    if (change) first.board.set({ search: "ink" })
+    await first.close()
+    await world.finish(me.call(deleteView, { view: key }, { expect: [me.get(views, key)!.$.revision] }))
+    const { board, opened, close } = await open(from)
+    deepStrictEqual([opened.start.value, board.view.value, opened.gone.value], ["all", { layout: "list" }, { draft: change ? { layout: "columns", filters: { priority: ["high"] }, search: "ink" } : null }])
+    await close()
+  }
+})
+
+test("Undo of a renamed or kept view takes back only that change: what another window wrote since stays, for a view of the space and for one of this device", async () => {
+  for (const Kind of [Alone, Member]) {
+    const from = await desk(Kind), { world, me } = from, key = await saved(from, "High", { layout: "list" }), { board, opened, event, close } = await open(from)
+    opened.select(key)
+    board.did("board.view", ["renamed", "renamed"], await world.finish(opened.rename(opened.saved.value!, "Mine", event)))
+    await world.finish(me.call(updateView, { view: key, name: "Later" }))
+    await world.finish(board.undo(event))
+    strictEqual(opened.saved.value!.name, "Later")
+    board.set({ search: "ink" })
+    board.did("board.view", ["kept", "kept"], (await world.finish(opened.save(event)))!)
+    await world.finish(me.call(updateView, { view: key, set: { search: "later" } }))
+    await world.finish(board.undo(event))
+    strictEqual(viewOf(opened.saved.value!).search, "later")
+    await close()
+  }
+})
+
+test("Undo after Save as removes the new view and shows what was there before, not the change before it", async () => {
+  for (const Kind of [Alone, Member]) {
+    const from = await desk(Kind), { world } = from, high = await saved(from, "High", { layout: "list" }), { board, opened, event, close } = await open(from)
+    opened.select(high)
+    board.did("board.view", ["renamed", "renamed"], await world.finish(opened.rename(opened.saved.value!, "Renamed", event)))
+    board.set({ search: "ink" })
+    board.did("board.view", ["saved", "saved"], await world.finish(opened.create("Copy", board.view.value, false, event)))
+    strictEqual(board.name.value[1], "Copy")
+    await world.finish(board.undo(event))
+    await world.run()
+    deepStrictEqual([opened.all.value.own.map(one => one.name), opened.start.value, board.view.value.search, opened.changed.value, opened.gone.value], [["Renamed"], high, "ink", true, null])
     await close()
   }
 })
@@ -360,6 +426,50 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
   strictEqual(agentPriv.count, 2)
   const bobAgent = bob.orbit.as({ person: "bob", agent: { id: "codex" } }, "agent")
   await rejects(world.finish(bobAgent.call(listBoard, { start: privKey })), code("no-view"))
+})
+
+test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", async () => {
+  const world = new World(7), hidden = new Set<string>(), title = { en: "Access", zh: "权限" }, of = contract({ id: "access", name: title, what: title, guards: true })
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => !by.agent || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
+  const device = new Member(world, [projectMod, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
+  await world.finish(orbit.part("board").start())
+  const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0]!
+  const { out: { project } } = await world.finish(me.call(createProject, { name: "Quiet" })), top = await make({ title: "Top", project }), middle = await make({ title: "Middle", parent: top }), leaf = await make({ title: "Leaf", parent: middle })
+  await world.finish(me.call(deleteTask, { tasks: [middle] }, { expect: [me.get(tasks, middle)!.$.revision], press: orbit.press() }))
+  const stops: (() => void)[] = [], end = new AbortController(), screen = boardOn(orbit, me, end.signal, stops, { start: "all" })
+  await world.run()
+  const list = async () => (await world.finish(agent.call(listBoard, { start: "all", view: { layout: "list", group: "project" } }))).out
+  const places = (rows: readonly { readonly kind: string; readonly item?: unknown }[]) => rows.flatMap(row => { const item = row.item as { key: string; parent: string | null; project: string | null } | undefined; return row.kind === "item" ? [[item!.key, item!.parent, item!.project]] : [] })
+  deepStrictEqual(places((await list()).rows), [[top, null, project], [leaf, top, project]])
+  deepStrictEqual(places((await list()).rows), places(screen.shown.value!.rows))
+  hidden.add(project)
+  orbit.rightsChanged()
+  await world.run()
+  strictEqual(JSON.stringify(await list()).includes(project), false)
+  hidden.add(middle)
+  orbit.rightsChanged()
+  await world.run()
+  strictEqual(JSON.stringify(await list()).includes(middle), false)
+  for (const stop of stops.reverse()) stop()
+  end.abort()
+  await device.close()
+})
+
+test("two people may both have an agent of the same name: each has a face, a count and a filter of its own, and the name says whose it is", async () => {
+  for (const owners of [["ada", "bob"], ["bob", "ada"]]) {
+    const from = await desk(Member), { board, opened, close } = await open(from), key: Record<string, TaskKey> = {}, rows = () => board.shown.value!.rows.flatMap(row => row.kind === "item" ? [row.item.key] : [])
+    for (const person of owners) key[person] = await from.make({ title: person, assignees: [{ to: "agent", person, agent: "alphaino" }] })
+    await from.world.run()
+    opened.select("all")
+    const faces = board.counts.value.values["assignees"]!.filter(one => one.count > 0)
+    deepStrictEqual(faces.map(one => [one.value, one.label, one.count]).sort(), [["ada/alphaino", "alphaino (我)", 1], ["bob/alphaino", "alphaino (bob)", 1]])
+    board.only("assignees", "bob/alphaino")
+    deepStrictEqual(rows(), [key["bob"]])
+    opened.select("agents")
+    deepStrictEqual(rows(), [key["ada"]])
+    deepStrictEqual((await from.world.finish(from.me.call(listBoard, { start: "agents" }))).out.rows.flatMap(row => row.kind === "item" ? [row.key.includes(key["ada"]!)] : []), [true])
+    await close()
+  }
 })
 
 test("saved views and board.list stay responsive on 2,000 tasks", async () => {
