@@ -1,6 +1,8 @@
 @layer orbit.parts {
   .orbit-kept-after-delete {
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
     gap: 2px 12px;
     min-block-size: var(--orbit-target);
