@@ -24,7 +24,6 @@ try {
     await pastFirstPage(hand);
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
     await hand.until("folder row defaults to none", shown, none);

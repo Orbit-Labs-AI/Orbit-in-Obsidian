@@ -100,7 +100,11 @@ await walk(session, hand, "Task repeat", ready, [
     await call("board.open", { view: { layout: "list" } });
     const mark = (part: string) => [...document.querySelectorAll(part + " .orbit-chip [data-unseen]")].some(el => el.textContent?.includes("Every week on Fri"));
     await hand.until("the repeat sign in the list", mark, ".orbit-list");
-    await hand.reach("the repeat filter", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText.includes("Repeats")));
+    await hand.pageTool("board.filter");
+    await hand.until("the filter popover opens", () => Boolean(document.querySelector(".orbit-popover")));
+    await hand.reach("the repeat filter", () => [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(el => el.innerText.includes("Repeats")));
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the filter popover closes", () => !document.querySelector(".orbit-popover"));
     await hand.until("only the repeating task remains", () => {
       const rows = document.querySelector<HTMLElement>(".orbit-list")?.innerText ?? "";
       return rows.includes("Review field notes") && !rows.includes("One-off");
