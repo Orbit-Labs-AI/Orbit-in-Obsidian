@@ -3,12 +3,6 @@
     --orbit-row: var(--orbit-control);
   }
 
-  @media (hover: hover) {
-    .orbit-table[data-dense] {
-      --orbit-row: var(--orbit-bar);
-    }
-  }
-
   /* The signs to collapse hang in the margin as in a list, inside of what scrolls. */
   .orbit-table-view {
     margin-inline-start: calc(-1 * var(--orbit-gutter));
@@ -28,7 +22,7 @@
   .orbit-table-name[data-first] {
     position: sticky;
     z-index: 3;
-    background: linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
+    background: linear-gradient(var(--orbit-line) 0 0) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
   }
 
   .orbit-table-name {
@@ -69,12 +63,6 @@
     background: var(--orbit-line);
   }
 
-  @media (hover: hover) {
-    .orbit-table-head:not(:hover, :focus-within) .orbit-table-edge::after {
-      opacity: 0;
-    }
-  }
-
   .orbit-table-edge:hover::after {
     inset-block: 0;
     inline-size: 2px;
@@ -106,11 +94,6 @@
     block-size: var(--orbit-control);
   }
 
-  .orbit-table[data-opens] .orbit-table-line,
-  .orbit-table-line:is([data-kind="group"], [data-kind="rest"]) {
-    cursor: pointer;
-  }
-
   .orbit-table-title {
     position: sticky;
     inset-inline-start: 0;
@@ -118,8 +101,8 @@
     block-size: 100%;
     padding-inline: calc(var(--orbit-gutter) + var(--orbit-from) + var(--orbit-sign)) 8px;
     background:
-      linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat,
-      linear-gradient(var(--orbit-bed), var(--orbit-bed)) calc(var(--orbit-gutter) - 8px) 0 / 100% 100% no-repeat,
+      linear-gradient(var(--orbit-line) 0 0) var(--orbit-gutter) 100% / 100% 1px no-repeat,
+      linear-gradient(var(--orbit-bed) 0 0) calc(var(--orbit-gutter) - 8px) 0 / 100% 100% no-repeat,
       var(--orbit-ground);
   }
 
@@ -158,12 +141,6 @@
     max-inline-size: 45%;
   }
 
-  @media (hover: hover) {
-    .orbit-table-line:not(:hover, :focus-within, [data-chosen]) > .orbit-table-actions {
-      opacity: 0;
-    }
-  }
-
   .orbit-table-actions {
     --orbit-target: var(--orbit-bar);
     display: grid;
@@ -196,10 +173,6 @@
   }
 
   @media (hover: none) {
-    .orbit-table {
-      --orbit-row: 44px;
-    }
-
     .orbit-table-edge {
       inline-size: 28px;
     }
