@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
-import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, split, start, title, words } from "./review/desk.ts";
+import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 const { agentEntry, contract, operation, switchModule, undo } = kernel;
@@ -156,13 +156,30 @@ test("a restart recovers only this agent's answer, distinguishes an interrupted 
   } finally { hang.send = undefined; }
 });
 
+test("an agent's pending reach blocks neither its owner nor another run in the same module", { tags: ["ops.dispatch"] }, async () => {
+  const { entry, run, world, me, make } = await setup();
+  const id = await make(), wait = Promise.withResolvers<string>();
+  const other = entry.open({ from: me, agent, signal: new AbortController().signal, bounds: allow });
+  hang.send = () => wait.promise;
+  try {
+    const sending = run.call(send, { id });
+    await world.run(world.now + 25);
+    const reads = await settle(world, Promise.all([me.call(trash, {}), other.call(trash, {})]));
+    wait.resolve("sent");
+    assert.equal((await world.finish(sending)).out, "sent");
+    assert.equal(reads, "done");
+  } finally { hang.send = undefined; }
+});
+
 test("a launch from a reach preserves its caller, count and every parent restriction", { tags: ["ops.check-access"] }, async () => {
   const startRun = operation({ ...base("launch"), id: "tool.launch", does: "reach", agent: "may", input: given, uses: [agentEntry], says: () => "launch" });
-  const of = contract({ id: "tool", name: words("tool"), operations: { startRun } });
+  const status = operation({ ...base("status"), id: "tool.status", does: "read", agent: "may", input: given });
+  const of = contract({ id: "tool", name: words("tool"), operations: { startRun, status } });
   const signal = new AbortController().signal;
   let child: kernel.Caller | undefined;
-  const tool = drive(of, ctx => ({ operations: { startRun: { async run(_: unknown, from: kernel.Caller) {
+  const tool = drive(of, ctx => ({ operations: { status: async () => {}, startRun: { async run(_: unknown, from: kernel.Caller) {
     child = ctx.use(agentEntry).open({ from, agent: { id: "child" }, signal, bounds: allow });
+    await child.call(status, { id: "one" });
   } } } }));
   const { run, world, entry, stop } = await setup([tool], ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow());
   await world.finish(run.call(startRun, { id: "one" }));
@@ -299,6 +316,23 @@ test("a signal emitted from a read keeps the run after an await and cannot turn 
   assert.equal([...orbit.me.all(notes)].length, 1);
 });
 
+for (const end of ["run", "session"]) test("a question disappears and refuses approval after its " + end + " ends", { tags: ["ops.dispatch"] }, async () => {
+  const { run, world, me, make, stop, device, orbit } = await setup();
+  const id = await make(), counts: number[] = [];
+  me.live(kernel.questions, {}, rows => counts.push(rows.length));
+  await assert.rejects(world.finish(run.call(stamp, { id }, { key: "stamp" })), { code: "ask-first" });
+  const question = [...me.all(kernel.questions)][0]!.key;
+  assert.equal(counts.at(-1), 1);
+  if (end === "run") {
+    stop.abort();
+    await world.run(world.now + 100);
+    assert.equal(counts.at(-1), 0);
+  } else device.cut("killed");
+  const current = end === "run" ? orbit : await device.open();
+  assert.equal([...current.me.all(kernel.questions)].length, 0);
+  await assert.rejects(world.finish(current.me.call(kernel.agree, { question }, { press: current.press() })), { code: "plan-changed" });
+});
+
 test("an authorized act’s follower finishes independently of the run, in the agent’s name", { tags: ["ops.check-access"] }, async () => {
   const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
   const wait = Promise.withResolvers<void>();
@@ -306,6 +340,7 @@ test("an authorized act’s follower finishes independently of the run, in the a
   const { run, world, orbit } = await setup([drive(witness, () => ({ follows: {
     async added(event: kernel.Happened, caller: kernel.Caller) {
       await wait.promise;
+      await assert.rejects(Promise.resolve(caller.call(stamp, { id: event.record })), { code: "ask-first" });
       await caller.call(rename, { id: event.record, title: "indirect" }).then(() => { outcome = "wrote"; }, error => { outcome = (error as kernel.Refusal).code; });
     },
   } }))], ({ operation }) => !unlocked && operation === rename ? { yes: false, code: "not-allowed", says: words("no") } : allow());
@@ -316,6 +351,7 @@ test("an authorized act’s follower finishes independently of the run, in the a
   await world.run(world.now + 50);
   const { out } = await world.finish(made);
   assert.equal(outcome, "wrote");
+  assert.equal([...orbit.me.all(kernel.questions)].length, 0);
   assert.equal(title(orbit, out.id), "indirect");
   assert.deepEqual(orbit.me.get(notes, out.id)!.$.last.by, run.by);
 });
@@ -397,6 +433,29 @@ test("two runs of the same agent with the same key get separate reads", { tags: 
   await world.run(world.now + 20);
   wait.resolve();
   assert.deepEqual((await world.finish(Promise.all([first, second]))).map(result => result.out), ["first", "another"]);
+});
+
+test("a module context reading a private record marks all overlapping reaches before it refuses", { tags: ["ops.check-access"] }, async () => {
+  const share = operation({ ...base("share"), id: "sender.share", does: "reach", agent: "may", input: given, says: () => "share" });
+  const sender = contract({ id: "sender", name: words("sender"), reads: [notes], operations: { share } });
+  const wait = Promise.withResolvers<void>();
+  const { entry, run, world, me, make, orbit } = await setup([drive(sender, ctx => ({ operations: {
+    share: { async run({ id }: { id: string }) {
+      if (id === "waiting") await wait.promise;
+      else ctx.get(notes, id);
+    } },
+  } }))]);
+  const id = await make(), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  const other = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });
+  const first = run.call(share, { id: "waiting" });
+  await world.run(world.now + 25);
+  const pending = Promise.allSettled([first, other.call(share, { id })]);
+  await world.run(world.now + 25);
+  wait.resolve();
+  const results = await world.finish(pending);
+  assert.deepEqual(results.map(result => result.status === "rejected" && result.reason.code), ["private", "private"]);
+  assert.equal(entry.drew(other), true);
 });
 
 test("a private context read ends an overlapping reach before its result can be published", { tags: ["ops.check-access"] }, async () => {
