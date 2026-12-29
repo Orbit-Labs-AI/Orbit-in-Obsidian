@@ -6,6 +6,7 @@ import {
 import type { FileKey } from "../../contracts/document.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
@@ -300,6 +301,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
+      "comment.counted": countedComments,
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": (screen, stay) => {
