@@ -1,7 +1,7 @@
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes, type Visibility,
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
@@ -34,7 +34,7 @@ const different = (seen: string | null, revision: string) => !!seen && seen !== 
 const denied = () => new Refusal("not-allowed", "Not allowed");
 interface Privacy {
   classify(key: Key, path?: string): Promise<boolean>;
-  shared(path: string): boolean;
+  scope(path: string): Visibility;
 }
 
 export interface Moments {
@@ -58,7 +58,7 @@ export async function pack(...given: Given): Promise<ContextPacket> {
 }
 
 type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, { classify, shared }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+async function compose(checks: Checks, ...[context, as, ask, limit, { classify, scope }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -89,9 +89,9 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
     const [mark] = await marks([key]);
     if (mark == null) throw new Refusal("missing", "Not found");
     if (path && context.workspace.kind === "team") {
-      const visible = shared(path);
-      holds(() => shared(path), visible);
-      if (!visible) return true;
+      const live = scope(path);
+      holds(() => scope(path), live);
+      if (live === "unknown" || mark !== (live === "private")) throw denied();
     }
     return mark || await classify(key, path);
   }

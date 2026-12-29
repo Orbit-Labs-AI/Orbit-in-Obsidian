@@ -116,3 +116,43 @@ for (const change of ["shared", "private", "unknown", getFile.id, getBlocks.id, 
     equal(lab.state(request)[0] === "answered", change === "shared");
   });
 }
+
+for (const change of ["source", "destination"] as const) {
+  test(`a chosen note is not sent to a shared answer if the ${change} changes scope at dispatch`, {
+    tags: ["agent.answer-in-note", "context.privacy", "context.freshness", "alphaino.program"],
+  }, async t => {
+    const notes = new MemoryPages(), secret = "Notes/Diary/secret.md";
+    notes.files.set(NOTE, NOW);
+    notes.files.set(secret, "The private mooring code.");
+    const pane = notes.open(NOTE);
+    const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
+    const { me } = lab.orbit;
+    const scope = (name: string) => lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: name } }));
+    let register: FileRegister | undefined;
+    me.items(fileRegister, ([item]) => { register = item?.code; });
+    await scope(change === "source" ? "" : "Notes");
+    const { file } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
+    const chosen = (await lab.soon(me.call(ensureFile, { path: secret }))).out.file;
+    const request = lab.request({
+      words: "How many boats pay?", answer: "below",
+      about: [here({ to: "file", file }), { ...here({ to: "file", file: chosen }), why: "chosen" }],
+    });
+    lab.door.between = () => scope("Diary");
+    lab.door.play = sent => {
+      sent.say(sent.event.body.includes("mooring code") ? "leaked mooring code" : "Nine pay.");
+      sent.end();
+    };
+    await lab.send(request);
+    await lab.ends(request);
+    equal(lab.door.asked > 0, true, JSON.stringify(lab.state(request)));
+    equal(register?.privacy(NOTE, me), "shared");
+    equal(register?.privacy(secret, me), "private");
+    doesNotMatch(JSON.stringify(lab.door.sent.map(sent => sent.event.body)), /mooring code|secret\.md/);
+    doesNotMatch(pane.text, /mooring code|secret\.md/);
+    doesNotMatch(JSON.stringify([...lab.disks.values()].map(disk => disk.writes)), /mooring code|secret\.md/);
+    if (change === "source") {
+      equal(lab.door.sent.length, 1);
+      match(pane.text, /Nine pay\./);
+    }
+  });
+}
