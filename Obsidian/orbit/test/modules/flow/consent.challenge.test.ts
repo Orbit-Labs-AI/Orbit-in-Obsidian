@@ -118,7 +118,7 @@ test("a due run is not permission for another question, another module or an age
   const elsewhere = (words: string) => desk.soon(program.context.work.run({ lane: "now", signal: me.signal }, async caller => caller.call(startRequest, request(words))));
   const agent = tool.open(me);
   await assert.rejects(desk.soon(agent.call(turnOn, { automation: null, when: created.id, ask, agreed })), Refusal);
-  await assert.rejects(desk.soon(me.call(recordRun, { run: consent, automation: due!.automation, on: due!.on, at: due!.at, state: "asked", why: null }, { expect: due!.$.revision })), Refusal);
+  await assert.rejects(desk.soon(me.call(recordRun, { run: consent, automation: due!.automation, under: due!.under, on: due!.on, at: due!.at, state: "asked", why: null }, { expect: due!.$.revision })), Refusal);
   program.terms = normal;
   await assert.rejects(elsewhere("Send the whole manuscript instead"), Refusal);
   await assert.rejects(desk.soon(agent.call(startRequest, request(ask))), Refusal);

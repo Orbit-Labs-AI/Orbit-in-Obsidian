@@ -1,5 +1,5 @@
 import {
-  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, settingsPart, shape, text, writes, type Event, type Key, type Rec, type Words,
+  collection, contract, dialog, digest, flag, give, key, list, maybe, moment, one, operation, orNull, settingsPart, shape, text, writes, type Event, type Key, type Rec, type Words,
 } from "../kernel/index.ts";
 import { agentModule, BUILT_IN, consents, requests, type Agreed } from "./agent.ts";
 import { asks, type NewRequest } from "./mention.ts";
@@ -38,7 +38,6 @@ export const runStates = {
   due: { zh: "等待开始", en: "Waiting to start" },
   asked: { zh: "已交给 Agent", en: "Handed to the agent" },
   skipped: { zh: "没有执行", en: "Didn’t run" },
-  revoked: { zh: "已随同意一起取消", en: "Called off with the agreement" },
 } as const satisfies Record<string, Words>;
 export const skips = {
   off: { zh: "自动化已关闭或已修改", en: "The automation was turned off or changed" },
@@ -54,11 +53,11 @@ export type Skip = keyof typeof skips;
 export const runs = collection({
   id: "flow.runs", feature: "flow.run", name: { zh: "自动化的执行记录", en: "What automations did" }, place: "device",
   key: { run: key("automation-run") },
-  fields: { automation: text<Key<"automation">>(400), on: text<Key>(400), at: text(40), state: one(runStates), why: maybe(one(skips)) },
+  fields: { automation: text<Key<"automation">>(400), under: text(80), on: text<Key>(400), at: text(40), state: one(runStates), why: maybe(one(skips)) },
 });
 export type Run = Rec<typeof runs>;
-/** What was waiting under an agreement ends with it, so that a later one can't bring it back. */
-const revoked = writes(runs, { only: { state: ["revoked"] } });
+/** The agreement as it stands: every change of the automation, also off and on again with the same words, makes another one. */
+export const agreementOf = ({ $ }: Pick<Automation, "$">): string => digest($.revision);
 export const untilOf = ({ at }: Pick<Run, "at">): string => new Date(Date.parse(at) + DAY).toISOString();
 
 /** The only question that an automation may ask for a run. The agreement is checked against this very text. */
@@ -77,7 +76,7 @@ export const changeAutomation = operation({
   name: { zh: "修改自动化并重新同意", en: "Change an automation and agree to it" },
   what: { zh: "修改一条自动化，并同意按新的内容运行。只能由本人确认。", en: "Changes an automation and agrees to what it says now. Only the person can confirm it." },
   input: shape({ automation, when, ask, agreed: agreement }),
-  writes: [writes(automations, { fields: ["when", "ask", "agreed"] }), revoked],
+  writes: [writes(automations, { fields: ["when", "ask", "agreed"] })],
   says: ({ ask }, language) => language === "zh" ? `修改自动化：“${ask}”` : `Change an automation: “${ask}”`,
 });
 export const turnOn = operation({
@@ -98,7 +97,7 @@ export const createAutomation = operation({
   name: { zh: "拟一条自动化", en: "Draft an automation" },
   what: { zh: "写好一条自动化，先不开启；本人看过后再开启。", en: "Writes an automation that is off. The person turns it on after reading it." },
   input: shape({ when, ask }), output: shape({ automation: key("automation") }),
-  writes: [writes(automations, { create: true })],
+  writes: [writes(automations, { create: true, fields: ["when", "ask"] })],
   says: ({ ask }, language) => language === "zh" ? `拟一条自动化：“${ask}”` : `Draft an automation: “${ask}”`,
   refuses: turnOn.refuses,
   example: { input: { when: "task.created", ask: example.en } },
@@ -108,7 +107,7 @@ export const turnOff = operation({
   name: { zh: "关闭自动化", en: "Turn off" },
   what: { zh: "关闭一条自动化，内容保留；尚未开始的也不再执行。", en: "Turns an automation off and keeps its words. What hasn’t started yet won’t run either." },
   input: shape({ automation }),
-  writes: [writes(automations, { only: { agreed: [null] } }), revoked],
+  writes: [writes(automations, { only: { agreed: [null] } })],
   says: ({ automation }, language, nameOf) => language === "zh" ? `关闭自动化“${nameOf(automation)}”` : `Turn off “${nameOf(automation)}”`,
 });
 export const deleteAutomation = operation({
@@ -116,7 +115,7 @@ export const deleteAutomation = operation({
   name: { zh: "删除自动化", en: "Delete automation" },
   what: { zh: "删除一条自动化。它已得到的回答保留；撤销后恢复为关闭状态。", en: "Deletes an automation. The answers it brought stay; undoing brings it back turned off." },
   input: shape({ automation }),
-  writes: [writes(automations, { delete: true }), revoked],
+  writes: [writes(automations, { delete: true })],
   says: ({ automation }, language, nameOf) => language === "zh" ? `删除自动化“${nameOf(automation)}”` : `Delete “${nameOf(automation)}”`,
 });
 export const listAutomations = operation({
@@ -138,7 +137,7 @@ export const recordRun = operation({
   id: "flow.record-run", feature: "flow.run", does: "write", silent: true, agent: "never",
   name: { zh: "记录一次执行", en: "Record a run" },
   what: { zh: "只由自动化自己记录：哪件事触发了它，以及进行到哪一步。", en: "Recorded only by automations themselves: what started one and how far it came." },
-  input: shape({ run: key("automation-run"), automation: text<Key<"automation">>(400), on: text<Key>(400), at: moment(), state: one(runStates), why: orNull(one(skips)) }),
+  input: shape({ run: key("automation-run"), automation: text<Key<"automation">>(400), under: text(80), on: text<Key>(400), at: moment(), state: one(runStates), why: orNull(one(skips)) }),
   writes: [writes(runs, { create: true, fields: ["state", "why"] })],
 });
 export const forgetRun = operation({

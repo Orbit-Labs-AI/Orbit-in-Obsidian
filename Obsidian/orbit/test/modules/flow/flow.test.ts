@@ -71,7 +71,7 @@ test("nobody can start a request by naming an agreement: not an agent, not other
   await rejects(bench.soon(me.call(startRequest, { consent: run.run, ask: other!, until: again.until })), code("not-agreed"));
   await rejects(bench.soon(me.call(startRequest, { consent: "automation-run:none", ...again })), code("not-agreed"));
   await rejects(bench.soon(me.call(startRequest, { consent: task, ...again })), code("not-agreed"));
-  await rejects(bench.soon(me.call(recordRun, { run: "automation-run:mine", automation, on: task, at: run.at, state: "due", why: null })), code("person-only"));
+  await rejects(bench.soon(me.call(recordRun, { run: "automation-run:mine", automation, under: run.under, on: task, at: run.at, state: "due", why: null })), code("person-only"));
   const agent = agentOf(bench);
   await rejects(bench.soon(agent.call(startRequest, { consent: run.run, ...again })));
   await rejects(bench.soon(agent.call(turnOn, { automation, when: "task.created", ask: "Anything", agreed })));
@@ -174,6 +174,6 @@ test("what waited when the automation was turned off or changed doesn't start wh
     await bench.soon(me.call(turnOn, { automation, when: "task.created", ask: again === "off and on" ? words : "Other words", agreed }, { press: bench.orbit.press(), expect: me.get(automations, automation)!.$.revision }));
     await bench.soon(me.call(stopRequest, { request: bench.program.runs[0]!.request }));
     await bench.pass(5_000);
-    deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state, why }) => why ?? state).toSorted()], [1, ["asked", "revoked"]]);
+    deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state, why }) => why ?? state).toSorted()], [1, ["asked", "off"]]);
   }
 });
