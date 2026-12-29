@@ -1,11 +1,10 @@
 @layer orbit.parts {
   .orbit-property-list { container: orbit-property-list / inline-size; }
   .orbit-property-list-line { display: grid; grid-template-columns: minmax(6em, 9.5em) minmax(0, 1fr); column-gap: 1em; align-items: baseline; padding-block: 0.25em; }
-  .orbit-property-list-name { color: var(--orbit-soft); font-size: 0.875em; overflow-wrap: break-word; }
+  .orbit-property-list-name, .orbit-property-list-why { color: var(--orbit-soft); font-size: 0.875em; overflow-wrap: break-word; }
   .orbit-property-list-name > .orbit-icon { display: inline-block; margin-inline-end: 0.5em; vertical-align: -0.2em; }
   .orbit-property-list-value { line-height: max(25px, var(--orbit-lead)); overflow-wrap: anywhere; }
   .orbit-property-list-part { display: inline-block; max-inline-size: 100%; margin-inline-end: 0.75em; }
-  .orbit-property-list-why { padding-block-start: 0.25em; color: var(--orbit-soft); font-size: 0.8125em; }
   .orbit-property-list-why[data-wrong] { color: var(--orbit-crit); }
   .orbit-property-list[data-along="row"] .orbit-property-list-lines { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-inline: -8px; }
   .orbit-property-list[data-along="row"] :is(.orbit-property-list-line, .orbit-editable-word-sign) { display: inline-flex; align-items: center; padding-block: 0; margin-inline-end: 0; }
