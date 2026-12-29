@@ -59,13 +59,9 @@ export class ProposalManager {
   }
 
   async propose(runInfo: ProposeRun, input: AgentChangeRequest): Promise<AgentChangeOutcome> {
-    if (!input.steps.length || input.steps.length > 50) {
-      throw new Refusal("invalid", { zh: "至少需要一项建议修改，且最多 50 项", en: "At least one proposed change is required, and at most 50" });
-    }
+    if (!input.steps.length || input.steps.length > 50) throw new Refusal("invalid", NO_CHANGE_ERR);
     if (runInfo.signal.aborted) throw cannot("over");
-
-    const entry = this.#context.use(agentEntry);
-    const prepared: ProposedStep[] = [];
+    const entry = this.#context.use(agentEntry), prepared: ProposedStep[] = [];
     for (const step of input.steps) {
       const op = this.#operations.get(step.operation);
       if (!isChangeOp(op)) throw new Refusal("not-a-change", NO_CHANGE_ERR);
@@ -126,27 +122,14 @@ export class ProposalManager {
 
   get operations() {
     return {
-      recordProposal: (tx: Tx, input: Of<typeof recordProposal.input>): void => {
-        if (!this.#recording.has(input.proposal)) throw cannot("over");
-        const existing = tx.get(proposals, input.proposal);
-        if (existing) {
-          if (input.appliedActs !== undefined || input.state !== undefined) {
-            tx.change(proposals, input.proposal, {
-              state: input.state ?? "applied",
-              ...(input.appliedActs !== undefined ? { appliedActs: [...input.appliedActs] } : {}),
-            });
-          }
+      recordProposal: (tx: Tx, { proposal, request, run, agent, why, steps, state: st, appliedActs }: Of<typeof recordProposal.input>): void => {
+        if (!this.#recording.has(proposal)) throw cannot("over");
+        if (tx.get(proposals, proposal)) {
+          if (appliedActs !== undefined || st !== undefined) tx.change(proposals, proposal, { state: st ?? "applied", ...(appliedActs !== undefined && { appliedActs: [...appliedActs] }) });
           return;
         }
-        if (!input.request || !input.agent || !input.steps) throw cannot("over");
-        tx.create(proposals, {
-          request: input.request,
-          ...(input.run && { run: input.run }),
-          agent: input.agent,
-          ...(input.why && { why: input.why }),
-          steps: [...input.steps],
-          state: "open",
-        }, { key: input.proposal });
+        if (!request || !agent || !steps) throw cannot("over");
+        tx.create(proposals, { request, ...(run && { run }), agent, ...(why && { why }), steps: [...steps], state: "open" }, { key: proposal });
       },
       dismissProposal: (tx: Tx, { proposal }: Of<typeof dismissProposal.input>): void => {
         this.#onlyMe(tx.by, dismissProposal.refuses["not-trusted"]);
