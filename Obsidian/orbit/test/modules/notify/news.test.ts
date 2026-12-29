@@ -41,7 +41,7 @@ test("notify.news: each of two people hears the other once, never their own acts
   const activity: Module = { of: source, load: async () => ({ default: implement(source, () => ({
     operations: {
       listActivity(input, eye) {
-        assert.equal(input.concerns, true);
+        assert.deepEqual([input.concerns, input.since, input.git], [true, new Date("2026-12-26T00:00:00").toISOString(), undefined], "it reads a few days, and no Git");
         const lines = [...eye.all(work)].map(task => ({
           ...line, line: task.key, item: task.key, title: task.title, source: "activity.records",
           by: { person: authorOf(task.$.made)!.person, agent: null }, at: task.$.made.at!,

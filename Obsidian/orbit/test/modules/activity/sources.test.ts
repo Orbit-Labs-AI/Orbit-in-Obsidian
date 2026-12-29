@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { happened, listActivity, type Found, type HappenedSource } from "../../../src/contracts/activity.ts";
 import { createTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, maybe, moment, operation, Refusal, shape, writes, type Module } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { desk } from "./fixture.ts";
 
@@ -34,4 +34,23 @@ test("a source that is slow, broken or incomplete is named and holds up none of 
   assert.deepEqual((await list({ soon: true })).missing.map(one => one.source), ["broken.news"]);
   behind = true;
   assert.equal((await list({ soon: true })).partial, true, "what hasn’t arrived yet may belong anywhere in the list");
+});
+
+test("what a module keeps on this device alone asks nobody again who reads the log; an act in the log does", { ...quick, tags: ["activity.timeline"] }, async () => {
+  const words = { zh: "收据", en: "Receipts" }, rows = collection({ id: "receipt.rows", feature: "activity.timeline", place: "device", key: { receipt: key("receipt") }, fields: { at: maybe(moment()) } });
+  const keep = operation({ id: "receipt.keep", feature: "activity.timeline", does: "write", silent: true, agent: "never", name: words, what: words, input: shape({}), writes: [writes(rows, { create: true, fields: ["at"] })] });
+  const of = contract({ id: "receipt", name: words, collections: [rows], operations: { keep } });
+  const receipts: Module = { of, load: async () => ({ default: implement(of, () => ({ operations: { keep(tx) { tx.create(rows, { at: tx.now }); } } })) }) };
+  const world = new World(13), { me, orbit } = await desk(world, { more: [receipts] });
+  let answers = 0;
+  const stop = orbit.me.answer(listActivity, {}, () => { answers++; });
+  await world.run(world.now + 1_000);
+  const before = answers;
+  await me(keep, {});
+  await world.run(world.now + 1_000);
+  assert.deepEqual([before > 0, answers - before, [...orbit.me.all(rows)].length], [true, 0, 1]);
+  await me(createTask, { title: "In the log" });
+  await world.run(world.now + 1_000);
+  assert.equal(answers - before, 1);
+  stop();
 });
