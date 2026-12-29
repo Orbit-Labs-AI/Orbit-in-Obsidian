@@ -24,6 +24,10 @@ const { account, state, blocked } = await entry.connect({ provider, label, key }
 
 A rejected call has made nothing. Any answer means that the account exists, and `blocked` says what is wrong with it. `replace({ account, key }, …)` gives an account another key. Each call needs a press of its own. Empty the field when another provider is chosen. A key that plainly belongs to another provider is refused before anything is sent.
 
+[dialogs.ts](dialogs.ts) holds the only windows that take a key: `auth.connect` and `auth.new-key`. The key stands in one field of the open dialog. It is emptied after every answer except `not-kept`, when another provider is chosen, and when the dialog closes. The dialog shows only sentences of Orbit's own and reports an unknown error without its text. `auth.rename` and `auth.remove` never see a key.
+
+The check after a new key runs for the person who entered it. It goes on when the dialog is closed meanwhile.
+
 ## Sending with a key
 
 Only the module `model` is given `Keys`, through its contribution to `auth.key-users`. `use({ account, revision, address }, send, signal)` calls `send` with the headers that sign in. It refuses when the account, its key or its state has changed, and when the address isn't on the provider's own host. The signal that `send` gets ends as soon as the account changes, so read the whole answer inside `send`.

@@ -14,7 +14,7 @@ const model = contract({ id: "model", operations: { listAccounts, listModels } }
 const option = (name: string, levels: readonly string[]) => ({ model: `sample/${name.toLowerCase()}`, name, provider: "sample", providerName: "Sample", levels, seesPictures: false, window: 1, longest: 1, price, dearest: price, chosen: false, blocked: null });
 const asked: unknown[] = [];
 const page = globalThis as { asked?: unknown[]; terms?: number; changing?: boolean; account?: string; app?: any };
-const account = (id: string, label: string) => ({ account: `account:${id}` as const, provider: "sample", label, state: "ready" as const, inUse: id === "home", blocked: null });
+const account = (id: string, label: string) => ({ account: `account:${id}` as const, provider: "sample", label, state: "ready" as const, inUse: id === "home", blocked: null, usedUp: false });
 Object.assign(page, { asked, terms: 0, changing: false, account: "account:home" });
 
 export const modules: readonly Module[] = [
