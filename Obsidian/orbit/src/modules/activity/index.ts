@@ -1,6 +1,6 @@
 import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, openOnStart, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
 import { syncChanged, syncModule, syncStatus } from "../../contracts/sync.ts";
-import { implement, Refusal, type Eye, type Name, type Operation, type Stop } from "../../kernel/index.ts";
+import { implement, Refusal, type Eye, type Name, type Speaker } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -27,81 +27,40 @@ const morning = (now: number, days: number): string => new Date(`${addDays(local
 export default implement(activityModule, context => {
   const things = new Things(context);
   let sources: readonly Source[] = [], turns = 0, log: NoteLog | undefined;
-  let startupDone = false, startupReady = false, startupForced = false, startupChecking = false, startupRetry = false, opened = false;
-  let syncState: string = "off";
+  let waiting = false, forced = false, opened = false;
+  let syncState = "off";
   context.items(happened, all => { sources = all; });
-  context.defer(() => {
-    context.work.forget("activity.closed");
-    context.work.forget(STARTUP_ALARM);
-    context.work.forget(STARTUP_CHECK);
-  });
-
   const finishStartup = () => {
-    startupDone = true;
+    waiting = false;
     context.work.forget(STARTUP_ALARM);
     context.work.forget(STARTUP_CHECK);
   };
-  const readOnce = <I, O>(operation: Operation<I, O>, input: I): Promise<O | undefined> => new Promise((resolve, reject) => {
-    if (context.signal.aborted) { resolve(undefined); return; }
-    let done = false, stop: Stop | undefined;
-    const finish = (run: () => void) => {
-      if (done) return;
-      done = true;
-      context.signal.removeEventListener("abort", onAbort);
-      stop?.();
-      run();
-    };
-    const onAbort = () => finish(() => resolve(undefined));
-    context.signal.addEventListener("abort", onAbort, { once: true });
-    stop = context.answer(operation, input, out => finish(() => resolve(out)), error => finish(() => reject(error)));
-    if (done) stop();
-  });
-  const syncSettled = async (): Promise<boolean> => {
-    if (startupForced || syncState === "off" || syncState === "failed") return true;
-    if (syncState === "starting") return false;
-    try {
-      const out = await readOnce(syncStatus, {});
-      return !out || out.phase !== "working";
-    } catch (error) {
-      if (context.signal.aborted) return false;
-      return error instanceof Refusal && (error.reason === "off" || error.reason === "failed" || error.reason === "unknown");
-    }
-  };
-  const tryStartup = async (): Promise<void> => {
-    if (startupDone || context.signal.aborted) return;
-    if (startupChecking) { startupRetry = true; return; }
-    if (!context.setting(openOnStart) || !context.has(screens)) { finishStartup(); return; }
+  context.defer(finishStartup);
+  const checkStartup = async (caller: Speaker) => {
+    if (!waiting || opened || !context.setting(openOnStart) || !context.has(screens)) return finishStartup();
     const ui = context.use(screens);
-    if (opened || ui.visible?.(activityMain)) { finishStartup(); return; }
-    startupChecking = true;
-    try {
-      if (!(await syncSettled())) return;
-      if (context.signal.aborted || startupDone || !context.setting(openOnStart)) { finishStartup(); return; }
-      if (opened || ui.visible?.(activityMain)) { finishStartup(); return; }
-      const out = await readOnce(listActivity, { ...asksFor({ period: "fresh" }, context.workspace.kind === "team"), git: false, limit: 1 });
-      if (!out) return;
-      finishStartup();
-      if (!context.signal.aborted && !opened && !ui.visible?.(activityMain) && context.setting(openOnStart) && out.lines.length > 0) {
-        opened = true;
-        await ui.open(activityMain, { period: "fresh" });
+    if (ui.visible?.(activityMain)) return finishStartup();
+    if (!forced && syncState !== "off" && syncState !== "failed") {
+      if (syncState === "starting") return;
+      try {
+        if ((await caller.call(syncStatus, {})).out.phase === "working") return;
+      } catch (error) {
+        if (!(error instanceof Refusal && ["off", "failed", "unknown"].includes(error.reason))) throw error;
       }
-    } catch {
-      if (context.signal.aborted) finishStartup();
-    } finally {
-      startupChecking = false;
-      if (startupRetry && !startupDone && !context.signal.aborted) {
-        startupRetry = false;
-        context.work.once(STARTUP_CHECK, "soon", () => tryStartup());
-      }
+    }
+    const { out } = await caller.call(listActivity, { ...asksFor({ period: "fresh" }, context.workspace.kind === "team"), git: false, limit: 1 });
+    finishStartup();
+    if (!context.signal.aborted && !opened && !ui.visible?.(activityMain) && context.setting(openOnStart) && out.lines.length) {
+      opened = true;
+      await ui.open(activityMain, { period: "fresh" });
     }
   };
   const scheduleStartupCheck = () => {
-    if (startupReady && !startupDone) context.work.once(STARTUP_CHECK, "soon", () => tryStartup());
+    if (waiting) context.work.once(STARTUP_CHECK, "soon", checkStartup);
   };
   context.modules(all => {
-    const found = all.find(one => one.of.id === syncModule.id);
-    syncState = found ? found.state : "off";
-    if (syncState !== "starting") scheduleStartupCheck();
+    syncState = all.find(one => one.of.id === syncModule.id)?.state ?? "off";
+    scheduleStartupCheck();
   });
   context.hear(syncChanged, scheduleStartupCheck);
 
@@ -122,12 +81,10 @@ export default implement(activityModule, context => {
       const mine = log = new NoteLog(context, things);
       context.work.once("activity.closed", "idle", async () => {
         await mine.catchUp();
-        startupReady = true;
-        if (!context.setting(openOnStart)) { finishStartup(); return; }
-        await tryStartup();
-        if (!startupDone && !context.signal.aborted) {
-          context.work.after(STARTUP_WAIT, STARTUP_ALARM, async () => { startupForced = true; await tryStartup(); });
-        }
+        if (!context.setting(openOnStart) || context.signal.aborted) return;
+        waiting = true;
+        context.work.after(STARTUP_WAIT, STARTUP_ALARM, () => { forced = true; scheduleStartupCheck(); });
+        scheduleStartupCheck();
       });
     },
     operations: {
