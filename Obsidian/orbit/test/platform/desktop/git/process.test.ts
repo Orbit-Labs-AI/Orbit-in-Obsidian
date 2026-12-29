@@ -10,6 +10,9 @@ test("errors are actionable without echoing Git output, arguments or local filen
   for (const [message, kind] of [
     ["fatal: not a git repository", "not-repository"],
     ["fatal: loose object abcd is corrupt", "damaged"],
+    ["fatal: unable to read " + "a".repeat(40), "damaged"],
+    ["error: inflate: invalid block type", "damaged"],
+    ["fatal: TLS connect error: error:00000000", "offline"],
     ["fatal: unable to access 'remote': Could not resolve host: git.invalid", "offline"],
     ["fatal: HTTP/2 stream 0 was not closed cleanly: INTERNAL_ERROR", "offline"],
     ["error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected flush after ref listing", "offline"],

@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, type GitProcess } from "./process.ts";
 import { decode, Frames, oid } from "./format.ts";
@@ -47,7 +47,9 @@ export async function addWorktree(git: GitProcess, common: string, folder: strin
   }
   await mkdir(join(common, "worktrees"), { recursive: true });
   await git.read(["worktree", "add", "--detach", "--no-checkout", "--", path, commit], { signal });
-  const env = { GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const file = await readFile(join(path, ".git"), "utf8");
+  if (!file.startsWith("gitdir: ")) throw new GitError("damaged");
+  const env = { GIT_DIR: file.slice(8).trimEnd(), GIT_COMMON_DIR: git.commonView, GIT_WORK_TREE: path };
   await git.read(["-C", path, "read-tree", commit], { env, signal });
   await git.read(["-C", path, "checkout-index", "--all"], { env, signal });
 }

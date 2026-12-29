@@ -35,8 +35,8 @@ export function failure(message: string, args: string[] = [], code?: number | nu
       || (command === "push" && /(?:HTTP |returned error: )403\b/i.test(message)) ? "forbidden"
     : /invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|repository not found|authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
     : /non-fast-forward|fetch first|\[(?:remote )?rejected\]|stale info|cannot lock ref .*is at .*expected/i.test(message) ? "rejected"
-    : /operation timed out|early EOF|SSL_|gnutls|schannel|unexpected disconnect|remote end hung up|could not read from remote repository|returned error: (?:5\d\d|429)|expected flush after ref listing|could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
-    : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
+    : /operation timed out|early EOF|TLS connect error|SSL_|gnutls|schannel|unexpected disconnect|remote end hung up|could not read from remote repository|returned error: (?:5\d\d|429)|expected flush after ref listing|could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
+    : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object|[a-f0-9]{40,64})|inflate:|unable to unpack|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
   return new GitError(kind, code === undefined ? "" : " (" + (command ?? "git") + ", exit " + (code ?? "signal") + ")");
 }
@@ -101,6 +101,11 @@ export class GitProcess {
   constructor(root: string, options: Options = {}) {
     this.root = root;
     this.#options = options;
+  }
+
+  get commonView() {
+    if (!this.#view) throw new GitError("disposed");
+    return this.#view.GIT_COMMON_DIR;
   }
 
   async bind(gitDir: string, common: string, format: string, storage: string) {

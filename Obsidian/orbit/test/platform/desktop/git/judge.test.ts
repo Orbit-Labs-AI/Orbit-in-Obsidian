@@ -108,7 +108,9 @@ test("a hook that the vault's configuration declares starts no program", { skip:
 });
 
 test("a vault on a shared disk that the person has declared safe can be opened", { skip: process.platform === "win32" }, async t => {
-  const { root, home, write, commit } = await lab(t), bin = join(home, "bin");
+  const { root, home, write, commit, at } = await lab(t), bin = join(home, "bin");
+  const peer = join(home, "peer.git"), copy = join(home, "copy");
+  await at(home, "init", "-q", "--bare", peer);
   await write("a", "a");
   const base = await commit(), real = execFileSync("which", ["git"]).toString().trim();
   await mkdir(bin);
@@ -119,6 +121,15 @@ test("a vault on a shared disk that the person has declared safe can be opened",
   const repo = await openGit(root);
   t.after(() => repo.dispose());
   assert.equal(await repo.head(), base);
+  await Promise.all([repo.addWorktree(copy, base), repo.push(peer, "main", base)]);
+  assert.equal(await readFile(join(copy, "a"), "utf8"), "a");
+  assert.equal(await at(peer, "rev-parse", "main"), base);
+});
+
+test("Git's own folder and a bare repository are not working copies", async t => {
+  const { root, home, at } = await lab(t), peer = join(home, "peer.git");
+  await at(home, "init", "-q", "--bare", peer);
+  for (const path of [join(root, ".git"), peer]) await assert.rejects(openGit(path), { kind: "not-repository" });
 });
 
 test("addresses that Git and dev.23 accept reach the person's remote", async t => {

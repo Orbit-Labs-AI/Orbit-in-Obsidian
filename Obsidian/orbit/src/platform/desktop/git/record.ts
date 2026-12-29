@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
 import { GitError, type GitProcess, type Run } from "./process.ts";
-import { transport } from "./settings.ts";
+import { transport, trustedDirectories } from "./settings.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, objects, tree, type Page } from "./objects.ts";
 
@@ -210,7 +210,13 @@ export abstract class Recorder {
 
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
     const env = await transport(this.#git, remoteUrl(remote), signal);
-    return this.#run(args, { env, signal, progress, timeout: 900_000, idleTimeout: 120_000 });
+    const run = () => this.#run(args, { env, signal, progress, timeout: 900_000, idleTimeout: 120_000 });
+    try { return await run(); }
+    catch (error) {
+      if (!(error instanceof GitError && error.kind === "ownership")) throw error;
+      env.GIT_CONFIG_GLOBAL = await trustedDirectories(this.#git, signal);
+      try { return await run(); } finally { await rm(env.GIT_CONFIG_GLOBAL, { force: true }); }
+    }
   }
 
   async fetch(remote: string, branch: string, options: Transfer = {}) {

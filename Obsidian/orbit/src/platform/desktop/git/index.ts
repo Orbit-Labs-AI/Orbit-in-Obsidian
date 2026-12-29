@@ -61,9 +61,9 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = await binary(root, options.gitPath, signal);
   const info = await git.text(["rev-parse", "--show-object-format", "--show-ref-format", "--is-shallow-repository",
-    "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal, profile: true });
-  const [format, storage, shallow, prefix, gitDir, commonDir, extra] = info.split("\n");
-  if (prefix) throw new GitError("not-repository");
+    "--is-inside-work-tree", "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal, profile: true });
+  const [format, storage, shallow, inside, prefix, gitDir, commonDir, extra] = info.split("\n");
+  if (inside !== "true" || prefix) throw new GitError("not-repository");
   if (shallow === "true") throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
     || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");

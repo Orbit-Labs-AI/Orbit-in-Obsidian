@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { pathOf } from "./format.ts";
 import { GitError, type GitProcess } from "./process.ts";
@@ -51,6 +52,14 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     remote: name && fetch && target?.startsWith("refs/heads/")
       ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null,
   };
+}
+
+export async function trustedDirectories(git: GitProcess, signal?: AbortSignal) {
+  const entries = await config(git, /^safe\.directory$/, signal);
+  if (!entries.length) throw new GitError("ownership");
+  const file = join(git.commonView, "directories-" + randomUUID());
+  await writeFile(file, "[safe]\n" + entries.map(([, value]) => "directory = " + JSON.stringify(value) + "\n").join(""), { flag: "wx" });
+  return file;
 }
 
 export async function transport(git: GitProcess, url: string, signal?: AbortSignal) {
