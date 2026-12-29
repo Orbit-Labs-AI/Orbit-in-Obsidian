@@ -231,7 +231,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const announce = (from: Speaker): void => {
-      if (context.signal.aborted || !context.isOn(identityModule)) return;
+      if (from.signal.aborted || context.signal.aborted || !context.isOn(identityModule)) return;
       context.emit(identityChanged, null, from);
     };
     const roster = directory(context, now, me, announce);

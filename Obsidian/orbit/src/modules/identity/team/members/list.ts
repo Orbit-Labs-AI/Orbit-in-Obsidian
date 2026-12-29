@@ -1,5 +1,5 @@
 import { usernameOf } from "./naming.ts";
-import { earlierNames, groups, identityChanged, memberFolders, people, type MemberGroup, type Members } from "../../../../contracts/identity.ts";
+import { earlierNames, groups, memberFolders, people, type MemberGroup, type Members } from "../../../../contracts/identity.ts";
 import type { Context, Look, Speaker } from "../../../../kernel/index.ts";
 import type { List, Me } from "../../rules.ts";
 import { compare, names, type Noted } from "./names.ts";
