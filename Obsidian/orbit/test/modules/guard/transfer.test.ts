@@ -285,7 +285,7 @@ test("the store proves a compacted log survives in both directions before a piec
 
 test("record losses recognize Windows separators and filename case", { tags: ["guard.mass-deletion"] }, async t => {
   const { guard } = await open(t);
-  const record = "ORBIT\\Log\\mac\\a.jsonl";
+  const record = "ORBIT-OB\\Log\\mac\\a.jsonl";
   strictEqual((await guard.going([gone(record)], signal)).get(record), "unexpected");
   strictEqual((await guard.going([gone("Agent\\Collaboration\\x.TMP")], signal)).size, 0);
 });
