@@ -2,13 +2,14 @@ import { isStillCellObject, stillTextToRuns, type Still, type StillCell, type St
 import type { StillTheme } from "../../shared/still-theme.ts";
 import type { Formula } from "../../platform/export-adapter.ts";
 import type { Life } from "../../ui/index.ts";
+import type { Drawings } from "./run.ts";
 
 /** More is not drawn: it is a look at the document, and a long one must not hold up the window. */
 const MOST = 150;
 const MARKS = [["bold", "b"], ["italic", "i"], ["underline", "u"], ["struck", "s"], ["highlight", "mark"], ["code", "code"], ["sup", "sup"], ["sub", "sub"]] as const;
 
 /** The document as Word will show it: the same blocks, fonts and sizes, without pages. False if it goes on after what is drawn. */
-export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = [] }: StillDocument, { fonts, sizes, colors, spacing }: StillTheme, formula: Formula): boolean {
+export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = [] }: StillDocument, { fonts, sizes, colors, spacing }: StillTheme, formula: Formula, later: Drawings): boolean {
   const add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, text = "") => {
     const node = place.ownerDocument.createElement(tag);
     node.className = "orbit";
@@ -49,6 +50,9 @@ export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = 
       write(box, own.content);
     });
   };
+  /** One after the other, so that a page full of diagrams never holds up the window. */
+  let turn = Promise.resolve();
+  const drawLater = (to: HTMLElement, draw: () => Promise<Still>) => { turn = turn.then(async () => { if (life.ended) return; const drawn = await draw(); if (!life.ended) block(to, drawn); }); };
   const all = (to: HTMLElement, some: readonly Still[]) => { for (const one of some) block(to, one); };
   const block = (to: HTMLElement, one: Still): void => {
     switch (one.is) {
@@ -90,6 +94,8 @@ export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = 
       case "code": add(to, "pre", one.code).style.cssText = `background: ${colors.codeBg}; color: ${colors.codeText}; font: ${sizes.codePt}pt "${fonts.mono.primary}", monospace`; return;
       case "math": add(to, "div").append(formula(one.latex, true)); return;
       case "picture": {
+        const draw = later.get(one.data);
+        if (draw) { drawLater(add(to, "div"), draw); return; }
         const line = add(to, "p");
         line.style.textAlign = one.align ?? "center";
         picture(line, one.data, one.says, one.widthPx);
