@@ -187,6 +187,13 @@
     overscroll-behavior: contain;
   }
 
+  @container orbit (inline-size >= 860px) {
+    .orbit-page[data-margin] > .orbit-page-body {
+      grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+      column-gap: 40px;
+    }
+  }
+
   .orbit-page-foot {
     padding-inline: var(--orbit-page-edge);
   }

@@ -50,6 +50,7 @@ export const Page = component({
     more: s.optional(s.own<Lines>()),
     narrowed: s.optional(s.own<Narrowed>()),
     news: s.optional(s.slot()),
+    margin: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
@@ -232,9 +233,9 @@ export const Page = component({
     if (find) lines.push({ id: "page.find", label: find.label, icon: "search", section: "open", order: -1, keys: "/", onPress: seek });
     return [...lines, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, turns, views, act, find, more, narrowed, news, foot, children }) => {
+  return ({ title: name, turns, views, act, find, more, narrowed, news, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length);
-    return createElement("section", { ...ui.at(), ref: root, "aria-labelledby": ui.id("title") },
+    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
         createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
@@ -249,7 +250,8 @@ export const Page = component({
           createElement(Button, { label: ui.words("close"), icon: "x", onPress: close })),
         narrowed && createElement("div", ui.at("narrowed"), createElement("span", ui.at("sentence"), ui.say(narrowed.text)), createElement(Button, { ...narrowed.clear, icon: "x" })),
         news && createElement("div", ui.at("news"), news)),
-      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children)),
+      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children),
+        margin && createElement("aside", ui.at("margin"), margin)),
       foot && createElement("div", ui.at("foot"), foot));
   };
 });
