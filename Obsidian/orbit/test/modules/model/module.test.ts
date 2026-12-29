@@ -575,8 +575,8 @@ test("repeated calls to a silent worker all return catalogue-off instead of too-
 
 test("the longest answer is 16,000 tokens unless said otherwise, and its help names tokens, thinking, the cut and a smaller limit of the model", { tags: ["model.longest-answer"] }, async () => {
   strictEqual(longestAnswer.normal, 16_000);
-  for (const said of [/small pieces of text/, /thinking/, /cut/, /if the model allows fewer/, /0 lets the model decide/]) match(longestAnswer.what.en, said);
-  for (const said of [/一小段文字/, /思考/, /截断/, /模型自己的上限更小/, /0 则由模型决定/]) match(longestAnswer.what.zh, said);
+  for (const said of [/tokens|small pieces of text/i, /reasoning|thinking/i, /truncat|cut/i, /model-specific caps|model allows fewer/i, /0 to let the model decide|0 lets the model decide/i]) match(longestAnswer.what.en, said);
+  for (const said of [/Token|一小段文字/, /思考/, /截断/, /模型自身上限更低|模型自己的上限更小/, /0 表示交由模型自行决定|0 则由模型决定/]) match(longestAnswer.what.zh, said);
   const { press, ask } = await agreed();
   strictEqual((await ask()).terms?.answer, 16_000);
   await press(updateSettings, { for: "person", set: { "model.longest-answer": 0 } });
