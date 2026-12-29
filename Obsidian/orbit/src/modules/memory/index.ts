@@ -21,7 +21,7 @@ export default implement(memoryModule, context => {
   const writes = entryWrites(context, check, publicSources), checked = checkedWriter(context, placeNow);
   return {
     operations: {
-      ...writes, ...entryReads(context, check), ...forgetting(context), ...operations, setLook,
+      ...writes, ...entryReads(context, check, publicSources), ...forgetting(), ...operations, setLook,
       ...memoryWays(context, placeNow, actions),
       createEntry: checked(writes.createEntry), replaceEntry: checked(writes.replaceEntry),
     },

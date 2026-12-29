@@ -151,7 +151,7 @@ export class Store {
       for (const act of [...this.#order.replay(log)].reverse()) if (wanted.has(this.#order.name(act.act))) {
         for (const c of act.do) if (c.in === of.id && c.id === id) for (const parent of parents(c)) wanted.add(this.#order.name(parent));
       }
-      table.replay(log.filter(act => wanted.has(this.#order.name(act.act))));
+      table.replay(log.filter(act => wanted.has(this.#order.name(act.act))), this.table(of));
       return table.get(id) as any;
     },
     travel: async act => this.log.travel(act),
@@ -417,7 +417,7 @@ export class Store {
       for (const change of act.do) {
         if (this.ready && this.#dropsFiles(change)) deletedPrivateFile = true;
         const table = this.#tables.get(change.in);
-        if (table && table.of.place !== "device") { table.fold(stamp, change, twin); this.#touch(change.in, change.id, act); }
+        if (table && table.of.place !== "device" && table.admits(act)) { table.fold(stamp, change, twin); this.#touch(change.in, change.id, act); }
         const tail = this.#images.get(change.in)?.since;
         if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
       }
@@ -720,7 +720,7 @@ export class Store {
             if (ids.some(id => !tail.has(id))) throw new Error("missing image tail");
             for (const id of ids) {
               const act = tail.get(id)!;
-              for (const c of act.do) if (c.in === name) table.fold(stampOf(act), c, this.#order.name(id) !== id);
+              if (table.admits(act)) for (const c of act.do) if (c.in === name) table.fold(stampOf(act), c, this.#order.name(id) !== id);
             }
             i += ids.length;
           }

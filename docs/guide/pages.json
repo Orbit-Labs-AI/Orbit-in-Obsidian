@@ -2589,7 +2589,7 @@
             "memory.merge",
             "memory.now"
           ],
-          "says": "What happens to what was drawn from it."
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -4261,7 +4261,7 @@
             "memory.lend",
             "memory.share"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",

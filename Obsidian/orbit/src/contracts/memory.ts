@@ -10,7 +10,7 @@ import { projects } from "./project.ts";
 import {
   collection, command, contract, day, digest, each, flag, give, key, list, long, maybe, one, operation, orNull, patch, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
+import type { By, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
 export type MemoryKey = Key<"memory">;
 /** `along`: entries that go with one question. `each` and `day`: what agents may remember with one answer and in one day. */
@@ -79,7 +79,7 @@ export const entries = collection({
     always, lent: flag({ zh: "也可以用在别人能看到的回答里", en: "May also be used where others read the answer" }),
   },
   lends: "lent", fromShared: { perRun: limits.each, perDay: limits.day },
-  quiet: ["always"], furthest: { lent: [true, false] },
+  quiet: ["always"], furthest: { lent: [true, false] }, authorOnly: ["$gone", "merged"],
 });
 export type Memory = Rec<typeof entries>;
 export const holdsOn = ({ since, until }: Pick<Memory, "since" | "until">, today: string): boolean => (!since || since <= today) && (!until || until >= today);
@@ -117,7 +117,7 @@ export const memoryRefusals = {
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
   "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 2026-12 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
-  "not-author": { zh: "只有作者、记忆所指的人或维护者可以移走这条记忆。收回只能由作者操作。", en: "Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back." },
+  "not-author": { zh: "只有作者本人可以忘掉、合并或收回共享记忆。", en: "Only the author can forget, merge or take back a shared memory." },
   "private-source": { zh: "共享的记忆只能引用大家都能看到的来源。", en: "A shared memory can only cite sources that everybody can read." },
   "own-act": { zh: "共享由本人来做", en: "Sharing is up to the person himself" },
   alone: { zh: "这个工作空间里只有你一个人，没有人可以共享", en: "You are alone in this workspace, so there is nobody to share it with" },
@@ -136,10 +136,10 @@ export const memoryRefusals = {
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof memoryRefusals>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, memoryRefusals[code]])) as Pick<typeof memoryRefusals, K>;
 
-/** Who may do what to an entry that the workspace shares. `about`: the member that it is about. A private entry is its owner's alone; the kernel sees to that. */
 export const sharedRights = {
-  correct: ["member"], forget: ["author", "about", "maintainer"], unshare: ["author"],
-} as const satisfies Record<string, readonly ("member" | "author" | "about" | "maintainer")[]>;
+  correct: ["member"], forget: ["author"], merge: ["author"], unshare: ["author"],
+} as const;
+export const canRemoveEntry = (row: Memory, by: By) => row.$.private || !by.agent && row.$.made.by?.person === by.person;
 
 const it = key("memory", { zh: "哪一条记忆", en: "Which memory" });
 const which = list(key("memory"), limits.atOnce, { zh: "哪些记忆", en: "Which memories" });
@@ -208,7 +208,7 @@ export const mergeEntries = operation({
   },
   input: shape({ entries: which, text: sentence, details: maybe(details), detailsDigests: maybe(list(readDetails, limits.atOnce)) }), output: made,
   writes: [writes(entries, { delete: true, fields: ["text", "details", "about", "since", "until", "sources", "replaces", "merged", "always"], only: { lent: [false] } })],
-  refuses: refuses("empty", "two-versions", "secret", "not-several", "unread", "details-changed", "too-much", "forgotten"),
+  refuses: refuses("empty", "two-versions", "secret", "not-several", "not-author", "unread", "details-changed", "too-much", "forgotten"),
   says: says({ zh: "合并记忆", en: "Merge" }),
   example: { input: { entries: [example, another], text: "Lin reviews on Mondays and answers by phone." } },
 });

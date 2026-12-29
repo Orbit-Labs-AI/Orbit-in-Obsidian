@@ -45,6 +45,7 @@ export class Table {
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
   #shared: Stamp | undefined | null;
+  #ruling?: { act: ActId; allowed: boolean };
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   readonly recovery: Recovery | undefined;
@@ -53,7 +54,7 @@ export class Table {
     this.recovery = recovery;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.authorOnly ? ["author-only", of.authorOnly] : []), ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -212,8 +213,21 @@ export class Table {
     this.#track(this.#shown(row, chosen));
   }
 
-  replay(acts: Iterable<Act>): void {
-    for (const line of this.#order.replay(acts)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
+  admits(act: Act): boolean {
+    const fields = this.of.authorOnly;
+    if (!fields || act.solo) return true;
+    if (this.#ruling?.act === act.act) return this.#ruling.allowed;
+    const allowed = act.do.every(change => {
+      if (change.in !== this.of.id || !Object.keys(change.set).some(path => fields.some(field => under(path, field)))) return true;
+      const row = this.rows.get(change.id);
+      if (!row?.made) return !!change.made;
+      return !act.by.agent && this.#shown(row, row.made, true).by?.person === act.by.person;
+    });
+    this.#ruling = { act: act.act, allowed };
+    return allowed;
+  }
+  replay(acts: Iterable<Act>, authors: Table = this): void {
+    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);

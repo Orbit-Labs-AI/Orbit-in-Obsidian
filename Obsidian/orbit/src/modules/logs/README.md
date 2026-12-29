@@ -8,7 +8,7 @@ What Orbit and its agents did, and what stands still right now. The acts of a wo
 | --- | --- |
 | `store.ts` | Writes both logs of this device within their limits and empties them on a press of the person |
 | `sanitize.ts` | Takes keys and passwords out of a text, shortens it and gives paths one spelling |
-| `state.ts` | `logs.state`: asks every source, puts the most urgent first and names each source that could not answer |
+| `state.ts` | `logs.state`: asks every source, puts the most urgent first and names each source that could not answer. A read failure leaves a private incident without the raw error text |
 | `kernel-state.ts` | The modules that could not start, each once with those that stand still because of it |
 | `read.ts` | Restricts device records to the owner, pages a day by time and ID, and reports when workspace history is unavailable |
 | `wire.ts` | Connects error codes, agent run summaries, model usage and current sync status. The kernel does not forward error text |
