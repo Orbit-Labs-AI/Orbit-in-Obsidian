@@ -222,7 +222,7 @@ export function writerOf(stamp: Stamp | null | undefined, tools: AuthorTools): W
     device: tools.device,
     identity: tools.identity,
     nameOf: tools.nameOf,
-    agentName: tools.agentName,
+    agentName: tools.agentName ? () => tools.agentName!(stamp) : undefined,
   });
   const words = authorLabel(named);
   const label = sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300);
@@ -424,9 +424,10 @@ export async function resolveTarget(
   const rule = await (ruleLookup ? ruleLookup(kind) : env.itemRule(kind));
   if (rule) {
     const talk = rule.of(on, scopedItemLook(eye, gate));
-    if (talk.is === "missing") return null;
-    if (talk.is === "deleted") return { on, title: safeNameOf(eye, on), path: null, is: "deleted", canReadPassages: false };
-    if (talk.private && !gate.check()) return null;
+    if (talk.is === "missing" || talk.is === "deleted") {
+      return talk.is === "missing" ? null : { on, title: safeNameOf(eye, on), path: null, is: "deleted", canReadPassages: false };
+    }
+    if ("private" in talk && talk.private && !gate.check()) return null;
     let title = safeNameOf(eye, on);
     if (!title && kind === "task") {
       const taskRow = eye.get(tasks, on as TaskKey);

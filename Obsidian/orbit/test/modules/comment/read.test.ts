@@ -43,11 +43,11 @@ class ReadDevice extends BaseDevice {
     modules: readonly Module[],
     person: string,
     options: {
-      readonly workspace?: Setup["workspace"];
-      readonly services?: Setup["services"];
-      readonly language?: "zh" | "en";
-      readonly carrier?: ReturnType<typeof carrier>;
-      readonly teamPrivate?: boolean;
+      readonly workspace?: Setup["workspace"] | undefined;
+      readonly services?: Setup["services"] | undefined;
+      readonly language?: "zh" | "en" | undefined;
+      readonly carrier?: ReturnType<typeof carrier> | undefined;
+      readonly teamPrivate?: boolean | undefined;
     } = {},
   ) {
     super(world, modules, person, options.carrier ? { carrier: options.carrier } : {});
@@ -482,7 +482,7 @@ test("comment.list and comment.get examples, filters, ordering, former paths, lo
 test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo/team authorship without IDs, and foreign caller bylines", { tags: ["comment.agent-read", "comment.authorship", "comment.unreadable"] }, async () => {
   const { all, meet, world } = await startSimple(["gh-ann", "gh-bo"], {
     workspace: { kind: "team", name: "Harbour" },
-    carrier: carrier("git"),
+    carrier: carrier(() => true),
     commentOptions: {
       identity: {
         author: wrote => wrote.by?.person ?? null,
@@ -581,7 +581,7 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
     await bo.device.close();
   }
 
-  const soloPair = await startSimple(["me", "other-dev-id"], { workspace: { kind: "solo", name: "Solo" }, carrier: carrier("git") });
+  const soloPair = await startSimple(["me", "other-dev-id"], { workspace: { kind: "solo", name: "Solo" }, carrier: carrier(() => true) });
   const [soloA, soloB] = soloPair.all as [typeof soloPair.all[number], typeof soloPair.all[number]];
   try {
     const tA = (await soloA.call(createComment, { on: { item: NOTE }, text: "First solo note" })).out;
@@ -626,8 +626,8 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
 test("protected isolation: private notes, move into Private/, private tasks, hidden items, two devices, and lazy readPrivate probe", { tags: ["comment.agent-read"] }, async () => {
   const world = new World(41);
   const hub = new Hub(world);
-  const d1 = await startWired(41, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier("git") });
-  const d2 = await startWired(42, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier("git") });
+  const d1 = await startWired(41, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
+  const d2 = await startWired(42, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
 
   const sharedPath = "Notes/Harbour.md";
   const movedPrivPath = "Private/Harbour.md";
@@ -777,7 +777,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
     assert.equal(d2PreMove.is, "deleted");
     assert.equal(d2PreMove.path, sharedPath);
 
-    const teamPair = await startSimple(["gh-ann", "gh-bo"], { workspace: { kind: "team", name: "Harbour" }, carrier: carrier("git"), teamPrivate: true });
+    const teamPair = await startSimple(["gh-ann", "gh-bo"], { workspace: { kind: "team", name: "Harbour" }, carrier: carrier(() => true), teamPrivate: true });
     const [teamAnn, teamBo] = teamPair.all as [typeof teamPair.all[number], typeof teamPair.all[number]];
     try {
       const pub = (await teamAnn.call(createComment, { on: { item: NOTE }, text: "Team shared note" })).out;
@@ -803,7 +803,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       readPrivate: () => { probeCalls++; return false; },
     } as any;
     const env = {
-      context: { me: "me", device: d1.device.orbit.device, workspace: { kind: "solo" as const, name: "Harbour" }, say: (w: { en: string; zh: string }) => w.en } as any,
+      context: { me: "me", device: d1.device.orbit.store.device, workspace: { kind: "solo" as const, name: "Harbour" }, say: (w: { en: string; zh: string }) => w.en } as any,
       same: (a: Key, b: Key) => a === b,
       identity: async () => undefined,
       register: async () => undefined,
