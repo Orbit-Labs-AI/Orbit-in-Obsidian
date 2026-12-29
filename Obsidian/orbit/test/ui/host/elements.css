@@ -592,6 +592,10 @@ select.dropdown:focus-visible {
   overflow: hidden;
 }
 
+.modal[hidden] {
+  display: none;
+}
+
 .modal-header {
   margin-bottom: 0.75em;
   padding-inline-end: 28px;

@@ -304,6 +304,7 @@ export const stays = [
   { kind: "operation", id: "transfer.save-remarks", gate: "never", zone: "core", rule: "internal", why: "Keeps unreadable records and their locations on the importing device for review." },
   { kind: "operation", id: "transfer.save-run", gate: "never", zone: "core", rule: "internal", why: "Stores local import counts and completion state so an interrupted import can resume." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
+  { kind: "operation", id: "ui.newest-message", gate: "never", zone: "ui", rule: "only-person-knows", why: "Moves the keyboard focus to the newest message in the window; only the person at the window can use it." },
   { kind: "confirm", id: "src/modules/alphaino/page/use.ts#usesOf.withPrivateCheck", zone: "agent", rule: "private-to-shared", why: "Ask once before placing an answer based on private sources where teammates could read it. Never ask in a solo workspace or for a private destination." },
   { kind: "confirm", id: "src/modules/component/block.ts#mountBlock.yesTo.layer", zone: "content", rule: "rights", why: "Confirms a consequential note-block action (leaving the vault or waking another person's agent) before executing." },
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
