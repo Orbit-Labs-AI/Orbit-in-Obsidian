@@ -44,6 +44,7 @@
 @import "./parts/dialog/dialog.css";
 @import "./parts/list/list.css";
 @import "./parts/step-rows/step-rows.css";
+@import "./parts/timeline/timeline.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
 @import "./parts/dependency-graph/dependency-graph.css";
