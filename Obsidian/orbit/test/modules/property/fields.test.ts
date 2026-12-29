@@ -22,7 +22,12 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     deepStrictEqual([await shown(page, "Author"), await shown(page, "Owner"), await shown(page, "Reviewer"), await shown(page, "Agent")], [["Ada Okafor", "Gus Nan left the team", "Agent"], ["Ada Okafor"], [], ["Claude Code Opus 5.6"]]);
     await picture(page, "team-rest");
     deepStrictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".metadata-container button")].map(one => { const { borderTopWidth, borderBottomWidth, backgroundColor, boxShadow } = getComputedStyle(one); return [borderTopWidth, borderBottomWidth, backgroundColor, boxShadow, one.querySelectorAll(".orbit-icon").length, Math.round(one.getBoundingClientRect().height)]; })),
-      Array.from({ length: 4 }, () => ["0px", "0px", "rgba(0, 0, 0, 0)", "none", 0, 30]));
+      Array.from({ length: 4 }, () => ["0px", "0px", "rgba(0, 0, 0, 0)", "none", 0, 29]));
+    deepStrictEqual(await page.screen.run(() => {
+      const fields = document.querySelector<HTMLElement>(".metadata-container")!;
+      fields.style.setProperty("--input-height", "30px");
+      return [...fields.querySelectorAll("button")].map(one => one.getBoundingClientRect().height);
+    }), [30, 30, 30, 30]);
   }));
 
   test("a renamed member is shown on the open note without changing its author key", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
