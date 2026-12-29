@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
+import { restoreNote } from "../../../src/contracts/lifecycle.ts";
 import { mentionLinkKey } from "../../../src/contracts/mention.ts";
 import { byMember, countKey, days, shareWriting, updateDays } from "../../../src/contracts/metrics.ts";
 import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
@@ -396,7 +397,7 @@ test("only a person can write their own daily metrics counts, never an agent or 
 
 test("the registered owners check actual changes, including undo and conflict choices", { tags: ["access.check"] }, async t => {
   const world = new World();
-  const owners = new Set(["board", "config", "delivery", "git", "inbox", "layout", "lifecycle", "mention", "project", "review", "sync", "transfer"]);
+  const owners = new Set(["board", "calendar", "compose", "config", "delivery", "document", "forge", "git", "inbox", "layout", "lifecycle", "mention", "project", "review", "sync", "transfer"]);
   const installed = modules.filter(m => owners.has(m.of.id)).map(({ of }) => ({
     of: contract({ id: of.id, collections: of.collections!, gives: of.gives?.filter(g => g.to === recordRules) ?? [] }),
     load: async () => ({ default: () => ({}) }),
@@ -410,6 +411,10 @@ test("the registered owners check actual changes, including undo and conflict ch
   const ann = orbit.me.by, bob = { person: "bob" }, agent = { ...ann, agent: { id: "alphaino" } };
   const here = orbit.store.device;
   const row = (name: string, id: string, set: Change["set"]): Change => ({ in: name, id, set, seen: [], made: true });
+  const reminders = row("calendar.read-reminders", "reader:" + digest("ann"), { person: "ann" });
+  const route = row("compose.moves", "move:one", { back: false });
+  const file = row("document.files", "file:one", { path: "Before.md" });
+  const publication = row("forge.publications", "publication:one", { login: "ann", path: "Before.md" });
   const view = row("board.views", "view:one", { name: "Board", shared: true });
   const project = row("project.projects", "project:one", { name: "Project", lead: "ann", archived: false });
   const mark = row("inbox.marks", "mark:one", { person: "ann" });
@@ -430,12 +435,16 @@ test("the registered owners check actual changes, including undo and conflict ch
   };
   const review = row("review.reviews", "review:one", { "decisions/answer": decision });
   const snapshot = row("review.texts", "review-text:one", { text: "Reviewed" });
-  const records = [view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report, review, snapshot];
+  const records = [reminders, route, file, publication, view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report, review, snapshot];
   await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: records }));
+  const changes = [file, publication].map(({ in: name, id }) => ({ in: name, id, seen: [], set: { path: "After.md" } }));
+  await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.rename", do: changes }));
   const may = (record: Change, by: By, set?: Change["set"], operation: Operation = resolveConflict) => guard.may({
     operation, by, via: "window", input: {}, changes: [set ? { in: record.in, id: record.id, seen: [], set } : record],
   }).yes;
   const refused = [
+    [file, { path: "Before.md" }], [publication, { path: "Before.md" }],
+    [reminders, { "read/one": "2026-12-29" }], [route, { back: true }],
     [view, { name: "Taken" }], [project, { lead: "bob" }], [mark, { readMark: { round: "a", on: true } }],
     [startup, { entries: [] }], [tabs, { paths: [] }], [offer, { publishedBy: "bob" }], [config, { content: "{}" }],
     [letter, { line: "changed" }], [receipt, { signature: "changed" }], [link, { words: "changed" }],
@@ -448,12 +457,23 @@ test("the registered owners check actual changes, including undo and conflict ch
   for (const record of [view, project, mark, tabs, link, move, edit, report, review, snapshot]) {
     assert.equal(may(record, ann, { $gone: true }, undo), true, record.in);
   }
+  for (const record of [file, publication]) {
+    assert.equal(may(record, bob, { path: "Before.md" }, undo), false, record.in);
+    assert.equal(may(record, agent, { path: "Before.md" }), false, record.in);
+    assert.equal(may(record, ann, { path: "Before.md" }, undo), true, record.in);
+  }
+  assert.equal(may(reminders, ann, { "read/one": "2026-12-29" }), true);
+  assert.equal(may({ ...reminders, id: "reader:" + digest("bob") }, ann), false);
+  assert.equal(may(route, ann, { back: true }, create), true);
+  assert.equal(may(move, bob, { $gone: true }, restoreNote), true);
+  assert.equal(may(outcome, bob, { state: "retrying", returning: ["Archive/Note.md"] }, restoreNote), true);
   assert.equal(may(move, ann, { destination: "Elsewhere" }), false);
   assert.equal(may(outcome, ann, { state: "retrying" }), true);
   assert.equal(may(outcome, bob), false);
   assert.equal(may(letter, agent), false);
   assert.equal(may(receipt, ann, { line: "changed" }), false);
   assert.equal(may(project, ann, { lead: "bob" }), true);
+  assert.equal(may(project, ann, { "folders/new": "Notes" }), false);
   assert.equal(may(view, ann, { name: "New" }), true);
   assert.equal(may(mark, agent, { readMark: { round: "a", on: true } }), false);
   assert.equal(may({ ...startup, id: "person:ann" }, ann), true);
@@ -471,13 +491,14 @@ test("the registered owners check actual changes, including undo and conflict ch
   assert.equal(may(review, agent, { $gone: true }, undo), false);
   assert.equal(may(snapshot, agent), false);
   assert.equal(may(review, bob), false);
-  assert.equal(may(review, ann), true);
+  assert.equal(may(review, ann), false, "team approvals need a prior request");
   assert.equal(may(review, agent, { "decisions/next": { ...decision, id: "next" } }, create), false);
   assert.equal(may(review, ann, { "decisions/answer": { ...decision, kind: "send-back" } }, create), false);
-  assert.equal(may(review, bob, { "decisions/next": { ...decision, by: "bob", id: "next" } }, create), true);
+  assert.equal(may(review, bob, { "decisions/next": { ...decision, by: "bob", id: "next" } }, create), false, "Bob was not asked");
   assert.equal(may(offer, ann, { $gone: true }, undo), false);
   orbit.setRole("maintainer");
   assert.equal(may(config, ann, { content: "{}" }), true);
+  assert.equal(may(project, ann, { "folders/new": "Notes" }), true);
   assert.equal(may(startup, ann, { entries: [] }), true);
   assert.equal(may(offer, ann, { $gone: true }, undo), true);
   assert.equal(may(offer, ann, { publishedBy: "bob" }), false);
@@ -493,7 +514,7 @@ test("imported identity labels and takeover receipts stay on the importing devic
   }
 });
 
-test("only access guards, and each shared collection has one owner rule or an explicit write policy", () => {
+test("only access guards, and each shared collection is accounted for by one owner rule or an explicit write policy", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
   assert.equal(deviceSettings.place, "device");
@@ -502,8 +523,6 @@ test("only access guards, and each shared collection has one owner rule or an ex
     "alphaino.readings": "keepReading only creates private evidence for the active local request.",
     "anchor.passages": "Any member may reposition a passage or set its step. The anchor operations check scope and evidence.",
     "cite.references": "Members maintain a common bibliography, including corrections, merging and removal.",
-    "document.files": "The document module guards the shared file register directly.",
-    "forge.publications": "Publication history is keyed by note and remote issue or pull request, not by publisher; a later publication updates it.",
     "graph.places": "Any member can position a visible task card on the shared graph.",
     "identity.groups": "Members manage shared mention groups, which grant no roles.",
     "lifecycle.kept": "Settle refreshes the file references of a shared item, not a person's choices.",
