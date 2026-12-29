@@ -110,7 +110,7 @@ function linked(choices: readonly Choice[]): Fold[] {
 
 export async function show(action: Action, screen: Screen, stay: Stay) {
   const input = screen.input as Of<typeof impact.input>;
-  const target = input?.paths?.length ? { paths: input.paths } : { path: input?.path };
+  const target = input?.paths?.length ? { paths: input.paths } : input?.path ? { path: input.path } : {};
   const act = pair(actions.options[action]), deleting = action === "delete";
   const read = async (before?: readonly Choice[]) => {
     const previous = before && new Map(before.map(item => [keyOf(item), item.take.peek()]));
