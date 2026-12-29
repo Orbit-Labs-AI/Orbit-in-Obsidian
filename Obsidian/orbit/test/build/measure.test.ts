@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { combineIdle, summarize } from "../../scripts/measure/summary.ts";
+import { probe } from "../../scripts/measure/idle.ts";
+import { measured, type TraceEntry } from "../../scripts/measure/trace.ts";
+import { taskPage, titles } from "../../scripts/measure/tasks.ts";
+import { buildPlugin } from "../../scripts/build.ts";
+import { fixture } from "./fixture.ts";
 import { productSource, sourceLines } from "../../scripts/measure/size.ts";
 import { range, Quiet } from "../../scripts/measure/sample.ts";
 import { competitors } from "../../scripts/measure/machine.ts";
@@ -40,4 +47,79 @@ test("startup work is over at the start of a sustained quiet window, not the nex
     else if (at < 9000) assert.equal(observed, 3500);
   }
   assert.equal(quiet.observe({ at: 10_000, busyMs: 0, childMs: 0 }), undefined);
+});
+
+test("measure the visible frame and the longest in-window task on its renderer thread, including blocks shorter than 50 ms", () => {
+  const mark = (name: string, ts: number, dur = 0): TraceEntry => ({ name, ts, dur, tid: 1, pid: 2 });
+  const block = mark("RunTask", 10100, 12000);
+  const events = [mark("RunTask", 0, 9600), mark("cost:board:start", 10000), block, { ...block, tid: 3, dur: 20000 },
+    { ...block, pid: 4, dur: 30000 }, mark("cost:board:end", 41000)];
+  assert.deepEqual(measured(events, "board"), { visibleMs: 31, blockMs: 12 });
+  assert.throws(() => measured(events, "task"), /mark/);
+  assert.throws(() => measured(events.filter(entry => entry !== block), "board"), /RunTask/);
+});
+
+test("the dev.23 reader sees exactly the same thousand task names as the new task operation", () => {
+  const tasks = taskPage();
+  assert.equal(titles.length, 1000);
+  assert.equal(new Set(titles).size, 1000);
+  assert.deepEqual(tasks.names.toSorted(), titles.toSorted());
+  assert.ok(Buffer.byteLength(tasks.text) < 1024 * 1024);
+});
+
+test("budgets compare the worst paired increase, not the difference of medians, and never accept one sample", () => {
+  const values = (variant: "legacy" | "candidate" | "bare", ms: number) => ({ variant, values: { ready: ms } });
+  const rows = [1, 2, 3].flatMap(n => [values("legacy", 100 * n + 100), values("candidate", 100 * n + (n === 1 ? 50 : 0)), values("bare", 100 * n)]);
+  const limits = { ready: { overBare: 40 } };
+  const measured = summarize(rows, limits)["ready"]!;
+  assert.equal(measured.candidate?.median, 200);
+  assert.equal(measured.worst, 50);
+  assert.equal(measured.passed, false);
+  assert.equal(summarize(rows.slice(0, 3), limits)["ready"]!.passed, null);
+  assert.equal(summarize(rows.slice(0, 8), limits)["ready"]!.passed, null);
+  assert.equal(summarize(rows, { ready: { absolute: 300 } })["ready"]!.passed, true);
+});
+
+test("bundle byte attribution describes exactly the production file, not unreachable source", async t => {
+  const root = fixture(t, { "manifest.json": "{}", "src/main.ts": "export const key = 'visible'", "src/other.ts": "export const key = 'absent'" });
+  let total = 0, names: string[] = [];
+  const built = await buildPlugin(root, meta => {
+    const output = meta.outputs["dist/main.js"]!;
+    total = output.bytes;
+    names = Object.keys(output.inputs);
+  });
+  assert.equal(built.get("main.js")!.length, total);
+  assert.deepEqual(names, ["src/main.ts"]);
+});
+
+test("idle counters ignore setup, catch a previously scheduled callback, and count programs and reads without logging paths", () => {
+  const calls: string[] = [];
+  const fs = { readFileSync: (path: string) => calls.push(path), promises: {} };
+  const children = { ChildProcess: { prototype: { spawn() { return 1; } } } };
+  const w: any = { require: (name: string) => name === "child_process" ? children : fs, setTimeout: (action: () => void) => action };
+  runInNewContext(probe, { window: w });
+  const callback = w.setTimeout(() => fs.readFileSync("private.md"), 2000);
+  callback();
+  w.orbitCost.active = true;
+  callback();
+  children.ChildProcess.prototype.spawn();
+  assert.equal(w.orbitCost.reads, 1);
+  assert.equal(w.orbitCost.programs, 1);
+  assert.equal(w.orbitCost.timers["host setTimeout 2000"], 1);
+  assert.equal(calls.length, 2);
+  assert.ok(!JSON.stringify(w.orbitCost).includes("private.md"));
+});
+
+test("a five-minute observation cannot supply the tenth minute or be counted twice", () => {
+  const file = (time: number, variant: "candidate" | "legacy" | "bare", minutes = 5) => ({
+    time, corpus: "same", machine: { model: "one" }, plan: { minutes, mode: "closed" },
+    sizes: { candidate: { sha256: "head" } }, observations: [{ variant, values: { cpuMs: 10 } }],
+    rows: [{ warm: { version: "one" }, quiet: { elapsedMs: minutes * 60000 } }],
+  } as const);
+  const first = file(1, "legacy"), second = file(2, "candidate"), third = file(3, "bare");
+  assert.throws(() => combineIdle([first, second, file(3, "bare", 10)]), /different/);
+  assert.throws(() => combineIdle([first, second, third, first]), /duplicate/);
+  assert.equal(combineIdle([first, second, third]).summary["cpuMs"]!.passed, null);
+  const samples = Array.from({ length: 3 }, (_, i) => [file(i * 3 + 1, "legacy"), file(i * 3 + 2, "candidate"), file(i * 3 + 3, "bare")]).flat();
+  assert.equal(combineIdle(samples).summary["cpuMs"]!.passed, true);
 });

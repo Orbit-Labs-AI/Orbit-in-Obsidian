@@ -70,3 +70,10 @@ export async function exclusive<T>(profile: string, work: () => Promise<T>) {
     if (interference.size) throw new Error("Discarding run; other jobs: " + [...interference].join());
   }
 }
+
+export async function memory(host: Host, meter: Meter) {
+  await host.cdp!.send("HeapProfiler.collectGarbage");
+  const { usedSize } = await host.cdp!.send("Runtime.getHeapUsage");
+  if (typeof usedSize !== "number") throw new Error("Missing renderer heap");
+  return { heap: usedSize, footprint: (await meter(host)).footprint };
+}

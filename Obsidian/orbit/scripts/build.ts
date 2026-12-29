@@ -59,7 +59,7 @@ async function workerSources(dir: string) {
   ]));
 }
 
-export async function buildPlugin(dir = root) {
+export async function buildPlugin(dir = root, inspect?: (metadata: Metafile) => void) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
@@ -82,6 +82,7 @@ export async function buildPlugin(dir = root) {
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
   }
+  inspect?.(result.metafile);
   return files;
 }
 

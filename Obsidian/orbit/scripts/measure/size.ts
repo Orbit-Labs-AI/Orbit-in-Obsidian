@@ -46,7 +46,13 @@ export async function packages(old: string) {
   }
   const legacy = size(team, lines(old, [...folders, "orbit-core", "orbit-collab-core"]));
   if (legacy.sha256 !== installedHash) throw new Error("Installed files differ from dev.23 " + dev23);
-  const current = new Map([["orbit", await buildPlugin()]]);
-  const candidate = size(current, lines(source, ["orbit/src"]));
+  const sources: { path: string; bytes: number }[] = [];
+  const production = await buildPlugin(undefined, meta => {
+    for (const [path, input] of Object.entries(meta.outputs["dist/main.js"]!.inputs)) {
+      if (input.bytesInOutput) sources.push({ path: path.replace(/^.*\/node_modules\//, "node_modules/"), bytes: input.bytesInOutput });
+    }
+  });
+  const current = new Map([["orbit", production]]);
+  const candidate = { ...size(current, lines(source, ["orbit/src"])), largest: sources.sort((a, b) => b.bytes - a.bytes).slice(0, 15) };
   return { team, current, sizes: { legacy, candidate, bare: size(new Map(), 0) } };
 }
