@@ -1,6 +1,19 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
+import { spansIn } from "../../../src/shared/markdown/inline.ts"
+
+test("inline spans give exclusive end positions and distinguish code, formulas, comments, HTML and destinations", () => {
+  const source = "\x60<b>\x60 $x<y$ %%hidden%% <i> ![bay](maps/(a).png)"
+  const spans = spansIn(source)
+  const parts = (ends: ReadonlyMap<number, number>) => [...ends].map(([from, to]) => source.slice(from, to))
+  assert.deepEqual(parts(spans.code), ["\x60<b>\x60"])
+  assert.deepEqual(parts(spans.formulas), ["$x<y$"])
+  assert.deepEqual(parts(spans.comments), ["%%hidden%%"])
+  assert.deepEqual(parts(spans.htmlTags), ["<i>"])
+  const label = spans.brackets.get(source.indexOf("[bay]"))!
+  assert.deepEqual(spans.linkAfter(label), { kind: "link", end: source.length, value: { address: "maps/(a).png", title: null } })
+})
 
 test("links expose syntax, never task or mention semantics; literals cover exactly the hidden addresses", () => {
   const raw =
