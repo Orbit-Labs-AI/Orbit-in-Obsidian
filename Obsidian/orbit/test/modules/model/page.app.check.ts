@@ -174,6 +174,7 @@ const flow: [string, () => Promise<void>][] = [
     await ready();
     await pastFirstPage(hand);
     await open();
+    await unfold();
     await says(t("Google，使用中", "Google, in use"));
     await nowhere("Home");
   }],
