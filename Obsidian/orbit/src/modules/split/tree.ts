@@ -59,7 +59,7 @@ export function revealKey(kind: AgentItemKind, pane: PaneId | null, folder: stri
 }
 
 export function isKindRevealed(reveals: ReadonlySet<string>, kind: AgentItemKind, pane: PaneId, path: string): boolean {
-  if (reveals.has(revealKey(kind, pane, null))) return true;
+  if (reveals.has(revealKey(kind, null, null)) || reveals.has(revealKey(kind, pane, null))) return true;
   let cur = parentOf(path);
   while (cur) {
     if (reveals.has(revealKey(kind, null, cur)) || reveals.has(revealKey(kind, pane, cur))) return true;

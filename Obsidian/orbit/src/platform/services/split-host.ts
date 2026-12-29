@@ -65,6 +65,16 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     get hookHealth() {
       return probeHooks(extApp, options.desktop);
     },
+    async showExplorer() {
+      const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
+      if (!leaf) return false;
+      await app.workspace.revealLeaf(leaf);
+      return true;
+    },
+    moveActiveFile(path) {
+      const commands = (app as App & { commands: { executeCommandById(id: string): boolean } }).commands;
+      return app.workspace.getActiveFile()?.path === path && commands.executeCommandById("file-explorer:move-file");
+    },
     async readLegacyRules() {
       const { adapter } = app.vault;
       return await adapter.exists(".split-explorer") ? adapter.read(".split-explorer") : null;

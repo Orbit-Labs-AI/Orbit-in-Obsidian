@@ -138,12 +138,13 @@ test("words for developers are never shown, and an old command is found by its k
 });
 
 test("a command that needs a note is offered only with one, and its operation gets it where it takes one", async () => {
-  const { world, offers, named } = await open(), way = named("t.plain"), about = (invokes: typeof plain | typeof touch) => ({ ...way, data: { ...way.data, invokes, needs: "note" as const } }) as AnyWay;
+  const { world, offers, named } = await open(), way = named("t.plain"), about = (invokes: typeof plain | typeof touch | typeof batch) => ({ ...way, data: { ...way.data, invokes, needs: "note" as const } }) as AnyWay;
   const without = ask({ ...offers, note: null }, about(touch));
   assert.ok(without instanceof Refusal && without.says.en === "Open a note first.");
   await world.finish(run(ask({ ...offers, note: "A.md" }, about(touch))));
   await world.finish(run(ask({ ...offers, note: "A.md" }, about(plain))));
-  assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}]);
+  await world.finish(run(ask({ ...offers, note: "A.md" }, about(batch))));
+  assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}, { paths: ["A.md"] }]);
 });
 
 test("a command that lacks only an open note stays with Obsidian, which does not offer it; one that is not allowed goes", async () => {

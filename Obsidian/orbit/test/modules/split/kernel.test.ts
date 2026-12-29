@@ -8,7 +8,7 @@ import {
   type SplitHostAdapter,
 } from "../../../src/contracts/split.ts";
 import { contract, files, filesChanged, implement, offer, Orbit, undo, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
-import { linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -539,4 +539,106 @@ test("restore resumes after every completed write and does not reapply the share
     assert.ok(![...orbit.me.all(deviceState)][0]!.pending);
     await device.close();
   }
+});
+
+test("menus distinguish a mark, an ordinary exception and inheriting again", { tags: ["split.mark-logs-and-agent-notes"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const path = "Notes/plan.md";
+  let all: readonly AnyWay[] = [];
+  orbit.me.items(waysPoint, items => { all = items; });
+  await world.finish(orbit.still());
+  const offers: Offers = { orbit, dialogs: [], open: async () => {} };
+  const lines = () => linesOf(offers, all, "file", { path }, async () => {}).map(line => line.id);
+  const select = async (id: string) => {
+    assert.ok(lines().includes(id), lines().join(" "));
+    const go = ask(offers, all.find(w => w.id === id)!, { path });
+    assert.equal(typeof go, "function");
+    if (typeof go === "function") await world.finish(go(undefined));
+    return (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  };
+  await world.finish(orbit.me.call(markKind, { paths: ["Notes"], kind: "record" }));
+  assert.ok(!lines().includes("split.menu-mark-log"));
+  assert.equal((await select("split.menu-ordinary")).kind, null);
+  assert.ok(!lines().includes("split.menu-ordinary"));
+  assert.equal((await select("split.menu-inherit")).kind, "record");
+  assert.equal((await select("split.menu-mark-agent-note")).kind, "audit");
+  assert.equal((await select("split.menu-inherit")).kind, "record");
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", marked: false }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.visible, true);
+});
+
+test("the old command IDs reach the open note, including undo and another switch", { tags: ["split.move-section", "split.section-history"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const path = "Notes/plan.md";
+  let all: readonly AnyWay[] = [];
+  orbit.me.items(waysPoint, items => { all = items; });
+  await world.finish(orbit.still());
+  const offers: Offers = { orbit, note: path, dialogs: [], open: async () => {} };
+  const old = new Map(all.filter(w => w.data.kind === "command").flatMap(w =>
+    (w.data.replaces ?? []).filter(name => name.startsWith("team/")).map(name => [name.split("/").at(-1)!, w] as const)));
+  const use = async (name: string) => {
+    const go = ask(offers, old.get(name)!);
+    assert.equal(typeof go, "function", name);
+    if (typeof go === "function") await world.finish(go(undefined));
+    return (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  };
+  assert.equal((await use("move-to-agent")).section, "agent");
+  assert.equal((await use("undo-last-change")).section, "human");
+  assert.equal((await use("move-to-agent")).section, "agent");
+  assert.equal((await use("move-to-human")).section, "human");
+  for (const pane of ["upper", "middle", "agent"]) {
+    await use("toggle-section-" + pane);
+    const state = (await world.finish(orbit.me.call(listPanes, {}))).out;
+    assert.equal(state.panes.find(p => p.pane.id === pane)?.collapsed, true);
+  }
+  await use("show-agent-section");
+  assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.find(p => p.pane.id === "agent")?.collapsed, false);
+  for (const [name, kind] of [["show-records", "record"], ["show-audits", "audit"]] as const) {
+    await world.finish(orbit.me.call(markKind, { paths: [path], kind }));
+    assert.equal((await use(name)).visible, true);
+    assert.equal((await use(name)).visible, false);
+  }
+  await use("save-split");
+  assert.ok((await world.finish(orbit.me.call(listHistory, {}))).out.entries.some(e => e.source === "snapshot"));
+  assert.deepEqual([...old.keys()].sort(), ["show-agent-section", "move-to-agent", "move-to-human", "move-to-folder",
+    "show-records", "show-audits", "toggle-unified-view", "toggle-section-upper", "toggle-section-middle",
+    "toggle-section-agent", "undo-last-change", "save-split", "show-history"].sort());
+});
+
+test("a stronger decision refuses a misleading switch", { tags: ["split.move-section"] }, async () => {
+  const { world, orbit } = await openSplit({ host: { noteMeta: path => path === "Drafts/idea.md" ?
+    { frontmatter: { workspace: "agent" }, tags: [] } : null } });
+  await world.finish(orbit.me.call(switchSection, { paths: ["Notes/plan.md"], section: "agent", scope: "device" }));
+  for (const path of ["Drafts/idea.md", "Notes/plan.md", "Orbit/state.jsonl"]) {
+    await assert.rejects(world.finish(orbit.me.call(switchSection, { paths: [path], section: "human", scope: "vault" })), { code: "stronger-rule" });
+    assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
+  }
+});
+
+test("device pattern promotion keeps its effect over an older vault assignment", { tags: ["split.section-rules"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const path = "Notes/plan.md";
+  const inspect = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  await world.finish(orbit.me.call(switchSection, { paths: [path], section: "human", scope: "vault" }));
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", scope: "vault" }));
+  await world.finish(orbit.me.call(updateRules, { scope: "device", patterns: [
+    { pattern: "plan*", target: "agent", negated: false, foldersOnly: false },
+    { pattern: "plan*", target: "audit", negated: false, foldersOnly: false },
+  ] }));
+  const before = await inspect();
+  await world.finish(orbit.me.call(moveDeviceRulesToVault, {}));
+  assert.equal((await inspect()).section, before.section);
+  assert.equal((await inspect()).kind, before.kind);
+  assert.equal([...orbit.me.all(deviceRules)][0]!.patterns.length, 0);
+});
+
+test("an explicit ordinary note takes precedence over a metadata mark until cleared", { tags: ["split.mark-logs-and-agent-notes"] }, async () => {
+  const { world, orbit } = await openSplit({ host: { noteMeta: () => ({ frontmatter: { Types: ["Log"] }, tags: [] }) } });
+  const path = "Notes/log.md";
+  const kind = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out.kind;
+  assert.equal(await kind(), "record");
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "ordinary" }));
+  assert.equal(await kind(), null);
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "inherit" }));
+  assert.equal(await kind(), "record");
 });

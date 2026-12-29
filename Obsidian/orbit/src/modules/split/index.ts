@@ -1,15 +1,15 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, hookDegradedSignal, followPaths, importRules, markKind, panes, places,
-  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, viewAgent,
+  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, togglePane,
   type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { digest, files, filesChanged, implement, key, Refusal, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
-import { follow, replaceMap, savePanes, savePlaces } from "./records.ts";
+import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
 import { revealKey } from "./tree.ts";
 import { mountHistoryDialog, mountPaneManager, mountSplitView, statusSettingsLines } from "./view.ts";
 
@@ -104,6 +104,66 @@ export default implement(splitModule, async context => {
     }
   });
 
+  const undoLocal = (tx: Tx, entryId?: string) => {
+    const rec = engine.readDeviceRules(tx);
+    const target = rec.history.at(-1);
+    if (!target || (entryId && target.id !== entryId)) {
+      throw new Refusal("stale", { zh: "只能撤销最近一次本机修改。", en: "Only the latest device change can be undone." });
+    }
+    tx.change(deviceRules, context.device, {
+      places: replaceMap(rec.places, target.beforePlaces), patterns: target.beforePatterns,
+      hiddenExceptions: target.beforeHiddenExceptions, history: rec.history.slice(0, -1),
+    });
+    engine.markDirty();
+    return { undone: true, entryId: target.id };
+  };
+
+  const changePlace = (tx: Tx, input: Of<typeof switchSection.input> | Of<typeof markKind.input>) => {
+    const scope = input.scope ?? engine.defaultMoveScope();
+    const updated = outermostPaths(input.paths);
+    if (!updated.length) throw new Refusal("missing", { zh: "请先选择文件。", en: "Select at least one file." });
+    if (scope === "vault" && updated.some(path => engine.isPrivate(path))) {
+      throw new Refusal("private-in-vault", switchSection.refuses!["private-in-vault"]!);
+    }
+    engine.syncClassifier(tx);
+    const local = scope === "device" ? engine.ensureDeviceRules(tx) : null;
+    const patch: Record<string, PlaceEntry | null> = {};
+    for (const path of updated) {
+      const folder = vaultFiles?.get(path)?.folder ?? false;
+      const old = local ? local.places[path] : tx.get(places, path);
+      const prior: PlaceEntry = { ...(old?.section && { section: old.section }), ...(old?.kind && { kind: old.kind }) };
+      const next = { ...prior };
+      const blocked = (why: string) => new Refusal("stronger-rule", {
+        zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
+      });
+      if ("section" in input) {
+        const { section, reason } = engine.classifier.explainSection(path, folder);
+        if (input.section !== section) {
+          if (reason.by === "store-root") throw blocked(reason.root);
+          if (reason.by === "property" && context.workspace.kind !== "team") throw blocked(reason.key);
+          if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
+        }
+        next.section = input.section;
+      } else {
+        const { kind, reason } = engine.classifier.explainKind(path, folder);
+        if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
+        if (input.kind === "inherit") delete next.kind;
+        else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
+      }
+      if (local) patch[path] = next.section || next.kind ? next : null;
+      else if (!old) tx.create(places, { ...next, prior }, { key: path });
+      else if (prior.kind !== next.kind || prior.section !== next.section) {
+        tx.change(places, path, { ...next, kind: next.kind ?? null, prior });
+      }
+    }
+    if (local) {
+      const what = "section" in input ? switchSection.name : markKind.name;
+      tx.change(deviceRules, context.device, { places: patch, history: engine.pushDeviceHistory(tx, what, local) });
+    }
+    engine.markDirty();
+    return { updated };
+  };
+
   return {
     async alarms(caller) {
       const pending = context.get(deviceState, context.device)?.pending;
@@ -118,6 +178,16 @@ export default implement(splitModule, async context => {
         if (asked.operation === markKind) {
           if (!engine.resolve(context).hasAgentPane) {
             return { yes: false, code: "no-agent-pane", says: splitModule.operations.markKind.refuses!["no-agent-pane"]! };
+          }
+          const input = asked.input as Of<typeof markKind.input> | undefined;
+          if (input?.marked && input.paths?.length) {
+            engine.syncClassifier(context);
+            const wanted = input.kind === "ordinary" ? null : input.kind;
+            const fits = input.paths.some(path => {
+              const { kind, reason } = engine.classifier.explainKind(path, vaultFiles?.get(path)?.folder);
+              return wanted === "inherit" ? reason.by === "place" : kind !== wanted;
+            });
+            if (!fits) return { yes: false, code: "unchanged", says: { zh: "无需修改标记。", en: "The mark is already set." } };
           }
         }
         if (asked.operation === switchSection) {
@@ -236,7 +306,7 @@ export default implement(splitModule, async context => {
       },
 
       createSnapshot(tx, { name }) {
-        const data = engine.snapshotFrom(tx, name);
+        const data = engine.snapshotFrom(tx, name?.trim() || tx.now.slice(0, 16).replace("T", " "));
         const snapshot = tx.create(snapshots, data);
         return { snapshot };
       },
@@ -316,7 +386,7 @@ export default implement(splitModule, async context => {
             source: "device-rule" as const,
             at: entry.at,
             summary: entry.summary.en,
-            undoable: true,
+            undoable: entry === dRules.history.at(-1),
           })),
           ...snaps.map(snap => ({
             id: snap.key,
@@ -348,50 +418,7 @@ export default implement(splitModule, async context => {
         };
       },
 
-      markKind(tx, { paths, kind, marked, scope }) {
-        const resolved = engine.resolve(tx);
-        if (!resolved.hasAgentPane) {
-          throw new Refusal("no-agent-pane", splitModule.operations.markKind.refuses!["no-agent-pane"]!);
-        }
-        const targetScope = scope ?? engine.defaultMoveScope();
-        const collapsedPaths = outermostPaths(paths);
-        if (targetScope === "vault" && collapsedPaths.some(p => engine.isPrivate(p))) {
-          throw new Refusal("private-in-vault", splitModule.operations.markKind.refuses!["private-in-vault"]!);
-        }
-        const shouldMark = marked ?? true;
-
-        if (targetScope === "device") {
-          const rec = engine.ensureDeviceRules(tx);
-          const nextPlaces: Record<string, PlaceEntry> = { ...rec.places };
-          for (const path of collapsedPaths) {
-            const prev = nextPlaces[path] ?? {};
-            if (shouldMark) {
-              nextPlaces[path] = { ...prev, kind };
-            } else {
-              const cleaned: PlaceEntry = prev.section ? { section: prev.section } : {};
-              if (cleaned.section) nextPlaces[path] = cleaned;
-              else delete nextPlaces[path];
-            }
-          }
-          const history = engine.pushDeviceHistory(tx, {
-            zh: `本机修改 ${collapsedPaths.length} 项的 ${kind === "record" ? "Agent 日志" : "Agent 笔记"}标记`,
-            en: `Device toggle ${kind === "record" ? "Agent log" : "Agent note"} on ${collapsedPaths.length} item(s)`,
-          }, rec);
-          tx.change(deviceRules, context.device, { places: nextPlaces, history });
-        } else {
-          for (const path of collapsedPaths) {
-            const existing = tx.get(places, path);
-            if (shouldMark) {
-              if (existing) tx.change(places, path, { kind });
-              else tx.create(places, { kind }, { key: path });
-            } else if (existing) {
-              tx.change(places, path, { kind: null });
-            }
-          }
-        }
-        engine.markDirty();
-        return { updated: collapsedPaths };
-      },
+      markKind: changePlace,
 
       moveDeviceRulesToVault: {
         async run(_input, caller) {
@@ -401,29 +428,52 @@ export default implement(splitModule, async context => {
             throw new Refusal("private-in-vault", splitModule.operations.moveDeviceRulesToVault.refuses!["private-in-vault"]!);
           }
           const vRec = engine.readVaultRules(caller);
-          const mergedPatterns = [...vRec.patterns, ...dRec.patterns];
+          const already = dRec.patterns.length && JSON.stringify(vRec.patterns.slice(-dRec.patterns.length)) === JSON.stringify(dRec.patterns);
+          const mergedPatterns = already ? vRec.patterns : [...vRec.patterns, ...dRec.patterns];
+          const revision = caller.get(deviceRules, context.device)?.$.revision;
           await caller.call(updateRules, {
             scope: "vault",
             patterns: mergedPatterns,
-            places: { ...dRec.places },
+            places: promotedPlaces(engine, dRec.places, dRec.patterns),
           });
           await caller.call(updateRules, {
             scope: "device",
             patterns: [],
             places: {},
             clearPlaces: true,
-          });
+          }, revision ? { expect: revision } : {});
           return { patterns: mergedPatterns.length, places: allDevicePaths.length };
         },
       },
 
-      async openAgent() {
-        const ui = optionalService<Screens>(context, screens);
-        if (ui) {
-          await ui.open(viewAgent);
-          return { shown: true };
+      openAgent: {
+        async run(_, caller) {
+          if (!engine.resolve(caller).hasAgentPane) throw new Refusal("no-agent-pane", markKind.refuses!["no-agent-pane"]!);
+          await caller.call(togglePane, { pane: "agent", collapsed: false });
+          return { shown: host?.showExplorer ? await host.showExplorer() : true };
+        },
+      },
+
+      openFolderPicker({ path }) {
+        if (!host?.moveActiveFile?.(path)) throw new Refusal("missing", { zh: "请先打开要移动的笔记。", en: "Open the note to move first." });
+        return { opened: true };
+      },
+
+      undoLastChange(tx) {
+        const latest = context.newest(places);
+        const local = engine.readDeviceRules(tx).history.at(-1);
+        if (local && (!latest || local.at >= Date.parse(latest.at))) return undoLocal(tx);
+        if (latest && latest.by.person === tx.by.person && latest.device === context.device) {
+          let undone = false;
+          for (const row of [...tx.all(places)]) {
+            if (!row.prior || row.$.last.act !== latest.act || row.$.open.length ||
+              tx.wrote(places, row.path, "prior")?.act !== latest.act) continue;
+            tx.change(places, row.path, { section: null, kind: null, ...row.prior, prior: null });
+            undone = true;
+          }
+          if (undone) { engine.markDirty(); return { undone }; }
         }
-        return { shown: engine.resolve(context).hasAgentPane };
+        throw new Refusal("missing", { zh: "本机没有可撤销的分区修改。", en: "There is no local section change to undo." });
       },
 
       async openHistory() {
@@ -496,38 +546,7 @@ export default implement(splitModule, async context => {
         };
       },
 
-      switchSection(tx, { paths, section, scope }) {
-        const resolved = engine.resolve(tx);
-        if (section === "agent" && !resolved.hasAgentPane) {
-          throw new Refusal("no-agent-pane", splitModule.operations.switchSection.refuses!["no-agent-pane"]!);
-        }
-        const targetScope = scope ?? engine.defaultMoveScope();
-        const collapsedPaths = outermostPaths(paths);
-        if (targetScope === "vault" && collapsedPaths.some(p => engine.isPrivate(p))) {
-          throw new Refusal("private-in-vault", splitModule.operations.switchSection.refuses!["private-in-vault"]!);
-        }
-
-        if (targetScope === "device") {
-          const rec = engine.ensureDeviceRules(tx);
-          const nextPlaces: Record<string, PlaceEntry> = { ...rec.places };
-          for (const path of collapsedPaths) {
-            nextPlaces[path] = { ...(nextPlaces[path] ?? {}), section };
-          }
-          const history = engine.pushDeviceHistory(tx, {
-            zh: `本机将 ${collapsedPaths.length} 项切换到${section === "agent" ? " Agent 分区" : "人工分区"}`,
-            en: `Device switch ${collapsedPaths.length} item(s) to ${section}`,
-          }, rec);
-          tx.change(deviceRules, context.device, { places: nextPlaces, history });
-        } else {
-          for (const path of collapsedPaths) {
-            const existing = tx.get(places, path);
-            if (existing) tx.change(places, path, { section });
-            else tx.create(places, { section }, { key: path });
-          }
-        }
-        engine.markDirty();
-        return { updated: collapsedPaths };
-      },
+      switchSection: changePlace,
 
       toggleKindVisibility(tx, { kind, pane, folder, visible }) {
         const rec = engine.ensureDeviceState(tx);
@@ -561,27 +580,7 @@ export default implement(splitModule, async context => {
         return { unified: next };
       },
 
-      undoDeviceChange(tx, { entryId }) {
-        const rec = engine.ensureDeviceRules(tx);
-        if (!rec.history.length) return { undone: false, entryId: null };
-        const idx = entryId ? rec.history.findIndex(e => e.id === entryId) : rec.history.length - 1;
-        if (idx < 0) return { undone: false, entryId: null };
-        const target = rec.history[idx]!;
-        const remaining = [...rec.history.slice(0, idx), ...rec.history.slice(idx + 1)];
-        const placesPatch: Record<string, PlaceEntry | null> = {};
-        for (const existingPath of Object.keys(rec.places)) {
-          if (!Object.hasOwn(target.beforePlaces, existingPath)) placesPatch[existingPath] = null;
-        }
-        for (const [k, v] of Object.entries(target.beforePlaces)) placesPatch[k] = v;
-        tx.change(deviceRules, context.device, {
-          places: placesPatch,
-          patterns: [...target.beforePatterns],
-          hiddenExceptions: [...target.beforeHiddenExceptions],
-          history: remaining,
-        });
-        engine.markDirty();
-        return { undone: true, entryId: target.id };
-      },
+      undoDeviceChange(tx, { entryId }) { return undoLocal(tx, entryId); },
 
       updatePane(tx, { action, pane, name, section, folders, order, scope }) {
         const current = [...engine.readConfiguredPanes(tx)];

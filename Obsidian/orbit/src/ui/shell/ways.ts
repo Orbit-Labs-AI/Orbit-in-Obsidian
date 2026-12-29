@@ -38,7 +38,9 @@ function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefi
 export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
   const fitted = fitAbout(invokes, about);
-  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, fitted) : fitted), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  const fields = invokes.input.fields;
+  const active = needs === "note" && (fields?.path || fields?.paths) ? fitAbout(invokes, { path: note! }) : undefined;
+  const given = over(input, over(active, fitted)), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };

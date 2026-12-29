@@ -252,14 +252,6 @@ export class Classifier {
     return null;
   }
 
-  #exactKindPlace(lowPath: string): { readonly scope: "device" | "vault"; readonly kind: AgentItemKind } | null {
-    const dev = this.#devicePlaces.get(lowPath);
-    if (dev?.kind) return { scope: "device", kind: dev.kind };
-    const vault = this.#vaultPlaces.get(lowPath);
-    if (vault?.kind) return { scope: "vault", kind: vault.kind };
-    return null;
-  }
-
   #ownSection(path: string, folder: boolean, isNote: boolean): { readonly section: FileSection; readonly reason: ClassificationReason } | null {
     if (this.#options.isStoreRoot(path)) {
       return { section: "agent", reason: { by: "store-root", root: path.split("/")[0] ?? path } };
@@ -330,6 +322,19 @@ export class Classifier {
   }
 
   #ownKind(path: string, folder: boolean, isNote: boolean): { readonly kind: AgentItemKind | null; readonly reason: KindReason } | undefined {
+    const low = path.toLowerCase();
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const target = { path, name, folder, lowerPath: low, lowerName: name.toLowerCase() };
+
+    const devExact = this.#devicePlaces.get(low);
+    if (devExact?.kind) return { kind: devExact.kind === "ordinary" ? null : devExact.kind, reason: { by: "place", scope: "device", path } };
+
+    const devRule = ruleMatch(this.#deviceKindRules, target);
+    if (devRule) return { kind: devRule.kind ?? null, reason: { by: "glob", scope: "device", pattern: devRule.text } };
+
+    const vaultExact = this.#vaultPlaces.get(low);
+    if (vaultExact?.kind) return { kind: vaultExact.kind === "ordinary" ? null : vaultExact.kind, reason: { by: "place", scope: "vault", path } };
+
     if (isNote) {
       const tag = tagKindOf(this.#options.readNoteMeta?.(path));
       if (tag) {
@@ -337,19 +342,6 @@ export class Classifier {
         return { kind: tag.kind, reason: tag.by === "type-property" ? { by: "type-property", value: tag.value } : { by: "tag", tag: tag.value } };
       }
     }
-    const low = path.toLowerCase();
-    const name = path.slice(path.lastIndexOf("/") + 1);
-    const target = { path, name, folder, lowerPath: low, lowerName: name.toLowerCase() };
-
-    const devExact = this.#devicePlaces.get(low);
-    if (devExact?.kind) return { kind: devExact.kind, reason: { by: "place", scope: "device", path } };
-
-    const devRule = ruleMatch(this.#deviceKindRules, target);
-    if (devRule) return { kind: devRule.kind ?? null, reason: { by: "glob", scope: "device", pattern: devRule.text } };
-
-    const vaultExact = this.#vaultPlaces.get(low);
-    if (vaultExact?.kind) return { kind: vaultExact.kind, reason: { by: "place", scope: "vault", path } };
-
     const vaultRule = ruleMatch(this.#vaultKindRules, target);
     if (vaultRule) return { kind: vaultRule.kind ?? null, reason: { by: "glob", scope: "vault", pattern: vaultRule.text } };
 

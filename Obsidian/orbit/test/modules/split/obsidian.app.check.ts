@@ -141,6 +141,42 @@ if (scenario === "ground") {
     await expect("Notes/2026-12-28-brief.md", "human", null);
     assert.equal(await readFile(file, "utf8"), "");
   });
+  step("the active note receives the section commands and the native picker", async () => {
+    const commands = await hand.run(async () => {
+      const app = (window as any).app;
+      await app.workspace.getLeaf("tab").openFile(app.vault.getAbstractFileByPath("Notes/plan.md"));
+      return Object.keys(app.commands.commands).filter(id => id.startsWith("orbit:split.") || id.includes("move-file"));
+    });
+    console.log("Registered:", commands.join(", "));
+    assert.equal(commands.filter(c => c.startsWith("orbit:split.")).length, 13);
+    const press = async (id: string) => assert.ok(await hand.run(id =>
+      (window as any).app.commands.executeCommandById("orbit:split." + id), id), id);
+    const selected = (section: string) => hand.until("active note is " + section, async section => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" });
+      return out.section === section;
+    }, section);
+    await press("move-to-agent");
+    await selected("agent");
+    await press("undo-last-change");
+    await selected("human");
+    await press("move-to-agent");
+    await selected("agent");
+    await press("move-to-human");
+    await selected("human");
+    await press("open-folder-picker");
+    await hand.until("native file move prompt", () => !!document.querySelector(".prompt input"));
+    await hand.key("Escape", "Escape", 27);
+    await press("create-snapshot");
+    await hand.until("snapshot available", async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("split.list-history"), {})).out.entries.some((e: { source: string }) => e.source === "snapshot");
+    });
+    await press("open-history");
+    await hand.until("history explains what stays unchanged", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.innerText.includes(".split-explorer")));
+    await hand.picture("history");
+    await hand.key("Escape", "Escape", 27);
+  });
 } else if (scenario === "core") {
   step("opens split view with real vault files, filters, collapses a pane via Disclosure, and scopes folder", async () => {
     await openSplitView(false);
