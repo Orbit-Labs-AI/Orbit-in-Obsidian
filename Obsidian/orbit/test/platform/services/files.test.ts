@@ -1,9 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { App, TAbstractFile } from "obsidian";
+import { createObsidianOwnWays } from "../../../src/platform/services/own-ways.ts";
 import { OriginTracker, coalesceFileEvents, normalizeVaultPath } from "../../../src/platform/services/index.ts";
 import type { FileChange } from "../../../src/kernel/index.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+test("native delete keeps each confirmation in a batch and stops when Orbit claims the prompt", { tags: ["lifecycle.delete"] }, async t => {
+  const file = (path: string) => ({ path }) as TAbstractFile;
+  const asked: string[] = [], batches: string[][] = [];
+  const original = async ({ path }: TAbstractFile) => { asked.push(path); return path === "Yes.md"; };
+  const fileManager = { promptForDeletion: original };
+  const hook = createObsidianOwnWays({ fileManager } as App, t.signal);
+  t.after(() => hook.dispose());
+  const stop = hook.service.watch(async ({ paths }) => {
+    batches.push([...paths]);
+    return paths.includes("Linked.md") ? "mine" : "go on";
+  });
+  const prompt = (path: string) => fileManager.promptForDeletion(file(path));
+  assert.deepEqual(await Promise.all([prompt("Yes.md"), prompt("No.md")]), [true, false]);
+  assert.equal(await prompt("Linked.md"), false);
+  assert.deepEqual(batches, [["Yes.md", "No.md"], ["Linked.md"]]);
+  assert.deepEqual(asked, ["Yes.md", "No.md"]);
+  stop();
+  assert.equal(await prompt("Yes.md"), true);
+  hook.dispose();
+  assert.equal(fileManager.promptForDeletion, original);
+});
 
 test("a vault lookup collapses mixed separators without changing a note's name", { tags: ["document.move-tracking"] }, () => {
   assert.equal(normalizeVaultPath("/A//\\B\\\\ a.MD/"), "A/B/ a.MD");
