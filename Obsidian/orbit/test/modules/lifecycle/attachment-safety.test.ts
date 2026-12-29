@@ -4,9 +4,10 @@ import { test, type TestContext } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
-  archiveNote, attachmentLists, deleteNote, impact, lifecycleModule, listFinds, moves, noteLinks, type Away, type NoteLinks,
+  archiveNote, attachmentLists, deleteNote, impact, lifecycleModule, moves, noteLinks, type Away, type NoteLinks,
 } from "../../../src/contracts/lifecycle.ts";
 import { agentEntry, contract, implement, offer, updateSettings, type AgentEntry, type Module, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import { findUnusedAttachments } from "../../../src/modules/lifecycle/attachments.ts";
 import { extractCanvasLinks, extractExtraLinks } from "../../../src/platform/services/links.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice, type VaultFiles } from "../document/harness.ts";
@@ -66,7 +67,10 @@ async function open(t: TestContext, seed: (vault: VaultFiles, links: Index) => v
   }
   await world.finish(orbit.part("lifecycle").start());
   const preview = async (action: Away, caller: Speaker = me) => (await world.finish(caller.call(impact, { path: note, action }))).out;
-  const unused = async (caller: Speaker = me) => (await world.finish(caller.call(listFinds, { of: "unused" }))).out;
+  const unused = async (caller: Speaker = me) => {
+    const register = await device.register(), eye = orbit.stay(caller, caller.signal);
+    return findUnusedAttachments({ vault: vault.service, links, archive: "Archive", privacyOf: path => register.privacy(path, eye) });
+  };
   const sharedAgent = async () => {
     await world.finish(orbit.part("agent").start());
     const { out: { file } } = await world.finish(me.call(ensureFile, { path: note }));
@@ -109,7 +113,7 @@ test("a canvas, a property, a second note, a reference image and an HTML image e
   assert.equal(vault.textOf("Board.canvas"), board);
 });
 
-test("an image used by a second note after the deletion preview cannot go under the old approval", { tags: ["lifecycle.attachments", "lifecycle.preview-impact"] }, async t => {
+test("a second use or a replacement image invalidates the old deletion approval", { tags: ["lifecycle.attachments", "lifecycle.preview-impact"] }, async t => {
   const { me, vault, links, world, preview } = await open(t, (files, index) => linked(files, index, [picture]));
   const page = await preview("delete");
   assert.equal(page.attachments?.[0]?.stays, null);
@@ -124,19 +128,30 @@ test("an image used by a second note after the deletion preview cannot go under 
   assert.ok(vault.has(note));
   assert.equal(vault.textOf("Published.md"), later);
   assert.equal([...me.all(moves)].length, 0);
+
+  const other = await open(t, (files, index) => linked(files, index, [picture]));
+  const original = await other.preview("delete");
+  assert.equal(original.attachments?.[0]?.stays, null);
+  const replacement = "New photo saved by the other device";
+  other.vault.edit(picture, replacement);
+  await other.world.run();
+  const outcome = await other.world.finish(other.me.call(deleteNote, { path: note, stamp: original.stamp }, { expect: original.expect }))
+    .then(() => "accepted", (error: unknown) => { if (error instanceof Error && "code" in error) return error.code; throw error; });
+  await other.world.run();
+  assert.deepEqual([outcome, other.vault.textOf(picture)], ["outdated", replacement]);
 });
 
 test("same-named attachments keep their own users, destination and explicit stay choice", { tags: ["lifecycle.attachments", "lifecycle.archive"] }, async t => {
   const one = "Attachments/April/map.png", two = "Attachments/May/map.png", keep = "Attachments/June/map.png";
   const { me, vault, world, preview } = await open(t, (files, index) => {
     linked(files, index, [one, two, keep]);
-    files.seed("May.md", "![[Attachments/May/map.png]]");
-    index.paths.set("May.md", [two]);
+    files.seed("launch.md", "![[Attachments/May/map.png]]");
+    index.paths.set("launch.md", [two]);
   });
   const page = await preview("archive");
   assert.ok(page.attachments);
   assert.equal(page.attachments.length, 3);
-  assert.ok(page.attachments.find(row => row.path === two)?.stays);
+  assert.notEqual(vault.textOf("launch.md"), vault.textOf(note));
   assert.equal(page.attachments.find(row => row.path === keep)?.stays, null);
   const target = page.attachments.find(row => row.path === one);
   assert.ok(target);
@@ -144,10 +159,12 @@ test("same-named attachments keep their own users, destination and explicit stay
   assert.equal(target.destination, "Archive/" + one);
   const { out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path: note, stamp: page.stamp, stay: [keep] }, { expect: page.expect }));
   await world.run();
+  assert.equal(vault.textOf("launch.md"), "![[Attachments/May/map.png]]");
+  assert.equal(vault.textOf(two), two, "a distinct live note on a case-sensitive volume still uses this image");
+  assert.ok(page.attachments.find(row => row.path === two)?.stays);
   assert.deepEqual(me.get(moves, ticket!)?.along.map(row => [row.path, row.to]), [[one, target.destination]]);
   assert.equal(vault.textOf(target.destination), one);
   assert.equal(vault.has(one), false);
-  assert.equal(vault.textOf(two), two);
   assert.equal(vault.textOf(keep), keep);
 });
 
@@ -159,15 +176,14 @@ test("a partial link index neither declares files unused nor approves taking the
     index.complete = false;
   });
   const pending = await unused();
-  assert.equal(pending.counts.find(c => c.of === "unused")?.count, 0);
-  assert.equal(pending.files.length, 0);
-  assert.ok(pending.waits);
+  assert.equal(pending.complete, false);
+  assert.equal(pending.unused.length, 0);
   const before = await preview("delete");
   assert.ok(!before.attachments?.some(row => row.stays === null));
   links.complete = true;
   links.refresh();
   await world.run();
-  assert.deepEqual((await unused()).files.map(row => row.path), [spare]);
+  assert.deepEqual((await unused()).unused.map(row => row.path), [spare]);
   assert.equal((await preview("delete")).attachments?.find(row => row.path === picture)?.stays, null);
 });
 
@@ -187,8 +203,8 @@ test("a private note keeps an image in use without exposing titles, paths or cou
     assert.equal(page.links, 1);
     assert.ok(page.attachments?.find(row => row.path === picture)?.stays);
     const found = await unused(caller);
-    assert.equal(found.counts.find(c => c.of === "unused")?.count, 1);
-    assert.deepEqual(found.files.map(row => row.path), [spare]);
+    assert.equal(found.complete, true);
+    assert.deepEqual(found.unused.map(row => row.path), [spare]);
     assert.doesNotMatch(JSON.stringify([page, found]), /Nightjar|Private\/|私有\//u);
   }
 });
@@ -220,8 +236,9 @@ async function tracking(t: TestContext, initial: ReturnType<typeof manifest>, pr
 }
 
 test("a move past row 200 of 400 keeps every row, former name, team field and unknown nested field", { tags: ["lifecycle.attachments"] }, async t => {
-  const original = manifest(Array.from({ length: 400 }, (_, i) => asset("Attachments/shot-" + i + ".png", i)));
-  const { vault, links, world, read } = await tracking(t, original);
+  const batch = "Attachments/Batch", moved = "Attachments/Released";
+  const original = manifest(Array.from({ length: 400 }, (_, i) => asset(batch + "/shot-" + i + ".png", i)));
+  const { vault, links, world, read } = await tracking(t, original, files => files.seedFolder(batch));
   const moving = original.assets[398]!, destination = "Attachments/现场.png";
   assert.ok(vault.rename(moving.path, destination));
   vault.create(note, "![photo](" + destination + ")");
@@ -242,6 +259,13 @@ test("a move past row 200 of 400 keeps every row, former name, team field and un
   for (const former of moving.original_names) assert.ok(changed.original_names.includes(former));
   assert.deepEqual(changed.related_notes, [note]);
   assert.deepEqual({ ...changed, path: moving.path, original_names: moving.original_names, related_notes: [] }, moving);
+
+  vault.moveFolder(batch, moved);
+  await world.run();
+  assert.ok(vault.has(moved + "/shot-0.png"));
+  const movedRows = read().assets;
+  assert.equal(movedRows.length, 400);
+  assert.equal(movedRows.filter(row => row.path.startsWith(moved + "/")).length, 399);
 });
 
 test("a list waits for all links, then includes a public note but not a note in the team's private folder", { tags: ["lifecycle.attachments"] }, async t => {
@@ -260,6 +284,12 @@ test("a list waits for all links, then includes a public note but not a note in 
   await world.run();
   assert.deepEqual(read().assets[0]?.related_notes, [note]);
   assert.doesNotMatch(vault.textOf(list)!, /Journal|Nightjar/u);
+
+  const privatePhoto = "Journal/Nightjar-photo.png";
+  assert.ok(vault.rename(picture, privatePhoto));
+  await world.run();
+  assert.equal(vault.textOf(privatePhoto), "png");
+  assert.doesNotMatch(vault.textOf(list)!, /Journal|Nightjar/u, "the shared list must not record a private destination or its basename");
 });
 
 test("an editor's new credits between the list read and write survive a rename", { tags: ["lifecycle.attachments"] }, async t => {
