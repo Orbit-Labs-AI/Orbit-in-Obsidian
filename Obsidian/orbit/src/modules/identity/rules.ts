@@ -20,6 +20,7 @@ import type {
   Verdict,
   Wrote,
 } from "../../contracts/identity.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 
 export interface Me {
   readonly key: KeyText;
@@ -340,13 +341,47 @@ const oldFromOf = (old: unknown): string => {
 
 export const oldName = (from: string, name: string): OldName => `old:${from.split("/")[0]}:${name}`;
 
+const agentDisplayName = (id: AgentId, agents: readonly LocalAgent[] = []): string => {
+  const found = agents.find(one => one.id === id)?.name?.trim() ?? "";
+  if (found && !isOpaqueId(found, [id])) return found;
+  if (id.toLowerCase() === "alphaino") return "AlphainO";
+  return "";
+};
+
+const oldAgentDisplayName = (id: AgentId): string => {
+  if (id.startsWith("old:")) {
+    const raw = id.slice(4).trim();
+    return raw && !isOpaqueId(raw) ? raw : "";
+  }
+  if (id.toLowerCase() === "alphaino") return "AlphainO";
+  return "";
+};
+
+const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
+  let fallback: Row | undefined;
+  for (const row of list.values()) {
+    if (row.self || isOld(row.source) || row.whose === null) continue;
+    if (row.answer !== "yes" && row.answer !== "words") continue;
+    if (row.whose !== person && row.card?.person !== person) continue;
+    if (row.answer === "yes" && row.card?.called?.trim()) return row;
+    if (!fallback || (row.answer === "yes" && fallback.answer !== "yes")) fallback = row;
+  }
+  return fallback;
+};
+
 export function oldDisplayName(from: string, rawPerson: string, language: "zh" | "en" = "en"): string {
   if (rawPerson === ME && from.split("/")[0] === "personal") {
     return language === "zh" ? "早先的 Personal 版" : "Earlier Personal version";
   }
-  if (rawPerson.startsWith("gh-")) return rawPerson.slice(3);
-  if (rawPerson.startsWith("old:")) return rawPerson.slice(4);
-  if (rawPerson === UNKNOWN) return "";
+  if (rawPerson.startsWith("gh-")) {
+    const stripped = rawPerson.slice(3);
+    return isOpaqueId(stripped) ? "" : stripped;
+  }
+  if (rawPerson.startsWith("old:")) {
+    const stripped = rawPerson.slice(4);
+    return isOpaqueId(stripped) ? "" : stripped;
+  }
+  if (rawPerson === UNKNOWN || isOpaqueId(rawPerson)) return "";
   return rawPerson;
 }
 
@@ -367,37 +402,37 @@ export function byline(
     const person = row?.whose ?? null;
     const mine = person === me.person;
     const named = by.agent
-      ? { name: by.agent.id.replace(/^old:/, ""), model: by.agent.model ?? null, mine }
+      ? { name: oldAgentDisplayName(by.agent.id), model: by.agent.model ?? null, mine }
       : null;
     const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
   }
   if (device === me.device) {
     if (by.person !== me.person) {
-      const named = by.agent ? { name: by.agent.id.replace(/^old:/, ""), model: by.agent.model ?? null, mine: false } : null;
+      const named = by.agent ? { name: agentDisplayName(by.agent.id), model: by.agent.model ?? null, mine: false } : null;
       return { you: false, name: "", person: null, agent: named, sure: "open" };
     }
     const named = by.agent
       ? {
-          name: selfCard.agents.find(one => one.id === by.agent!.id)?.name ?? by.agent.id.replace(/^old:/, ""),
+          name: agentDisplayName(by.agent.id, selfCard.agents),
           model: by.agent.model ?? null,
           mine: true,
         }
       : null;
     return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "known" };
   }
-  const row = writerOf(list, device);
-  if (row && row.card?.person === by.person) {
+  const row = device !== null ? writerOf(list, device) : knownPersonRow(list, by.person);
+  if (row && (device === null || row.card?.person === by.person)) {
     const person = row.whose;
     const mine = person === me.person;
     const named = by.agent
       ? {
-          name: row.card.agents.find(one => one.id === by.agent!.id)?.name ?? by.agent.id.replace(/^old:/, ""),
+          name: agentDisplayName(by.agent.id, row.card?.agents ?? []),
           model: by.agent.model ?? null,
           mine,
         }
       : null;
-    const name = mine ? selfCard.called : row.card.called || row.card.name || "";
+    const name = mine ? selfCard.called : row.card?.called || row.card?.name || "";
     return {
       you: mine && !named,
       name,
@@ -409,7 +444,7 @@ export function byline(
   const claimed = device === null ? undefined : claimOf(device, by.person);
   const named = by.agent
     ? {
-        name: claimed?.agents.find(one => one.id === by.agent!.id)?.name ?? by.agent.id.replace(/^old:/, ""),
+        name: agentDisplayName(by.agent.id, claimed?.agents ?? []),
         model: by.agent.model ?? null,
         mine: false,
       }
@@ -611,7 +646,7 @@ export function rows(
     const code = !isUnsigned(source) && card ? codeOf(source) : null;
     return {
       source,
-      name: card?.name ?? source.slice(source.indexOf(":", 4) + 1),
+      name: card?.name ?? (isOld(source) ? source.slice(source.indexOf(":", 4) + 1) : ""),
       form: card?.form ?? null,
       code,
       is: status,
