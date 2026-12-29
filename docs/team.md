@@ -2,7 +2,9 @@
 
 English | [简体中文](team.zh-CN.md)
 
-Guides for members who share a vault with a team. Pages that explain what a team space adds stand first, followed by the common guide pages. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
+Guides for members who share a vault with a team. Orbit in Obsidian uses one plugin (`orbit`) for both solo and team vaults: when a vault already holds team records, the same package enters team mode automatically; when you work alone, team features stay out of sight. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
+
+> Preview status (package `b845c33c1`, version in `Obsidian/orbit/manifest.json`): team collaboration features (members, notifications, GitHub pages, and Git sync) are still under development and are not included in the `b845c33c1` preview zip yet. Use that preview only in a new, empty test vault.
 
 <!-- guide:start -->
 ## Start here
@@ -10,11 +12,13 @@ Guides for members who share a vault with a team. Pages that explain what a team
 | Page | Question |
 | --- | --- |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
+| [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 
 ## In a team space
 
 | Page | Question |
 | --- | --- |
+| [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 
@@ -44,6 +48,8 @@ Guides for members who share a vault with a team. Pages that explain what a team
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
 | [Arrange the board](guide/board.md) | How do I get the view that I need, and keep it? |
 | [See what holds up what](guide/plan.md) | What has to happen first, and when can all of it be finished? |
+| [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
+| [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
 
 ### Agents
@@ -61,11 +67,27 @@ Guides for members who share a vault with a team. Pages that explain what a team
 | Page | Question |
 | --- | --- |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
+| [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
+
+### GitHub
+
+| Page | Question |
+| --- | --- |
+| [Work with GitHub](guide/github.md) | How do I see and answer issues and pull requests beside my notes? |
 <!-- guide:end -->
+
+## Setup, migration, and policies
+
+| Page | What it tells you |
+| --- | --- |
+| [Install Orbit in Obsidian](install.md) | Requirements, checksums, platform install paths, and verification |
+| [Update and migrate](update.md) | How the unified plugin handles earlier ten-plugin and eight-plugin setups |
+| [Privacy and data](privacy.md) | Vault storage, usage data, and model provider disclosure |
+| [Troubleshooting](troubleshooting.md) | Fixes organized by symptom, including sync and coexistence |
 
 ## For members
 
-Guides for the ten-plugin Team edition (`orbit-collab`), kept while those plugins remain in the repository.
+Guides for the former ten-plugin setup (`orbit-collab`), kept as historical reference while those plugins remain in the repository.
 
 | Page | What it tells you |
 | --- | --- |
