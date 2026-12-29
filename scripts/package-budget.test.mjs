@@ -12,9 +12,9 @@ import { billedMinutesOfRun, jobBilledMinutes, selectWithinBudget } from "./pack
 const script = fileURLToPath(new URL("./package-budget.mjs", import.meta.url));
 const run = promisify(execFile);
 const restJobs = [
-  { os: "windows-latest", index: 1, of: 8, reserve: 8 },
-  { os: "windows-latest", index: 3, of: 8, reserve: 10 },
-  { os: "windows-latest", index: 6, of: 8, reserve: 10 },
+  { os: "windows-latest", index: 3, of: 8, reserve: 12 },
+  { os: "windows-latest", index: 6, of: 8, reserve: 12 },
+  { os: "windows-latest", index: 1, of: 8, reserve: 28 },
 ];
 const t0 = Date.parse("2026-01-01T00:00:00Z");
 const iso = ms => new Date(ms).toISOString();
@@ -45,24 +45,24 @@ test("billedMinutesOfRun sums the run and charges a running gate at least one mi
   assert.equal(billedMinutesOfRun([job("Build", ["ubuntu-latest"], 3)], now), 3);
 });
 
-test("clean wave 1 leaves room for all three wave 2 shards", () => {
+test("clean wave 1 leaves room for 3/8 and 6/8 while skipping modeled 28m shard 1/8", () => {
   const result = selectWithinBudget(restJobs, 40, 68);
-  assert.deepEqual(result.selected.map(one => one.index), [1, 3, 6]);
-  assert.deepEqual(result.skipped, []);
+  assert.deepEqual(result.selected.map(one => one.index), [3, 6]);
+  assert.deepEqual(result.skipped.map(one => one.index), [1]);
   assert.equal(result.spentMinutes, 40);
   assert.equal(result.budgetMinutes, 68);
-  assert.equal(result.projectedTotal, 68);
-});
-
-test("slow wave 1 selects the shards that fit and skips the last", () => {
-  const result = selectWithinBudget(restJobs, 46, 68);
-  assert.deepEqual(result.selected.map(one => one.index), [1, 3]);
-  assert.deepEqual(result.skipped.map(one => one.index), [6]);
   assert.equal(result.projectedTotal, 64);
 });
 
+test("slow wave 1 selects only the first shard that fits and skips the rest", () => {
+  const result = selectWithinBudget(restJobs, 50, 68);
+  assert.deepEqual(result.selected.map(one => one.index), [3]);
+  assert.deepEqual(result.skipped.map(one => one.index), [6, 1]);
+  assert.equal(result.projectedTotal, 62);
+});
+
 test("exhausted wave 1 skips every remaining shard", () => {
-  for (const spent of [68, 61]) {
+  for (const spent of [68, 57]) {
     const result = selectWithinBudget(restJobs, spent, 68);
     assert.deepEqual(result.selected, []);
     assert.deepEqual(result.skipped, restJobs);
@@ -109,14 +109,13 @@ test("a clean gate writes the selected and skipped shards and names them in the 
   t.after(() => server.close());
   const result = await gate(t, { GITHUB_API_URL: server.url });
   assert.equal(result.exit, 0);
-  assert.equal(result.outputs.rest_jobs, JSON.stringify(restJobs));
-  assert.equal(result.outputs.skipped_jobs, "[]");
+  assert.equal(result.outputs.rest_jobs, JSON.stringify(restJobs.slice(0, 2)));
+  assert.equal(result.outputs.skipped_jobs, JSON.stringify(restJobs.slice(2)));
   assert.match(result.summary, /Spent 36 of 68 billed minutes/);
   assert.match(result.summary, /cap 68/);
-  assert.match(result.summary, /shard 1\/8/);
   assert.match(result.summary, /shard 3\/8/);
   assert.match(result.summary, /shard 6\/8/);
-  assert.match(result.summary, /Skipped: none/);
+  assert.match(result.summary, /Skipped: shard 1\/8 \(windows-latest, reserve 28 min\)/);
 });
 
 test("an HTTP failure, bad JSON or missing token fails closed with every shard skipped", async t => {

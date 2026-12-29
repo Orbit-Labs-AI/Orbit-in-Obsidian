@@ -213,6 +213,11 @@ test("measured-time shares keep every discovered case exactly once for five to t
     assert.ok(stepMinutes(share, "windows") <= trying.app_step_timeout, "try share " + job.index);
     assert.ok(stepMinutes(share, "windows") + 1 <= trying.app_job_timeout, "try job " + job.index);
   }
+  for (const job of trying.rest_jobs) {
+    const share = subset[job.index - 1]!;
+    const modeled = Math.ceil(stepMinutes(share, "windows") + 1) * 2;
+    assert.ok(modeled <= job.reserve, "try wave 2 reserve " + job.index + ": modeled " + modeled + " > reserve " + job.reserve);
+  }
 });
 
 test("shares split by measured seconds, not by position in the list", async () => {
@@ -235,9 +240,9 @@ test("workflow settings choose shares and limits for try, package and package-al
     { os: "windows-latest", index: 8, of: 8 },
   ]);
   assert.deepEqual(trying.rest_jobs, [
-    { os: "windows-latest", index: 1, of: 8, reserve: 8 },
-    { os: "windows-latest", index: 3, of: 8, reserve: 10 },
-    { os: "windows-latest", index: 6, of: 8, reserve: 10 },
+    { os: "windows-latest", index: 3, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 6, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 1, of: 8, reserve: 28 },
   ]);
   assert.deepEqual(trying.installer_os, ["windows-latest"]);
   assert.equal(trying.installer_job_timeout, 4);
@@ -276,9 +281,9 @@ test("a dry run prints all three package plans with billed minutes", () => {
   assert.match(result.stdout, /wave 1 windows-latest 8\/8: 9 cases, 91\.3 s, step 4\.38 min, job 5\.38 min, billed 12/);
   assert.match(result.stdout, /total expected billed: 41 \(build 1 \+ shares 36 \+ installer 4\)/);
   assert.match(result.stdout, /budget cap 68 billed min; wave 2 runs in order while spent \+ reserve fits:/);
-  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 8 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 10 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 10 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 12 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 12 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 28 billed min/);
   assert.match(result.stdout, /=== ci\/package ===/);
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
