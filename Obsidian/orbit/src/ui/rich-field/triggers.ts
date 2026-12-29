@@ -17,6 +17,7 @@ import {
   prependScopeHandler,
 } from "./commands.ts";
 import { isComposingKey } from "./core.ts";
+import { EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import {
   editorInfoField,
@@ -34,7 +35,7 @@ import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
-type WithView = Editor & { readonly cm?: EditorView };
+type WithView = Editor & { readonly cm?: EditorView; readonly inTableCell?: boolean };
 
 interface Place {
   readonly at: Pick<Asking, "where" | "note" | "sends">;
@@ -133,7 +134,7 @@ export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 2
   return newline >= 0 ? chunk.slice(newline + 1) : chunk;
 }
 
-const LITERAL = /codeblock|inline-code|math|comment/;
+const LITERAL = /codeblock|inline-code|math|comment|frontmatter/;
 export const literalAt = (state: EditorState, at: number): boolean =>
   LITERAL.test(syntaxTree(state).resolveInner(at, -1).type.name);
 
@@ -192,10 +193,15 @@ export function choose(
   to: number,
   now = false,
   main = view,
+  calls = new EditorCalls(),
 ): void {
-  const insert = trigger.text(item, asking) ?? "";
+  const choice = calls.run(trigger.id, "choice", () => ({
+    insert: trigger.text(item, asking) ?? "",
+    value: trigger.value?.(item),
+  }));
+  if (!choice) return;
+  const { insert, value } = choice;
   const text = insert.trimEnd();
-  const value = trigger.value?.(item);
   const pickAt = (at: number): Picked | undefined =>
     value === undefined || !text
       ? undefined
@@ -215,7 +221,7 @@ export function choose(
     pick = pickAt(at);
     if (pick) main.dispatch({ effects: addPicks.of([pick]) });
   }
-  trigger.chosen?.(item, { asking, view: main, at, now, ...(pick ? { pick } : {}) });
+  calls.run(trigger.id, "chosen", () => trigger.chosen?.(item, { asking, view: main, at, now, ...(pick ? { pick } : {}) }));
 }
 
 export class Triggers extends EditorSuggest<Row> {
@@ -228,8 +234,11 @@ export class Triggers extends EditorSuggest<Row> {
   #way: HTMLElement | null = null;
   #lookLabel: HTMLElement | null = null;
 
-  constructor(app: App) {
+  readonly #calls: EditorCalls;
+
+  constructor(app: App, calls = new EditorCalls()) {
     super(app);
+    this.#calls = calls;
     fallbackTriggers.set(app, this);
     prependScopeHandler(this.scope, null, null, event => (isComposingKey(event) ? true : undefined));
     const key = (name: string, run: () => boolean, modifiers: Modifier[] = []): void => {
@@ -367,7 +376,9 @@ export class Triggers extends EditorSuggest<Row> {
     const mainHead = main.state.selection.main.head;
     const activePicks = picksOf(main.state);
 
+    const noteBody = at.note && main === view && !(editor as WithView).inTableCell;
     for (const { trigger, query } of candidates) {
+      if (at.where === "note" && trigger.waiting && !noteBody) continue;
       const length = query.length + trigger.opens.length;
       const from = head - length;
       const mainFrom = mainHead - length;
@@ -386,7 +397,8 @@ export class Triggers extends EditorSuggest<Row> {
         }, { once: true });
       }
       const asking: Asking = { query, ...at, inside, signal: asked.signal };
-      const found = trigger.find(asking);
+      const found = this.#calls.run(trigger.id, "find", () => trigger.find(asking));
+      if (!found) continue;
       if (isProgressiveFound(found)) {
         if (!found.items.length && !inside.length && /\s/.test(query)) {
           this.#abortAsked();
@@ -438,7 +450,8 @@ export class Triggers extends EditorSuggest<Row> {
           const batch = await more;
           await deliver(batch);
         }
-      } catch {
+      } catch (error) {
+        if (!open.asking.signal.aborted) this.#calls.fault(open.trigger.id, "more", error);
       }
     };
     void consume();
@@ -455,7 +468,7 @@ export class Triggers extends EditorSuggest<Row> {
       const way = this.#wayEl(suggestEl.ownerDocument);
       way.empty();
       for (const item of asking.inside) {
-        trigger.show(item, way.createDiv("orbit-suggest-way-step"));
+        this.#calls.run(trigger.id, "show", () => trigger.show(item, way.createDiv("orbit-suggest-way-step")));
       }
       if (asking.inside.length) suggestEl.prepend(way);
       else way.detach();
@@ -487,19 +500,21 @@ export class Triggers extends EditorSuggest<Row> {
                 return first;
               }
             }
-          } catch {
+          } catch (error) {
+            if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
             return [];
           }
           return [];
         }
         try {
           return rows(await found.more);
-        } catch {
+        } catch (error) {
+          if (!asking.signal.aborted) this.#calls.fault(trigger.id, "more", error);
           return [];
         }
       })();
     }
-    return found instanceof Promise ? found.then(rows) : rows(found);
+    return found instanceof Promise ? found.then(rows, () => []) : rows(found);
   }
 
   override renderSuggestion(row: Row, el: HTMLElement): void {
@@ -536,11 +551,11 @@ export class Triggers extends EditorSuggest<Row> {
         run();
       });
     };
-    trigger.show(item, el);
+    this.#calls.run(trigger.id, "show", () => trigger.show(item, el));
     if (Platform.isMobile && trigger.now && !this.#open?.asking.sends) {
       button(trigger.now, null, () => this.#take(row, true));
     }
-    if (this.#list.suggestEl && trigger.into?.(item)) {
+    if (this.#list.suggestEl && this.#calls.run(trigger.id, "into", () => trigger.into?.(item))) {
       const lang = detectLanguage(el.ownerDocument.defaultView);
       button(say(FIELD_WORDS.lookInside, lang), "chevron-right", () => {
         this.#into(row);
@@ -579,12 +594,13 @@ export class Triggers extends EditorSuggest<Row> {
         open.from + open.trigger.opens.length + open.asking.query.length,
         now,
         open.main,
+        this.#calls,
       );
     }
   }
 
   #into(row: Row | undefined): boolean {
-    if (!row?.trigger.into?.(row.item) || !this.#open) return false;
+    if (!row || !this.#open || !this.#calls.run(row.trigger.id, "into", () => row.trigger.into?.(row.item))) return false;
     this.#go([...this.#open.asking.inside, row.item]);
     return true;
   }

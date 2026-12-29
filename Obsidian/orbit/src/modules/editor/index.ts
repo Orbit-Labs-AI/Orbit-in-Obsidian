@@ -31,6 +31,7 @@ function sortByOrder<T extends { readonly id: string; readonly data: { readonly 
 }
 
 export default implement(editorModule, context => {
+  const owners = new Map<string, string>();
   const liveTriggers = new Map<string, ContributedTrigger>();
   const liveNoteMarks = new Map<string, ContributedNoteMarks>();
   const liveNotePanels = new Map<string, ContributedNotePanels>();
@@ -60,6 +61,7 @@ export default implement(editorModule, context => {
     mounted = context.use(editorHost).mount({
       store,
       clock,
+      moduleOf: id => owners.get(id),
       triggers: () => sortByOrder(liveTriggers.values()),
       noteMarks: () => sortByOrder(liveNoteMarks.values()),
       notePanels: () => sortByOrder(liveNotePanels.values()),
@@ -77,6 +79,7 @@ export default implement(editorModule, context => {
       const current = ++generation;
       target.clear();
       for (const item of items) {
+        owners.set(item.id, item.module);
         if (item.code) {
           target.set(item.id, { id: item.id, data: item.data, code: item.code });
         } else {
@@ -86,7 +89,10 @@ export default implement(editorModule, context => {
               target.set(item.id, { id: item.id, data: item.data, code });
               notify();
             },
-            () => {},
+            error => {
+              if (error instanceof Refusal && (error.reason === "off" || error.reason === "failed")) return;
+              mounted?.fault?.(item.id, "load", error);
+            },
           );
         }
       }

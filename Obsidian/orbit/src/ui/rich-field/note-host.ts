@@ -1,5 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import type { ContributedNoteMarks, ContributedNotePanels } from "../../contracts/editor.ts";
+import { EditorCalls } from "./editor-calls.ts";
 import type { MarkdownPostProcessor } from "./internals.ts";
 import { createNoteMarksExtension, type NoteMarksPaneHandle } from "./note-marks.ts";
 import { createNotePanelsExtension, type NotePanelsPaneHandle } from "./note-panels.ts";
@@ -27,7 +28,7 @@ export interface NoteHostController {
   deactivate(): void;
 }
 
-export function createNoteHost(): NoteHostController {
+export function createNoteHost(calls = new EditorCalls()): NoteHostController {
   let active = false;
   let ports: NoteHostPorts | null = null;
   const pickPanes = new Set<NotePicksPaneHandle>();
@@ -41,6 +42,7 @@ export function createNoteHost(): NoteHostController {
   const isSuggestOpen = (): boolean => (active && ports ? ports.isSuggestOpen() : false);
 
   const picksHost = createNotePicksExtension({
+    calls,
     isActive,
     triggers: getTriggers,
     isSuggestOpen,
@@ -64,6 +66,7 @@ export function createNoteHost(): NoteHostController {
   });
 
   const panelsExtension = createNotePanelsExtension({
+    calls,
     isActive,
     contributors: getNotePanels,
     registerPane(handle) {
