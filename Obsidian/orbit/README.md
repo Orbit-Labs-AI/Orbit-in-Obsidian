@@ -191,6 +191,8 @@ A module can use [the editor contract](src/contracts/editor.ts) to put a panel b
 
 If Orbit cannot read records, the settings list marks the Maintenance page on phones and computers. Open it to see what might be missing and whether this device needs an update. The warning clears when the records can be read again. Advanced settings let you search the device log by local time or event. A copied report includes the Orbit version and exact UTC times for all recent entries, not just the search results. Rebuilding caches replaces local indexes without changing notes, drafts or settings.
 
+In a team space, a verified maintainer on a computer with Git sync can open **Maintenance → Advanced → Obsolete shared files**. After migration, review the paths and sizes of old index snapshots and silent device markers. Cancel to keep everything. Confirm to remove the listed files in one Git commit. If the files, device activity, permissions or branch change, review again. This removes the shared copies. Local copies in `Collaboration/` stay on the device, and Git history keeps a copy. Notes, account data, settings and unsynced changes stay in place.
+
 Modules emit [`diagnostic`](src/contracts/system.ts) once per occurrence. Only declared steps and levels, duration, count and the device time enter the log. Keep messages, paths, names and credentials out of the event. The device keeps one list of the latest 500 entries and saves pending entries on quit. `system.recent` returns up to 500 entries, newest first, with optional module, step, level and time filters. `system.stats` counts retained, pending and dropped entries. `system.flush` saves pending entries. Only a person can invoke `system.copy-report` with a click or key press.
 
 ## Updates and recovery

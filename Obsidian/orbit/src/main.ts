@@ -464,7 +464,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {

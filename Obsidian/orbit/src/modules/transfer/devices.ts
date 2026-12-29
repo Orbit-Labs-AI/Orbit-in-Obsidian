@@ -5,9 +5,9 @@ import {
   type DeviceFiles, type DeviceInfo, type DeviceSummary, type TeamInfo,
 } from "../../contracts/transfer.ts";
 import { Refusal, type Context, type Eye, type Tx } from "../../kernel/index.ts";
-import { plain, UUID } from "../../shared/old.ts";
+import { deviceSilence, oldTeamLayouts, plain, UUID } from "../../shared/old.ts";
 
-const day = 86_400_000, month = 30 * day, silent = 180 * day;
+const day = 86_400_000, month = 30 * day;
 const login = (value: unknown): value is string => typeof value === "string" && GITHUB_LOGIN.test(value);
 const date = (value: unknown): value is string => typeof value === "string" &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
@@ -15,11 +15,6 @@ const readsStore = (build: string) => {
   const parts = /^(\d+)\.(\d+)\.(\d+)(?:[+-]|$)/.exec(build);
   return !!parts && (+parts[1]! > 0 || +parts[2]! > 0 || +parts[3]! >= 6);
 };
-const roots = [
-  ["Collaboration", "team/", "state/"],
-  ["Agent/collaboration", "", ""],
-  ["Collaboration", "", ""],
-] as const;
 
 function settings(value: unknown, team: TeamInfo) {
   if (!plain(value) || value.schema !== 1 || value.tieBreaker !== "" && !login(value.tieBreaker) ||
@@ -81,7 +76,7 @@ async function earlier(files: DeviceFiles, now: number, members: Set<string>, pr
     else if (Array.isArray(policy.maintainers)) team.maintainers = [...new Set<string>(policy.maintainers)].sort();
   }
   let current: string | undefined;
-  for (const [root, config, state] of roots) {
+  for (const [root, config, state] of oldTeamLayouts) {
     const teamPath = root + "/" + config + "team.json", configFile = await read(teamPath);
     if (configFile !== undefined) {
       if (current && current !== JSON.stringify(configFile) || !settings(configFile, team)) problems.add(teamPath);
@@ -120,7 +115,7 @@ async function earlier(files: DeviceFiles, now: number, members: Set<string>, pr
       if (previous && Date.parse(previous.seen!) > seen) continue;
       if (previous && Date.parse(previous.seen!) === seen && (previous.build !== row.build || previous.decisionFormat !== row.decisionFormat)) problems.add(path);
       old.set(name, { ...row, seen: new Date(seen).toISOString(), old: [], here: false, readsStore: readsStore(row.build),
-        is: now - seen > silent ? "silent" : "old", recent: now - seen <= month });
+        is: now - seen > deviceSilence ? "silent" : "old", recent: now - seen <= month });
     }
   }
   return { team, old };
