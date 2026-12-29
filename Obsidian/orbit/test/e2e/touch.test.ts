@@ -8,7 +8,7 @@ import { Touch } from "./touch.ts";
 function phonePage(opens: () => boolean) {
   const calls: string[] = [];
   const clock = { timeOrigin: 1 };
-  let crashed: (() => void) | undefined;
+  let crashed: (() => void) | undefined, attached = 0;
   const page = {
     window: {
       app: {
@@ -31,7 +31,8 @@ function phonePage(opens: () => boolean) {
   };
   const evaluate = (expression: string) => runInNewContext(expression, page);
   const cdp = {
-    on: (name: string, hear: () => void) => { if (name === "Inspector.targetCrashed") crashed = hear; },
+    on: (name: string, hear: () => void) => { if (name === "Inspector.targetCrashed") { crashed = hear; attached += 1; } },
+    off: (name: string, hear: () => void) => { if (name === "Inspector.targetCrashed" && crashed === hear) { crashed = undefined; attached -= 1; } },
     send: async (method: string, params?: Record<string, unknown>) => {
       calls.push(method);
       if (method === "Page.crash") crashed?.();
@@ -50,12 +51,12 @@ function phonePage(opens: () => boolean) {
       throw new Error(label + ": not within 300 ms");
     },
   };
-  return { calls, session: { host } as unknown as WalkSession };
+  return { calls, attached: () => attached, session: { host } as unknown as WalkSession };
 }
 
 test("after a crash the viewport changes only once the workspace that came back has its layout", async () => {
   let open = true;
-  const { calls, session } = phonePage(() => open);
+  const { calls, attached, session } = phonePage(() => open);
   const touch = new Touch(session);
   await touch.emulate("phone");
   open = false;
@@ -64,6 +65,7 @@ test("after a crash the viewport changes only once the workspace that came back 
   await touch.killAndReturn(performance.now(), 0);
   assert.deepEqual(calls.slice(0, 5), ["Runtime.evaluate", "Inspector.enable", "Page.crash", "Page.reload", "wait: the mobile workspace after reload"]);
   assert.ok(calls.indexOf("Emulation.setDeviceMetricsOverride") > calls.indexOf("wait: the mobile workspace after reload"), "the viewport changed before the workspace had its layout");
+  assert.equal(attached(), 0, "the crash listener is released");
 });
 
 test("when the workspace that came back never opens, the viewport stays and the wait fails by its deadline", async () => {

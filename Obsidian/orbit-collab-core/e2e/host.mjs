@@ -150,6 +150,7 @@ export class Cdp {
     }));
   }
   on(method, fn) { if (!this.listeners.has(method)) this.listeners.set(method, []); this.listeners.get(method).push(fn); }
+  off(method, fn) { const list = this.listeners.get(method), at = list ? list.indexOf(fn) : -1; if (at >= 0) list.splice(at, 1); }
   close() { try { this.socket.close(); } catch {} }
 }
 
