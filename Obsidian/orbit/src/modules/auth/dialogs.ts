@@ -78,13 +78,13 @@ const EnterKey = component({
     const one = kept.value.find(line => line.account === account.value), at = one?.provider ?? provider.value, name = one?.providerName ?? nameOf(at);
     const plan = ways.value.find(way => way.provider === at && way.method === "plan" && way.blocked), again = trouble.value && account.value && waits.has(trouble.value.why) ? account.value : null;
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
-      one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。新密钥一保存，原来的马上失效。`, `The account “${one.label}” at ${name}. The present key ends as soon as another is saved.`] })
+      one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。保存新密钥后，原密钥将立即失效。`, `Account “${one.label}” at ${name}. The current key stops being used as soon as a new key is saved.`] })
         : h(Segmented, {
           label: ["服务商", "Provider"], value: provider, onPick: () => { key.value = ""; offerName(); },
           options: ways.value.filter(way => way.method === "api-key").map(way => ({ id: way.provider, label: asWritten(way.providerName), ...(way.blocked && { blocked: pair(way.blocked.says) }) })),
         }),
       plan?.blocked && h(SettingIntro, { text: pair(plan.blocked.says) }),
-      !one && h(PlainField, { label: ["账号的名字", "Name of the account"], value: label, kind: "words", note: ["只为自己认得它，会显示在设置里", "For you to know it by; the settings show it"] }),
+      !one && h(PlainField, { label: ["账号名称", "Account name"], value: label, kind: "words", note: ["方便区分不同账号，会显示在设置中", "Helps you distinguish accounts in Settings"] }),
       h(PlainField, { label: ["API 密钥", "API key"], value: key, kind: "secret", first: Boolean(input.provider ?? input.account) }),
       h(SettingIntro, { text: at
         ? [`密钥只存进这台设备的钥匙串，不写进仓库，也不会同步，只发给 ${name}。你的问题和为它读到的内容也会发给 ${name}，费用由这个账号付。检查密钥不花钱，但看不出还有没有余额。`,
@@ -113,11 +113,11 @@ const Rename = component({
   const save = (event: Event) => { void act(event, async press => { await stay.call(updateAccount, { account, label: label.peek() }, { press }); return null; }); };
   onEnter(ui, screen, save);
   return (): Child => h(SettingSheet, { act: h(Button, { label: ["保存", "Save"], tone: "main", onPress: ({ event }) => save(event) }) },
-    h(PlainField, { label: ["账号的名字", "Name of the account"], value: label, kind: "words", first: true, ...(trouble.value && { problem: pair(trouble.value.says) }) }));
+    h(PlainField, { label: ["账号名称", "Account name"], value: label, kind: "words", first: true, ...(trouble.value && { problem: pair(trouble.value.says) }) }));
 });
 
 const Remove = component({
-  id: "auth-remove", name: ["移除账号", "Remove an account"], purpose: ["移除之前说清密钥和正在进行的请求会怎样。", "Says what becomes of the key and of requests at work before an account is removed."], props: parts, ...quiet,
+  id: "auth-remove", name: ["移除账号", "Remove account"], purpose: ["移除之前说清密钥和正在进行的请求会怎样。", "Says what becomes of the key and of requests at work before an account is removed."], props: parts, ...quiet,
 }, ui => {
   const { screen, stay } = ui.props.peek(), { account, one } = aboutOne(ui, { screen, stay }), { act, trouble } = acting(ui, { screen });
   return (): Child => one.value && h(SettingSheet, {
@@ -127,8 +127,8 @@ const Remove = component({
     }),
   },
   h(SettingIntro, { text: [
-    `“${one.value.label}”马上停用，它的密钥从这台设备的钥匙串删除，不能撤销。用它进行的请求会停下。别的账号不会自动顶替，要由你来选。`,
-    `“${one.value.label}” is out of use at once, and its key is deleted from the keychain of this device. This can't be undone. Requests that use it stop. No other account steps in by itself; you choose one.`,
+    `“${one.value.label}”将立即停用，其密钥会从这台设备的钥匙串中删除且无法撤销。正在使用该账号的请求会停止，其他账号不会自动接替，需要由你手动选择。`,
+    `“${one.value.label}” will be disabled immediately and its key will be deleted from this device’s keychain. This cannot be undone. In-progress requests using it will stop, and no other account will take over automatically.`,
   ] }),
   h(SettingIntro, { text: ["密钥在服务商那里仍然有效。不再需要它，就到服务商的网站上删除。", "At the provider the key stays valid. If you no longer need it, delete it on the provider's website."] }),
   trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value.says) }));

@@ -8,7 +8,7 @@ Orbit works with your notes before any model is connected. When you want Alphain
 
 Use this section when adding a model account for the first time or replacing a key.
 
-Press **Connect an account**, choose a **Provider** (Anthropic, OpenAI, or Google), enter a **Name of the account**, paste your **API key**, and press **Connect**. Subscriptions are shown in the same window but cannot be used: Claude subscription is blocked by Anthropic's terms, and ChatGPT subscription and Google AI Ultra subscription are not registered for Orbit.
+Press **Connect an account**, choose a **Provider** (Anthropic, OpenAI, or Google), enter an **Account name**, paste your **API key**, and press **Connect**. Subscriptions are shown in the same window but cannot be used: Claude subscription is blocked by Anthropic's terms, and ChatGPT subscription and Google AI Ultra subscription are not registered for Orbit.
 
 Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. Replacing a key ends the old key and any earlier permission to send through it.
 
@@ -40,7 +40,7 @@ When you have several accounts at one provider, press Pay with on the row you wa
 
 ## When a model can't be used
 
-Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change the limit**, **Choose a model**, or Pay with.
+Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change limit**, **Choose a model**, or Pay with.
 
 ## Remove an account and its key
 

@@ -77,9 +77,9 @@ const PickModel = component({
 function limitsOf({ answer, month: { limit } }: Terms): Words {
   const tokens = answer && count(answer);
   if (tokens && limit) return { zh: `一次回答最多 ${tokens} 个 Token，这台设备每月最多约 ${limit} 美元，都可以在设置里改。`, en: `An answer has at most ${tokens} tokens, and this device spends at most about $${limit} a month. Both can be changed in the settings.` };
-  if (tokens) return { zh: `一次回答最多 ${tokens} 个 Token。每月费用没有设上限。`, en: `An answer has at most ${tokens} tokens. No limit is set for a month.` };
-  if (limit) return { zh: `这台设备每月最多约 ${limit} 美元。一次回答多长，由模型决定。`, en: `This device spends at most about $${limit} a month. How long an answer gets is up to the model.` };
-  return { zh: "每月费用和一次回答的长度都没有设上限。", en: "No limit is set for a month or for the length of an answer." };
+  if (tokens) return { zh: `单次回答最多 ${tokens} 个 Token，每月费用未设限额。`, en: `An answer has at most ${tokens} tokens. No monthly limit is set.` };
+  if (limit) return { zh: `这台设备每月最多约 ${limit} 美元，单次回答长度由模型决定。`, en: `This device spends at most about $${limit} a month. Answer length is up to the model.` };
+  return { zh: "每月费用和单次回答长度均未设限额。", en: "No monthly spending limit or answer length limit is set." };
 }
 
 const ReadTerms = component({
@@ -135,7 +135,7 @@ function useOf({ cost, requests, read, written, atMost }: Spent) {
 }
 
 const MonthUse = component({
-  id: "model-month", name: ["本月用量", "Use of this month"], purpose: ["按模型和账号列出本月估算的费用。", "Lists what this month has cost by estimate, by model and account."], props: parts, ...quiet,
+  id: "model-month", name: ["本月用量", "This month’s usage"], purpose: ["按模型和账号列出本月估算的费用。", "Lists estimated cost this month by model and account."], props: parts, ...quiet,
 }, ui => {
   const { stay } = ui.props.peek(), usage = state<Usage | null>(null), trouble = state<Words | null>(null);
   ui.life.own(stay.answer(listUsage, {}, answer => { usage.value = answer; }, () => { trouble.value = failed; }));
@@ -146,8 +146,8 @@ const MonthUse = component({
     if (!lines.length) return h(SettingIntro, { text: [`${month}：这台设备还没有向模型提问。`, `${month}: this device has not asked a model yet.`] });
     return [
       h(SettingIntro, { text: limit
-        ? [`${month}：这台设备到现在${spent.zh}，每月上限 ${limit} 美元。`, `${month}: this device has spent ${spent.en} so far. The limit for a month is $${limit}.`]
-        : [`${month}：这台设备到现在${spent.zh}，没有设每月上限。`, `${month}: this device has spent ${spent.en} so far. No limit is set for a month.`] }),
+        ? [`${month}：这台设备目前已${spent.zh}，每月限额 ${limit} 美元。`, `${month}: this device has spent ${spent.en} so far. The monthly limit is $${limit}.`]
+        : [`${month}：这台设备目前已${spent.zh}，未设每月限额。`, `${month}: this device has spent ${spent.en} so far. No monthly limit is set.`] }),
       ...lines.map(one => h(SettingItemRow, {
         key: `${one.model} ${one.account}`, icon: "sparkles", beside: useOf(one),
         name: one.label ? [`${one.name}，${one.label}`, `${one.name}, ${one.label}`] : [`${one.name}，已移除的账号`, `${one.name}, removed account`],
