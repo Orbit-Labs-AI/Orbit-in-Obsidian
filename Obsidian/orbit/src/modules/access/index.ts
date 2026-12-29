@@ -99,7 +99,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
     may(asked, visible) {
       const { by, changes, past, operation } = asked;
       if (past) return yes;
-      if (operation === noteCrossings && (asked.via !== "automatic" || by.agent)) return waiting;
+      if (operation === noteCrossings && (asked.via !== "module" || by.agent))
+        return { yes: false, code: "not-allowed", says: { zh: "仅由同步过程记录。", en: "Only sync records these changes." } };
       if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const first = touched(asked);

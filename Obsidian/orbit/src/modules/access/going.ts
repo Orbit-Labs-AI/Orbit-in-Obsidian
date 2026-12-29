@@ -1,4 +1,4 @@
-import { crossings, noteCrossings, refusals, type Going, type HeldBack, type PlaceMay, type Touch, type Why } from "../../contracts/access.ts";
+import { crossings, enforceRules, noteCrossings, places, refusals, type Going, type HeldBack, type PlaceMay, type Touch, type Why } from "../../contracts/access.ts";
 import { personOfLogin } from "../../contracts/identity.ts";
 import type { Moving, SentChange } from "../../contracts/guard.ts";
 import { digest, filesChanged, type By, type Context, type Of, type Tx } from "../../kernel/index.ts";
@@ -104,7 +104,11 @@ export function outgoing(context: Context, here: Places, local: Map<string, Held
     if (rows.length) await context.work.run({ lane: "soon", keys: ["access:crossings"], from: context.own }, turn => turn.call(noteCrossings, { rows }));
   };
   return {
-    watch: here.reads.watch,
+    watch(changed) {
+      const stops = [context.live(places, {}, changed), context.rights(changed)];
+      if (context.workspace.kind === "team") stops.push(context.settings([enforceRules], changed));
+      return () => { for (const stop of stops) stop(); };
+    },
     async send(files, signal) {
       if (!here.all()) return files.map(({ path }) => ({ ...waiting, path, because: null }));
       const held = await judge(files, { person: context.me }, signal, moved);

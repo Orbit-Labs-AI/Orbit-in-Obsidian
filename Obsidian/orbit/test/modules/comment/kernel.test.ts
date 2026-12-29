@@ -1464,7 +1464,7 @@ test("a maintainer moderates a thread under their own name without taking the wr
   const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
   t.after(async () => { await one.device.close(); await two.device.close(); });
   const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
-  await one.call(reactTo, { comment, reaction: "like" });
+  await one.call(reactTo, { comment, reaction: "like" }, { expect: one.comment(comment)!.$.revision });
   await meet();
   two.device.orbit.setRole("maintainer");
   await assert.rejects(wording(two, comment), refused("not-yours"));
