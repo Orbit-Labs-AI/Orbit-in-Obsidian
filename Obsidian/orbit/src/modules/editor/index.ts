@@ -206,6 +206,7 @@ export default implement(editorModule, context => {
     operations: {
       setDraft(tx, input) {
         const existing = tx.get(drafts, input.draft);
+        if (input.onlyNew && existing) throw new Refusal("exists", { zh: "已有草稿，未覆盖。", en: "An existing draft was left unchanged." });
         const oldest = existing ? undefined : oldestClosed(tx, isOpen);
         if (oldest?.key !== input.replace) throw new Refusal("full", setDraft.refuses.full);
         const lapsed = input.lapsed ?? existing?.lapsed;

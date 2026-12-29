@@ -422,7 +422,6 @@ export default class OrbitPlugin extends Plugin {
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
-        storage: () => this.#home?.host.local,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       this.#services = services;

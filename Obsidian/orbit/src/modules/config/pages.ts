@@ -664,7 +664,7 @@ export const PAGES: readonly Page[] = [
           "agent.daily-remote"
         ],
         "zh": "每天接收多少成员请求",
-        "en": "daily requests from teammates"
+        "en": "daily requests from members"
       },
       {
         "of": [
@@ -869,9 +869,7 @@ export const PAGES: readonly Page[] = [
         "en": "whether usage data is sent"
       }] : []),
       {
-        "of": [
-          "forge.maintenance"
-        ],
+        "of": ["forge.maintenance"],
         "zh": "GitHub 本机副本",
         "en": "GitHub device copies"
       }

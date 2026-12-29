@@ -4,25 +4,28 @@ import { px } from "../../place.ts";
 
 /** In this order they are tried. A window as narrow as the messages has only two of them. */
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
+/** A refusal that no corner can hold whole stands in one of these on a compact window. */
+const BANNERS = ["above-start", "above-end", "below-start", "below-end"] as const;
 const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides]";
 /** So near to a message nothing begins that can be pressed. */
-const NEAR_PX = 4, STEP_PX = 8;
+const NEAR_PX = 4, STEP_PX = 8, COMPACT_PX = 640;
 
-/** What lies below a message is found by looking at it point by point: so whatever is cut off, covered or asleep there does not count. */
-function covers(card: Element, fronts: readonly Element[], presses: string): boolean {
-  const view = card.ownerDocument, { left, top, right, bottom } = card.getBoundingClientRect(), looked = new Set<Element>();
+/** How many things that can be pressed lie below a message, found point by point: so whatever is cut off, covered or asleep there does not count. */
+function crowd(card: Element, fronts: readonly Element[], presses: string): number {
+  const view = card.ownerDocument, { left, top, right, bottom } = card.getBoundingClientRect(), looked = new Set<Element>(), found = new Set<Element>();
   for (let y = top - NEAR_PX; ; y = Math.min(y + STEP_PX, bottom + NEAR_PX)) {
     for (let x = left - NEAR_PX; ; x = Math.min(x + STEP_PX, right + NEAR_PX)) {
       const there = view.elementFromPoint(x, y);
       if (there && !looked.has(there)) {
         looked.add(there);
         const pressed = there.closest(presses);
-        if (pressed && fronts.some(front => front.contains(pressed))) return true;
+        if (pressed && fronts.some(front => front.contains(pressed))) found.add(pressed);
       }
       if (x >= right + NEAR_PX) break;
     }
-    if (y >= bottom + NEAR_PX) return false;
+    if (y >= bottom + NEAR_PX) break;
   }
+  return found.size;
 }
 
 function bottomFeet(ground: Ground, room: { readonly top: number; readonly height: number }): readonly Element[] {
@@ -45,20 +48,39 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet
   stack.style.marginInline = `${px(room.left)} ${px(right)}`;
 }
 
-export function settleIn(stack: HTMLElement, ground: Ground) {
+export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   const win = ground.win.peek(), room = roomOf(win), feet = bottomFeet(ground, room);
   const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements];
   const card = stack.querySelector<HTMLElement>(":scope > .orbit-toast-card"), now = CORNERS.find(corner => corner === stack.dataset.corner);
   const all = presses ? `${PRESSES}, ${presses}` : PRESSES;
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];
+  delete stack.dataset.fallback;
   lift(stack, ground, bars, feet);
-  const order = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : CORNERS;
+  const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
+  const order: string[] = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
+  if (!narrow && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
   const fits = !!card && order.some(corner => {
     stack.dataset.corner = corner;
     const { top, bottom } = card.getBoundingClientRect();
-    return top >= room.top && bottom <= room.top + room.height && (!fronts.length || !covers(card, fronts, all));
+    return top >= room.top && bottom <= room.top + room.height && (!fronts.length || crowd(card, fronts, all) === 0);
   });
+  if (!fits && banner && card && narrow) {
+    let pick: string | undefined, least = Infinity;
+    for (const corner of BANNERS) {
+      stack.dataset.corner = corner;
+      const { top, bottom } = card.getBoundingClientRect();
+      if (top < room.top || bottom > room.top + room.height) continue;
+      const under = crowd(card, fronts, all);
+      if (under < least) { pick = corner; least = under; }
+    }
+    if (pick) {
+      stack.dataset.corner = pick;
+      stack.dataset.fallback = "";
+      delete stack.dataset.asks;
+      return { fits: true, fronts, feet };
+    }
+  }
   if (!fits) stack.dataset.corner = CORNERS[0];
   delete stack.dataset.asks;
   return { fits, fronts, feet };

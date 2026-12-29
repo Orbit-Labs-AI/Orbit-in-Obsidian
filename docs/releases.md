@@ -69,7 +69,7 @@ The read-only builder job verifies the tag commit, installs locked dependencies 
 
 - `main.js`, `manifest.json`, `styles.css`, and `orbit-<version>.zip`
 - `install.sh`, `install.ps1`, `Install-Orbit.command`, and `Install-Orbit.cmd`
-- `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`
+- `orbit-installer.zip` and `THIRD_PARTY_NOTICES.txt`
 - `release.json` and `SHA256SUMS`
 
 You can preview the same checks locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"`.

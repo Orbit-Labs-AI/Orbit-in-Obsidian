@@ -557,6 +557,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         return { total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 };
       },
       run: (program, ...args) => steps.push(`run:${program} ${args.join(" ")}`),
+      runWithEnv: (env, program, ...args) => steps.push(`runWithEnv:${Object.entries(env).map(([key, value]) => `${key}=${value}`).join(",")} ${program} ${args.join(" ")}`),
       npm: (...args) => steps.push(`npm:${args.join(" ")}`),
       reproduce: build => {
         steps.push("reproduce:begin");
@@ -967,7 +968,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run typecheck",
       "npm:run check:boundaries",
       "npm:run check:budgets",
-      "run:node --test --test-timeout=60000 --test-concurrency=2 scripts/ci.test.mjs"
+      "run:node --test --test-timeout=60000 --test-concurrency=2 scripts/ci.test.mjs",
+      "runWithEnv:ORBIT_RACE_COUNT=2000 node --test Obsidian/orbit/test/kernel/races/histories.test.ts"
     ]
   );
 
@@ -997,6 +999,65 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   });
   assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "MIT" }, "bad title")), /type\(scope\)/);
   assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "GPL-3.0" }, "docs(repo): note")), /Check license/);
+});
+
+test("daily phase runs the 2000-seed race histories sweep while fast and group keep the default seeds", () => {
+  const repoFiles = [
+    ...old,
+    "kit/alpha/src/input.js",
+    "scripts/ci.mjs",
+    "package.json",
+    "package-lock.json",
+    "Obsidian/orbit/tsconfig.json"
+  ];
+  const manifestText = JSON.stringify({ name: "orbit", license: "MIT" });
+  const lockText = JSON.stringify({ packages: { "": { license: "MIT" } } });
+  const record = (phase, extra = {}) => {
+    const calls = [];
+    const env = { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): race sweep" };
+    verify("origin/next", {
+      env,
+      phase,
+      group: extra.group ?? null,
+      execPath: "node",
+      log: () => {},
+      git: (...args) => {
+        if (args[0] === "merge-base") return "base123\n";
+        if (args[0] === "ls-files") return repoFiles.join("\0") + "\0";
+        if (args[0] === "diff") return "scripts/ci.mjs\0";
+        if (args[0] === "log") return "fix(core): race sweep\n";
+        if (args[0] === "rev-parse") return "current\n";
+        throw new Error(`Unexpected git: ${args.join(" ")}`);
+      },
+      read: file => file === "package.json" ? manifestText : file === "package-lock.json" ? lockText : "{}",
+      checkTitle: () => {},
+      checkRange: () => {},
+      checkLicenses: () => {},
+      checkLineEndings: () => ({ total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 }),
+      checkProvenance: () => ({ ok: true, errors: [] }),
+      discoverPackageTests: () => ["test/kernel/a.test.ts"],
+      selectPackageTests: () => [],
+      writeOutput: () => {},
+      run: (program, ...args) => calls.push({ kind: "run", env: null, program, args }),
+      runWithEnv: (childEnv, program, ...args) => calls.push({ kind: "runWithEnv", env: childEnv, program, args }),
+      npm: (...args) => calls.push({ kind: "npm", env: null, program: "npm", args }),
+      reproduce: build => build("TMP")
+    });
+    return calls;
+  };
+  const daily = record("daily");
+  const raceCalls = daily.filter(call => call.args.some(arg => arg.endsWith("Obsidian/orbit/test/kernel/races/histories.test.ts")));
+  assert.deepEqual(raceCalls, [{
+    kind: "runWithEnv",
+    env: { ORBIT_RACE_COUNT: "2000" },
+    program: "node",
+    args: ["--test", "Obsidian/orbit/test/kernel/races/histories.test.ts"]
+  }]);
+  for (const phase of ["fast", "group"]) {
+    const calls = record(phase, phase === "group" ? { group: "kernel" } : {});
+    assert.ok(!calls.some(call => call.env?.ORBIT_RACE_COUNT === "2000"), `${phase} must not force 2000 seeds`);
+    assert.ok(!calls.some(call => call.args.some(arg => arg.endsWith("Obsidian/orbit/test/kernel/races/histories.test.ts"))), `${phase} must not run the daily race sweep`);
+  }
 });
 
 test("policy-only changes run scripts/ci.test.mjs with zero third-party dependencies", () => {

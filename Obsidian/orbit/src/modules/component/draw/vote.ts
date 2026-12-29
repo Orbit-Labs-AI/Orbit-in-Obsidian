@@ -1,25 +1,20 @@
 import type { Act, BlockFrame, VotePart } from "../../../contracts/component.ts";
-import { now, say, sentence as joinSentences } from "../../../shared/block/say.ts";
+import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
 import { ActionRow, Answers, Button, counted, h, Native, state, type Answer, type Child, type From, type Life, type Words } from "../../../ui/index.ts";
 import type { OutcomeHandler } from "./button.ts";
 
 const pair = (text: string): Words => [text, text];
-interface VoteSlot {
+export interface VoteSlot {
   readonly busy: ReturnType<typeof state<boolean>>;
   frame: BlockFrame;
   revision: VotePart["revision"];
 }
-const slots = new Map<string, VoteSlot>();
 
-function slotOf(placeKey: string, frame: BlockFrame, revision: VotePart["revision"]): VoteSlot {
+function slotOf(slots: Map<string, VoteSlot>, placeKey: string, frame: BlockFrame, revision: VotePart["revision"]): VoteSlot {
   let slot = slots.get(placeKey);
   if (!slot) {
     slot = { busy: state(false), frame, revision };
     slots.set(placeKey, slot);
-    if (slots.size > 500) {
-      const oldest = slots.keys().next().value;
-      if (oldest !== undefined) slots.delete(oldest);
-    }
   } else {
     slot.frame = frame;
     slot.revision = revision;
@@ -32,6 +27,7 @@ export function drawVote(
   frame: BlockFrame,
   placeKey: string,
   onOutcome?: OutcomeHandler,
+  slots = new Map<string, VoteSlot>(),
 ): Child {
   const { here } = frame;
   const stateText = now(part.state.text);
@@ -61,7 +57,7 @@ export function drawVote(
     });
   }
 
-  const slot = slotOf(placeKey, frame, part.revision);
+  const slot = slotOf(slots, placeKey, frame, part.revision);
   const { busy } = slot;
   const runAct = async (act: Act, event: Event, undoAct?: Act) => {
     if (busy.peek()) return;
@@ -191,7 +187,7 @@ export function drawVote(
     }
   }
   const actionsNode = actions.length
-    ? h(ActionRow, { key: `vote-actions:${placeKey}`, label: pair(say(here, "Decision actions", "决策操作")) }, actions)
+    ? h(ActionRow, { key: `vote-actions:${placeKey}`, label: ["决策操作", "Decision actions"] }, actions)
     : null;
 
   return [headNode, answersNode, factsNode, actionsNode];

@@ -1,3 +1,4 @@
+import { DRAFTS_KEPT } from "./editor.ts";
 import {
   collection, command, contract, dialog, digest, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, statusItems, text, whole, writes,
   type Key, type Of, type Operation, type Rec, type Words,
@@ -252,12 +253,19 @@ export const things = collection({
   key: { taker: text(120) }, fields: { at: maybe(moment()), ...taken.fields },
 });
 
+export const rememberDrafts = operation({
+  id: "transfer.remember-drafts", feature: "transfer.plugin-takeover", does: "write", silent: true, agent: "never",
+  name: { zh: "保留草稿导入记录", en: "Remember imported drafts" },
+  what: { zh: "在本机记录已导入的草稿编号，删除后不会再次导入。", en: "Keeps import receipts here so deleted drafts do not reappear." },
+  input: shape({ keys: list(text(120), DRAFTS_KEPT), report: taken }),
+  writes: [writes(things, { create: true, fields: ["at", "taken", "left"] })],
+});
 export const retry = operation({
-  id: "transfer.retry", feature: "transfer.plugin-takeover", does: "reach", agent: "may", uses: [oldVersion, oldDevice],
-  name: { zh: "再次接管这台设备上的内容", en: "Take over what is on this device again" },
-  what: { zh: "草稿、设置、已读和搁置标记、标签页等只在这台设备上的旧内容，再读一遍，只补上还没有的。旧的都保留。", en: "Reads drafts, settings, marks, open tabs and other old things of this device once more and adds only what is missing. The old ones stay." },
+  id: "transfer.retry", feature: "transfer.plugin-takeover", does: "reach", agent: "never", uses: [oldVersion, oldDevice],
+  name: { zh: "导入本机旧草稿", en: "Import old drafts on this device" },
+  what: { zh: "只导入当前账号尚未接管的本机草稿，不发送、不覆盖已有草稿。", en: "Adds only missing drafts for this account, on this device. Nothing is sent or overwritten." },
   input: shape({}), output: shape({ things: list(shape({ taker: text(120), name: words, ...taken.fields }), 50) }),
-  says: (_, language) => language === "zh" ? "再次接管这台设备上的旧内容" : "Take over what the old version left on this device",
+  says: (_, language) => language === "zh" ? "导入本机旧草稿" : "Import old drafts on this device",
 });
 
 // Who has moved
@@ -380,8 +388,7 @@ export type OldPlace = {
 
 /** Declared here, built by the pieces. Whoever does one moves it into `transferModule`, since a declaration without a handler does not compile. */
 export const transferToBuild = {
-  collections: [things],
-  operations: { keepBoth, retry },
+  operations: { keepBoth },
   gives: [moveDialog, moveLine],
 } as const;
 
@@ -390,10 +397,10 @@ export const transferModule = contract({
   name: { zh: "迁移", en: "Migration" },
   what: { zh: "检查旧版插件并在重新加载后切换到新版。", en: "Check legacy plugins and switch to the new Orbit on reload." },
   alarms: true,
-  collections: [orbitDevices, personalDevices, remarks, runs],
+  collections: [orbitDevices, personalDevices, remarks, runs, things],
   points: [oldKinds, deviceTakers], signals: [transferChanged], uses: [oldDevice],
   operations: {
-    checkFormat, inspect, listDevices, listRemarks, open: openTransfer, saveRemarks, saveRun, setDevice, start, status: transferStatus, stop, updateRemark,
+    checkFormat, inspect, listDevices, listRemarks, open: openTransfer, rememberDrafts, retry, saveRemarks, saveRun, setDevice, start, status: transferStatus, stop, updateRemark,
   },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {

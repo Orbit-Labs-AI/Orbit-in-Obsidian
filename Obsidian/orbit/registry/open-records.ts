@@ -7,9 +7,7 @@ export interface OpenRecords {
 }
 
 export const openRecords = [
-  { id: "alphaino.chats", zone: "agent", why: "Always written as private records, so nobody else receives them." },
   { id: "alphaino.readings", zone: "agent", why: "Always written as private records, so nobody else receives them." },
-  { id: "alphaino.turns", zone: "agent", why: "Always written as private records, so nobody else receives them." },
   { id: "anchor.passages", zone: "talk", why: "Any member may correct where a passage stands; the words of a comment have a rule of their own." },
   { id: "board.views", zone: "work", why: "Any member may change a shared view; it changes no task." },
   { id: "cite.references", zone: "content", why: "Any member may edit shared bibliography entries; private citations stay in private records." },
@@ -19,7 +17,7 @@ export const openRecords = [
   { id: "forge.publications", zone: "work", why: "Notes which note was published to GitHub; the operation asks first when an agent records it." },
   { id: "git.receipts", zone: "core", why: "Each backup receipt carries its device signature, and readers verify that it belongs to the current person's device." },
   { id: "graph.places", zone: "work", why: "Any member may move a card in Free arrangement; it changes no task." },
-  { id: "identity.devices", zone: "talk", why: "Each entry carries the signature of its device, and the module refuses a change for somebody else." },
+  { id: "identity.groups", zone: "talk", why: "Any member may create, change or remove a shared mention group; it grants no rights or membership." },
   { id: "inbox.marks", zone: "talk", why: "A mark names its person and only says what he has read or put away." },
   { id: "layout.startup", zone: "ui", why: "Views that open at the start; the operation asks first when an agent changes them." },
   { id: "layout.tab-handoff", zone: "ui", why: "Each entry names the person and the device whose open tabs it holds." },

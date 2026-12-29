@@ -410,6 +410,24 @@ function packMain(source: string, mappings: string, inputs: InputSizes, usage = 
   return { file, map: packed.map };
 }
 
+const workerData = "orbit:worker-data";
+
+function workerDataPlugin(dir: string, packed: Record<string, string | string[]>): Plugin {
+  return {
+    name: "orbit-worker-data",
+    setup(api) {
+      api.onLoad({ filter: /[/\\]src[/\\]platform[/\\]worker\.ts$/ }, ({ path }) => {
+        if (path !== resolve(dir, "src/platform/worker.ts")) return;
+        return { loader: "ts", contents: readFileSync(path, "utf8") + `\nimport { ORBIT_WORKERS } from "${workerData}";` };
+      });
+      api.onResolve({ filter: /^orbit:worker-data$/ }, () => ({ path: "worker-data", namespace: "orbit", sideEffects: false }));
+      api.onLoad({ filter: /^worker-data$/, namespace: "orbit" }, () => ({
+        contents: "export const ORBIT_WORKERS = " + JSON.stringify(packed),
+      }));
+    },
+  };
+}
+
 export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
@@ -430,7 +448,8 @@ export async function compileBundle(dir = root, usage = false) {
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_GUIDE: JSON.stringify(guide), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    plugins: [workerDataPlugin(dir, packed)],
+    define: { ORBIT_GUIDE: JSON.stringify(guide), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
@@ -469,7 +488,7 @@ export interface PartUsage {
 
 export function partOfInput(input: string): string {
   const clean = input.split(sep).join("/");
-  if (clean === "<define:ORBIT_WORKERS>" || clean.startsWith("src/workers/")) return "workers";
+  if (clean === workerData || clean.startsWith("src/workers/")) return "workers";
   if (clean === "<define:ORBIT_GUIDE>") return "guide";
   if (/(?:^|\/)node_modules\//.test(clean)) return "packages";
   if (clean.startsWith("src/contracts/")) return "contracts";

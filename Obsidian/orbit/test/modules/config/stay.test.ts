@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, pageIds, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
@@ -18,7 +18,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
   const all = [...modules, ...teamModules];
@@ -27,7 +27,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo", files?: Obs
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(kind === "team" && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
@@ -68,13 +68,12 @@ test("the real config module applies delivered app settings through the host por
   await world.finish(orbit.still());
   await world.run();
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, false);
-  await world.finish(orbit.part("guard").start());
   await world.finish(orbit.me.call(importMaintainers.team, {
     key: "roster:team",
-    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json", values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+      values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
   }, { press: orbit.press() }));
   await world.finish(orbit.still());
-  await world.run();
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
   await assert.rejects(files.write(".custom/app.json", "{}", "before"), { code: "changed" });
   await assert.rejects(files.write(".custom/../app.json", "{}", undefined), { code: "invalid" });
@@ -117,17 +116,15 @@ test("the team has one member root for Identity and Split View and one template 
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /team-access|roster/.test(id)), kind === "team" ? ["feature:team-access", "feature:roster"] : []);
   }
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  const [first, ...shown] = pages();
-  assert.equal(first, "orbit.find");
-  assert.ok(["general", "features", "sync"].every(id => shown.includes(id)) && !shown.includes("team"));
-  assert.deepEqual(shown, pageIds.filter(id => shown.includes(id)));
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
+  assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);

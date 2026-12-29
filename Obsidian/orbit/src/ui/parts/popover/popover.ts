@@ -38,14 +38,17 @@ export const Popover = component({
   },
 }, ui => {
   const { layer } = ui.props.peek(), body = createRef<HTMLElement>(), slip = createRef<HTMLElement>();
-  let begun = false;
+  let begun = false, focused: HTMLElement | null = null;
   ui.drawn(() => {
-    if (begun || !body.current) return;
+    if (!body.current) return;
+    const doc = body.current.ownerDocument;
+    if (begun && (!focused || focused.isConnected || doc.activeElement !== doc.body)) return;
     begun = true;
     layer.element.setAttribute("role", "dialog");
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
     const first = body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0], keyboard = first?.matches(WRITTEN_IN) && ui.host.hands.peek().keyboard === "screen";
     (keyboard ? layer.element : first ?? layer.element).focus({ preventScroll: true });
+    if (first === doc.activeElement && first?.matches('input[data-first]:is([type="text"], [type="url"])')) (first as HTMLInputElement).select();
   });
   const byKey = (event: KeyboardEvent) => {
     if (event.key !== "Tab" || composing(event) || ui.props.peek().stays) return;
@@ -54,7 +57,7 @@ export const Popover = component({
     if (event.shiftKey) event.preventDefault();
     layer.close("closed");
   };
-  return ({ title, head, aside, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
+  return ({ title, head, aside, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { focused = event.target as HTMLElement; } },
     createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title), aside && createElement("span", ui.at("aside"), ui.say(aside))),
     createElement("div", { ...ui.at("body", { "slip-body": true }), ref: body }, children),
     head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));

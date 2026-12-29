@@ -316,4 +316,14 @@
       margin-block-start: 0;
     }
   }
+
+  @container orbit (inline-size < 480px) {
+    .orbit-setting-sheet-act {
+      justify-content: stretch;
+    }
+
+    .orbit-setting-sheet-act > .orbit-button {
+      inline-size: 100%;
+    }
+  }
 }

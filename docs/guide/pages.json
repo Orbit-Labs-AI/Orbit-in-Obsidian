@@ -2235,7 +2235,7 @@
             "alphaino.chat-list",
             "alphaino.follow-devices"
           ],
-          "says": "Which way of keeping in step carries it."
+          "says": "How to find and restore private chats and protect their history."
         }
       ]
     },
@@ -2426,7 +2426,7 @@
           "owns": [
             "model.disclosure"
           ],
-          "says": "Who receives what; when Orbit asks again."
+          "says": "Checking a server only lists its models. Who receives what when you agree to send content, and when Orbit asks again."
         },
         {
           "id": "limit",
@@ -2585,7 +2585,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "By person, project, time and further dimensions."
+          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
         },
         {
           "id": "correct",
@@ -2601,7 +2601,7 @@
             "memory.merge",
             "memory.now"
           ],
-          "says": "What happens to what was drawn from it."
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -3177,7 +3177,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3910,7 +3912,8 @@
       "group": "team",
       "adds": [
         "start",
-        "settings"
+        "settings",
+        "chat"
       ],
       "en": "Join a team",
       "zh": "加入团队",
@@ -3958,13 +3961,14 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
             "identity.member-card"
           ],
-          "says": "Name, card, and that everybody in the vault can read everything in it."
+          "says": "Name, card and which chats the team can read, who can continue a chat or resolve conflicts and what stays private."
         },
         {
           "id": "yours",
@@ -4288,7 +4292,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",

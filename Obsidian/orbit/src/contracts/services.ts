@@ -1,5 +1,5 @@
 import type { HostDevice } from "./platform.ts";
-import { list, moment, operation, service, shape, signal, text, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { list, moment, operation, service, shape, signal, text, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export const hostId = "host", pagesId = "pages";
 
@@ -40,6 +40,12 @@ export interface NetRequest {
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body" | "redirect"> {
   readonly body?: string | Uint8Array | (() => string | undefined);
+  readonly modelServer?: {
+    readonly id: Key<"server">;
+    readonly revision: number;
+    readonly account?: Key<"account">;
+    readonly consent?: { readonly model: string; readonly work: string; readonly notice: string };
+  };
 }
 
 export interface NetResponse {

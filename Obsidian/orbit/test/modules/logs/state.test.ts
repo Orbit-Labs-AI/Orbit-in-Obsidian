@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  getState, incidentDays, logLimits, logsModule, stateChanged, stateSources, type StateEntry, type StateSource,
+  getState, incidentDays, listEntries, logLimits, logsModule, stateChanged, stateSources, type StateEntry, type StateSource,
 } from "../../../src/contracts/logs.ts";
 import { storeDiagnostics, storeInspection, storeModule, type StoreInspection } from "../../../src/contracts/store.ts";
 import {
@@ -147,6 +147,7 @@ test("something private reaches the person and his own chat, not an answer that 
   const { world, orbit, read } = await desk(t, [
     { of: agent, load: async () => ({ default: implement(agent, context => { entrance = context.use(agentEntry); return {}; }) }) },
     source("demo", { read: () => [entry("open", "running"), entry("mine", "blocked", { private: true })] }),
+    source("angry", { read: () => { throw new Error("Private meeting with Terry"); } }),
   ]);
   await world.finish(orbit.part("agent").start());
   const run = (at: "own-chat" | `comment:${string}`) => entrance.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }), answer: { at } });
@@ -154,6 +155,10 @@ test("something private reaches the person and his own chat, not an answer that 
   assert.deepEqual((await read()).items.map(one => one.id), ["demo.state/mine", "demo.state/open"]);
   assert.deepEqual(await seen("own-chat"), [["demo.state/mine", "demo.state/open"], 1]);
   assert.deepEqual(await seen("comment:shared"), [["demo.state/open"], 0]);
+  const failures = [...orbit.me.all(incidentDays)].flatMap(day => Object.values(day.entries)).filter(one => one.code === "state-unread");
+  assert.deepEqual(failures.map(one => [one.private, one.message]), [[true, "Its state can't be read right now."]]);
+  const { out } = await world.finish(run("comment:shared").call(listEntries, { kind: "failed" }));
+  assert.equal(out.entries.length, 0);
 });
 
 test("the state is told anew when a source says so or a record that it read changes, and nothing waits on a clock", FEATURE, async t => {

@@ -28,10 +28,7 @@
 
   .orbit-block[data-orbit-form] > .orbit-root > *,
   .orbit-root[data-orbit-form] > *,
-  .orbit-block[data-orbit-form] .orbit-plain-field-input,
-  .orbit-root[data-orbit-form] .orbit-plain-field-input,
-  .orbit-block[data-orbit-form] .orbit-block-long-control,
-  .orbit-root[data-orbit-form] .orbit-block-long-control {
+  :is(.orbit-block, .orbit-root)[data-orbit-form] :is(.orbit-plain-field-input, .orbit-block-long-control) {
     scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
   }
 
@@ -153,8 +150,7 @@
     inset: -9px;
   }
 
-  .orbit-component-tick[data-still],
-  .orbit-component-tick[data-blocked] {
+  .orbit-component-tick:is([data-still], [data-blocked]) {
     cursor: default;
     opacity: 0.65;
   }

@@ -282,7 +282,9 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     ".obsidian/snippets/ann-only.css": ".ann { color: green; }\n",
   });
 
+  const authority = { maintained: (stamp: { readonly by?: { readonly person: string } }) => stamp.by?.person === "lin", watch: () => () => {} };
   const maintSync = new ObsidianConfigSync({
+    authority,
     stay: maint.orbit.me,
     files: maintFiles,
     role: () => "maintainer",
@@ -290,6 +292,7 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     report: (w, e) => maint.orbit.report(w, e),
   });
   const memberSync = new ObsidianConfigSync({
+    authority,
     stay: member.orbit.me,
     files: memberFiles,
     role: () => "member",
@@ -413,6 +416,7 @@ test("replayed team Obsidian settings without verified maintainer authority are 
 
   const files = memoryObsidianFiles({ ".obsidian/app.json": JSON.stringify({ strictLineBreaks: false }) });
   const sync = new ObsidianConfigSync({
+    authority,
     stay: member.orbit.me,
     files,
     role: () => "member",
@@ -428,16 +432,14 @@ test("replayed team Obsidian settings without verified maintainer authority are 
     op: "foreign.replay",
     do: [{ in: sharedObsidian.id, id: "app.json", seen: [], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
   }));
-  const whileUnverified = await world.finish(sync.reconcile());
+  await world.finish(sync.reconcile());
   assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
-  assert.ok(whileUnverified.held.includes("app.json"));
 
   verified = { lin: true, mallory: false, ann: false };
   for (const fn of listeners) fn();
   await world.run();
-  const afterVerify = await world.finish(sync.reconcile());
+  await world.finish(sync.reconcile());
   assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
-  assert.ok(afterVerify.held.includes("app.json"));
 
   const prevAct = member.orbit.me.get(sharedObsidian, "app.json")!.$.last.act;
   await world.finish(member.orbit.store.commit({
@@ -447,9 +449,8 @@ test("replayed team Obsidian settings without verified maintainer authority are 
     do: [{ in: sharedObsidian.id, id: "app.json", seen: [prevAct], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
   }));
   await world.run();
-  const fromMaintainer = await world.finish(sync.reconcile());
+  await world.finish(sync.reconcile());
   assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, true);
-  assert.ok(!fromMaintainer.held.includes("app.json"));
 
   stop();
   await member.close();

@@ -82,7 +82,6 @@ test("B: an out-of-range value from a previous build has the same last-good fall
 });
 
 const { appearanceState, config, keepOwnAppearance, sharedObsidian } = await import("../../../src/contracts/config.ts");
-const { maintainers: maintainersPoint } = await import("../../../src/contracts/maintainers.ts");
 const { ObsidianConfigSync, shareObsidianHandler, saveAppearanceStateHandler, revertAppearanceHandler } =
   await import("../../../src/modules/config/obsidian-shared.ts");
 const configModule = { of: config, load: async () => ({ default: implement(config, () => ({
@@ -91,27 +90,15 @@ const configModule = { of: config, load: async () => ({ default: implement(confi
     shareObsidian: shareObsidianHandler, saveAppearanceState: saveAppearanceStateHandler, revertAppearance: revertAppearanceHandler,
   }, gives: { "config.shared": () => {}, "config.revert-appearance": () => {} },
 })) }) };
-const guardAuthority = {
-  maintains: person => person === "lin",
-  maintained: wrote => wrote.by?.person === "lin",
-  people: () => ["lin"],
-  administrator: () => "lin",
-  watch: () => () => {},
-};
-const guardContract = contract({
-  id: "guard", name: { en: "Guard", zh: "Guard" }, what: { en: "Guard", zh: "Guard" },
-  gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
-});
-const guardModule = { of: guardContract, load: async () => ({ default: implement(guardContract, () => ({ gives: { "guard.maintainers": guardAuthority } })) }) };
-async function pair(t) {
+async function pair(t, maintained = stamp => stamp.by?.person === "lin") {
   const world = new World(21), hub = new Hub(world);
   const make = async (person, role) => {
-    const d = join(new Device(world, [guardModule, configModule], person), person, role);
+    const d = join(new Device(world, [configModule], person), person, role);
     await d.open();
     const data = new Map();
     const files = { configDir: ".obsidian", read: async p => data.get(p), write: async (p,v) => { data.set(p,v); },
       remove: async p => { data.delete(p); }, list: async () => [...data.keys()] };
-    const service = new ObsidianConfigSync({ stay: d.orbit.me, files, role: () => role ?? "member",
+    const service = new ObsidianConfigSync({ stay: d.orbit.me, files, authority: { maintained, watch: () => () => {} }, role: () => role ?? "member",
       now: () => world.now, report: (w,e) => d.orbit.report(w,e) });
     const stop = service.watch();
     t.after(async () => { stop(); await d.close(); });
@@ -129,6 +116,21 @@ async function pair(t) {
   return { ...member, share, apply: () => world.finish(member.service.reconcile()) };
 }
 const appearance = ".obsidian/appearance.json";
+test("synced app settings stay local until the writer is verified at the time of the change", { tags: ["config.obsidian-shared"] }, async t => {
+  let verified = null;
+  const { data, share, apply } = await pair(t, () => verified);
+  const path = ".obsidian/community-plugins.json";
+  data.set(path, '["local"]');
+  await share("community-plugins.json", ["team"]);
+  assert.equal(data.get(path), '["local"]');
+  verified = false;
+  await apply();
+  assert.equal(data.get(path), '["local"]');
+  verified = true;
+  await apply();
+  assert.deepEqual(JSON.parse(data.get(path)), ["team"]);
+});
+
 test("C: the live receiver applies an ordinary shared settings change without a manual reconcile", { tags: ["config.obsidian-shared"] }, async t => {
   const { data, share } = await pair(t);
   data.set(".obsidian/app.json", '{"strictLineBreaks":false}');

@@ -1,4 +1,5 @@
 import { provePages } from "../kit/pages.ts";
-import { windows } from "./window.ts";
+import { scrolling, windows } from "./window.ts";
 
+provePages({ scrolling }, { bars: true });
 provePages({ windows });

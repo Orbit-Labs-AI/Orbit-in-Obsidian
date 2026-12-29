@@ -79,16 +79,14 @@ const FirstPage = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
-  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
-  const go = () => {
-    const { stay, onDone } = ui.props.peek();
-    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
-    onDone();
-  };
+  ui.life.own(() => {
+    const { stay } = ui.props.peek();
+    if (!stay.signal.aborted) for (const act of offers.values()) void attempt(home, () => stay.invoke?.(act));
+  });
   return ({ stay, again, lines, intro, ways, aside, onDone }) => {
     const open = ways(), beside = again ? [] : aside();
     return h(SettingSheet, {
-      act: h(Button, { label: words.go, tone: "main", onPress: go }),
+      act: h(Button, { label: words.go, tone: "main", onPress: onDone }),
       ...beside.length > 0 && { beside: beside.map(({ id, icon, label, onPress }) => h(Button, { key: id, label, ...icon && { icon }, onPress: from => { onDone(); return onPress(from); } })) },
     },
       h(SettingIntro, { text: intro }),

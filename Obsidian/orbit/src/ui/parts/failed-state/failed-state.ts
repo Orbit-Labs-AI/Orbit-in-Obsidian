@@ -12,6 +12,7 @@ export type FailedExit = {
   readonly onPress: (from: From) => unknown;
   readonly icon?: string | undefined;
   readonly blocked?: Words | undefined;
+  readonly tone?: "main" | "quiet" | undefined;
 };
 
 export type FailedDetails = {
@@ -40,6 +41,7 @@ export const FailedState = component({
     density: s.preset(s.choice("page", "inline"), "page"),
     live: s.preset(s.choice("alert", "region"), "region"),
     retry: s.optional(s.own<FailedExit>()),
+    primary: s.optional(s.own<FailedExit>()),
     exits: s.optional(s.own<readonly FailedExit[]>()),
     details: s.optional(s.own<FailedDetails>()),
     detailsOpen: s.preset(s.flag(), false),
@@ -100,9 +102,10 @@ export const FailedState = component({
     }
   };
 
-  return ({ cause, tone, density, live, retry, exits, details }) => {
+  return ({ cause, tone, density, live, retry, primary, exits, details }) => {
+    const lead = retry ?? primary;
     const quiet = exits?.slice(0, 2) ?? [];
-    const hasActions = Boolean(retry) || quiet.length > 0;
+    const hasActions = Boolean(lead) || quiet.length > 0;
     const detailText = details ? formatFailureDetails(details) : "";
     const status = copyStatus.value;
     const copyIcon = status === "copied" ? "check" : status === "failed" ? "circle-alert" : "copy";
@@ -117,17 +120,17 @@ export const FailedState = component({
       createElement("span", ui.at("mark"), createElement(Icon, { name: "circle-alert" })),
       createElement("p", { ...ui.at("cause"), id: ui.id("cause") }, ui.say(cause))),
     hasActions && createElement("div", ui.at("actions"),
-      retry && createElement(Button, {
-        label: retry.label,
-        tone: "main",
-        icon: retry.icon ?? "refresh-cw",
-        blocked: retry.blocked,
-        onPress: retry.onPress,
+      lead && createElement(Button, {
+        label: lead.label,
+        tone: lead.tone ?? "main",
+        icon: lead.icon ?? (lead === retry ? "refresh-cw" : undefined),
+        blocked: lead.blocked,
+        onPress: lead.onPress,
       }),
       quiet.map((exit, index) => createElement(Button, {
         key: index,
         label: exit.label,
-        tone: "quiet",
+        tone: exit.tone ?? "quiet",
         icon: exit.icon,
         blocked: exit.blocked,
         onPress: exit.onPress,
@@ -150,6 +153,7 @@ export const FailedState = component({
             label: copyLabel,
             words: "shown",
             onPress: copyDetails,
-          })))));
+          })))),
+    createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, status === "idle" ? "" : ui.say(copyLabel)));
   };
 });
