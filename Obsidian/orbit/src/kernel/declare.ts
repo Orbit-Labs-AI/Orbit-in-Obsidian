@@ -182,6 +182,8 @@ export interface Way {
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";
   readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
+  /** In the menu of a file or of several: offered only if one of them is such a thing. */
+  readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
 }

@@ -1,31 +1,11 @@
 import type { PdfSettings } from "../../../platform/export-adapter.ts";
 import { MARGINS, MAX_PAGE_MM, PAPER, clamp, isMarginPreset, isPaperPreset } from "./settings.ts";
 
+import { qStr } from "./fonts.ts";
+export { fontChoices } from "./fonts.ts";
+
 export const PX = 96 / 25.4;
 export const PRINTED_LINE_PX = 1;
-
-export const CJK_RE = /[\u2E80-\u2FDF\u3000-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD88F][\uDC00-\uDFFF]/;
-
-export const MAC_CJK: readonly string[] = Object.freeze([
-  '"PingFang SC"',
-  '"PingFang TC"',
-  '"Hiragino Sans"',
-  '"Apple SD Gothic Neo"',
-]);
-
-export type FontEntry = readonly [family: string, label: string, cjk: 0 | 1];
-
-export const FONTS: readonly FontEntry[] = Object.freeze([
-  ..."PingFang SC|苹方,Songti SC|宋体,Heiti SC|黑体,Kaiti SC|楷体,STFangsong|仿宋,Source Han Sans SC|思源黑体,Source Han Serif SC|思源宋体,Noto Sans CJK SC,Noto Serif CJK SC,LXGW WenKai|霞鹜文楷,Microsoft YaHei|微软雅黑,SimSun|宋体,SimHei|黑体,KaiTi|楷体,FangSong|仿宋,PingFang TC|蘋方,Hiragino Sans,Hiragino Mincho ProN,Yu Gothic,Apple SD Gothic Neo,Malgun Gothic"
-    .split(",")
-    .map((entry): FontEntry => {
-      const [family = "", label = ""] = entry.split("|");
-      return [family, label ? family + " (" + label + ")" : family, 1];
-    }),
-  ..."Times New Roman,Georgia,Palatino,Charter,Helvetica Neue,Avenir Next,Arial,Segoe UI"
-    .split(",")
-    .map((family): FontEntry => [family, family, 0]),
-]);
 
 export const MATH_SEL = "span.math, div.math, mjx-container";
 export const PENDING = 'span.math:not(.is-loaded),div.math:not(.is-loaded),.internal-embed:not(.is-loaded),pre:not(.frontmatter)>code[class*="language-"]:not(.is-loaded)';
@@ -81,26 +61,6 @@ export function num(value: unknown, fallback: number): number {
 
 export function mm(value: number): string {
   return String(Math.round(value * 1000) / 1000) + "mm";
-}
-
-export function qStr(value: unknown): string {
-  return '"' + String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, "\\a ") + '"';
-}
-
-const FONT_KEYWORD = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i;
-
-export function fontList(input: unknown): string {
-  return String(input || "")
-    .replace(/[;{}<>]/g, "")
-    .split(",")
-    .map(item => item.trim())
-    .filter(Boolean)
-    .map(item => (/^(['"]).*\1$/.test(item) || FONT_KEYWORD.test(item) ? item : qStr(item.replace(/["']/g, "").trim())))
-    .join(", ");
-}
-
-export function normH(value: unknown): string {
-  return String(value || "").replace(/[#|^:%[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 export function dirOf(url: unknown): string {
@@ -255,65 +215,6 @@ export function fitZoom(room: number, widthAt: (zoom: number) => number): number
   }
   widthAt(zoom);
   return zoom;
-}
-
-export function cjkFallbackFonts(custom: unknown, isMacOS: boolean, languages?: readonly string[]): string {
-  const configured = fontList(custom);
-  if (configured) return configured;
-  if (!isMacOS) return "";
-  let first = MAC_CJK[0]!;
-  const nav = typeof navigator !== "undefined" ? navigator : undefined;
-  const langs = languages ?? (nav?.languages?.length ? nav.languages : [nav?.language || ""]);
-  for (const lang of langs) {
-    const code = String(lang).toLowerCase();
-    const hit = /^zh-(tw|hant)/.test(code)
-      ? MAC_CJK[1]!
-      : /^zh-(hk|mo)/.test(code)
-        ? '"PingFang HK"'
-        : /^ja/.test(code)
-          ? MAC_CJK[2]!
-          : /^ko/.test(code)
-            ? MAC_CJK[3]!
-            : /^zh/.test(code)
-              ? first
-              : "";
-    if (hit) {
-      first = hit;
-      break;
-    }
-  }
-  return [first, ...MAC_CJK.filter(item => item !== first)].join(", ");
-}
-
-let cachedInstalledFonts: FontEntry[] | null = null;
-
-export function resetInstalledFontCache(): void {
-  cachedInstalledFonts = null;
-}
-
-export function fontChoices(cjkOnly: boolean, doc?: Document): [string, string][] {
-  if (!cachedInstalledFonts) {
-    cachedInstalledFonts = [];
-    try {
-      const targetDoc = doc ?? (typeof document !== "undefined" ? document : undefined);
-      const ctx = targetDoc?.createElement("canvas").getContext("2d");
-      if (ctx) {
-        const widthOf = (font: string): number => {
-          ctx.font = "72px " + font;
-          return ctx.measureText("mmmmmmmmlli0123 中文字体測試あア한").width;
-        };
-        const baselines: [string, number][] = ["monospace", "serif"].map(base => [base, widthOf(base)]);
-        for (const entry of FONTS) {
-          if (baselines.some(([base, width]) => widthOf('"' + entry[0] + '",' + base) !== width)) {
-            cachedInstalledFonts.push(entry);
-          }
-        }
-      }
-    } catch {
-      cachedInstalledFonts = [];
-    }
-  }
-  return cachedInstalledFonts.filter(entry => !cjkOnly || entry[2] === 1).map(([family, label]) => ['"' + family + '"', label]);
 }
 
 export function rewriteMedia(list: unknown, keepPrint: boolean): string | null {
