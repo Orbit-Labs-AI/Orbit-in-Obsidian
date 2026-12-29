@@ -21,6 +21,7 @@ import {
   localEmbeddings,
   net,
   web,
+  pdf,
   printing,
   privateFiles,
   processes,
@@ -33,6 +34,7 @@ import {
   type LocalEmbeddings,
   type Net,
   type Web,
+  type Pdf,
   type Printing,
   type PrivateFiles,
   type Processes,
@@ -52,6 +54,7 @@ import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
+import { createObsidianPdf } from "./pdf.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
@@ -379,6 +382,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
+  entries.push(offer<Pdf>(pdf, createObsidianPdf()));
 
   let disposed = false;
   async function dispose(): Promise<void> {
