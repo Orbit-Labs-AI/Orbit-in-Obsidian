@@ -48,13 +48,16 @@ function nameIndex(files, readFile) {
   };
 }
 
+const allowsVersionStrings = file => /^(?:THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file);
+
 function nameSites(file, text, missing) {
   const sites = [];
+  const skipBuilds = allowsVersionStrings(file);
   let older = 0;
   for (const row of markdown(text)) {
     if (row.depth && row.depth <= older) older = 0;
     if (/^(?:Older builds|旧版本)$/i.test(row.heading)) older = row.depth;
-    if (!older) {
+    if (!older && !skipBuilds) {
       for (const [build] of (row.code ?? row.text).replace(/\]\([^)]*\)/g, "]").matchAll(builds)) {
         sites.push({ file, line: row.line, key: `build outside Older builds: ${build}` });
       }

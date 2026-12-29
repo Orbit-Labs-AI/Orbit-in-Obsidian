@@ -154,7 +154,7 @@ export function keyboardPx(win: Win): number {
   return insetPx(win, "--keyboard-height", "marginBottom", false);
 }
 
-function keyboardRaised(win: Win): boolean {
+export function keyboardRaised(win: Win): boolean {
   const view = win.visualViewport;
   return keyboardPx(win) > 0 || Boolean(view && view.offsetTop + view.height < win.innerHeight - 2);
 }
@@ -243,7 +243,7 @@ function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
   element.style.setProperty("--orbit-room-left", px(room.left));
 }
 
-function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
+export function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
   if (active.isContentEditable) {
     const sel = win.getSelection?.();
     if (sel && sel.rangeCount > 0) {
@@ -281,7 +281,7 @@ function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; rea
   return { top: r.top, bottom: r.bottom };
 }
 
-function isScrollableY(win: Win, el: HTMLElement): boolean {
+export function isScrollableY(win: Win, el: HTMLElement): boolean {
   if (el.scrollHeight <= el.clientHeight + 1) return false;
   try {
     const cs = win.getComputedStyle(el);
@@ -293,7 +293,7 @@ function isScrollableY(win: Win, el: HTMLElement): boolean {
   }
 }
 
-function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
+export function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (let el: Element | null = from.parentElement; el; el = el.parentElement) {
     const html = el as HTMLElement;

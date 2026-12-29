@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { activityModule, openActivity } from "../../../src/contracts/activity.ts";
+import { inboxModule, openInbox } from "../../../src/contracts/inbox.ts";
+import { resendMentions } from "../../../src/contracts/mention.ts";
 import { checkBanners, confirmTest, notifyModule, openSystemSettings, testBanner } from "../../../src/contracts/notify.ts";
 import { banners, type Banner, type Banners, type BannerState } from "../../../src/contracts/services.ts";
 import { offer, type Setup } from "../../../src/kernel/index.ts";
@@ -27,7 +30,7 @@ async function desk(os?: "mac" | "windows" | "linux") {
   return { device, world, orbit, service, actions, shown, run, check, confirm };
 }
 
-test("notify.banner-test: the test asks only after a press and a submission alone does not mean seen", async () => {
+test("notify.banner-test: the test asks only after a press and a submission alone does not mean seen", { tags: ["notify.banner-test"] }, async () => {
   const { device, service, check, confirm, run, actions, shown, orbit, world } = await desk("mac");
   assert.equal((await check()).state, "undecided");
   await assert.rejects(world.finish(orbit.me.call(testBanner, {})), { code: "person-only" });
@@ -51,7 +54,7 @@ test("notify.banner-test: the test asks only after a press and a submission alon
   await device.close();
 });
 
-test("notify.retry-native: an accepted retry clears a refusal; only a person may open system settings", async () => {
+test("notify.retry-native: an accepted retry clears a refusal; only a person may open system settings", { tags: ["notify.retry-native"] }, async () => {
   const { check, service, actions, run, orbit, world, device, confirm } = await desk("windows");
   service.state = "allowed";
   assert.equal((await check()).state, "untried");
@@ -69,7 +72,7 @@ test("notify.retry-native: an accepted retry clears a refusal; only a person may
   await device.close();
 });
 
-test("notify.enable-native: on Linux name the system setting; without banners explain the in-app alternative", async () => {
+test("notify.enable-native: on Linux name the system setting; without banners explain the in-app alternative", { tags: ["notify.enable-native"] }, async () => {
   const linux = await desk("linux");
   linux.service.state = "blocked";
   assert.match((await linux.check()).helps!, /notification settings/);
@@ -78,4 +81,21 @@ test("notify.enable-native: on Linux name the system setting; without banners ex
   assert.equal((await mobile.check()).state, "none");
   assert.match((await mobile.check()).says, /inside Obsidian/);
   await mobile.device.close();
+});
+
+test("notify.commands: unified inbox, activity and test banner commands replace legacy ones; resend is team-only", { tags: ["notify.commands"] }, () => {
+  const commands = [...(notifyModule.gives ?? []), ...(inboxModule.gives ?? []), ...(activityModule.gives ?? [])].filter(g => g.kind === "command");
+  const byId = new Map(commands.map(c => [c.id, c]));
+  assert.ok(byId.has(openInbox.id));
+  assert.ok(byId.has(openActivity.id));
+  assert.ok(byId.has(testBanner.id));
+  const replaced = new Set(commands.flatMap(c => c.replaces ?? []));
+  for (const old of [
+    "team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox",
+    "team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity",
+    "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner",
+    "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
+    "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
+  ]) assert.ok(replaced.has(old), old);
+  assert.deepEqual(resendMentions.when, { workspace: "team" });
 });

@@ -1,6 +1,7 @@
 import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Live } from "../component.ts";
 import type { Line } from "../parts/menu/lines.ts";
+import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
 import type { Json, ViewData } from "../../kernel/index.ts";
 import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
@@ -8,10 +9,16 @@ import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
-/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
+export interface AroundPictures {
+  under(): LastPicture["under"];
+  readonly storage: LastPictures;
+  ending(): boolean;
+  track(of: string): () => void;
+}
 export interface Around {
   readonly host: VisibilityAround;
   readonly looks: Looks;
+  readonly pictures?: AroundPictures;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
   places(declared: Declared, leaf: WorkspaceLeaf): Live<readonly Line[]>;
 }
@@ -24,7 +31,7 @@ export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, stage, places }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, pictures, stage, places }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -37,6 +44,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
+    #untrack: (() => void) | null = null;
     givesWay = true;
 
     getViewType() { return typeOf(declared); }
@@ -57,19 +65,25 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#shown?.abort(); this.#look?.end(); }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
 
     #show(input: unknown, lost: boolean, known?: string) {
       this.#wait?.();
       this.#wait = null;
+      this.#untrack?.();
+      this.#untrack = null;
       this.#shown?.abort();
       this.#look?.end();
-      const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed);
+      const lookListeners = new Set<() => void>();
+      const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed, () => { for (const fn of lookListeners) fn(); });
       const shown = this.#shown = new AbortController();
       this.#input = input;
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
+      const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
+      const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
+      if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
       const place = this.contentEl;
       this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
         this.#wait = null;
@@ -77,6 +91,15 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
         stage(place, declared, {
           inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
           signal: shown.signal, input, lost,
+          ...pictureOf && pictures && {
+            picture: {
+              of: pictureOf,
+              under: pictures.under(),
+              storage: pictures.storage,
+              keepOnEnd: pictures.ending,
+              onLookChange: fn => { lookListeners.add(fn); return () => lookListeners.delete(fn); },
+            },
+          },
           title: words => {
             this.title = words;
             this.titleEl?.setText(words);

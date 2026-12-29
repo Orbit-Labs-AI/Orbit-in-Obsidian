@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 398" width="680" height="398" role="img" aria-label="Orbit in Obsidian 架构与数据流图：成员操作、命令与内置 Agent AlphainO 经统一操作与权限层进入共享记录和私密记录，笔记保持为普通 Markdown，同步与模型请求各按边界运行。">
+  <defs>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#4f5b5f"/>
+    </marker>
+    <marker id="arr-priv" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#846233"/>
+    </marker>
+  </defs>
+
+  <rect width="680" height="398" rx="8" fill="#ffffff"/>
+
+  <g font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+    <!-- Row 1: Callers (x=20, 240, 460; w=200 each; gap=20) -->
+    <rect x="20" y="16" width="200" height="54" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="120" y="38" text-anchor="middle" font-size="14" font-weight="600" fill="#1c2124">成员操作</text>
+    <text x="120" y="57" text-anchor="middle" font-size="12" fill="#485156">看板、编辑器、弹窗</text>
+
+    <rect x="240" y="16" width="200" height="54" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="340" y="38" text-anchor="middle" font-size="14" font-weight="600" fill="#1c2124">命令与快捷键</text>
+    <text x="340" y="57" text-anchor="middle" font-size="12" fill="#485156">命令面板与命令行</text>
+
+    <rect x="460" y="16" width="200" height="54" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="560" y="38" text-anchor="middle" font-size="14" font-weight="600" fill="#1c2124">AlphainO</text>
+    <text x="560" y="57" text-anchor="middle" font-size="12" fill="#485156">对话与 @ 提问</text>
+
+    <!-- Arrows Row 1 -> Row 2 -->
+    <path d="M120 70 L120 105" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <path d="M340 70 L340 105" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <path d="M560 70 L560 105" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <text x="230" y="92" text-anchor="middle" font-size="12" fill="#485156">请求与身份</text>
+    <text x="450" y="92" text-anchor="middle" font-size="12" fill="#485156">工具调用与确认</text>
+
+    <!-- Row 2: Operation & Access Layer -->
+    <rect x="20" y="108" width="640" height="56" rx="6" fill="#eceff0" stroke="#5f6b6f" stroke-width="1.4"/>
+    <text x="340" y="132" text-anchor="middle" font-size="14" font-weight="600" fill="#1c2124">统一操作与权限层</text>
+    <text x="340" y="152" text-anchor="middle" font-size="12" fill="#485156">统一清单 · 权限校验 · 预览确认 · 撤销 · 最终决定由人作出</text>
+
+    <!-- Vault boundary (x=10..450, y=198..288), clear of columns at x=20, 240, 460 -->
+    <rect x="10" y="198" width="440" height="90" rx="8" fill="#fafaf8" stroke="#7d888e" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="230" y="214" text-anchor="middle" font-size="12" fill="#485156">仓库（笔记为 .md）</text>
+
+    <!-- Arrows Row 2 -> Row 3 -->
+    <path d="M120 164 L120 220" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <text x="128" y="187" font-size="12" fill="#485156">共享写入</text>
+
+    <path d="M340 164 L340 220" fill="none" stroke="#846233" stroke-width="1.4" marker-end="url(#arr-priv)"/>
+    <text x="348" y="187" font-size="12" fill="#5a3f1a">私密写入</text>
+
+    <path d="M560 164 L560 220" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <text x="552" y="187" text-anchor="end" font-size="12" fill="#485156">本机状态</text>
+
+    <!-- Row 3: Storage Zones (exact same x=20, 240, 460; w=200 each) -->
+    <rect x="20" y="222" width="200" height="54" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="120" y="244" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="600" fill="#1c2124">Orbit/log/</text>
+    <text x="120" y="264" text-anchor="middle" font-size="12" fill="#485156">共享记录（仅附加）</text>
+
+    <rect x="240" y="222" width="200" height="54" rx="6" fill="#fbf5eb" stroke="#846233" stroke-width="1.3" stroke-dasharray="5 3"/>
+    <text x="340" y="244" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#5a3f1a">Orbit/private/log/</text>
+    <text x="340" y="264" text-anchor="middle" font-size="12" fill="#5a3f1a">私密记录（非加密）</text>
+
+    <rect x="460" y="222" width="200" height="54" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="560" y="244" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c2124">仓库之外（本机）</text>
+    <text x="560" y="264" text-anchor="middle" font-size="12" fill="#485156">草稿索引与钥匙串</text>
+
+    <!-- Arrows Row 3 -> Row 4 -->
+    <path d="M120 276 L120 310" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <text x="128" y="301" font-size="12" fill="#485156">同步</text>
+
+    <path d="M340 276 L340 307" fill="none" stroke="#846233" stroke-width="1.4" stroke-dasharray="3 3"/>
+    <path d="M328 307 L352 307" fill="none" stroke="#846233" stroke-width="2"/>
+    <text x="358" y="301" font-size="12" fill="#5a3f1a">团队 Sync 停止</text>
+
+    <path d="M560 276 L560 310" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
+    <text x="552" y="301" text-anchor="end" font-size="12" fill="#485156">同意后直连</text>
+
+    <!-- Row 4: Sync & External Edges (exact same x=20, 240, 460; w=200 each) -->
+    <rect x="20" y="313" width="200" height="50" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="120" y="335" text-anchor="middle" font-size="13" font-weight="600" fill="#1c2124">Obsidian Sync / Git</text>
+    <text x="120" y="354" text-anchor="middle" font-size="12" fill="#485156">同步与可选实时备份</text>
+
+    <rect x="240" y="313" width="200" height="50" rx="6" fill="#fbf5eb" stroke="#846233" stroke-width="1.1"/>
+    <text x="340" y="335" text-anchor="middle" font-size="13" font-weight="600" fill="#5a3f1a">不自动共享到团队</text>
+    <text x="340" y="354" text-anchor="middle" font-size="12" fill="#5a3f1a">仅留在当前设备</text>
+
+    <rect x="460" y="313" width="200" height="50" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
+    <text x="560" y="335" text-anchor="middle" font-size="13" font-weight="600" fill="#1c2124">模型 API（HTTPS）</text>
+    <text x="560" y="354" text-anchor="middle" font-size="12" fill="#485156">Anthropic · OpenAI · Google</text>
+
+    <!-- Footnote -->
+    <text x="340" y="384" text-anchor="middle" font-size="12" fill="#485156">移动端不含 Node 依赖；桌面 Git 仅在电脑端加载。</text>
+  </g>
+</svg>
