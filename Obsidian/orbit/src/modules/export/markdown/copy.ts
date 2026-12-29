@@ -1,5 +1,5 @@
 import { noteMoments } from "../../../contracts/docmodel.ts";
-import { canRegisterPath, fileRegister, type FileKey } from "../../../contracts/document.ts";
+import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, type FileKey } from "../../../contracts/document.ts";
 import { copyMarkdown, getMarkdown } from "../../../contracts/export.ts";
 import { noteLinks } from "../../../contracts/lifecycle.ts";
 import { clipboard } from "../../../contracts/services.ts";
@@ -18,7 +18,7 @@ import { makeBundle, noNote, type MarkdownSource, type MarkdownTools } from "./b
 import type { MakeBundle } from "./parts.ts";
 
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
-export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace" | "shared" | "sharedTarget" | "privateNote">,
+export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace">,
   Pick<WordHostAdapter, "drawDiagram"> {
   language(): "zh" | "en";
   picked(): Picked | null;
@@ -98,11 +98,16 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
       const row = register.about(file as FileKey, look);
       return row.is === "here" ? row.path : noNote();
     };
+    const scopeOf = (path: string) => exportPathPrivacy(context.workspace, path, register, look);
+    const active = () => !context.signal.aborted && !turn.signal.aborted;
+    const shared = (path: string) => active() && canExportSource(context.workspace, path, scopeOf(path), look.readPrivate());
+    const sharedTarget = (path: string) => active() && canIncludeExportTarget(path, scopeOf(path));
+    const privatePath = (path: string) => shared(path) && scopeOf(path) === "private";
     const source: MarkdownSource = {
       vault: host.getVaultName(), language: host.language(),
       breaks: host.getVaultConfig("strictLineBreaks") !== true,
-      shared: host.shared ?? (path => canRegisterPath(path) && register.privacy(path, look) === "shared"),
-      follow: (target, from) => links.follow(target, from, host.sharedTarget ?? (path => source.shared(path)))?.path ?? null,
+      shared, sharedTarget, privatePath,
+      follow: (target, from) => links.follow(target, from, () => true)?.path ?? null,
       async read(path) {
         try {
           const current = await notes.read({ file: path }, turn);
@@ -133,7 +138,6 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
         return liveText(context, host.getBlock!, turn, path, block, info, version, now.text);
       } },
       ...host.prepare && { prepare: host.prepare },
-      ...host.privateNote && { privatePath: host.privateNote },
       ...host.drawDiagram && { async draw(diagram, path) {
         return (await host.drawDiagram!(diagram.info, diagram.source, path))?.png ?? null;
       } },
@@ -178,7 +182,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
         return {
           text: out.texts[0]!.text, notes: out.notes, addresses: out.addresses,
           files: out.files.flatMap(file => file.path ? [{ path: file.path, to: file.to }] : []),
-          stays: out.stays.map(({ kind, what }) => ({ kind, says: context.say(taken[kind]), what: turn.by.agent ? [] : what })),
+          stays: out.stays.map(({ kind, what }) => ({ kind, says: context.say(taken[kind]), what: turn.by.agent ? [] : what.filter(Boolean) })),
         };
       });
     },

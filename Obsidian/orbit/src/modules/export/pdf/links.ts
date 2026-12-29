@@ -4,7 +4,7 @@ import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges } from "../../../shared/markdown/text.ts";
 import type { Change } from "../../../shared/markdown/tree.ts";
 import { decodeEntities, scanHtml } from "../html.ts";
-import { decodeUriSafe, IMAGE_EXT_RE, stripVaultPath } from "../note/flow.ts";
+import { decodeUriSafe, IMAGE_EXT_RE, safePrivateLinkWords, stripVaultPath } from "../note/flow.ts";
 import type { OmissionLog } from "../note/omissions.ts";
 import type { ExportSources } from "../prepare-word.ts";
 import { noNote } from "../markdown/bundle.ts";
@@ -109,9 +109,7 @@ export function applyPageLinks(
     if (canTarget && path && !fragment && !canTarget(path)) {
       anchor.removeAttribute("href");
       anchor.removeAttribute("data-href");
-      const base = path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
-      const trimmed = label.trim();
-      anchor.textContent = trimmed && trimmed !== base && trimmed !== path ? trimmed : "";
+      anchor.textContent = safePrivateLinkWords(label, path);
       continue;
     }
     if (fragment) {
@@ -167,7 +165,7 @@ export async function checkEmbeds(markdown: string, path: string, host: PdfRende
       }
       if (seen.has(resolved)) continue;
       if (!sources.canInclude(resolved)) {
-        omissions?.add(kind, 1, stripVaultPath(resolved));
+        omissions?.add(kind);
         continue;
       }
       if (seen.size >= 500) noNote();
@@ -209,7 +207,7 @@ export function cleanPdfMarkdown(markdown: string, from: string, host: PdfRender
         const base = stripVaultPath(pathPart), alias = token.alias?.trim() ?? "";
         const insert = !resolved
           ? plainMarkdown(alias || (token.heading ? base + " > " + token.heading : base))
-          : alias && alias !== base ? plainMarkdown(alias) : "";
+          : plainMarkdown(safePrivateLinkWords(alias, pathPart, resolved));
         candidates.push({ from: token.from, to: token.to, insert, link: true });
         continue;
       }
@@ -226,7 +224,7 @@ export function cleanPdfMarkdown(markdown: string, from: string, host: PdfRender
       }
       if (resolved && sources.canInclude(resolved)) continue;
       const base = stripVaultPath(pathPart), label = token.label.trim();
-      const insert = !resolved ? plainMarkdown(label || base) : label && label !== base ? plainMarkdown(label) : "";
+      const insert = !resolved ? plainMarkdown(label || base) : plainMarkdown(safePrivateLinkWords(label, pathPart, resolved));
       candidates.push({ from: token.from, to: token.to, insert, link: true });
     }
   }
@@ -247,6 +245,34 @@ export function cleanPdfMarkdown(markdown: string, from: string, host: PdfRender
     if (areSafeChanges(markdown, [...safe, item])) safe.push(item);
   }
   return { text: safe.length ? apply(markdown, safe) : markdown, linkOmissions: safe.filter(item => item.link).length };
+}
+
+export function cleanRenderedDom(root: HTMLElement, from: string, host: PdfRenderHost, sources: ExportSources, omissions: OmissionLog): void {
+  for (const anchor of Array.from(root.querySelectorAll<HTMLAnchorElement>("a[href], a[data-href]"))) {
+    if (!anchor.parentNode) continue;
+    const raw = (anchor.getAttribute("data-href") || anchor.getAttribute("href") || "").trim();
+    if (!raw || raw.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
+    const path = host.parseLinktext(decodeUriSafe(raw)).path;
+    if (!path) continue;
+    const resolved = host.resolveLink(path, from);
+    if (resolved && sources.canInclude(resolved)) continue;
+    const label = (anchor.textContent || "").trim();
+    anchor.removeAttribute("href");
+    anchor.removeAttribute("data-href");
+    anchor.textContent = resolved ? safePrivateLinkWords(label, path, resolved) : label;
+    omissions.add("vault-link", 1);
+  }
+  for (const el of Array.from(root.querySelectorAll(".markdown-embed[src], .internal-embed[src], img[src], embed[src], source[src], video[src], audio[src]"))) {
+    if (!el.parentNode) continue;
+    const src = (el.getAttribute("src") || "").trim();
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) continue;
+    const path = host.parseLinktext(decodeUriSafe(src)).path;
+    if (!path) continue;
+    const resolved = host.resolveLink(path, from);
+    if (resolved && sources.canInclude(resolved)) continue;
+    el.remove();
+    omissions.add(IMAGE_EXT_RE.test(path) ? "picture-missing" : "embed-missing", 1, resolved ? undefined : stripVaultPath(path));
+  }
 }
 
 export async function renderEmbeddedLinkPreviews(

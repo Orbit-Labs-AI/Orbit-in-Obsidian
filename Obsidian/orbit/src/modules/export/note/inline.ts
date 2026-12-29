@@ -41,6 +41,7 @@ import {
   pictureName,
   privateAddressName,
   pushText,
+  safePrivateLinkWords,
   scalePictureDimensions,
   stripVaultPath,
   tidyFlow,
@@ -499,9 +500,9 @@ export async function renderInlineRange(
     }
     const name = stripVaultPath(tok.target);
     if (state.ways.privateTarget?.(tok.target, ctx.file)) {
-      const alias = tok.alias?.trim() ?? "";
+      const keep = safePrivateLinkWords(tok.alias, tok.target);
       state.omissions.add("vault-link");
-      if (alias && alias !== name) flow.push(makeTextRun(alias, activeMarks));
+      if (keep) flow.push(makeTextRun(keep, activeMarks));
       return;
     }
     const words = tok.alias?.trim() || (tok.heading ? name + " > " + tok.heading : name);
@@ -530,9 +531,9 @@ export async function renderInlineRange(
         ? privateAddressName(address)
         : stripVaultPath(decodeUriSafe(address));
     if (!EXTERNAL_URL_RE.test(address) && !address.startsWith("#") && state.ways.privateTarget?.(decodeUriSafe(address), ctx.file)) {
-      const base = stripVaultPath(decodeUriSafe(address));
+      const words = safePrivateLinkWords(stillRunsToPlain(inner), decodeUriSafe(address));
       state.omissions.add("vault-link");
-      if (inner.length > 0 && stillRunsToPlain(inner).trim() !== base) flow.push(...inner);
+      if (words) flow.push(...inner);
       return;
     }
     const runs = inner.length > 0 ? inner : fallback ? [makeTextRun(fallback, activeMarks)] : [];
@@ -660,7 +661,7 @@ export async function resolvePicture(
       ...(height !== undefined ? { height } : {}),
     }, from);
     if (!res) {
-      state.omissions.add("picture-missing", 1, stripVaultPath(target));
+      state.omissions.add("picture-missing", 1, state.ways.privateTarget?.(target, from) ? undefined : stripVaultPath(target));
       return null;
     }
     const scaled = scalePictureDimensions(res.width, res.height, width, height);

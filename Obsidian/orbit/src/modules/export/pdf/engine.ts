@@ -6,7 +6,6 @@ import type {
 import { ExportSources, mergeOmissions } from "../prepare-word.ts";
 import { noteLanguage } from "../note.ts";
 import { describeOmission, OmissionLog, type ExportOmission } from "../note/omissions.ts";
-import { decodeUriSafe, IMAGE_EXT_RE, stripVaultPath } from "../note/flow.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -14,7 +13,7 @@ import {
   num, parsePageRange, sheetCss, type PageGeometry,
 } from "./layout.ts";
 import { buildPageRuleCss, fitWideContent, makeEl, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, checkEmbeds, cleanPdfMarkdown, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { applyPageLinks, checkEmbeds, cleanPdfMarkdown, cleanRenderedDom, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -342,36 +341,8 @@ export class PrintDocument {
     return mergeOmissions([this.#omissions.list(), extra]);
   }
 
-  private dropUnsharedEmbeds(root: HTMLElement, from: string): void {
-    for (const anchor of qsa<HTMLAnchorElement>(root, "a[href], a[data-href]")) {
-      const raw = ga(anchor, "data-href") || ga(anchor, "href") || "";
-      if (!raw || raw.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
-      const path = this.host.parseLinktext(decodeUriSafe(raw)).path;
-      if (!path) continue;
-      const resolved = this.host.resolveLink(path, from);
-      if (resolved && this.#sources.canInclude(resolved)) continue;
-      const base = path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
-      const label = (anchor.textContent || "").trim();
-      anchor.removeAttribute("href");
-      anchor.removeAttribute("data-href");
-      anchor.textContent = label && label !== base ? label : "";
-      this.#omissions.add("vault-link", 1);
-    }
-    for (const el of qsa(root, ".markdown-embed[src], .internal-embed[src], embed[src], source[src], video[src], audio[src]")) {
-      if (!el.parentNode) continue;
-      const src = ga(el, "src") || "";
-      if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) continue;
-      const path = this.host.parseLinktext(decodeUriSafe(src)).path;
-      if (!path) continue;
-      const resolved = this.host.resolveLink(path, from);
-      if (resolved && this.#sources.canInclude(resolved)) continue;
-      el.remove();
-      this.#omissions.add(IMAGE_EXT_RE.test(path) ? "picture-missing" : "embed-missing", 1, stripVaultPath(path));
-    }
-  }
-
   private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = await this.#sources.read(file);
+    const md = await this.#sources.readRoot(file);
     await checkEmbeds(md, file.path, this.host, this.#sources, this.#omissions);
     if (this.dead()) return;
     const clean = cleanPdfMarkdown(md, file.path, this.host, this.#sources);
@@ -381,7 +352,7 @@ export class PrintDocument {
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
     await this.host.renderMarkdown(clean.text, entry.sz, file.path, this.lifetime);
-    this.dropUnsharedEmbeds(entry.sz, file.path);
+    cleanRenderedDom(entry.sz, file.path, this.host, this.#sources, this.#omissions);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);

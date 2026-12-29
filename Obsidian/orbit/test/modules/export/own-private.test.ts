@@ -731,4 +731,3 @@ test("markdownFor computes source and target privacy from the caller turn look r
   await assert.rejects(agent.bundle(notesList, "Note", choices, { signal, onProgress() {} }), { code: "no-note" });
   assert.equal(reads, afterPerson, "agent turn never reads private note through host.shared");
 });
-

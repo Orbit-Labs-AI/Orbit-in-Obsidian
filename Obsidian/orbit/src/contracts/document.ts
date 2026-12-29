@@ -66,6 +66,18 @@ export function canIncludeExportTarget(path: string, scope: ExportPrivacy): bool
   return canRegisterPath(path) && scope === "shared";
 }
 
+export function exportPathPrivacy(
+  workspace: { readonly kind: "solo" | "team" } | undefined,
+  path: string,
+  register?: Pick<FileRegister, "privacy">,
+  eye?: Look,
+): ExportPrivacy {
+  const scope = register && eye ? register.privacy(path, eye) : pagePrivacy(workspace, path);
+  if (scope !== "unknown") return scope;
+  const fallback = pagePrivacy(workspace, path);
+  return fallback === "private" && workspace?.kind === "solo" ? "private" : scope;
+}
+
 export function privateVaultFolder(folder: string): boolean {
   const clean = folder.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
   return pagePrivacy({ kind: "solo" }, clean ? clean + "/note.md" : "note.md") === "private";
