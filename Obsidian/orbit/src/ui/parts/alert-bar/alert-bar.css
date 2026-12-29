@@ -70,6 +70,10 @@
     white-space: normal;
   }
 
+  .orbit-alert-bar-body .orbit-pair-half > .orbit-button {
+    justify-self: start;
+  }
+
   .orbit-alert-bar-body .orbit-native[data-cut] .orbit-shown {
     display: -webkit-box;
     overflow: hidden;
