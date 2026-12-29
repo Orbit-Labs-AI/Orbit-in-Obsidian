@@ -47,6 +47,8 @@ export class Exchange {
   readonly #open = new Set<string>();
   readonly #sending = new Set<string>();
   readonly #apart = new Map<string, string | null>();
+  readonly #decisions = new Map<"going" | "coming", string[]>();
+  #newLog = false;
   #tip = "";
   #started = false;
   #dirty = false;
@@ -115,10 +117,11 @@ export class Exchange {
         const first = !this.#started;
         await this.#ask(first, signal);
         this.#started = true;
+        this.#newLog = false;
         await this.#plan(signal);
         if (await this.#send(signal)) {
           await this.#bring(signal);
-          return;
+          if (!this.#newLog || ![...this.held.values()].includes("unexpected")) return;
         }
         if (tries === 5) throw new GitError("rejected");
         await pause(tries);
@@ -311,7 +314,15 @@ export class Exchange {
       else if (converted.has(path)) this.held.set(path, "type-off");
     }
     for (const path of remote) this.held.set(path, "type-off");
+    this.#decisions.set(way, files.filter(file => file.gone && !this.held.has(file.path)).map(file => file.path));
     return turned;
+  }
+
+  #delivered() {
+    for (const [way, paths] of this.#decisions) if (paths.length && paths.every(path => this.#way(path) === "settled")) {
+      this.#guard!.delivered(way);
+      this.#decisions.delete(way);
+    }
   }
 
   async #logs(files: Moving[], signal: AbortSignal) {
@@ -371,6 +382,7 @@ export class Exchange {
       } finally { this.#sending.clear(); }
       await passed("pushed");
       for (const path of names) {
+        this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
       }
@@ -378,6 +390,7 @@ export class Exchange {
       this.#dirty = true;
       this.#settle();
       await this.#save(signal);
+      this.#delivered();
       port.proven();
     }
     return true;
@@ -431,6 +444,7 @@ export class Exchange {
       if (!put) { this.touch(path); if (note && isNote(path)) this.held.set(path, "open"); return; }
       this.#apart.delete(path);
       this.#dirty = true;
+      this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
       brought.push(bytes ? { path } : { path, gone: true });
       await passed("landed");
       if (brought.length === 500) port.brought(brought.splice(0), false);
@@ -450,6 +464,7 @@ export class Exchange {
     this.#settle();
     await this.#save(signal);
     await folder.finish();
+    this.#delivered();
   }
 
   async #clashes(signal: AbortSignal) {

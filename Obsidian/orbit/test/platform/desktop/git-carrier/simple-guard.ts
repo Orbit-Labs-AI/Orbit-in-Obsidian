@@ -10,6 +10,6 @@ const simple = async (files: readonly Moving[]) => {
   return held;
 };
 export const simpleGuard: Guard = {
-  going: simple, coming: simple, generation: 0, ignoresChanged() {},
+  going: simple, coming: simple, generation: 0, ignoresChanged() {}, delivered() {},
   privacy: (_, ignored) => ignored === null ? "unknown" : ignored ? "private" : "shared",
 };

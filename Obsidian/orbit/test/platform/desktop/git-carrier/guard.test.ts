@@ -111,13 +111,13 @@ test("a lost log piece is judged against the exact surviving records of its devi
     }
     return simpleGuard.going(files, signal);
   };
-  const guard: Guard = { ...simpleGuard, going: check("send"), coming: check("land") };
+  const guard: Guard = { ...simpleGuard, going: check("send"), coming: check("land"), delivered: direction => seen.push(direction) };
   const [a, b] = await Promise.all(["A", "B"].map(name => s.add(name, { guard })));
   await Promise.all([a!.now(), b!.now()]);
   await a!.remove(lost);
   await a!.now();
   await b!.now();
-  assert.deepEqual(seen, ["send", "land"]);
+  assert.deepEqual(seen, ["send", "going", "land", "coming"]);
   assert.equal(await b!.read(lost), null);
 });
 
