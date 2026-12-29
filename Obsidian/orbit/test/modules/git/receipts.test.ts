@@ -115,6 +115,9 @@ test("record only the desk's exact proof, never echo it, and keep local progress
 
 test("the phone needs a trusted signer for this vault after offline restart and forgets its time after revocation", { tags: ["git.live-backup"] }, async t => {
   const pc = await machine(t, "computer"), phone = await machine(t, "phone");
+  assert.deepEqual(await phone.status(), { local: null, receipt: null });
+  let arrivals = 0;
+  phone.orbit.me.on(backupChanged, () => { arrivals++; });
   await pc.record(await pc.sign(true));
   await pc.orbit.still();
   for (const [path, value] of pc.disk.data) phone.disk.data.set(path, value);
@@ -122,14 +125,18 @@ test("the phone needs a trusted signer for this vault after offline restart and 
   await phone.orbit.caughtUp();
   await phone.orbit.still();
   assert.deepEqual(await phone.status(), { local: null, receipt: null });
+  assert.ok(arrivals > 0);
   const key = pc.host.key!;
   await phone.orbit.me.call(trustDevice, { key }, { press: phone.orbit.press() });
   await phone.orbit.still();
   assert.deepEqual(await phone.status(), { local: null, receipt: { at, partial: true } });
   await phone.restart();
   assert.deepEqual((await phone.status()).receipt, { at, partial: true });
+  let revocations = 0;
+  phone.orbit.me.on(backupChanged, () => { revocations++; });
   await phone.orbit.me.call(removeDevice, { key }, { press: phone.orbit.press() });
   await phone.orbit.still();
+  assert.ok(revocations > 0);
   assert.equal((await phone.status()).receipt, null);
 });
 
