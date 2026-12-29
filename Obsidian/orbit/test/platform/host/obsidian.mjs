@@ -25,7 +25,7 @@ async function enable(host) {
     return {
       form: host.form, keeps: host.disk.keeps, id: host.device.id, key: host.device.key,
       person: orbit.person, author: host.person.id, name: host.person.name,
-      stored: orbit.me.get(settings, "orbit@me")?.values ?? {},
+      stored: orbit.me.get(settings, "orbit@" + (orbit.me.workspace.kind === "solo" ? "me" : orbit.person))?.values ?? {},
       problems: orbit.problems.map(problem => problem.where),
     };
   });
@@ -115,7 +115,7 @@ async function writeFailures(host) {
   const failures = await host.eval(async () => {
     const fs = require("node:fs/promises"), rename = fs.rename;
     const { orbit } = window.app.plugins.plugins.orbit.running;
-    const errors = [];
+    const errors = [], shown = [];
     try {
       for (const code of ["ENOSPC", "EACCES"]) {
         fs.rename = async (from, to) => {
@@ -125,9 +125,10 @@ async function writeFailures(host) {
         try {
           await orbit.me.call(orbit.named("runtime.switch-module"), { module: code, on: false, for: "person" }, { press: orbit.press() });
         } catch (error) { errors.push(error.message); }
+        shown.push([...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" "), ...errors);
       }
     } finally { fs.rename = rename; }
-    return { errors, notices: [...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" ") };
+    return { errors, notices: shown.join(" ") };
   });
   assert.equal(failures.errors.length, 2);
   assert.match(failures.notices, /Free space|腾出空间/);
@@ -213,7 +214,7 @@ async function refused(host, expected) {
     const running = window.app.plugins.plugins.orbit.running;
     if (running?.orbit.person !== person || !running.host.device.key) return;
     const settings = running.orbit.part("orbit").of.collections[0];
-    return { id: running.host.device.id, key: running.host.device.key, stored: running.orbit.me.get(settings, "orbit@me")?.values ?? {} };
+    return { id: running.host.device.id, key: running.host.device.key, stored: running.orbit.me.get(settings, "orbit@" + (running.orbit.me.workspace.kind === "solo" ? "me" : person))?.values ?? {} };
   }, [expected.person], { timeout: 10000, label: "explicit author recovery" });
   assert.notEqual(recovered.key, expected.key);
   assert.notEqual(recovered.id, expected.id);
