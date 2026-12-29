@@ -23,12 +23,12 @@ export default implement(activityModule, context => {
   let sources: readonly Source[] = [], turns = 0;
   context.items(happened, all => { sources = all; });
 
-  const fitting = (eye: Eye, { period, who, what, where, search, concerns }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns"]?: unknown }) => {
+  const fitting = (eye: Eye, { period, who, what, where, search, concerns, own }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns" | "own"]?: unknown }) => {
     const people = who as readonly string[] | undefined, kinds = what as readonly string[] | undefined, place = where as string | undefined, asked = foldText(search as string ?? "").trim();
-    const by = (one: Happened) => (id: string): boolean => id === "me" ? Boolean(one.by && !one.by.agent && things.isMine(one.by.person)) : id === "mine" ? one.from === "mine" : id === "agents" ? Boolean(one.by?.agent)
+    const byHand = (one: Happened) => Boolean(one.by && !one.by.agent && things.isMine(one.by.person)), by = (one: Happened) => (id: string): boolean => id === "me" ? byHand(one) : id === "mine" ? one.from === "mine" : id === "agents" ? Boolean(one.by?.agent)
       : id === "others" ? one.from === "others" : id === "outside" ? one.from === "outside" : id === whoOf(one);
     const holds = (one: Happened) => [one.title, one.under, one.path, one.says.zh, one.says.en, one.by?.agent, one.by && eye.nameOf(one.by.person)].some(part => part && foldText(part).includes(asked));
-    return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns) && (!people?.length || people.some(by(one)))
+    return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns) && (own !== false || !byHand(one)) && (!people?.length || people.some(by(one)))
       && (!kinds?.length || kinds.some(id => id === one.event || one.event.startsWith(`${id}.`)))
       && (!place || one.place === place || one.item === place || one.path === place || Boolean(one.place?.startsWith(`${place}/`))) && (!asked || holds(one));
   };
@@ -51,7 +51,7 @@ export default implement(activityModule, context => {
             why: error => error instanceof Refusal ? context.say(error.says) : String(error),
           });
           const lines = each ? found.lines : gathered(found.lines, weigh(things.events, eye)).map(({ parts: _, key: __, ...line }) => line);
-          return { ...found, lines, arrived, who: [...who].map(([id, by]) => ({ id, ...by })), what: [...what].map(([event, name]) => ({ event, name })) };
+          return { ...found, lines, arrived, partial: found.since !== null && Date.parse(found.since) >= began, who: [...who].map(([id, by]) => ({ id, ...by })), what: [...what].map(([event, name]) => ({ event, name })) };
         } finally { context.work.forget(alarm); }
       },
       markSeen(tx, { arrived }) {

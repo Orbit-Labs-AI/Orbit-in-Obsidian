@@ -19,7 +19,7 @@ const LOOKED = 5_000, REST = 1_000, STEP = 100, FULL = 30, FILLS = 4, NEAR = 900
 const words = {
   title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
   when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
-  concerns: ["只看与我有关的", "Only what concerns me"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
+  concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
   many: ["“{title}”等 {n} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["仅自己可见", "Only you can see it"], untitled: ["没有标题", "Untitled"],
   by: ["来源", "By"], at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
@@ -35,6 +35,8 @@ const why = (template: Words, error: unknown): Words => fill(template, { why: er
 const listed = (all: readonly Words[]): Words => [all.map(one => one[0]).join("，"), all.map(one => one[1]).join(", ")];
 const isPeriod = (id: unknown): id is Period => typeof id === "string" && Object.hasOwn(periods, id);
 const isGrouping = (id: unknown): id is Grouping => typeof id === "string" && Object.hasOwn(groupings, id);
+/** In a team he sees what the others and the agents did, and his own hands only when he asks for them. Alone there is nobody to tell them from. */
+export const asksFor = ({ own, ...filters }: Filters, team: boolean): Filters => team && !own && !filters.who?.length ? { ...filters, own: false } : filters;
 
 export const page = (context: Context, things: Things): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
@@ -55,7 +57,8 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
 
     // What is asked, and what has been read of it
 
-    const asked = derived((): Filters => { const { search: _, ...others } = filters.value, typed = search.value.trim(); return typed ? { ...others, search: typed } : others; });
+    const chosen = derived((): Filters => { const { search: _, ...others } = filters.value, typed = search.value.trim(); return typed ? { ...others, search: typed } : others; });
+    const asked = derived(() => asksFor(chosen.value, team));
     const question = () => ({ ...asked.peek(), each: true, limit: STEP });
     const ask = async (more: { readonly before?: string; readonly soon?: boolean }) => (await stay.call(listActivity, { ...question(), ...more })).out;
     const result = surface.answer<Answer>(listActivity, () => { turn.value; sources.value; return { ...asked.value, each: true, soon: true, limit: STEP }; });
@@ -81,7 +84,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     // The visit: what he has looked at for a while counts as seen once he leaves
 
     let looking = 0, since = 0, seen: string | null = null;
-    const whole = () => { const { period = "all", ...others } = asked.peek(); return (period === "all" || period === "fresh") && Object.values(others).every(one => one === undefined || Array.isArray(one) && !one.length); };
+    const whole = () => { const { period = "all", own: _, ...others } = asked.peek(); return (period === "all" || period === "fresh") && Object.values(others).every(one => one === undefined || Array.isArray(one) && !one.length); };
     const note = () => { if (looking && context.now() - since + spent >= LOOKED && whole() && reel.answer) seen = reel.answer.arrived; };
     let spent = 0, stop: (() => void) | null = null, inSight = false;
     const look = () => {
@@ -143,12 +146,13 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       onPress: menu(() => [choice(`${id}.any`, none, !now.length, set(null)), ...all.map(one => choice(`${id}.${one.id}`, one.label, now.includes(one.id), set(now.includes(one.id) ? null : one.id)))]),
     });
     const more = (): readonly Line[] => {
-      const { period = "all", who: by = [], what = [], where, concerns } = filters.peek();
+      const { period = "all", who: by = [], what = [], where, concerns, own } = filters.peek();
       return [
         { id: "activity.when", label: words.when, note: pair(periods[period]), section: "change", onPress: menu(() => (Object.keys(periods) as Period[]).map(id => choice(`when.${id}`, pair(periods[id]), id === period, { period: id }))) },
         sub("who", words.who, words.everybody, by, people(), id => ({ who: id ? [id] : [] })), sub("what", words.what, words.anything, what, kinds(), id => ({ what: id ? [id] : [] })),
         sub("where", words.where, words.anywhere, where ? [where] : [], places(), id => ({ where: id })),
         { id: "activity.concerns", label: words.concerns, checked: Boolean(concerns), section: "change", onPress: () => change({ concerns: !concerns }) },
+        ...team ? [{ id: "activity.own", label: words.own, checked: Boolean(own), section: "change" as const, onPress: () => change({ own: !own }) }] : [],
         { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), icon: id === group.peek() ? "check" : undefined, onPress: () => { group.value = id; } }))) },
         { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
       ];
@@ -173,7 +177,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       const press = sources.peek().find(one => one.id === line.source)?.code?.opens?.(line, stay);
       if (press) return guarded(() => stay.call(press.by, press.input));
     };
-    life.effect(() => { screen.keep?.({ filters: asked.value, group: group.value } as never); });
+    life.effect(() => { screen.keep?.({ filters: chosen.value, group: group.value } as never); });
     life.on(el, "scroll", event => { const at = event.target as HTMLElement; if (at.scrollHeight - at.scrollTop - at.clientHeight < NEAR) reel.older(); }, { capture: true, passive: true });
 
     let rows: readonly Row[] = [], drawn: readonly Listed[] | null = null, heads: readonly Group[] = [], under: Grouping | null = null;
@@ -194,11 +198,12 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     return () => {
       tick.value;
       settle();
-      const failed = result.error.value ?? reel.failed, { answer } = reel, narrow = narrowed(), fresh = rows.some(row => row.line.fresh), oldest = reel.lines.at(-1)?.at, newest = reel.lines[0]?.at;
-      const gap = reel.since, everywhere = gap !== null && (!newest || gap >= newest), begins = gap !== null && !everywhere && (!reel.more || oldest !== undefined && oldest < gap);
+      const failed = result.error.value ?? reel.failed, { answer } = reel, narrow = narrowed(), fresh = rows.some(row => row.line.fresh), oldest = reel.lines.at(-1)?.at;
+      const gap = reel.since, partial = Boolean(answer?.partial), begins = gap !== null && !partial && (!reel.more || oldest !== undefined && oldest < gap);
       const nameOfSource = (id: string): Words => { const one = sources.value.find(source => source.id === id); return one ? pair(one.data.name) : asWritten(id); };
       const nothing = (): Child => narrow
         ? h(EmptyState, { reason: filters.value.period === "fresh" ? words.noneNew : words.noFit, kind: "filtered", primary: { label: words.all, onPress: clear } })
+        : asked.value.own === false && answer?.who.some(one => !one.agent && one.person === stay.me) ? h(EmptyState, { reason: words.noOthers, icon: "activity", primary: { label: words.own, onPress: () => change({ own: true }) } })
         : h(EmptyState, { reason: words.none, detail: words.first, icon: "activity" });
       return h(Page, {
         title: words.title,
@@ -209,7 +214,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
           problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
           !!failed && h(AlertBar, { tone: "crit", text: why(words.failed, failed), exits: [again] }),
           ...(answer?.missing ?? []).map(({ source, why: reason, late }) => late ? sentence(fill(words.late, { name: nameOfSource(source) }), {}) : h(AlertBar, { tone: "warn", text: fill(words.missing, { name: nameOfSource(source), why: reason }), exits: [again] })),
-          everywhere && answer && sentence(words.gaps, {}),
+          partial && sentence(words.gaps, {}),
         ],
         foot: answer && (reel.reading || reel.more && rows.length < FULL || begins) && h(FootLine, {}, [
           reel.reading ? sentence(words.reading, {}) : begins && sentence(fill(words.before, { day: format(gap!, { month: "long", day: "numeric" }) }), {}),

@@ -4,6 +4,7 @@ import { comments, createComment, deleteComment, resolveThread, threads } from "
 import { createProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, reopenTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { World } from "../../kit/world/world.ts";
+import { asksFor } from "../../../src/modules/activity/page.ts";
 import { DAY, desk, HOUR, told } from "./fixture.ts";
 
 const quick = { timeout: 45_000 };
@@ -86,6 +87,14 @@ test("filters by time, by who, by kind, by place and by words", quick, async () 
   assert.deepEqual(await titles({ where: project }), ["Print the map", "Old one", "Harbour guide"]);
   assert.deepEqual(await titles({ search: "HARBOUR map" }), []);
   assert.deepEqual(await titles({ search: "the MAP" }), ["Print the map"]);
+  assert.deepEqual(await titles({ own: false }), ["Print the map", "Old one"], "what he did himself stays out if he doesn’t want it");
   const { who, what } = await list({ period: "today" });
   assert.deepEqual([who.map(one => one.id).sort(), what.map(one => one.event)], [["ada", "ada/alphaino"], ["task.created"]]);
+});
+
+test("in a team the page shows what the others and the agents did, and his own only when he asks for it or for somebody; alone it shows everything", () => {
+  assert.deepEqual(asksFor({ period: "week" }, true), { period: "week", own: false });
+  assert.deepEqual(asksFor({ period: "week", own: true }, true), { period: "week" });
+  assert.deepEqual(asksFor({ who: ["me"] }, true), { who: ["me"] });
+  assert.deepEqual([asksFor({}, false), asksFor({ own: true }, false)], [{}, {}]);
 });

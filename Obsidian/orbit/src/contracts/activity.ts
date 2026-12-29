@@ -133,6 +133,7 @@ const filters = {
   where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
   search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
   concerns: maybe(flag({ zh: "只看与使用者有关的", en: "Only what concerns the person" })),
+  own: maybe(flag({ zh: "false 时不列使用者亲手做的；不写则都列出", en: "false leaves out what the person did with his own hands; without it that is listed too" })),
 };
 const listed = shape({ ...has, source: text(100, { zh: "由谁给出", en: "What gave it" }) });
 export type Listed = Of<typeof listed>;
@@ -152,6 +153,7 @@ export const listActivity = operation({
     who: list(shape({ id: text(170), person: orNull(person), agent }), 1_000, { zh: "这段时间里都有谁", en: "Everybody who did something in this time" }),
     what: list(shape({ event: text(100), name: shape({ zh: text(300), en: text(300) }) }), 300, { zh: "这段时间里有哪几种事", en: "The kinds of things that happened in this time" }),
     since: orNull(moment({ zh: "这之后的记录完整；为空时没有缺失", en: "Everything after this is here; empty if nothing is missing" })),
+    partial: flag({ zh: "有些改动还没到达这台设备，或无法读取", en: "Some changes haven't reached this device or can't be read" }),
     arrived: text(limits.arrived), missing: list(shape({ source: text(100), why: text(2_000), late: flag({ zh: "还在读取", en: "It is still being read" }) }), limits.sources, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
   }),
   example: { input: { period: "today", limit: 20 } },
