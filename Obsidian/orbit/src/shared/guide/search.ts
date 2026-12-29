@@ -1,6 +1,6 @@
 import { createMatchIndex, foldText, type MatchEntry } from "../match/index.ts";
-import { guideAccess, headingAnchor } from "./audience.ts";
-import type { GuideBody, GuideLanguage, GuideMeta, GuidePageMeta, GuideSearchHit, GuideSection, GuideWhenEnv } from "./types.ts";
+import { guideAccess, headingAnchor, type GuideWhenEnv } from "./audience.ts";
+import type { GuideBody, GuideLanguage, GuideMeta, GuidePageMeta, GuideSearchHit, GuideSection } from "./book.ts";
 
 interface IndexedGuideItem {
   readonly page: GuidePageMeta;

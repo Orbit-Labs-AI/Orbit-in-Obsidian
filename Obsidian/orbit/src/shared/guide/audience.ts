@@ -1,4 +1,5 @@
 import type { When } from "../../contracts/system-reader.ts";
+import { audienceRank, guideOwners } from "./book.ts";
 import type {
   GuideAudience,
   GuideBody,
@@ -13,8 +14,16 @@ import type {
   GuideResolution,
   GuideSection,
   GuideTarget,
-  GuideWhenEnv,
-} from "./types.ts";
+} from "./book.ts";
+
+export interface GuideWhenEnv {
+  readonly workspace: "solo" | "team";
+  readonly role?: "maintainer" | undefined;
+  readonly device?: "computer" | "phone" | undefined;
+  readonly carrier?: "git" | "obsidian-sync" | null | undefined;
+  readonly activeModules?: ReadonlySet<string> | undefined;
+  readonly allows?: ((when: When) => boolean) | undefined;
+}
 
 export function audienceWhen(audience: GuideAudience): When | undefined {
   if (audience === "team") return { workspace: "team" };
@@ -43,30 +52,6 @@ export function headingAnchor(heading: string): string {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "")
     .replace(/\s/g, "-");
-}
-
-function audienceRank(audience: GuideAudience): number {
-  return audience === "maintainer" ? 2 : audience === "team" ? 1 : 0;
-}
-
-export function guideOwners(meta: GuideMeta): GuideOwners {
-  const owners: Record<string, GuideOwner[]> = Object.create(null);
-  const written = new Set(meta.written);
-  const plain = new Set(meta.plain);
-  const groups = new Map(meta.groups.map(group => [group.id, group.for]));
-  for (const page of meta.pages) {
-    if (!written.has(page.id)) continue;
-    const group = groups.get(page.group);
-    if (!group) continue;
-    for (const section of page.sections) {
-      const audience = audienceRank(group) > audienceRank(section.for) ? group : section.for;
-      const owner: GuideOwner = [page.id, section.id, audience];
-      for (const feature of section.owns) {
-        if (!plain.has(feature)) (owners[feature] ??= []).push(owner);
-      }
-    }
-  }
-  return owners;
 }
 
 export function guideOwnerFor(owners: GuideOwners, env: GuideWhenEnv, features: readonly string[]): GuideOwnerLink | null {

@@ -1,8 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { guideOwners } from "../src/shared/guide/audience.ts";
-import type { GuideBody, GuideMeta, GuidePageMeta, GuidePageText, PackedGuide } from "../src/shared/guide/types.ts";
+import { guideOwners, type GuideBody, type GuideMeta, type GuidePageMeta, type GuidePageText, type PackedGuide } from "../src/shared/guide/book.ts";
 import type { PagesBook } from "./docs/types.ts";
 
 const IMAGE_REF = /!\[[^\]]*\]\(([^)\s]+\.svg)\)/gi;
@@ -25,15 +24,6 @@ export function emptyPackedGuide(): PackedGuide {
   };
   const body: GuideBody = { pages: {}, drawings: {} };
   return { v: 1, owners: {}, meta: compressJson(meta), body: compressJson(body) };
-}
-
-export function guideInputFiles(repoRoot: string): string[] {
-  const guideDir = join(repoRoot, "docs", "guide");
-  if (!existsSync(guideDir)) return [];
-  return readdirSync(guideDir)
-    .filter(name => name === "pages.json" || name.endsWith(".md") || name.endsWith(".svg"))
-    .sort()
-    .map(name => `docs/guide/${name}`);
 }
 
 export function packGuide(repoRoot: string): PackedGuide {

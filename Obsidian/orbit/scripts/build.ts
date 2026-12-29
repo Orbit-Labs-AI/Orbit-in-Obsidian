@@ -3,7 +3,7 @@ import { builtinModules } from "node:module";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build, type Metafile } from "esbuild";
-import { guideInputFiles, packGuide } from "./guide-pack.ts";
+import { packGuide } from "./guide-pack.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
@@ -27,7 +27,7 @@ export function workerEntries(dir: string) {
 
 export function bundleInputs(dir: string, changed: string[]) {
   const assets = changed.filter(file => file.startsWith("src/") && (file.endsWith(".css") || file.startsWith("src/workers/")));
-  const guides = guideInputFiles(resolve(dir, "../.."));
+  const guides = changed.filter(file => /^\.\.\/\.\.\/docs\/guide\/(?:pages\.json|[^/]+\.(?:md|svg))$/.test(file));
   return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets, ...guides];
 }
 

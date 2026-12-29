@@ -1,4 +1,5 @@
-export { audienceWhen, guideAccess, guideOwnerFor, guideOwners, headingAnchor, matchesGuideWhen, type GuideAccess } from "./audience.ts";
+export { audienceWhen, guideAccess, guideOwnerFor, headingAnchor, matchesGuideWhen, type GuideAccess, type GuideWhenEnv } from "./audience.ts";
+export { guideOwners } from "./book.ts";
 export { createGuideSearcher, searchGuide } from "./search.ts";
 export { adaptGuideMarkdown, formatDeviceKey, parseGuideLink, type AdaptGuideOptions } from "./shortcuts.ts";
 export type {
@@ -20,6 +21,5 @@ export type {
   GuideSearchHit,
   GuideSection,
   GuideTarget,
-  GuideWhenEnv,
   PackedGuide,
-} from "./types.ts";
+} from "./book.ts";

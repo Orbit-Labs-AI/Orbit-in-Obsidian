@@ -1,4 +1,4 @@
-import type { GuideDeviceHotkeys, GuideLanguage, GuidePlatform } from "./types.ts";
+import type { GuideDeviceHotkeys, GuideLanguage, GuidePlatform } from "./book.ts";
 
 export interface AdaptGuideOptions {
   readonly language: GuideLanguage;
