@@ -4,6 +4,7 @@
     z-index: calc(var(--layer-modal, 50) + 1);
     display: grid;
     gap: 6px;
+    block-size: auto;
     inline-size: min(24rem, calc(100vw - 16px));
     max-block-size: calc(100vh - 16px);
     padding: 12px 14px;

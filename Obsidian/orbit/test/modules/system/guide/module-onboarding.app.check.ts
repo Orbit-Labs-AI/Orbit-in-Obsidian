@@ -54,16 +54,14 @@ const noCard = async (label: string, ms = 800) => { await sleep(ms); const found
 const cardButton = (label: string) => [...document.querySelectorAll<HTMLElement>(".orbit-coach-card button")].find(one => one.getClientRects().length && one.innerText.trim() === label);
 const hasCardButton = (label: string) => [...document.querySelectorAll<HTMLElement>(".orbit-coach-card button")].some(one => one.getClientRects().length && one.innerText.trim() === label);
 const pressCard = (label: string) => hand.reach(`the coach button ${label}`, cardButton, label);
+const hasButton = (label: string) => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && one.innerText.trim() === label);
+const guideButton = (label: string) => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length && one.innerText.trim() === label);
+const guideFold = () => [...document.querySelectorAll<HTMLElement>(".orbit-disclosure button")].find(one => one.getClientRects().length && ["modules, replay any time", "个模块，随时可以重看", "Module guides", "模块操作引导"].some(words => one.innerText.includes(words)));
 const guideAction = async (label: string) => {
-  await hand.until("the module guides launcher", () => [...document.querySelectorAll<HTMLElement>(".orbit-disclosure")].some(one => one.innerText.includes("Module guides") || one.getAttribute("aria-label")?.includes("Module guides")));
-  if (!await hand.run(hasCardButton, label)) {
-    await hand.reach("the module guides fold", () => {
-      const disclosure = [...document.querySelectorAll<HTMLElement>(".orbit-disclosure")].find(one => one.innerText.includes("Module guides") || one.getAttribute("aria-label")?.includes("Module guides"));
-      return disclosure?.querySelector<HTMLElement>("button");
-    });
-  }
-  await hand.until(`${label} stands in the guide`, cardButton, label);
-  await hand.reach(label, cardButton, label);
+  await hand.until("the module guides launcher", () => [...document.querySelectorAll<HTMLElement>(".orbit-disclosure button")].some(one => ["modules, replay any time", "个模块，随时可以重看"].some(words => one.innerText.includes(words))));
+  if (!await hand.run(hasButton, label)) await hand.reach("the module guides fold", guideFold);
+  await hand.until(`${label} stands in the guide`, hasButton, label);
+  await hand.reach(label, guideButton, label);
 };
 const capture = async (name: string) => {
   await sleep(450);
@@ -116,7 +114,7 @@ step("after a reload the seen Board guide stays away", async () => {
 
 step("the first opening of Settings and of Export triggers their own contextual tours cleanly", async () => {
   await call("config.open");
-  await hand.until("the settings of Orbit", () => !!document.querySelector(".modal.mod-settings .orbit-settings"));
+  await hand.until("the settings of Orbit", () => !!document.querySelector(".modal.mod-settings"));
   const settings = await waitCard("the Settings coach card");
   assert.equal(settings.badge, "Settings and hybrid sync");
   assert.equal(settings.counter, "Step 1 of 4");
@@ -132,7 +130,7 @@ step("the first opening of Settings and of Export triggers their own contextual 
   await hand.run(() => { (window as any).app.setting?.close?.(); });
   await hand.until("the settings have closed", () => !document.querySelector(".modal.mod-settings"));
   await call("config.open");
-  await hand.until("the settings again", () => !!document.querySelector(".modal.mod-settings .orbit-settings"));
+  await hand.until("the settings again", () => !!document.querySelector(".modal.mod-settings"));
   await noCard("Settings does not come again once seen");
   await hand.run(() => { (window as any).app.setting?.close?.(); });
   await hand.until("the settings have closed again", () => !document.querySelector(".modal.mod-settings"));
@@ -185,7 +183,7 @@ step("light high-DPI pictures in English and Chinese show the live card on Board
   await capture("onboarding-board-en.png");
   await pressCard("Skip");
   await call("config.open");
-  await hand.until("the settings for the English picture", () => !!document.querySelector(".modal.mod-settings .orbit-settings"));
+  await hand.until("the settings for the English picture", () => !!document.querySelector(".modal.mod-settings"));
   const englishSettings = await waitCard("the English Settings card");
   assert.equal(englishSettings.counter, "Step 1 of 4");
   await capture("onboarding-settings-en.png");
@@ -200,7 +198,7 @@ step("light high-DPI pictures in English and Chinese show the live card on Board
   await openGuide();
   await call("system.reset-module-guides");
   await call("board.open");
-  await hand.until("the Chinese board", () => [...document.querySelectorAll<HTMLElement>(".orbit-page-title")].some(one => one.innerText.includes("全部任务") || one.innerText.includes("任务")));
+  await hand.until("the Chinese board", () => !!document.querySelector(".orbit-page"));
   const chineseBoard = await waitCard("the Chinese Board card");
   assert.equal(chineseBoard.badge, "看板与视图");
   assert.equal(chineseBoard.counter, "步骤 1 / 5");
@@ -208,7 +206,7 @@ step("light high-DPI pictures in English and Chinese show the live card on Board
   await capture("onboarding-board-zh.png");
   await pressCard("跳过");
   await call("config.open");
-  await hand.until("the settings for the Chinese picture", () => !!document.querySelector(".modal.mod-settings .orbit-settings"));
+  await hand.until("the settings for the Chinese picture", () => !!document.querySelector(".modal.mod-settings"));
   const chineseSettings = await waitCard("the Chinese Settings card");
   assert.equal(chineseSettings.badge, "统一设置中心与混合同步");
   assert.equal(chineseSettings.counter, "步骤 1 / 4");
@@ -248,4 +246,5 @@ step("on an emulated phone the coach card docks at the bottom without clipping o
 
 await walk(session, hand, "module onboarding", async () => {
   await hand.until("Obsidian and Orbit run", running);
+  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
 }, steps);
