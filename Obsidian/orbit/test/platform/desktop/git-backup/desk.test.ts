@@ -9,7 +9,6 @@ import { projection } from "../../../../src/platform/host/storage.ts";
 import { simpleGuard } from "../git-carrier/simple-guard.ts";
 import { handClock, shared } from "../git-carrier/two.ts";
 
-const tags = ["git.live-backup", "git.auto-cycle", "git.safe-stops"];
 const backup: GitChoice = { backup: true, sync: false, runner: "orbit", branch: "", interval: 10, program: "", probe: null };
 const sync = { ...backup, backup: false, sync: true };
 
@@ -46,7 +45,7 @@ async function device(t: TestContext) {
     cost: () => ({ opens, checks }), now: () => desk.now(t.signal) };
 }
 
-test("no writer starts for dual, invalid, disabled or handed-back device settings", { tags }, async t => {
+test("no writer starts for dual, invalid, disabled or handed-back device settings", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { carrier, use, pass, now, cost } = await device(t);
   carrier.use(true, simpleGuard);
   for (const choice of [{ ...backup, sync: true }, { ...backup, interval: 0 }, { ...backup, backup: false }, { ...backup, runner: "obsidian-git" as const }]) {
@@ -60,7 +59,7 @@ test("no writer starts for dual, invalid, disabled or handed-back device setting
   }
 });
 
-test("the existing edit window, hold and reconnect drive backup without announcing delivery or polling", { tags }, async t => {
+test("the existing edit window, hold and reconnect drive backup without announcing delivery or polling", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { carrier, desk, use, pass, edit, there, now, cost, settled, road } = await device(t);
   use(backup);
   const [one, two] = await Promise.all([now(), now()]);
@@ -100,7 +99,7 @@ test("the existing edit window, hold and reconnect drive backup without announci
   assert.equal(await there("show", "orbit/history:Plan.md"), "offline");
 });
 
-test("a mode switch cancels a journaled send and waits for the old owner to release the worktree", { tags }, async t => {
+test("a mode switch cancels a journaled send and waits for the old owner to release the worktree", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { carrier, desk, local, root, use, now, there } = await device(t);
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const save = local.write;

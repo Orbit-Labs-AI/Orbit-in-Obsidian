@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { backupProof, device } from "../../../src/platform/host/device.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
+import { syncVault } from "../../../src/platform/obsidian-sync/borrowed.ts";
+
+test("only the confirmed Sync vault ID scopes a backup receipt, signed for that purpose alone", { tags: ["git.live-backup"] }, async () => {
+  const sync = { initialized: true, vaultId: "private-id", getRemoteVaultId: () => "private-id" };
+  const plugin = { enabled: true, instance: sync };
+  const app = { internalPlugins: { plugins: { sync: plugin } }, vault: { getName: () => "same name" } };
+  const identity = await device(projection());
+  const proof = backupProof(() => syncVault(app), identity);
+  const vault = await proof.scope();
+  assert.match(vault!, /^[a-f0-9]{64}$/);
+  const fields = { vault, commit: "a".repeat(40), at: "2026-12-29T09:00:00.000Z", partial: false };
+  const line = JSON.stringify(fields);
+  const signed = await proof.sign(line);
+  assert.ok(signed);
+  const key = await crypto.subtle.importKey("raw", Buffer.from(signed.key, "base64url"), "Ed25519", false, ["verify"]);
+  const verify = (name: string) => crypto.subtle.verify("Ed25519", key, Buffer.from(signed.signature, "base64url"), Buffer.from("orbit/" + name + "/1\n" + line));
+  assert.ok(await verify("git-backup"));
+  assert.ok(!await verify("identity"));
+  await assert.rejects(proof.sign(JSON.stringify({ ...fields, path: "Plan.md" })));
+  sync.vaultId = "another";
+  assert.equal(await proof.scope(), null);
+  assert.equal(await proof.sign(line), null);
+  sync.getRemoteVaultId = () => "another";
+  assert.notEqual(await proof.scope(), vault);
+  assert.equal(await proof.sign(line), null);
+  plugin.enabled = false;
+  assert.equal(await proof.scope(), null);
+  assert.equal(syncVault({ vault: app.vault }), null);
+});

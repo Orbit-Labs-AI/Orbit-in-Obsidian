@@ -184,11 +184,12 @@ export class GitCarrier implements Carrier, Transport {
   async #request(signal: AbortSignal) {
     signal.throwIfAborted();
     const done = Promise.withResolvers<void>();
-    this.#waiters.push(done.resolve);
-    signal.addEventListener("abort", () => done.resolve(), { once: true });
+    const finish = () => done.resolve();
+    this.#waiters.push(finish);
+    signal.addEventListener("abort", finish, { once: true });
     this.#arm(0, { all: true });
     await done.promise;
-    signal.removeEventListener("abort", done.resolve);
+    signal.removeEventListener("abort", finish);
     signal.throwIfAborted();
   }
 

@@ -35,7 +35,7 @@ export function incomingNotes(pages: Place["pages"], blocked: (path: string) => 
   };
 }
 
-export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): GitCarrier {
+export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   const { vault, workspace } = app;
   function blocked(path: string): boolean {
     let found = false;
@@ -45,10 +45,11 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
     });
     return found;
   }
-  const carrier = new GitCarrier({
+  const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
     ...incomingNotes(pages, blocked),
-  });
+  };
+  const carrier = new GitCarrier(options);
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
     win.addEventListener("compositionend", () => carrier.closed(), { signal, capture: true });
@@ -60,5 +61,5 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
   window.addEventListener("online", () => carrier.online(), { signal });
   const refs = [workspace.on("window-open", (_, win) => attend(win)), workspace.on("layout-change", () => carrier.closed())];
   signal.addEventListener("abort", () => { for (const ref of refs) workspace.offref(ref); }, { once: true });
-  return carrier;
+  return { carrier, options };
 }

@@ -8,7 +8,6 @@ import { Recorder, type RecordHost } from "../../../../src/platform/desktop/git-
 import { simpleGuard } from "../git-carrier/simple-guard.ts";
 import { clock, shared } from "../git-carrier/two.ts";
 
-const tags = ["git.live-backup", "git.auto-cycle", "git.safe-stops"];
 const binding = "c".repeat(64), vault = "d".repeat(64);
 const history = "orbit/history";
 const refs = "refs/orbit/backup/" + binding + "/history/";
@@ -54,7 +53,7 @@ async function lab(t: TestContext) {
   return { writer, log, there, tip, seed, at, road };
 }
 
-test("two computers keep independent roots and never move the staged index, checkout or upstream", { tags }, async t => {
+test("two computers keep independent roots and never move the staged index, checkout or upstream", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, log, there, tip, seed, at } = await lab(t);
   const a = await writer("Alice"), b = await writer("Bob");
   await a.write("Plan.md", "staged");
@@ -94,7 +93,7 @@ test("two computers keep independent roots and never move the staged index, chec
   assert.equal(await a.git("rev-parse", refs + "confirmed"), await tip());
 });
 
-test("Sync never proves deletion; a vanished remote is not recreated, even after restart", { tags }, async t => {
+test("Sync never proves deletion; a vanished remote is not recreated, even after restart", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, there, tip } = await lab(t);
   const a = await writer("Alice", true);
   const one = a.start();
@@ -115,7 +114,24 @@ test("Sync never proves deletion; a vanished remote is not recreated, even after
   assert.equal(await a.git("show", saved + ":Plan.md"), "old");
 });
 
-test("a kill before publication leaves a proposal, not a receipt; restart scans changed bytes", { tags }, async t => {
+test("only an explicit deletion of the previously observed blob can remove a note outside mixed mode", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
+  const { writer, tip, there } = await lab(t);
+  const a = await writer("Alice"), one = a.start();
+  await a.write("Keep.md", "kept");
+  await one.run(t.signal);
+  const saved = await tip();
+  await rm(join(a.root, "Plan.md"));
+  await one.run(t.signal);
+  assert.equal(await tip(), saved);
+  await a.write("Plan.md", "old");
+  await one.run(t.signal);
+  await rm(join(a.root, "Plan.md"));
+  await one.run(t.signal, { paths: ["Plan.md"], deleted: ["Plan.md"] });
+  assert.equal(await there("ls-tree", "--name-only", history), "Keep.md");
+  assert.equal(await there("show", saved + ":Plan.md"), "old");
+});
+
+test("a kill before publication leaves a proposal, not a receipt; restart scans changed bytes", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, log, there } = await lab(t);
   const a = await writer("Alice");
   const one = a.start();
@@ -134,7 +150,7 @@ test("a kill before publication leaves a proposal, not a receipt; restart scans 
   assert.equal(log.length, 1);
 });
 
-test("a lost answer confirms only the journaled candidate, even if a colleague advanced it", { tags }, async t => {
+test("a lost answer confirms only the journaled candidate, even if a colleague advanced it", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, there, tip, at, seed } = await lab(t);
   const a = await writer("Alice"), one = a.start();
   a.interrupt(async entry => { if (entry.confirmed && !entry.pending) throw new Error("quit"); });
@@ -160,7 +176,7 @@ test("a lost answer confirms only the journaled candidate, even if a colleague a
   await assert.rejects(a.read("Their.md"), { code: "ENOENT" });
 });
 
-test("a collision in the approval window never takes a foreign parent", { tags }, async t => {
+test("a collision in the approval window never takes a foreign parent", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, tip, there } = await lab(t);
   const a = await writer("Alice");
   const other = await tip("main");
@@ -174,8 +190,24 @@ test("a collision in the approval window never takes a foreign parent", { tags }
   assert.equal(await there("rev-list", "--count", one.checkpoint!.branch), "1");
 });
 
+test("six competing creations exhaust the retry budget without replacing any winner", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
+  const { writer, log, there, tip } = await lab(t);
+  const a = await writer("Alice"), other = await tip("main");
+  const branches = new Set<string>();
+  a.interrupt(async entry => {
+    if (entry.pending) {
+      branches.add(entry.branch);
+      await there("update-ref", "refs/heads/" + entry.branch, other);
+    }
+  });
+  await assert.rejects(a.start().run(t.signal), { kind: "rejected" });
+  assert.equal(branches.size, 6);
+  for (const branch of branches) assert.equal(await tip(branch), other);
+  assert.equal(log.length, 0);
+});
+
 for (const what of ["binding", "hold", "guard", "owner", "bytes", "rules"] as const) {
-  test("no publication or confirmation when " + what + " changes after the proposal", { tags }, async t => {
+  test("no publication or confirmation when " + what + " changes after the proposal", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
     const { writer, log, there, seed, at } = await lab(t);
     const a = await writer("Alice"), one = a.start();
     a.interrupt(async entry => {
@@ -197,7 +229,7 @@ for (const what of ["binding", "hold", "guard", "owner", "bytes", "rules"] as co
   });
 }
 
-test("a missing vault identity and two recorders cannot produce a false receipt", { tags }, async t => {
+test("a missing vault identity and two recorders cannot produce a false receipt", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
   const { writer, log, tip } = await lab(t);
   const a = await writer("Alice"), first = a.start(), second = a.start();
   a.source.scope = async () => null;

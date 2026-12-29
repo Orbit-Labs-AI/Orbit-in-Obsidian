@@ -1,7 +1,8 @@
 import {
-  collection, command, event, flag, key, list, maybe, moment, one, operation, orNull, service, setting, settingsPart, shape, signal,
+  collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, setting, settingsPart, shape, signal,
   text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values, type When,
 } from "../kernel/index.ts";
+import { startsWithOrbit } from "./config.ts";
 import type { Guard } from "./guard.ts";
 import { surroundings } from "./services.ts";
 import { heldPage, heldReasons, phases, stopCauses } from "./sync.ts";
@@ -291,7 +292,10 @@ export const gitParts = {
     recordReceipt, restoreGitTimers, reviewGit, updateIgnoreBlock,
   },
   events: [receiptRecorded], signals: [backupChanged],
-  gives: [command(backUpNow, { when: computer }), backupsPage, command(openBackups), backupSummary],
+  gives: [
+    give(startsWithOrbit, { id: "git.boot", feature: "git.live-backup", data: null, when: computer }),
+    command(backUpNow, { when: computer }), backupsPage, command(openBackups), backupSummary,
+  ],
   skill: {
     en: "Read git.backup-status before git.backup-now. A backup receipt is not proof of sync. Only the person confirms a destination or changes local Git setup.",
     zh: "先用 git.backup-status 查看状态，再调用 git.backup-now。回执不代表同步完成。备份位置和本机 Git 设置只能由本人确认。",

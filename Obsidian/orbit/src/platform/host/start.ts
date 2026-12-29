@@ -1,9 +1,11 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
+import { receiptScope } from "../../contracts/git-backup.ts";
 import { transport } from "../../contracts/sync.ts";
+import { syncVault } from "../obsidian-sync/borrowed.ts";
 import { offer as provide, Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { clock } from "./clock.ts";
-import { device, hash, person, random } from "./device.ts";
+import { backupProof, device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
@@ -13,20 +15,20 @@ import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean) => void) {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const brought = (path: string) => { if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6)); else arrived(path); };
-  const notify = (path: string, folder = false) => { touched(path, folder); brought(path); };
+  const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
     vault.on("modify", file => notify(file.path)),
-    vault.on("delete", file => notify(file.path, "children" in file)),
+    vault.on("delete", file => notify(file.path, "children" in file, true)),
     vault.on("rename", (file, old) => { notify(old, "children" in file); notify(file.path); }),
     (vault as Events).on("raw", path => {
       if (typeof path !== "string") return;
       if (path.startsWith(vault.configDir + "/")) arrived(path);
-      else if (path.includes(".git")) touched(path, false);
+      else if (path.includes(".git")) touched(path, false, false);
     }),
   ];
   life.addEventListener("abort", () => { for (const ref of refs) vault.offref(ref); }, { once: true });
@@ -179,8 +181,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       options.restart();
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
-    const git = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
-    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, { folder }));
+    const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
+    const git = gitHost?.carrier;
+    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder, deleted) => git?.touched(path, { folder, deleted }));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
@@ -213,7 +216,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       },
       async remove(path) {
         await files.remove(path);
-        git?.touched("Orbit/" + path, { byOrbit: true });
+        git?.touched("Orbit/" + path, { byOrbit: true, deleted: true });
       },
       async list(folder, _, also) {
         const before = cleanBefore;
@@ -231,7 +234,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, ...(git && { services: [...setup.services ?? [], provide(transport, git)] }), workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    const proof = backupProof(() => syncVault(app), identity);
+    const services = [...setup.services ?? [], provide(receiptScope, { current: proof.scope })];
+    if (git) services.push(provide(transport, git));
+    orbit = await Orbit.open(kernel(host), modules, { ...setup, services, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
     carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);
     const offer = memory.registration?.offer;

@@ -8,9 +8,8 @@ import { lab, openLocalGit } from "../git/lab.ts";
 
 const info = { author: { name: "Writer", email: "writer@example.invalid" }, message: "Notes", at: 1_800_000_000_000 };
 const page = (path: string, text: string) => ({ path, bytes: Buffer.from(text) });
-const tags = ["git.live-backup", "git.safe-stops"];
 
-test("a quit after journaling keeps a private proposal, never a remote save", { tags }, async t => {
+test("a quit after journaling keeps a private proposal, never a remote save", { tags: ["git.live-backup", "git.safe-stops"] }, async t => {
   const { root, home, at, git } = await lab(t);
   const remote = join(home, "remote");
   await at(home, "init", "-q", "--bare", remote);
@@ -31,7 +30,7 @@ test("a quit after journaling keeps a private proposal, never a remote save", { 
   assert.equal(await at(remote, "for-each-ref"), "");
 });
 
-test("a new receipt or an appended receipt is not another edit, but a real edit alongside it is", { tags }, async t => {
+test("a new receipt or an appended receipt is not another edit, but a real edit alongside it is", { tags: ["git.live-backup", "git.safe-stops"] }, async t => {
   const { root, write } = await lab(t);
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
