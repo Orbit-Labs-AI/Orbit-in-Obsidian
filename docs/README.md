@@ -41,6 +41,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | --- | --- |
 | [Write and rearrange](guide/write.md) | How do I insert, paste, move and reuse things while I write? |
 | [Comment on a note](guide/comment.md) | How do I write something beside a text without changing it? |
+| [Show links as cards](guide/cards.md) | How do I show a link as a card, and what does Orbit fetch for it? |
 | [Draw diagrams and maps](guide/diagrams.md) | How do I draw a diagram, a heatmap or a map of my folders? |
 | [Make a PDF or Word document](guide/export.md) | How do I turn a note into a good-looking file? |
 

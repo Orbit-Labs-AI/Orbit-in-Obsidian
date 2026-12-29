@@ -4,6 +4,7 @@ import {
   cardDiagnostics,
   cardFailures,
   cardModule,
+  checkCards,
   deleteCache,
   fetchOnline,
   namedLinks,
@@ -25,6 +26,9 @@ import { makeDesk } from "./desk.ts";
 import { Pictures } from "./pictures.ts";
 import { picturesOf } from "./draw/media.ts";
 import { findCardLinks } from "./links.ts";
+import { makeCheckCards } from "./check.ts";
+import { keptLines } from "./kept.ts";
+import { drawLookDialog } from "./sample.ts";
 import { canAutoFetch, resolveCard, type CardClock } from "./sources.ts";
 import { cacheable, CardStore, type CacheEntry, type CardBacking, type FailureEntry } from "./store.ts";
 
@@ -295,12 +299,28 @@ export default implement(cardModule, context => {
       ...(res.state === "refused" && res.reason ? { reason: res.reason } : {}) };
   };
 
+  const checkHandler = makeCheckCards({
+    setting: context.setting,
+    workspace: () => context.workspace,
+    canEditTeam: turn => turn.may(updateSettings, { set: {}, for: "team" }).yes,
+    webChannel,
+    exclusions: policy.exclusions,
+    failureOf: refId => {
+      const row = context.get(cardFailures, cacheKey(refId));
+      if (!row || row.state === "clear") return undefined;
+      return { state: row.state, at: row.at, count: row.count, ...(row.reason ? { reason: row.reason } : {}) };
+    },
+    cachedOf: refId => Boolean(context.get(cardCache, cacheKey(refId))),
+    readNote: policy.readForCheck,
+  });
+
   const editing = cardEditing(context);
   const openMenu = putCards(context, view.desk, policy.skipped);
   return {
     desk: view.desk,
-    gives: { "card.notes": editing.give },
+    gives: { "card.notes": editing.give, "card.kept": keptLines, "card.look": drawLookDialog },
     operations: {
+      checkCards: { run: checkHandler },
       openMenu,
       updateCard: { run: editing.run },
       async listCards({ text, path, named }) {

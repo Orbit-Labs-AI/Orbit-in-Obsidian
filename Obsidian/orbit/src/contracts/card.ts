@@ -61,7 +61,13 @@ const failureFields = { refId: text(300), state: one(["error", "gone", "connect"
 const clampOld = (min: number, max: number) => (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.round(Math.min(max, Math.max(min, old))) : undefined;
 const asFlag = (old: Json) => typeof old === "boolean" ? old : undefined;
 const oneOf = <const T extends string>(...options: readonly T[]) => (old: Json) => options.find(option => option === old);
-const invertOffline = (old: Json) => typeof old === "boolean" ? !old : old === "true" || old === "1" ? false : old === "false" ? true : undefined;
+export const invertOffline = (old: Json): boolean | undefined => old === null || old === false || old === "false" ? true : old === true || old === "true" || old === "1" ? false : undefined;
+export const readShowIn = (livePreview?: Json, readingView?: Json): "both" | "reading" | "preview" | "off" | undefined => {
+  const hasLive = typeof livePreview === "boolean", hasRead = typeof readingView === "boolean";
+  if (!hasLive && !hasRead) return undefined;
+  const live = hasLive ? livePreview : true, reading = hasRead ? readingView : true;
+  return live && reading ? "both" : !live && reading ? "reading" : live ? "preview" : "off";
+};
 
 export const cardCache = collection({
   id: "card.cache", feature: "card.cache", name: { zh: "链接卡片缓存", en: "Link card cache" },
@@ -84,13 +90,13 @@ export const cacheLimit = setting({
   },
 });
 export const fetchOnline = setting({
-  id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: true, for: "device", level: "main", at: "writing/everyday", order: 30,
+  id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: false, for: "device", level: "main", at: "writing/everyday", order: 30,
   name: { zh: "联网加载链接卡片", en: "Fetch link cards online" }, what: { zh: "加载时，网站会看到这台设备的网络地址。", en: "While a card loads, the website sees the network address of this device." },
   words: [{ zh: "离线 联网 缓存 网络 网页卡片不出来", en: "offline online fetch network cache link cards not loading" }, { zh: "网页卡片一直加载不出来 离线模式", en: "link cards stuck offline mode" }],
   replaces: [{ key: "personal/orbit-tweet-card/setting/offline", read: invertOffline }, { key: "team/orbit-tweet-card/setting/offline", read: invertOffline }],
   says: {
     on: { zh: "这台设备{会联网加载}链接卡片。", en: "This device {goes online} to load link cards." },
-    off: { zh: "这台设备{只在你点按时}联网加载链接卡片，其余只显示已经保存的。", en: "This device loads link cards {only when you press them} and shows the ones it has kept." },
+    off: { zh: "这台设备{不自动联网}，只显示已经保存的链接卡片。你粘贴的网址和点按的卡片都会直接加载。", en: "This device {stays offline} and shows only the link cards it has kept. Links you paste and cards you press load in any case." },
   },
 });
 export const namedLinks = setting({
@@ -363,12 +369,18 @@ const cardLine = whole(1, 1_000_000, { zh: "第几行，从 1 数起", en: "Whic
 const said = shape({ zh: text(500), en: text(500) });
 const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
 export const checkCards = operation({
-  id: "card.check", feature: "card.refused-reason", does: "read", agent: "may",
+  id: "card.check", feature: "card.refused-reason", does: "reach", agent: "may",
   name: { zh: "检查链接卡片为什么没有出现", en: "Check why link cards don't appear" },
   what: { zh: "逐条说明一篇笔记里的链接为什么显示或没有显示为链接卡片：是否单独成行、网站有没有拒绝、笔记是否已归档。", en: "Says for the links of a note why each appears as a link card or doesn't: alone on its line, refused by the site, or in an archived note." },
   input: shape({ note: maybe(cardNote, { zh: "哪篇笔记；不写就只看设置和网络", en: "The note; without it only the settings and the network are looked at" }) }),
   output: shape({ findings: list(shape({ id: text(80), fine: flag(), says: said, fix: maybe(shape({ operation: text(100), input: json(), name: said })) }), 50) }),
+  refuses: { "no-note": noNote },
   example: { input: { note: "Reading/Links.md" } },
+  says: ({ note }, language, nameOf) => {
+    if (!note) return language === "zh" ? "检查链接卡片设置和网络状态" : "Check link card settings and network";
+    const name = note.startsWith("file:") ? nameOf(note) : note;
+    return language === "zh" ? `检查“${name}”的链接卡片` : `Check link cards of "${name}"`;
+  },
 });
 export const copyLink = operation({
   id: "card.copy-link", feature: "card.menu", does: "read", agent: "never", uses: [clipboard],
@@ -461,15 +473,15 @@ export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
   needs: [docmodelModule], uses: [surroundings],
-  collections: [cardCache, cardFailures], operations: { copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, openMenu, refreshCards, setCache, setOnline, statusCard, takeOver, updateCard },
-  gives: [give(managedNotes, { id: "card.notes", feature: "card.agent", data: {} }), menuCommand, refreshCommand, onlineCommand, give(startsWithOrbit, { id: "card.start", feature: "card.show", data: null }), give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } }), toggleCommand, toggleInMenu],
+  collections: [cardCache, cardFailures], operations: { checkCards, copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, openMenu, refreshCards, setCache, setOnline, statusCard, takeOver, updateCard },
+  gives: [give(managedNotes, { id: "card.notes", feature: "card.agent", data: {} }), menuCommand, refreshCommand, onlineCommand, give(startsWithOrbit, { id: "card.start", feature: "card.show", data: null }), give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } }), toggleCommand, toggleInMenu, keptPart, lookDialog],
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,
   ],
   points: [cardDiagnostics, githubSources, pathExclusions],
   skill: {
-    zh: "用 card.list 查看笔记里的链接卡片，用 card.update 切换链接与卡片或调整宽度，用 card.refresh 刷新卡片；切换离线状态用 card.set-online，先经本人同意。",
-    en: "Use card.list to see link cards in a note, card.update to switch between a link and a card or set its width, and card.refresh to renew them; use card.set-online (with the person's yes) to toggle online loading.",
+    zh: "用 card.check 排查链接卡片未显示的原因，用 card.list 列出链接，用 card.update 切换链接与卡片或调整宽度。用 card.get、card.fetch 或 card.refresh 读取或刷新卡片，用 card.status 和 card.delete-cache 查看或清除本机缓存。用 card.set-online 切换联网状态前须征得本人同意。",
+    en: "Use card.check to explain missing cards, card.list to find links, and card.update to switch between a link and a card or set its width. Use card.get, card.fetch or card.refresh to load or refresh cards, and card.status and card.delete-cache to inspect or clear the device cache. Get consent before toggling online loading with card.set-online.",
   },
 });

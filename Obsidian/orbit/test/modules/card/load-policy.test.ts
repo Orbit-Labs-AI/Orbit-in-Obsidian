@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  cardModule, fetchCard, getCard, githubSources, loadCard, pathExclusions, refreshCards,
+  cardModule, fetchCard, getCard, githubSources, loadCard, pathExclusions, refreshCards, setOnline,
   type GitHubSource, type PathExclusion,
 } from "../../../src/contracts/card.ts";
 import { web } from "../../../src/contracts/services.ts";
@@ -57,6 +57,7 @@ async function reading(t: TestContext, options: {
   device.setup = () => ({ ...setup, services: [...setup.services!, offer(web, channel)] });
   const orbit = await device.open();
   t.after(async () => { stop.abort(); await device.close(); });
+  await world.finish(orbit.me.call(setOnline, { online: true }));
   return { device, world, orbit, sent };
 }
 

@@ -37,6 +37,7 @@ test("passing a card costs no request, rest loads it once, measurements wait and
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
   t.after(() => device.close());
+  await world.finish(orbit.me.call(setOnline, { online: true }));
   const { handlers } = await world.finish(orbit.part("card").start());
   const desk = (handlers as { desk: CardDesk }).desk;
   const ref = desk.ref(guide.url, "card", false, guide.path)!;
@@ -74,6 +75,7 @@ test("card.get shows saved words while a stale card renews and after refusal or 
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
   t.after(() => device.close());
+  await world.finish(orbit.me.call(setOnline, { online: true }));
   await world.finish(orbit.me.call(getCard, guide));
   world.now += 8 * 86_400_000;
   const slow = Promise.withResolvers<never>();
@@ -151,6 +153,7 @@ test("only a checked note link may leave through an agent, and private notes, mi
   device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, fake.service)] });
   const orbit = await device.open();
   t.after(() => device.close());
+  await world.finish(orbit.me.call(setOnline, { online: true }));
   await world.finish(orbit.part("agent").start());
   const run = context.use(agentEntry).open({ from: orbit.me, agent: { id: "robot", session: "first", model: "local" }, bounds: () => ({ yes: true }), signal: context.signal });
   await assert.rejects(world.finish(run.call(setCache, {})), { code: "person-only" });

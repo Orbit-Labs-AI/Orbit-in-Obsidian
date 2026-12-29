@@ -38,6 +38,7 @@
 | --- | --- |
 | [写作和调整内容](guide/write.zh-CN.md) | 写作时怎样插入、粘贴、移动和复用内容？ |
 | [给笔记写评论](guide/comment.zh-CN.md) | 怎样在文字旁边写下想法，而不修改正文？ |
+| [把链接显示成卡片](guide/cards.zh-CN.md) | 怎样把链接显示成卡片，Orbit 会为它读取什么？ |
 | [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
 | [导出 PDF 和 Word](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
 

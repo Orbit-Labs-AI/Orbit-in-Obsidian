@@ -67,7 +67,14 @@ export function cardPolicy(context: Context, changed: () => void) {
     const links = findCardLinks(note.text, { named: context.setting(namedLinks) });
     return { path: note.path, links, refused, current: () => notes.of(note.path) === snapshot && !skipped(note.path) };
   }
-  return { wait, read, skipped, source: () => github.items[0] ?? null };
+  async function readForCheck(file: string, turn: Speaker) {
+    const notes = (await moments.wait())[0];
+    if (!notes) throw new Refusal("no-note", { en: "There is no such note.", zh: "没有这篇笔记。" });
+    const note = await notes.read({ file }, turn);
+    await exclusions.wait();
+    return note;
+  }
+  return { wait, read, readForCheck, skipped, exclusions: () => exclusions.items, source: () => github.items[0] ?? null };
 }
 
 export async function refresh(

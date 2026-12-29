@@ -73,6 +73,8 @@ function makeFakeHost() {
   const host: Host = {
     ...fakeFrame(),
     language: signal("en"),
+    hands: signal({ form: "computer" as const, keyboard: "keys" as const }),
+    back: () => () => {},
     clock,
     keep: { read: () => null, write: () => true },
     icon: () => null,

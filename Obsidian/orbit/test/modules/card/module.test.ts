@@ -85,6 +85,8 @@ test("web service is required for online fetches; absent web or generic net keep
   await world.finish(orbit2.caughtUp());
   t.after(async () => { await world.finish(orbit2.close()); });
 
+  assert.equal((await world.finish(orbit2.me.call(statusCard, {}))).out.online, false);
+  await world.finish(orbit2.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
   const autoBlocked = await world.finish(orbit2.me.call(getCard, { url: "https://example.com/phone", titled: true }));
   assert.equal(autoBlocked.out.state, "press");
   assert.equal(fakeWeb.requests.length, 0);
@@ -157,6 +159,7 @@ test("archive at any depth and vault exclusions block both listCards and getCard
   assert.equal(firstIgnored.out.state, "refused");
   assert.equal(fakeWeb.requests.length, 0);
   await world.finish(orbit.caughtUp());
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   for (const path of ["Archive/2025.md", "Project/Archive/report.md", "团队/归档/log.md", "Ignored/report.md", "Private/Notes.md"]) {
     const checked = await world.finish(orbit.me.call(listCards, { text: '[Guide](https://example.com/guide "card")', path }));
@@ -223,6 +226,7 @@ test("single cache enforces MRU, limit changes including 0, atomic deleteCache, 
   const device = makeDevice();
   let orbit = await device.open();
   t.after(async () => { await device.close(); });
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   assert.equal((await world.finish(orbit.me.call(statusCard, {}))).out.cached, 0);
   const wBefore = device.local.count.write;
@@ -320,6 +324,7 @@ test("failures and gone are remembered across restarts, failed renewals show kep
   device.setup = () => ({ language, workspace: { kind: "solo", name: "" }, services: [offer(webService, fakeWeb.service)] });
   let orbit = await device.open();
   t.after(async () => { await device.close(); });
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://example.com/keep", titled: true }))).out.state, "ok");
   world.now += 8 * 86_400_000;
@@ -424,9 +429,12 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
   const orbit = await device.open();
   await world.finish(orbit.part(bridge.module.of.id).start());
   t.after(async () => { await device.close(); });
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   const snap = (language: "zh" | "en"): Surroundings => ({
     language,
+    platform: "mac",
+    system: "mac",
     form: "computer",
     platform: "mac",
     system: "mac",
@@ -494,6 +502,7 @@ test("real public web channel reads short head of a 1 MiB page without rejecting
   device.setup = () => ({ language: "en", workspace: { kind: "solo", name: "" }, services: [offer(webService, realWeb)] });
   const orbit = await device.open();
   t.after(async () => { await device.close(); });
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   const ok = await world.finish(orbit.me.call(getCard, { url: "https://example.com/large", titled: true }));
   assert.equal(ok.out.state, "ok");
