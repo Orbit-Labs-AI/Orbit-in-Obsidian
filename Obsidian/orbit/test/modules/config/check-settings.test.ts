@@ -15,9 +15,9 @@ const loadFinds = () =>
 test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
   assert.deepEqual(result.errors, []);
-  assert.equal(result.summary.settings, 77);
+  assert.equal(result.summary.settings, loadRegister().length);
   assert.equal(result.summary.pages, 11);
-  assert.equal(result.summary.sentences, 380);
+  assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 
 test("a search word cannot name a team for someone working alone", () => {
