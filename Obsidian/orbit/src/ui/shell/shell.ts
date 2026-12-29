@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
-import { h, state, type Ground } from "../component.ts";
+import { h, state, type Child, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
@@ -233,16 +233,18 @@ export class Shell extends Component {
   }
 
   #dialog(declared: Declared, input: unknown) {
-    const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
+    const { what } = declared, given = state(pair(what.name)), heading = state<(() => Child) | null>(null), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
     const layer = openDialog(here, host.life, {
       key: input === undefined ? what.id : `${what.id}:${JSON.stringify(input)}`, width: (what.data as DialogData).size, start: {},
-      get title() { return title.value; },
+      get title() { return title.value; }, heading: () => heading.value?.(),
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
-        signal: ending.signal, input, title: words => { given.value = [words, words]; }, close: () => layer?.close("done"),
+        signal: ending.signal, input, title: words => { given.value = [words, words]; }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done"),
         draw: async (code, screen, stay) => {
           await code(screen, stay);
-          const window = layer?.element;
-          if (layer?.open && window && window.ownerDocument.activeElement === window) focusDialog(layer, [window.querySelector(".orbit-dialog-body")], { skipOnTouch: true });
+          layer?.life.frame(() => {
+            const { element, open } = layer;
+            if (open && element.ownerDocument.activeElement === element) focusDialog(layer, [".orbit-dialog-title", ".orbit-dialog-body"].map(part => element.querySelector(part)), { skipOnTouch: true });
+          });
         },
       }) }),
       onClose: () => ending.abort(),

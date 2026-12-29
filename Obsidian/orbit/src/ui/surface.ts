@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import type { Ground, Live } from "./component.ts";
+import type { Child, Ground, Live } from "./component.ts";
 import type { Host } from "./host.ts";
 import type { Life } from "./life.ts";
 import { assertWords, inLanguage, type Words } from "./words.ts";
@@ -16,6 +16,7 @@ export interface KernelScreen {
   readonly signal: AbortSignal;
   readonly input: unknown;
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   pressed(event: unknown): unknown;
   readonly host?: Host;
@@ -50,6 +51,8 @@ export interface Surface<Sc extends KernelScreen = KernelScreen, St extends Kern
   readonly life: Life;
   /** Keeps the screen title in step with the active language (and with live words, if given). */
   title(words: Words | Live<Words>): void;
+  /** Draws the title of its dialog, such as the field in which a new thing gets its name. False where the place has no title to draw. */
+  heading(draw: () => Child): boolean;
   /** Turns any kernel subscription (such as stay.live with full kernel inference) into a live signal owned by this surface. */
   watch<T>(subscribe: (show: (value: T) => void) => Stop, initial: T): Live<T>;
   /** Subscribes to rows of a collection; a function question re-subscribes when reactive inputs change. */
@@ -109,6 +112,13 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
         const current = isLive(words) ? words.value : words;
         screen.title(inLanguage(assertWords(current, "surface.title"), ground.host.language.value));
       });
+    },
+
+    heading(draw) {
+      if (!screen.heading) return false;
+      screen.heading(draw);
+      life.own(() => screen.heading?.(null));
+      return true;
     },
 
     watch<T>(subscribe: (show: (value: T) => void) => Stop, initial: T): Live<T> {

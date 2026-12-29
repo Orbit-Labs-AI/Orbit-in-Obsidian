@@ -35,6 +35,7 @@ export interface Seat {
   readonly lost?: boolean;
   readonly density?: "page" | "inline";
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
@@ -115,7 +116,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
     turn.on(alive.signal as EventTarget, "abort", () => { again.value += 1; });
     clear();
-    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
+    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, pressed, title: seat.title, ...seat.heading && { heading: seat.heading }, close: seat.close }, orbit.stay(orbit.me, signal));
   };
   life.own(clear);
   life.on(seat.signal as EventTarget, "abort", () => life.end());

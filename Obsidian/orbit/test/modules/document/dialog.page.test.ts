@@ -21,13 +21,16 @@ test("new note previews an existing folder, flags reserved names and offers auth
         }
         assert.fail(what + ": " + await page.run(() => document.body.innerText) + chrome.logs.slice(-4).join("\n"));
       };
-      await until(lang === "en" ? "Title" : "标题");
+      await until(lang === "en" ? "What is the note called?" : "笔记叫什么？");
+      assert.equal(await page.run(() => !!document.querySelector(".orbit-dialog-title input[type=text]")), true, "a new note gets its name where the title of the dialog stands");
       await page.click(await page.at(".orbit-dialog input[type=text]"));
       await page.type("CON");
       await until("Windows");
       await page.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input[type=text]")!.select());
       await page.type(lang === "en" ? "Plan" : "计划");
-      await until(lang === "en" ? "Harbour/Plan.md" : "港口/计划.md");
+      await until(lang === "en" ? "It goes into" : "放在");
+      await until(lang === "en" ? "Harbour" : "港口");
+      await page.run(() => new Promise<void>(done => { const look = () => /Windows/.test(document.body.innerText) ? setTimeout(look, 40) : done(); look(); }));
       assert.equal(await page.run(() => /合著|co-author/i.test(document.body.innerText)), team);
       const overflow = await page.run(() => {
         const box = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
