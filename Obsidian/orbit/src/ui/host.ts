@@ -139,13 +139,16 @@ export interface Pasting {
   instead?(pasted: Pasted): string | null;
   /** What else could be made of it. Answers at once and asks nobody. */
   offers(pasted: Pasted): readonly PasteOffer[];
+}
 /** One card beside the text of a note. */
 export interface MarginCard {
+  readonly id: string;
   /** Where its words begin in the text as it stands when the content is given, counted as in `Picked`; the strip takes it along while somebody types. null: it speaks of the whole note and stands at the top. */
   readonly at: number | null;
   /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
   readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" };
   readonly draw: () => Child;
+}
 /** All that stands beside one open note. */
 export interface MarginContent {
   readonly cards: readonly MarginCard[];
@@ -158,6 +161,7 @@ export interface MarginContent {
   readonly width: number;
   /** Only marks stand there. The text never moves unless this turns false, and that takes a press of the person. */
   readonly collapsed: boolean;
+}
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
 export interface NoteMargin {
   readonly path: Live<string>;
@@ -171,6 +175,7 @@ export interface NoteMargin {
   /** Somebody points at the strip or works in it. */
   readonly inUse: Live<boolean>;
   scrollTo(card: string): void;
+}
 export interface MarginOwner {
   readonly content: Live<MarginContent | null>;
   /** A press on a mark, with the place where a slip may open. */
