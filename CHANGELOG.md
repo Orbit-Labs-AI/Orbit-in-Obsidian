@@ -40,9 +40,11 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 ### Added
 
 - On supported computers, search by meaning offers EmbeddingGemma 2 for local use. You can check the licence and disk space, approve or stop the download, and remove the model.
+- After migration, team maintainers can review obsolete indexes and silent device markers in Maintenance and remove the approved files in one Git commit. A changed preview stops cleanup.
 
 ### Changed
 
+- The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
 - On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
 

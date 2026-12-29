@@ -109,7 +109,7 @@ export class Margins {
     const whole = (input: WindowInput) => h(Native, { key: input.thread ?? NEW, mount: (el, own) => {
       const run = ui.stay(own.signal);
       mount(ground.host, { el, input, signal: own.signal, title() {}, close: shut, pressed: ui.pressed, host: ground.host }, run, surface => {
-        const desk = discussionOf(around, surface, { ...input, embedded: true }, { backLabel: () => null, onBack: shut });
+        const desk = discussionOf(around, surface, input, { place: "margin", backLabel: () => null, onBack: shut });
         surface.life.effect(() => { const now = desk.shown.value; if (now && card.peek() === NEW) together(() => { card.value = now; begun.value = null; }); });
         return () => [
           desk.env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(desk.env.barrier.value) }),

@@ -352,7 +352,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `localEmbeddings` |
+| 权限 | 本人或 Agent；依赖服务 `localEmbeddings` |
 | 所属功能 | `model.search-models` |
 
 #### 输入
