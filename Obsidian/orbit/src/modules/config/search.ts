@@ -34,6 +34,7 @@ type Around = {
   pages(): ReadonlyMap<string, string>; commands(): readonly Line[];
   /** Opens what stands behind the fold of a page. */
   unfold(page: string): void;
+  pathOf?(id: string): readonly string[] | undefined;
 };
 
 const Cause = component({
@@ -63,7 +64,7 @@ const Cause = component({
       if (by.to === null) {
         const { page, advanced } = levelOf(setting);
         if (advanced) around.unfold(page.id);
-        return tab.open([page.id], setting.id);
+        return tab.open(around.pathOf?.(setting.id) ?? [page.id], setting.id);
       }
       const target = targetScopeOf(setting, stay.workspace);
       if (!target.writable || readExplain(stay, setting).locked) return look();
@@ -108,7 +109,7 @@ const Results = component({
     shown = typed;
     ui.life.after(0, () => tab.settle());
   });
-  const go = (page: PageId, advanced = false, row?: string) => () => { if (advanced) around.unfold(page); return tab.open([page], row); };
+  const go = (page: PageId, advanced = false, row?: string) => () => { if (advanced) around.unfold(page); return tab.open((row && around.pathOf?.(row)) || [page], row); };
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
       case "part": {

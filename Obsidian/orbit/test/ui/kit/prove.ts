@@ -1,3 +1,4 @@
+import type { FeatureId } from "../../kit/features.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Screen } from "./screen.ts";
 
@@ -7,7 +8,7 @@ export type Stage = {
   /** Opens a second window of the same program, or lets `open` do it; `window.other` is it. */
   popout(open?: () => unknown): Promise<Screen>;
 };
-export type Proof = { readonly name: string; run(stage: Stage): Promise<void> };
+export type Proof = { readonly name: string; readonly tags?: readonly FeatureId[]; run(stage: Stage): Promise<void> };
 
 /** Runs one proof and looks afterwards whether it left anything: this is checked every time, not only once. */
 export async function prove(proof: Proof, stage: Stage) {

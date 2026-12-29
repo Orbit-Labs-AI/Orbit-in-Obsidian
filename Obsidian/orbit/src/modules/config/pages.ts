@@ -12,7 +12,8 @@ export const PAGES: readonly Page[] = [
       topic(["ui.language"], "界面语言", "Orbit's language"),
       topic(["ui.look"], "窗口的外观", "the look of the window"),
       topic(["identity.workspace"], "这个仓库给谁用", "whom this vault is for"),
-      topic(["layout.text-width-default"], "笔记正文的宽度", "how wide note text is")
+      topic(["layout.text-width-default"], "笔记正文的宽度", "how wide note text is"),
+      topic(["task.default-due"], "新任务的默认截止日期", "when new tasks are due")
     ],
     "tells": "identity.workspace",
     "groups": [
@@ -33,7 +34,8 @@ export const PAGES: readonly Page[] = [
       {
         "id": "window",
         "level": "advanced",
-        "name": { zh: "窗口", en: "Window" }
+        "name": { zh: "窗口", en: "Window" },
+        "parts": [{ "part": "layout.window", "after": "layout.status-bar-entries" }]
       },
       {
         "id": "work",
@@ -42,6 +44,7 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
+      topic(["layout.window"], "窗口布局和标签页", "window layout and tabs"),
       topic(["layout.status-bar-entries"], "状态栏条目", "status bar items"),
       topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
       topic(["calendar.holidays"], "法定节假日标记", "public holiday markers"),
@@ -68,7 +71,7 @@ export const PAGES: readonly Page[] = [
     "icon": "refresh-cw",
     "name": { zh: "同步与备份", en: "Sync and backup" },
     "what": [
-      topic(["sync.", "obsidian-sync."], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
+      topic(["sync.", "obsidian-sync.", "git.backup"], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
       topic(["guard.", "sync.state"], "哪些文件保持私有、何时确认删除", "which files stay private and when to confirm deletions")
     ],
     "tells": "sync.method",
@@ -153,6 +156,7 @@ export const PAGES: readonly Page[] = [
     "advanced": [
       topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
       topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
+      topic(["split.member-folders"], "成员文件夹", "member folders"),
       topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
       archiveList,
       topic(["property.", "document.write-page-id"], "写进笔记的内容", "what is written into notes"),
@@ -169,7 +173,9 @@ export const PAGES: readonly Page[] = [
       topic(["card."], "链接卡片", "link cards"),
       topic(["cite."], "文献引用", "citations"),
       diagrams,
-      topic(["export."], "导出", "export")
+      topic(["export."], "导出", "export"),
+      topic(["lint."], "笔记检查", "note checks"),
+      topic(["template."], "模板", "templates")
     ],
     "groups": [
       {
@@ -221,7 +227,7 @@ export const PAGES: readonly Page[] = [
     "icon": "bell",
     "name": { zh: "通知", en: "Notifications" },
     "what": [
-      topic(["notify.", "calendar."], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
+      topic(["notify.", "calendar.", "forge.pull-news"], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
     ],
     "tells": "notify.system-banners",
     "module": "notify",
@@ -245,7 +251,7 @@ export const PAGES: readonly Page[] = [
         })
     ],
     "advanced": [
-      topic(["notify.group-minutes"], "多次修改怎样合成一条通知", "how several edits become one notification"),
+      topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours"),
       topic(["calendar.reminders-in"], "我的提醒放在哪里", "where my reminders stand")
     ],
     "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与提醒处理位置。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and where reminders appear. Changing these settings never deletes Inbox items.")
@@ -257,6 +263,7 @@ export const PAGES: readonly Page[] = [
     "what": [
       topic(["model.accounts"], "用哪个模型", "which model answers"),
       topic(["alphaino."], "AlphainO 怎样回答", "how AlphainO answers"),
+      topic(["memory.along", "memory.by-itself"], "Agent 会记住什么", "what agents remember"),
       topic(["model.month-limit"], "每月最多花多少", "what a month may cost"),
       topic(["agent.", "tool.approvals"], "Agent 什么时候可以自己动手", "what agents may do alone")
     ],
@@ -289,6 +296,7 @@ export const PAGES: readonly Page[] = [
         "says": words("控制 Agent 是否可以直接修改笔记与任务，以及具体允许执行的操作规则。", "Control whether agents can edit notes and tasks directly and which actions require approval."),
         "scope": "person"
       },
+      { "id": "chat", "level": "advanced", "name": { zh: "对话和记忆", en: "Chat and memory" } },
       advanced("runs", { zh: "运行参数", en: "Run limits" },
         words("配置发送快捷键、单次回答上限、并发数、最长运行时长与外部 Agent 程序路径。", "Configure send shortcuts, per-answer token limits, concurrency, run duration, and external agent paths."), {
           "as": "lines",
@@ -308,6 +316,7 @@ export const PAGES: readonly Page[] = [
     "tells": "model.accounts",
     "advanced": [
       topic(["alphaino.enter-sends"], "怎样发送", "how a message is sent"),
+      topic(["memory.most-along"], "一次提问带上几条记忆", "how many memories accompany a question"),
       topic(["model.longest-answer"], "一次回答多长", "how long an answer may get"),
       topic(["agent.at-once"], "同时处理几个请求", "how many requests run at once"),
       topic(["agent.daily-remote"], "每天接收多少成员请求", "daily requests from members"),

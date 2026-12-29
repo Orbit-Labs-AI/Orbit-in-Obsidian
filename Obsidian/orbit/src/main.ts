@@ -344,6 +344,7 @@ export default class OrbitPlugin extends Plugin {
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
+    let reload: (() => Promise<void> | undefined) | undefined;
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
@@ -359,7 +360,7 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
-      const shell = this.shell = active.addChild(new Shell(active, modules, language));
+      const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
       const services = await createHostServices({
         app: this.app, language: current,
         signal: this.#opening.signal,
@@ -420,7 +421,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -478,6 +479,7 @@ export default class OrbitPlugin extends Plugin {
         });
         this.#window = currentWindow;
         const running = this.#home = await currentWindow.ready;
+        await editor.ready;
         if (this.#closing || this.ready !== opening) return;
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
@@ -492,7 +494,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
-          shell.attach(running.orbit);
+          shell.attach(running.orbit, runtime.layout);
           if (recovered.length) shell.sayNote(recovered[0]!, recovered.length === 1
             ? ["已恢复笔记。", "Note recovered."]
             : [`已恢复 ${recovered.length} 篇笔记。`, `Recovered ${recovered.length} notes.`]);
@@ -562,6 +564,7 @@ export default class OrbitPlugin extends Plugin {
         await this.close();
       }).finally(() => { handoff?.resolve(); });
     };
+    reload = () => { restart(); return this.ready; };
     restart();
     await this.ready;
   }

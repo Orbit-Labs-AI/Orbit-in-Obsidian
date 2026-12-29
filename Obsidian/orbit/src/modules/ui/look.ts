@@ -1,6 +1,6 @@
 import { surroundings, surroundingsChanged, themeChanged, themes as host, type ThemeFile } from "../../contracts/services.ts";
 import { lookPart, looks, orbitTheme, setLook, updateLook } from "../../contracts/ui.ts";
-import type { Caller, Context, Language, Line, Lines, Look, Reach, Words } from "../../kernel/index.ts";
+import type { Caller, Context, Language, Line, Lines, Look, Reach, Stay, Words } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { due } from "./files.ts";
 import { samples, version } from "./theme.ts";
@@ -40,12 +40,25 @@ export function lookOf(context: Context) {
   };
   const remember = async (turn: Caller, theme: string) => { if (own(context) !== theme) await turn.call(updateLook, { own: theme }); };
 
+  let person: Stay | undefined;
+  const changed = (before: "orbit" | "own") => {
+    const after = themes.worn;
+    toast(ui.host.home, {
+      key: "ui.set-look", text: before === "own" ? ["已换成 Orbit 的外观。", "Switched to Orbit’s look."] : ["已换回自己的主题。", "Switched back to your theme."],
+      action: { label: ["撤销", "Undo"], onPress: async ({ event }) => {
+        if (themes.worn !== after || context.signal.aborted) return;
+        const press = ui.pressed(event);
+        await (person ??= ui.stay(context.signal)).call(setLook, { look: before }, press ? { press } : undefined);
+      } },
+    });
+  };
   const set: Reach<{ readonly look: "orbit" | "own" }, { before: "orbit" | "own"; theme: string; kept: readonly ThemeFile[] }, never> = {
     run: ({ look }, turn) => oneByOne(async () => {
       const { worn } = themes, theme = worn ?? "", before = theme === orbitTheme ? "orbit" : "own";
       if (look === "own") {
         const mine = own(turn);
         if (before === "orbit" || worn === null) await themes.wear(await themes.has(mine) ? mine : "");
+        if (before !== look) changed(before);
         return { before, theme, kept: [] };
       }
       const { kept, takeBack } = await renew();
@@ -56,6 +69,7 @@ export function lookOf(context: Context) {
         if ((error as { code?: string }).code !== "off") await takeBack?.();
         throw error;
       }
+      if (before !== look) changed(before);
       return { before, theme, kept };
     }, turn),
   };

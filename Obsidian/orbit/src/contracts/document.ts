@@ -263,11 +263,12 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
+  words: [{"zh":"排除 忽略 文件夹 扫描范围 模板 附件","en":"exclude ignore skip folder scan scope templates attachments"},{"zh":"模板里的待办出现在看板上","en":"template checkboxes show up on board"}],
   id: "document.excluded-folders", feature: "document.scan-scope", for: "person", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "不扫描的文件夹", en: "Excluded folders" },
-  what: { zh: "指定 Orbit 跳过扫描的文件夹（例如模板与附件目录）。这些目录中的笔记不会提取任务、提及或审阅，也不会自动写入作者属性，仍可正常阅读与评论。", en: "Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, while remaining readable and commentable." },
+  what: { zh: "指定 Orbit 跳过扫描的文件夹（例如模板与附件目录）。这些目录中的笔记不会提取任务、提及或审阅，也不会自动写入作者属性；你仍可自己编辑或在私密对话中请 Agent 修改。", en: "Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, but you can still edit them yourself or ask your agent in a private chat." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
     one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },

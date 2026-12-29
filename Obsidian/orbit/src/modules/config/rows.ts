@@ -34,6 +34,7 @@ import {
   component,
   fitBeside,
   h,
+  keepWords,
   menu,
   modOf,
   mount,
@@ -68,7 +69,7 @@ import {
   writeScopeOf,
   type SettingEnv,
 } from "./sentence.ts";
-import { entriesOf, problemOf } from "./value.ts";
+import { entriesOf } from "./value.ts";
 
 const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
@@ -185,12 +186,14 @@ export const SettingRowView = component({
   const current = state<SettingExplain>(initialExp);
   const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
   stored.value = String(initialExp.value ?? "");
+  const local = keepWords(ui.host, ["config", initialProps.setting.id, initialProps.stay.me]);
+  typed.value = local.read("draft:plain") as Typed | null;
   const keep: Keep = {
+    receipt: local.receipt,
     read: () => typed.peek(),
-    write: (_, held) => {
-      const text = (held as Typed | null)?.values.value;
-      typed.value = text === undefined || !text.trim() && problemOf(ui.props.peek().setting, text) ? null : held as Typed;
-      return true;
+    write(key, held) {
+      typed.value = held as Typed | null;
+      return local.write(key, held);
     },
   };
   const checked = state(Boolean(initialExp.value));
@@ -326,7 +329,11 @@ export const SettingRowView = component({
     const canUnlock = isMaintainer && exp.locked && setting.for !== "device";
     const canLock = isMaintainer && !exp.locked && canLockValue(setting, exp.value);
     const lockNote: Words | undefined = lockWords(exp, { canUnlock, value: shortValueOf(setting, exp.value, mod) }) ?? target.readOnlyReason;
-    const locked: Words | undefined = canUnlock ? target.readOnlyReason : lockNote;
+    const unsaved = typed.value && String(typed.value.values.value ?? "") || undefined;
+    const baseLocked = canUnlock ? target.readOnlyReason : lockNote;
+    const locked: Words | undefined = baseLocked && unsaved
+      ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
+      : baseLocked;
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
     const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
@@ -467,6 +474,7 @@ export const PartRowView = component({
     stay: s.own<SettingsStay>(),
     /** Given on the first page: there a choice stands in pictures, and what is marked beforehand waits here for the button. */
     offers: s.optional(s.own<Offers>()),
+    onEmpty: s.optional(s.own<(empty: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -480,6 +488,10 @@ export const PartRowView = component({
   /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
   const pictured = new Set<string>();
 
+  ui.life.effect(() => {
+    const empty = !failed.value && (lines.value === null ? !slow.value : lines.value.length === 0);
+    ui.props.peek().onEmpty?.(empty);
+  });
   const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
     try {
@@ -692,7 +704,20 @@ export function drawPartRow(
   part: SettingsPartItem,
 ): (into: unknown) => () => void {
   return into => {
-    const mounted = mount(host, into as Element, () => h(PartRowView, { part, stay }));
-    return () => mounted.end();
+    const el = into as HTMLElement;
+    const syncEmpty = (empty: boolean) => {
+      const row = el.closest?.(".setting-item") as HTMLElement | null;
+      if (!row) return;
+      row.toggleAttribute("data-empty", empty);
+      const group = row.closest?.(".setting-group") as HTMLElement | null;
+      if (!group) return;
+      const items = [...group.querySelectorAll(".setting-item")];
+      group.toggleAttribute("data-orbit-empty", items.length > 0 && items.every(item => item.hasAttribute("data-empty")));
+    };
+    const mounted = mount(host, el, () => h(PartRowView, { part, stay, onEmpty: syncEmpty }));
+    return () => {
+      mounted.end();
+      syncEmpty(false);
+    };
   };
 }

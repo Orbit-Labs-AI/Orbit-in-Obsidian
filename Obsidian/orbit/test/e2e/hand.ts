@@ -42,7 +42,7 @@ export class Hand {
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
     const find = (words: string, which: number) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
+      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
       const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(which);
       if (!found) return null;
       const { left, top, width, height } = found.getBoundingClientRect();

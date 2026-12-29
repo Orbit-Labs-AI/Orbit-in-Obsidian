@@ -19,7 +19,6 @@ team,orbit-notify,threadFoldMinutes,decided-by-program,Discarded; had no UI whil
 both,orbit-notify,schema,state-not-setting,"Read by transfer to parse legacy notify data format, then superseded by dev.24 store schema.",Obsidian/orbit-core/collab/notifications.js:146; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/todos.js:15
 team,orbit-notify,actors,state-not-setting,"Migrated by transfer into per-person inbox, receipt, and fold records in the store.",Obsidian/orbit-core/collab/notifications.js:146
 team,orbit-notify,check,state-not-setting,Migrated from localStorage orbit-notify-device into notify device banner-test status.,Obsidian/orbit-notify/src/plugin.js:483
-team,orbit-comments,showResolved,view-or-dialog-memory,Migrated from localStorage orbit-comments-show-resolved into device comments toolbar view state.,"Obsidian/orbit-core/comments/plugin-core.js:30,33"
 both,orbit-split-explorer,labels,decided-by-program,Discarded; two-list layout always displays clear section headings.,Obsidian/orbit-core/split-explorer/settings-core.js:7
 both,orbit-split-explorer,position,decided-by-program,Discarded; two-list layout keeps the Agent section below the Human section consistently.,Obsidian/orbit-core/split-explorer/settings-core.js:7
 team,orbit-split-explorer,author,dead,"Discarded; fallback author string was only used when Identity was not installed, impossible in single-package Orbit.",Obsidian/split-explorer/src/collab/policy.js:28
@@ -81,7 +80,6 @@ team,orbit-board,groupBy,remembered-instead,Carried over once as the state of th
 team,orbit-board,density,remembered-instead,Carried over once as the state of the board on this device; the view menu of the board changes it.,"Obsidian/orbit-board/src/view-options.js:42,111"
 team,orbit-board,showDone,remembered-instead,Carried over once as a filter of the board; the count of finished tasks above the list shows and hides them.,"Obsidian/orbit-board/src/view-options.js:42,112"
 team,orbit-board,showCanceled,remembered-instead,"Carried over once as a filter of the board, beside finished tasks.","Obsidian/orbit-board/src/view-options.js:42,112"
-both,orbit-split-explorer,newestFirst,remembered-instead,Carried over once as the order of the file list; the sort menu of the list changes it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
 both,orbit-split-explorer,switcher,record-not-setting,Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
 team,orbit-comments,marginWidth,remembered-instead,Carried over once as the width on this device; dragging the edge changes it.,Obsidian/orbit-core/comments/plugin-core.js:30; wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/plugin.js:91
 personal,orbit-personal,comments.marginWidth,remembered-instead,Carried over once as the width on this device; dragging the edge changes it.,Obsidian/orbit-core/comments/plugin-core.js:30; wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/plugin.js:91

@@ -1,6 +1,7 @@
 /** All that a module gets from the interface. Neither tags nor the library below are among it. */
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
+export { keepWords } from "./unsent.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { modOf, screens, viewType, type Host, type MarginOwner, type ModKey, type NoteMargin, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
@@ -41,6 +42,7 @@ export { LoadingState } from "./parts/loading-state/loading-state.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatInstead, type HeatPicked, type HeatSelected } from "./parts/heatmap/heatmap.ts";
+export { IconRow, type IconChoice } from "./parts/icon-row/icon-row.ts";
 export { InteractiveBlock, type BlockFooterAction, type BlockHeaderAction, type BlockKind, type BlockState } from "./parts/interactive-block/interactive-block.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeptAfterDelete } from "./parts/kept-after-delete/kept-after-delete.ts";
@@ -61,9 +63,11 @@ export { filterWorkspaceOptions, Picker, PickerList, type PickerName, type Picke
 export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";
 export { PropertyList, type Property } from "./parts/property-list/property-list.ts";
+export { Schedule, type ScheduleCanMove, type ScheduleEntry, type ScheduleFilter, type ScheduleGroup, type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineScale, type Weekday } from "./parts/schedule/schedule.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { fitBeside, SettingCause, SettingFind, SettingFold, SettingFound, SettingHead, SettingIntro, SettingItemRow, SettingListEditor, SettingPart, SettingRow, SettingSection, SettingSelect, SettingSheet, SettingState, SettingSwitches, SettingTodoRow } from "./settings-row/index.ts";
+export { PriorityMark, priorityOf } from "./parts/priority-mark/priority-mark.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { stepRows, type StepRowsProps } from "./parts/step-rows/step-rows.ts";
 export type { Beside, Ties } from "./causes.ts";

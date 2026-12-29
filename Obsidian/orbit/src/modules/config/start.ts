@@ -1,4 +1,4 @@
-import type { Stay, Tx } from "../../kernel/index.ts";
+import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import type { Surroundings } from "../../contracts/services.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
@@ -108,12 +108,19 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
-  openDialog(ui.host.home, ui.host.life, {
-    key: "config.start", start: {},
+  const own = ui.host.life.child();
+  own.on(stay.signal as EventTarget, "abort", () => own.end());
+  openDialog(ui.host.home, own, {
+    key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
     draw: page => h(FirstPage, { stay, again, lines: untold, form, front: () => ui.lines("ribbon")[0], aside: () => ui.lines("config.start"), onDone: () => { page.layer.close("done"); } }),
     onClose: reason => {
-      if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
+      own.end();
+      if (!stay.signal.aborted && ["done", "closed", "escape", "outside"].includes(reason)) {
+        void Promise.resolve(me.call(finishStart, { settings })).catch((error: unknown) => {
+          if (!stay.signal.aborted && !(error instanceof Refusal && error.reason === "over")) ui.host.report(error);
+        });
+      }
     },
   });
 }

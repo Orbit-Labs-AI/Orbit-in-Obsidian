@@ -129,7 +129,7 @@ export const redrawDiagrams = operation({
 });
 
 export const heatmapFence = fence({
-  id: "diagram.heatmap-fence", feature: "diagram.heatmap", fence: "heatmap", icon: "grid-2x-2",
+  id: "diagram.heatmap-fence", feature: "diagram.heatmap", fence: "heatmap", icon: "orbit-heatmap",
   name: { zh: "热力图", en: "Heatmap" },
   replaces: ["team/orbit-diagrams/fence/heatmap", "personal/orbit-diagrams/fence/heatmap"],
 });

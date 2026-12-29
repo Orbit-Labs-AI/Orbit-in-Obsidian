@@ -43,6 +43,11 @@
   }
 
   .orbit-settings > .setting-items,
+  .setting-item.orbit-settings-row[data-empty],
+  .setting-group[data-orbit-empty] {
+    display: none;
+  }
+
   .orbit-settings-plain > .setting-items {
     padding: 0 !important;
     border: 0 !important;

@@ -241,13 +241,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "fate": "Migrated from localStorage orbit-notify-device into notify device banner-test status."
   },
   {
-    "edition": "team",
-    "plugin": "orbit-comments",
-    "key": "showResolved",
-    "reason": "view-or-dialog-memory",
-    "fate": "Migrated from localStorage orbit-comments-show-resolved into device comments toolbar view state."
-  },
-  {
     "edition": "both",
     "plugin": "orbit-split-explorer",
     "key": "labels",
@@ -422,13 +415,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "showCanceled",
     "reason": "remembered-instead",
     "fate": "Carried over once as a filter of the board, beside finished tasks."
-  },
-  {
-    "edition": "both",
-    "plugin": "orbit-split-explorer",
-    "key": "newestFirst",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the order of the file list; the sort menu of the list changes it."
   },
   {
     "edition": "both",

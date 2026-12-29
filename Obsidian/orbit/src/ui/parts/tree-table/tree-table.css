@@ -7,26 +7,35 @@
     container: orbit / inline-size;
   }
 
-  .orbit-tree-table-head,
-  .orbit-tree-table-row {
+  .orbit-tree-table-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
     display: grid;
     grid-template-columns: var(--orbit-columns) minmax(0, 1fr);
     inline-size: max-content;
     min-inline-size: 100%;
     border-block-end: 1px solid var(--orbit-line);
-  }
-
-  .orbit-tree-table-head {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
     background: var(--orbit-ground);
     color: var(--orbit-soft);
   }
 
   .orbit-tree-table-row {
-    min-block-size: calc(var(--orbit-target) + 4px);
+    display: grid;
+    grid-template-columns: var(--orbit-columns) minmax(0, 1fr);
     align-items: center;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    min-block-size: calc(var(--orbit-target) + 4px);
+    border-block-end: 1px solid var(--orbit-line);
+  }
+
+  @media (hover: none) {
+    .orbit-tree-table-row {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
   }
 
   .orbit-tree-table-row[data-moving] {

@@ -64,6 +64,7 @@ export interface AskList {
 
 export const stays = [
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
+  { kind: "confirm", id: "src/ui/word-loss.ts#askBeforeLoss.question", zone: "ui", rule: "irreversible", why: "Closing can lose a secret or words this device could not keep. Ordinary drafts close without a question." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.connect-program", gate: "never", zone: "agent", rule: "rights", why: "Lets an installed program receive questions under its owner's own sign-in; asked once and remembered until the notice changes." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
@@ -261,6 +262,8 @@ export const stays = [
   { kind: "operation", id: "tool.undo-steps", gate: "asks", zone: "agent", rule: "rights", why: "Taking back or restoring a whole answer can change work done by another agent run." },
   { kind: "operation", id: "tool.view-access", gate: "never", zone: "agent", rule: "rights", why: "Reveals the connection key that grants a program access to the vault." },
   { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
+  { kind: "operation", id: "split.keep-move", gate: "never", zone: "ui", rule: "internal", why: "Records the device-only move journal before and after a file operation; no public caller may stage disk recovery." },
+  { kind: "operation", id: "split.take-over", gate: "never", zone: "ui", rule: "irreversible", why: "Completing the one-time legacy import permanently closes this device to older writes." },
   { kind: "operation", id: "transfer.remember-drafts", gate: "never", zone: "core", rule: "internal", why: "Writes local import receipts to prevent a deleted draft from reappearing." },
   { kind: "operation", id: "transfer.retry", gate: "never", zone: "core", rule: "only-person-knows", why: "Only the signed-in person may import unsent drafts from the old account on this device." },
   { kind: "operation", id: "transfer.save-remarks", gate: "never", zone: "core", rule: "internal", why: "Keeps unreadable records and their locations on the importing device for review." },
@@ -286,15 +289,6 @@ export const goes = [
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
-  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
-  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
-  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
 
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },

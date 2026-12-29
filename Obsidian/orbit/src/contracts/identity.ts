@@ -588,7 +588,7 @@ export const earlierNames = collection({
 export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
 export const rosterNote = setting({
   id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
-  type: text(200), normal: "",
+  type: { ...text(200), placeholder: { zh: "留空则按团队记录识别", en: "Leave blank to use team records" } }, normal: "", at: "team/team-ways", order: 40,
   name: { zh: "写有名单的笔记", en: "Note with member roster" },
   what: { zh: "还没有加入的成员也能先列出来。", en: "So that members who haven't joined yet can be listed." },
   says: {

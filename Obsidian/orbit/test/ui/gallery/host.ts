@@ -4,6 +4,7 @@ import { Life, type End, type Win } from "../../../src/ui/life.ts";
 import type { Clock } from "../../../src/ui/draft.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import type { Language } from "../../../src/ui/words.ts";
+import { signs } from "../../../src/ui/brand.ts";
 import icons from "./icons.json" with { type: "json" };
 
 type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: Readonly<Record<string, string | number>>])[]>>;
@@ -20,13 +21,14 @@ export type Watched = {
   readonly errors: string[];
   readonly waiting: { readonly size: number };
   speak(next: Language): void;
+  bumpCss(): void;
   /** Where the proofs stand in a window. */
   stage(view: Document): HTMLElement;
 };
 
 /** The program around the gallery when Obsidian is not there. */
 export function pageHost(language: Language = "zh"): Watched {
-  const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
+  const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language), css = signal(0);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
   const frame = fakeFrame(), touch = window.matchMedia("(hover: none)"), narrow = window.matchMedia("(max-width: 640px)");
@@ -37,6 +39,7 @@ export function pageHost(language: Language = "zh"): Watched {
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
+    css,
     notes: () => [
       { path: "东滩/候鸟手册.md", changed: 30, also: ["Flyway"] },
       { path: "Field/Autumn census.md", changed: 20 },
@@ -47,6 +50,10 @@ export function pageHost(language: Language = "zh"): Watched {
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {
       const drawn = shapes[name.replace(/^lucide-/, "")], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      if (Object.hasOwn(signs, name)) {
+        const drawing = new DOMParser().parseFromString(`<svg xmlns="${svg}" viewBox="0 0 100 100">${signs[name as keyof typeof signs]}</svg>`, "image/svg+xml");
+        return drawing.documentElement as unknown as SVGSVGElement;
+      }
       if (!drawn) { errors.push(`no icon ${name}`); return null; }
       picture.setAttribute("viewBox", "0 0 24 24");
       for (const [tag, values] of drawn) { const part = document.createElementNS(svg, tag); for (const [key, value] of Object.entries(values)) part.setAttribute(key, String(value)); picture.append(part); }
@@ -63,5 +70,5 @@ export function pageHost(language: Language = "zh"): Watched {
   };
   host.life.on(touch, "change", refresh);
   host.life.on(narrow, "change", refresh);
-  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
+  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, bumpCss: () => { css.value += 1; }, stage: view => view.body };
 }

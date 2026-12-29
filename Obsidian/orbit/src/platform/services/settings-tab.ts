@@ -273,8 +273,18 @@ export function createObsidianSettingsTab(
       setting.open();
       const tabId = (tab as unknown as { id?: string }).id ?? plugin.manifest.id;
       const pages = row ? containingPage(currentGroups, row) ?? path : path;
-      if (pages.length > 0 && setting.openPagePath) {
-        setting.openPagePath(tabId, [...pages], true);
+      let targetPath: readonly string[] = pages;
+      if (pages.length > 0 && defsById.size > 0) {
+        const valid: string[] = [];
+        for (const segment of pages) {
+          const def = defsById.get(segment);
+          if (!def || !("type" in def) || def.type !== "page") break;
+          valid.push(segment);
+        }
+        targetPath = valid;
+      }
+      if (targetPath.length > 0 && setting.openPagePath) {
+        setting.openPagePath(tabId, [...targetPath], true);
       } else {
         setting.openTabById(tabId);
       }

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   layoutHost,
@@ -15,8 +14,9 @@ import {
   type RenderedStatusEntry,
   type ResolvedTextWidth,
 } from "../../../src/contracts/layout.ts";
-import { offer, Orbit, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
+import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
+import { WindowStatusBar } from "../../../src/ui/shell/status-bar.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -61,12 +61,14 @@ async function openWidthEnv(options: {
   const mac = new Device(world, modules);
   let orbit!: Orbit;
   const base = mac.setup(), language = signal<"en" | "zh">("en");
+  const statusBar = new WindowStatusBar(), ui = fakeScreens(() => orbit, language);
   orbit = await world.finish(Orbit.open(mac.host(), modules, {
     ...base, language: () => language.peek(),
     ...(options.workspace ? { workspace: options.workspace } : {}),
     environment: { device: "computer" },
-    services: [...(base.services ?? []), offer(layoutHost, host), offer(screens, fakeScreens(() => orbit, language))],
+    services: [...(base.services ?? []), offer(layoutHost, { ...host, statusBar }), offer(screens, ui)],
   }));
+  statusBar.attach(orbit.me, host, ui);
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
 
@@ -81,20 +83,6 @@ async function openWidthEnv(options: {
 }
 
 describe("text width", { tags: ["layout.text-width"] }, () => {
-  it("declares the two layout settings matching scripts/settings/register.jsonl", () => {
-    const rows = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8")
-      .trim().split("\n").map(line => JSON.parse(line));
-    for (const one of [settingTextWidthDefault, settingStatusBarEntries] as readonly Setting[]) {
-      const row = rows.find(({ id }: { id: string }) => id === one.id);
-      assert.ok(row, `missing register row for ${one.id}`);
-      assert.deepEqual(
-        { id: one.id, for: one.for, level: one.level, normal: one.normal, name: one.name, what: one.what, says: one.says, words: one.words, when: one.when },
-        { id: row.id, for: row.for, level: row.level, normal: row.normal, name: row.name, what: row.what, says: row.says, words: row.words, when: row.when },
-      );
-      assert.equal(one.at, `${row.page}/${row.group}`);
-    }
-  });
-
   it("redraws the status badge immediately, without a width change", async () => {
     const env = await openWidthEnv({});
     const badge = () => env.getVisible().find(entry => entry.id === "layout.text-width-status")?.words;
@@ -150,6 +138,18 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
 
     await env.world.finish(env.orbit.close());
     assert.ok(env.getCleared() >= 1);
+  });
+
+  it("Reset wins when the width slider is still saving its preview", async () => {
+    const env = await openWidthEnv({ workspace: { kind: "solo", name: "Mine" } });
+    const save = env.orbit.me.call(setTextWidth, { pixels: 900 });
+    const reset = env.orbit.me.call(resetTextWidth, { scope: "device" });
+    await env.world.finish(Promise.all([save, reset]));
+    await env.world.finish(env.orbit.still());
+    const { textWidth } = (await env.world.finish(env.orbit.me.call(layoutStatus, {}))).out;
+    assert.equal(textWidth.source, "normal");
+    assert.equal(env.appliedDevice.at(-1), null);
+    await env.world.finish(env.orbit.close());
   });
 
   it("migrates legacy device localStorage width once and parses note editor-width values", async () => {

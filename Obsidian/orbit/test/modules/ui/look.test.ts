@@ -287,8 +287,11 @@ test("the settings say what the window wears, whoever changed it, and mark Orbit
   assert.deepEqual((await shown(changed)).now().note, named(register.notes.kept, "theme.css、manifest.json", "theme.css and manifest.json"));
 });
 
-test("an agent asks before it changes the look", { tags: ["ui.look"] }, async () => {
-  const { world, orbit, obsidian } = await device({ own: "Minimal" }), agent = orbit.as({ person: "ada", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
-  await assert.rejects(world.finish(agent.call(setLook, { look: "orbit" })), { code: "ask-first" });
-  assert.deepEqual(obsidian.done, []);
+test("an agent changes the look without a prompt, and the previous theme can be restored", { tags: ["ui.look"] }, async () => {
+  const { world, orbit, service } = await device({ own: "Minimal" }), agent = orbit.as({ person: "ada", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
+  const changed = await world.finish(agent.call(setLook, { look: "orbit" }));
+  assert.equal(service.worn, "Orbit");
+  assert.equal(changed.out.before, "own");
+  await world.finish(orbit.me.call(setLook, { look: changed.out.before }));
+  assert.equal(service.worn, "Minimal");
 });

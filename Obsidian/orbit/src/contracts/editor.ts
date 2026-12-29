@@ -416,7 +416,7 @@ export interface ContributedNotePanels {
 
 export interface EditorDraftPort {
   get(key: DraftKey): Promise<DraftRecord | undefined>;
-  put(draft: DraftRecord): Promise<void>;
+  put(draft: DraftRecord, options?: { readonly replace: false }): Promise<void>;
   delete(key: DraftKey): Promise<void>;
   list(): Promise<readonly DraftRecord[]>;
 }
@@ -451,6 +451,7 @@ export interface EditorMountedHost {
   syncNotePanels?(): void;
   focusPanel?(): boolean;
   flush(): Promise<void>;
+  forgetDraft?(key: DraftKey): void; syncDrafts?(): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;

@@ -1,9 +1,9 @@
-import { createMatchIndex, foldText, type MatchEntry } from "../../shared/match/index.ts";
+import { createMatchIndex, foldText, type MatchEntry, type MatchHit } from "../../shared/match/index.ts";
 import type { Finding, ModuleState, Name, Page, PageId, Setting, SettingsPartItem, SettingsStay } from "../../contracts/config.ts";
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
 import { PAGES, PAGES_BY_ID, pageById } from "./pages.ts";
-import { switchOn } from "./switches.ts";
+import { switchOn, switchable } from "./switches.ts";
 import { matchesWhen, splitSentence, type SettingEnv } from "./sentence.ts";
 
 export type Hit =
@@ -43,7 +43,7 @@ export const partLevelOf = (part: SettingsPartItem): { readonly page: Page; read
   return null;
 };
 export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
-const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...zh.split(" "), ...en.split("; ")]).filter(Boolean);
+const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...new Set([zh.trim(), ...zh.split(" ").map(part => part.trim()), ...en.split("; ").map(part => part.trim())])].filter(Boolean));
 const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?: readonly Name[]; readonly symptoms?: readonly string[] } = {}): MatchEntry<Hit> =>
   ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
 const homeOf = ({ opens, id }: Former) => (opens?.split(".") ?? id.split("-"))[0]!;
@@ -63,7 +63,7 @@ export function entriesOf({ env, modules, parts = [], commands, pages }: Scope):
     ...PAGES.filter(({ id, when }) => pages.has(id) && matchesWhen(when, env)).map(of => entry(of.id, of.name, { kind: "page", of })),
     ...settings.map(of => entry(of.id, of.name, { kind: "setting", of }, { words: of.words ?? [] })),
     ...indexedParts.map(of => entry(of.id, of.data.name!, { kind: "part", of }, { words: of.data.words ?? [] })),
-    ...modules.filter(({ fixed }) => !fixed).map(of => entry(of.id, of.name, { kind: "feature", of })),
+    ...switchable(modules).map(of => entry(of.id, of.name, { kind: "feature", of })),
     ...commands.map(of => entry(of.id, { zh: of.label[0], en: of.label[1] }, { kind: "command", of })),
     ...FINDS.flatMap(of => of.kind === "moved" ? here.has(homeOf(of)) ? [entry(of.id, of.name, { kind: "moved", of }, { words: [of.words] })] : []
       : here.has(of.module) && matchesWhen(of.when, env) ? [entry(of.id, of.says, { kind: "complaint", of }, { symptoms: [...spoken([of.words]), of.says.zh, of.says.en] })] : []),
@@ -72,14 +72,31 @@ export function entriesOf({ env, modules, parts = [], commands, pages }: Scope):
 
 export function finder(scope: Scope): (words: string) => Answer {
   const entries = entriesOf(scope), index = createMatchIndex(entries);
+  const STOP = new Set(["about", "after", "been", "change", "does", "from", "have", "into", "more", "only", "other", "show", "some", "than", "that", "them", "then", "there", "they", "this", "what", "when", "where", "which", "will", "with", "your"]);
   const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
     [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const keywords = [...new Set(entries.flatMap(({ name, altName, oldNames = [] }) =>
+    [name, altName ?? "", ...oldNames].flatMap(text => foldText(text).match(/[a-z]{4,}/g) ?? []).filter(word => !STOP.has(word))))].sort((a, b) => b.length - a.length);
+  const compactHan = (text: string) => text.replace(/(?<=\p{Script=Han})\s+(?=[a-z0-9])|(?<=[a-z0-9])\s+(?=\p{Script=Han})/gu, "");
   const search = (words: string) => {
     const hits = index.search(words);
     if (hits.length) return hits;
-    const sentence = " " + foldText(words).replace(/[?!.,:;]/g, " ") + " ";
-    const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
-    return phrase ? index.search(phrase) : hits;
+    const folded = foldText(words);
+    const sentence = " " + folded.replace(/[?!.,:;]/g, " ") + " ";
+    const compact = compactHan(sentence);
+    const phrase = phrases.find(text => /\p{Script=Han}/u.test(text) ? compact.includes(compactHan(text)) : sentence.includes(" " + text + " "))
+      ?? keywords.find(word => sentence.includes(" " + word + " "));
+    if (phrase) {
+      const byPhrase = index.search(phrase);
+      if (byPhrase.length) return byPhrase;
+    }
+    const parts = [...new Set(folded.split(/\s+/).map(part => part.replace(/[?!.,:;]/g, "")).filter(part => part.length >= 2 || /\p{Script=Han}/u.test(part)))];
+    const scored = new Map<string, { hit: MatchHit<Hit>; parts: number; score: number }>();
+    for (const part of parts) for (const hit of index.search(part)) {
+      const prev = scored.get(hit.entry.id);
+      scored.set(hit.entry.id, { hit: prev && prev.score >= hit.score ? prev.hit : hit, parts: (prev?.parts ?? 0) + 1, score: Math.max(prev?.score ?? 0, hit.score) });
+    }
+    return [...scored.values()].sort((a, b) => b.parts - a.parts || b.score - a.score).map(one => one.hit);
   };
   return words => {
     const found = search(words), trouble = found.find(({ entry }) => entry.data!.kind === "complaint"), others = found.filter(({ entry }) => entry.data!.kind !== "complaint");

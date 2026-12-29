@@ -140,7 +140,7 @@ export const places = {
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
-  agents: ["answers", "starting", "runs"],
+  agents: ["answers", "starting", "chat", "runs"],
   github: ["connection"],
   identity: [],
   team: ["rules", "team-ways"],
@@ -331,6 +331,7 @@ export interface ModuleState {
   readonly name: Name;
   readonly what: Name;
   readonly fixed?: true;
+  readonly reachable?: boolean;
   readonly state: "off" | "idle" | "starting" | "running" | "failed";
   readonly says?: Name;
   readonly takes: readonly string[];
@@ -503,6 +504,7 @@ export const keepOwnAppearance = declareSetting({
     || old === "true"
     || (typeof old === "object" && old !== null && !Array.isArray(old)
       && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))) }],
+  words: [{"zh":"主题 外观 字体 配色 覆盖 恢复团队外观","en":"theme appearance fonts css snippets reset team theme"},{"zh":"我的主题总被团队覆盖掉","en":"team keeps resetting my obsidian theme"}],
   at: "general/window",
   order: 20,
   says: {

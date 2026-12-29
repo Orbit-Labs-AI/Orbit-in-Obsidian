@@ -21,7 +21,8 @@
     line-height: 1.5;
   }
 
-  .orbit-plain-field-input:focus-visible {
+  .orbit-plain-field-input:focus-visible,
+  .orbit-plain-field-area:focus-visible {
     outline: none;
   }
 
@@ -133,6 +134,7 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .orbit-plain-field-notice,
   .orbit-plain-field-keychain {
     display: flex;
     align-items: baseline;

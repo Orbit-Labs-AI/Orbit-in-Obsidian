@@ -406,15 +406,16 @@ export const goesAlong = setting({
 });
 export const remembersItself = setting({
   id: "memory.by-itself", feature: "memory.by-itself", ...settingPlace, level: "main", order: 60, type: flag(), normal: true,
-  name: { zh: "让 Agent 自动记忆", en: "Let agents remember by themselves" },
-  what: { zh: "回答你的问题时，Agent 会记下以后还用得上的事，只有你能看到；回答下方会说明，随时可以撤销。", en: "While it answers you, an agent keeps what will still matter later, for you alone. A line below the answer says so, and you can take it back." },
+  name: { zh: "让 Agent 自动记忆", en: "Let agents remember things" },
+  what: { zh: "回答你的问题时，Agent 会记下以后还用得上的事，只有你能看到；回答下方会说明，随时可以撤销。", en: "Agents can privately remember useful details as they answer; you can see and undo each addition below the answer." },
   words: [{ zh: "自动记住 学习", en: "automatic memory learn" }],
   says: { on: { zh: "Agent {会自动记下}以后用得上的事。", en: "Agents {remember by themselves} what will matter later." }, off: { zh: "Agent {不自动记忆}。", en: "Agents {remember nothing} by themselves." } },
 });
 export const mostAlong = setting({
-  id: "memory.most-along", feature: "memory.along", ...settingPlace, level: "advanced", order: 70, type: whole(1, 40), normal: limits.along,
+  id: "memory.most-along", feature: "memory.along", ...settingPlace, at: "agents/chat", level: "advanced", order: 20, type: whole(1, 40), normal: limits.along,
   name: { zh: "一次最多带上几条记忆", en: "Memories with one question" },
   what: { zh: "越多越完整，也越贵、越容易分散注意。", en: "More of them say more, cost more and distract more." },
+  words: [{ zh: "记忆 数量 上限 提问", en: "memories per question maximum limit" }],
   says: { some: { zh: "一次提问最多带上{<n> 条记忆}。", en: "At most {<n|memory|memories>} can go along with one question." } },
 });
 
