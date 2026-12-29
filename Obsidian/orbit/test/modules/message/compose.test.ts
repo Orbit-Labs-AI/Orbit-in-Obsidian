@@ -97,7 +97,7 @@ function fakeMessage(id: string, byPerson: string, byAgent: string | undefined, 
   } as unknown as Message;
 }
 
-test("messageModule exposes Piece 2 contract declarations (drafts, setDraft, newMessage, createMessage command)", () => {
+test("messageModule exposes Piece 2 contract declarations (drafts, setDraft, newMessage, createMessage command)", { tags: ["message.write"] }, () => {
   assert.ok(messageModule.collections?.includes(drafts), "drafts collection must be in messageModule.collections");
   assert.equal(messageModule.operations?.setDraft, setDraft);
   assert.ok(setDraft.writes?.some(w => w.in === drafts.id && w.create === true), "setDraft writes must create/update drafts");
@@ -108,7 +108,7 @@ test("messageModule exposes Piece 2 contract declarations (drafts, setDraft, new
   );
 });
 
-test("solo recipient discovery merges localAgents, mine places, history agents and Me without colleagues or broadcast", () => {
+test("solo recipient discovery merges localAgents, mine places, history agents and Me without colleagues or broadcast", { tags: ["message.recipients"] }, () => {
   const identity = fakeIdentity(
     [{ id: "alphaino", name: "AlphainO", answers: true }],
     [
@@ -129,6 +129,7 @@ test("solo recipient discovery merges localAgents, mine places, history agents a
     recipientKey({ to: "agent", person: "ada", agent: "alphaino" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "codex" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "scout" }, true),
+    recipientKey({ to: "agents-of", person: "ada" }, true),
     recipientKey({ to: "person", person: "ada" }, true),
   ]);
   assert.equal(choices[0]!.option.person?.status, "ready", "local agent status should win over remote duplicate");
@@ -272,7 +273,7 @@ test("setDraft creates, updates, clears days to null, survives restart, empties,
   assert.equal(recreated.days, 7);
 });
 
-test("outcomeOf stays truthful, never claims read, and omits device/sync wording when no carrier is connected", () => {
+test("outcomeOf stays truthful, never claims read, and omits device/sync wording when no carrier is connected", { tags: ["message.outcome"] }, () => {
   const noSync = outcomeOf("posted", { is: "only-here", says: { en: "No sync service is connected", zh: "尚未连接同步服务" } }, false);
   assert.equal(noSync.tone, "ink");
   assert.match(outcomeOf("already", undefined, true).text[1], /already posted\.$/);
@@ -312,7 +313,7 @@ test("outcomeOf stays truthful, never claims read, and omits device/sync wording
   assert.match(alreadyArrived.text[1], /arrived/i);
 });
 
-test("kernel travel(act) maps to outcomeOf for no-carrier, on-its-way, and arrived states", async () => {
+test("kernel travel(act) maps to outcomeOf for no-carrier, on-its-way, and arrived states", { tags: ["message.outcome"] }, async () => {
   const world = new World(32);
   let delivered = false;
   const synced = new ComposeDevice(world, "ada", carrier(() => delivered));
@@ -346,7 +347,7 @@ test("kernel travel(act) maps to outcomeOf for no-carrier, on-its-way, and arriv
   assert.match(outcomeOf(syncPosted.out.was, t2, true).text[1], /arrived/i);
 });
 
-test("double send, refusal + retry, and kill-during-send produce exactly one message and preserve draft until confirmed", async () => {
+test("double send, refusal + retry, and kill-during-send produce exactly one message and preserve draft until confirmed", { tags: ["message.once", "message.write"] }, async () => {
   const world = new World(33);
   const device = new ComposeDevice(world, "ada");
   device.vault.seed("Private/Diary.md", "# Diary\n");
@@ -429,7 +430,7 @@ test("double send, refusal + retry, and kill-during-send produce exactly one mes
   assert.equal([...device.orbit.me.all(messages)].length, 2, "only the 2 distinct messages exist, no duplicate after kill");
 });
 
-test("isSendShortcut, parseDaysInput, and namesOfPicks handle platform shortcuts, bounds, and picks", () => {
+test("isSendShortcut, parseDaysInput, and namesOfPicks handle platform shortcuts, bounds, and picks", { tags: ["message.shown-until"] }, () => {
   assert.equal(isSendShortcut({ key: "Enter", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }, true), true);
   assert.equal(isSendShortcut({ key: "Enter", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false }, true), false);
   assert.equal(isSendShortcut({ key: "Enter", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false }, false), true);
