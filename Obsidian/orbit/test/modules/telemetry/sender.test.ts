@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { createServer, type RequestListener } from "node:http";
 import { test, type TestContext } from "node:test";
 import { beginStart, config, finishStart } from "../../../src/contracts/config.ts";
-import { net, surroundings, type Net, type NetRequest, type NetAnswer, type Surroundings } from "../../../src/contracts/services.ts";
+import { net, surroundings, type Net, type NetOpening, type NetAnswer, type Surroundings } from "../../../src/contracts/services.ts";
 import { days, listMessages, save, send } from "../../../src/contracts/telemetry.ts";
 import { contract, implement, offer, operation, Orbit, Refusal, shape, text, undo, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { begun, finished } from "../../../src/modules/config/start.ts";
@@ -32,13 +32,13 @@ const parts: Module[] = [
     } },
   } })) }) },
 ];
-type Pending = { request: NetRequest; signal: AbortSignal; answer(status: number): void };
+type Pending = { request: NetOpening; signal: AbortSignal; answer(status: number): void };
 
 async function device(t: TestContext, endpoint = server(t), network?: Net) {
   const remote = await endpoint, to = "http://127.0.0.1:" + remote.port;
   const world = new World();
   const mac = new Device(world, [], mark);
-  const env: Surroundings = { app: "1.16", system: "mac", language: "en", dark: false, fontSize: 15, timeZone: mark, reducedMotion: false, online: true, carrier: null };
+  const env: Surroundings = { app: "1.16", system: "mac", form: "computer", language: "en", dark: false, fontSize: 15, timeZone: mark, reducedMotion: false, online: true, carrier: null };
   const calls: Pending[] = [];
   let orbit: Orbit, online = true;
   const now = () => world.now + mac.skew;

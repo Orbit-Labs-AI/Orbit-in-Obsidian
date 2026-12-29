@@ -8,80 +8,14 @@ const NOTES = {
   "Set/Sub/One.md": "# One again\n",
 };
 
-describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", () => {
-  it("replaces Obsidian's built-in export and restores it on stop even when another plugin wrapped it", async () => {
-    const world = await createMockPdfWorld({ files: NOTES });
-    try {
-      await world.module.start();
-      const opened: number[] = [];
-      world.module.openDialog = files => {
-        opened.push(files.length);
-        return null;
-      };
-      const wrapped = world.builtinState.proto.printToPdf;
-      world.builtinState.proto.printToPdf = note => wrapped(note);
-
-      world.builtinState.proto.printToPdf(world.note("Set/One.md"));
-      assert.deepEqual([opened.length, world.builtinState.calls], [1, 0]);
-
-      world.module.stop();
-      world.builtinState.proto.printToPdf(world.note("Set/One.md"));
-      assert.deepEqual([opened.length, world.builtinState.calls], [1, 1]);
-    } finally {
-      world.dispose();
-    }
-  });
-
-  it("never leaks built-in export patch or commands if stopped before loadSettings resolves", async () => {
-    const world = await createMockPdfWorld({ files: NOTES });
-    const release = createGate<void>();
-    const origLoad = world.adapter.loadSettings.bind(world.adapter);
-    world.adapter.loadSettings = async () => {
-      await release.opened;
-      return origLoad();
-    };
-    try {
-      const starting = world.module.start();
-      world.module.stop();
-      release.open();
-      await starting;
-      assert.equal(world.commands.size, 0);
-      assert.equal(world.ribbons.length, 0);
-      assert.equal(world.module.builtinPatched, false);
-    } finally {
-      world.dispose();
-    }
-  });
-
-  it("relabels commands and ribbon live on language change and clears cssCache on css-change", async () => {
-    const world = await createMockPdfWorld({ files: NOTES, language: "zh-CN" });
-    try {
-      await world.module.start();
-      assert.match(world.commands.get("orbit:export.run-pdf")!.name, /将当前笔记导出为 PDF$/);
-      assert.equal(world.ribbons[0]!.label, "导出为 PDF");
-
-      world.language = "en";
-      world.triggerLanguageChange();
-      assert.match(world.commands.get("orbit:export.run-pdf")!.name, /Export the current note to PDF$/);
-      assert.equal(world.ribbons[0]!.label, "Export to PDF");
-
-      world.module.cssCache.set("app://theme.css", "body{}");
-      const v0 = world.module.cssVersion;
-      world.triggerCssChange();
-      assert.equal(world.module.cssCache.size, 0);
-      assert.equal(world.module.cssVersion, v0 + 1);
-    } finally {
-      world.dispose();
-    }
-  });
-
+describe("exporting without the dialog", () => {
   it("exports one PDF per note without overwriting case-colliding files, reports failures, and stops when requested", { tags: ["export.pdf-batch"] }, async () => {
     const world = await createMockPdfWorld({
       files: NOTES,
       existingOutFiles: { "/out/one.pdf": "annotated", "/out/Two.pdf": "older" },
     });
     try {
-      await world.module.start();
+      await world.module.load();
       const files = ["Set/One.md", "Set/Two.md", "Set/Sub/One.md"].map(p => world.note(p));
       await world.module.exportSeparately(files, world.module.settings, "/out");
       assert.equal(new TextDecoder().decode(world.writtenFiles.get("/out/one.pdf")), "annotated");
@@ -96,7 +30,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
 
     const world2 = await createMockPdfWorld({ files: NOTES, existingOutFiles: { "/out/keep.txt": "" } });
     try {
-      await world2.module.start();
+      await world2.module.load();
       let stop = false;
       world2.onPrint = () => {
         stop = true;
@@ -120,8 +54,8 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
       saveDialog: async () => "/exports/One.pdf",
     });
     try {
-      await world.module.start();
-      await world.module.quickExport(world.note("Set/One.md"));
+      await world.module.load();
+      await world.exports.quick(world.note("Set/One.md"));
       assert.ok(world.writtenFiles.has("/exports/One.pdf"));
       assert.equal(world.module.settings.lastDir, "/exports");
       assert.deepEqual(world.openedPaths, ["/exports/One.pdf"]);
@@ -130,19 +64,19 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
     }
   });
 
-  it("destroys a running dialog-less export on stop() and pagehide with zero windows, notices or settings writes", async () => {
+  it("destroys a running dialog-less export when the export stops, with zero windows, notices or settings writes", async () => {
     const printing = createGate<void>();
     const world = await createMockPdfWorld({
       files: NOTES,
       saveDialog: async () => "/exports/Quick.pdf",
     });
     try {
-      await world.module.start();
+      await world.module.load();
       world.onPrint = async () => {
         await printing.opened;
       };
 
-      const running = world.module.quickExport(world.note("Set/One.md"));
+      const running = world.exports.quick(world.note("Set/One.md"));
       await world.settle(50);
       assert.equal(world.resources.openWindows, 1);
       assert.equal(world.module.activeJobs.size, 1);
@@ -171,7 +105,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
       files: NOTES,
     });
     try {
-      await world2.module.start();
+      await world2.module.load();
       world2.onPrint = async () => {
         await printing2.opened;
       };
@@ -181,7 +115,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
       assert.equal(world2.resources.openWindows, 1);
       assert.equal(world2.module.activeJobs.size, 1);
 
-      world2.triggerPageHide();
+      world2.exports.stop();
       assert.equal(world2.resources.openWindows, 0);
       assert.equal(world2.module.activeJobs.size, 0);
       printing2.open();
@@ -201,7 +135,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
   it("accepts a TFile-like note object without kind='note' in exportFile and exportToBytes", { tags: ["export.pdf-quick"] }, async () => {
     const world = await createMockPdfWorld({ files: NOTES });
     try {
-      await world.module.start();
+      await world.module.load();
       const tfile = { path: "Set/One.md", basename: "One", extension: "md" };
       const res = await world.module.exportFile(tfile as never, "/out/tfile-direct.pdf");
       assert.equal(res.path, "/out/tfile-direct.pdf");
@@ -218,16 +152,8 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
       available: { available: false, reason: phoneReason },
     });
     try {
-      await world.module.start();
-      assert.deepEqual(world.module.availability(), { available: false, reason: phoneReason });
-      assert.equal(world.commands.size, 0);
-      assert.equal(world.ribbons.length, 0);
-      assert.equal(world.module.builtinPatched, false);
-      assert.equal(world.resources.desktopLoads, 0);
-
-      const dialog = world.module.openDialog([world.note("Set/One.md")]);
-      assert.equal(dialog, null);
-      assert.ok(world.messages.some(m => m.includes("手机端不支持")));
+      await world.module.load();
+      assert.equal(world.exports.canPrint, false);
       await assert.rejects(() => world.module.exportFile("Set/One.md", "/out/no.pdf"), /手机端不支持/);
       assert.equal(world.resources.desktopLoads, 0);
     } finally {

@@ -12,6 +12,7 @@ export function createFakeSurroundings(options: {
 }): FakeSurroundings {
   let state: Surroundings = {
     app: "1.16", system: "other",
+    form: "computer",
     language: "zh",
     dark: false,
     fontSize: 16,

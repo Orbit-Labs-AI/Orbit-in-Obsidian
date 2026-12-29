@@ -51,9 +51,8 @@ export function draw(screen: Screen, stay: Stay) {
   mount(screen, stay, surface => {
     const result = surface.answer<readonly Receipt[]>(listMessages, {}), enabled = surface.setting(send);
     const parts = surface.modules<ModuleState>();
-    const current = state<Receipt | null>(null), bytes = state(""), unfolded = state(false);
+    const current = state<Receipt | null>(null), bytes = state("");
     const open = (row: Receipt | null) => {
-      unfolded.value = false;
       bytes.value = row?.body ?? "";
       current.value = row;
       surface.title(row ? asWritten(row.day + " (" + row.version + ")") : title);
@@ -77,8 +76,10 @@ export function draw(screen: Screen, stay: Stay) {
           message ? [
             h(SettingIntro, { text: message.facts }),
             message.rows.length ? h(PropertyList, { label: ["调用次数、耗时和错误", "Calls, durations and errors"], properties: message.rows }) : null,
-            h(Disclosure, { title: ["查看原文", "Exact message"], summary: asWritten(body.length + " B"), open: unfolded },
-              h(PlainField, { label: ["发送内容", "Message body"], kind: "code", value: bytes, locked: ["只读，可复制。", "Read-only. You can copy this."] })),
+            h(Disclosure, { label: ["发送内容", "Message body"], place: messages.id, folds: [{
+              id: "exact", says: [`查看原文（${body.length} B）`, `Exact message (${body.length} B)`],
+              draw: () => h(PlainField, { label: ["发送内容", "Message body"], kind: "code", value: bytes, locked: ["只读，可复制。", "Read-only. You can copy this."] }),
+            }] }),
           ] : selected.state === "counting" ? h(SettingIntro, { text: pair(labels.next) }) : null,
         );
       }

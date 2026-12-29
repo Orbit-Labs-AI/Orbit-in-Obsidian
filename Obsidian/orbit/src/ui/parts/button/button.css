@@ -5,14 +5,19 @@
     align-items: center;
     justify-content: center;
     gap: 0.45em;
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding: 3px 10px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
     font-size: var(--orbit-side);
     line-height: 1.4;
     text-align: start;
     cursor: pointer;
+  }
+
+  .orbit-button[data-tone="quiet"] > .orbit-icon {
+    color: var(--orbit-soft);
   }
 
   .orbit-button[data-tone="quiet"]:first-child {
@@ -46,7 +51,7 @@
     cursor: default;
   }
 
-  .orbit-button[data-blocked] {
+  .orbit-button[data-blocked]:is(*, :hover) {
     background: var(--orbit-near);
     color: var(--orbit-soft);
   }
@@ -69,5 +74,11 @@
 
   @keyframes orbit-run {
     from { scale: 0.12 1; }
+  }
+
+  @media (hover: none) {
+    .orbit-button {
+      min-inline-size: var(--orbit-target);
+    }
   }
 }

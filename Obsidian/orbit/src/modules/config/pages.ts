@@ -22,8 +22,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -123,6 +123,14 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
+      },
+      {
+        "of": [
+          "guard.",
+          "sync.state"
+        ],
+        "zh": "哪些文件保持私有、何时确认删除",
+        "en": "which files stay private and when to confirm deletions"
       }
     ],
     "tells": "sync.method",
@@ -676,7 +684,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [

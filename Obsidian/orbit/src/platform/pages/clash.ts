@@ -1,5 +1,6 @@
 import { bothVersionsId, pagesId } from "../../contracts/services.ts";
 import { contract, implement, list, moment, operation, shape, text, type Module, type Of } from "../../kernel/index.ts";
+import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
 
@@ -10,16 +11,10 @@ export interface ClashStore {
   all(): Promise<readonly string[]>;
 }
 
-interface DeviceStorage {
-  read(keys: readonly string[]): Promise<ReadonlyMap<string, unknown>>;
-  write(put: ReadonlyMap<string, unknown>, remove?: readonly string[]): Promise<void>;
-  keys(prefix: string): Promise<readonly string[]>;
-}
-
 const FOLDER = "private/conflicts/";
 const CONTEXT = 64;
 
-export function deviceClashes(storage: () => DeviceStorage | undefined): ClashStore {
+export function deviceClashes(storage: () => Local | undefined): ClashStore {
   const local = () => {
     const open = storage();
     if (!open) throw new Error("The storage of this device is not open");

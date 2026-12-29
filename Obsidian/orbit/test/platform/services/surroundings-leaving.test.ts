@@ -14,6 +14,7 @@ test("surroundings tracks all fields through one source and emits only on real c
     signal: stop.signal,
   });
 
+  assert.equal(env.service.form, "computer");
   assert.equal(env.service.dark, false);
   assert.equal(env.service.language, "zh");
   assert.equal(env.update({ dark: false }), false);
@@ -28,9 +29,10 @@ test("surroundings tracks all fields through one source and emits only on real c
   assert.equal(env.service.carrier, "obsidian-sync");
   assert.equal(seen.length, 2);
 
-  env.update({ fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
+  env.update({ form: "tablet", fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
   assert.equal(seen.length, 3);
   assert.deepEqual(seen[2], {
+    form: "tablet",
     language: "en",
     app: "1.16",
     system: "other",
@@ -94,6 +96,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     app: fakeApp as any,
     apiVersion: "1.16.2-beta.1",
     platform: { isIosApp: true, isAndroidApp: false, isMacOS: true, isWin: false, isLinux: false },
+    form: "computer",
     clock: device.clock,
     borrowed,
     emit: (_sig, snap) => emitted.push(snap),
@@ -101,6 +104,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     detectGit: () => true,
   });
 
+  assert.equal(ctrl.service.form, "computer");
   assert.equal(ctrl.service.carrier, "git");
   assert.equal(ctrl.service.app, "1.16");
   assert.equal(ctrl.service.system, "ios");
