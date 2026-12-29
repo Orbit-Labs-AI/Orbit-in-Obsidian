@@ -89,7 +89,7 @@ export const openGitHub = operation({
   output: shape({ shown: one(["here", "offered"]) }),
 });
 export const copyLink = operation({
-  id: "forge.copy-link", feature: "forge.copy-open", does: "read", agent: "never", uses: [clipboard],
+  id: "forge.copy-link", feature: "forge.copy-open", does: "read", agent: "may", uses: [clipboard],
   name: { zh: "复制 GitHub 链接", en: "Copy GitHub link" },
   what: { zh: "复制议题或拉取请求的网址。", en: "Copy the address of this issue or pull request." },
   input: shape({ repository: text(200), number, of: maybe(either(shape({ comment: number }), shape({ review: number }), shape({ branch: text(255) }), shape({ whole: one(["repository"]) }))) }),
