@@ -154,6 +154,7 @@ export interface PageChange {
 }
 
 export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
+
 export const themeFiles = ["theme.css", "manifest.json"] as const;
 export type ThemeFile = typeof themeFiles[number];
 
