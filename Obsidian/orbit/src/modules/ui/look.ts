@@ -150,7 +150,8 @@ export function lookOf(context: Context) {
     /** At each start the person's own theme is noted, for the way back also from a look that he picks in Obsidian itself. */
     begin() {
       context.hear(themeChanged, (_, turn) => quietly(settle, turn));
-      context.work.once("begin", "soon", () => quietly(async turn => {
+      const start = (session?: AbortSignal) => context.work.once("begin", "soon", () => quietly(async turn => {
+        if (session?.aborted) return;
         const { worn } = themes, had = Boolean(context.get(looks, "here"));
         if (worn === null) return;
         if (worn === orbitTheme) {
@@ -162,6 +163,8 @@ export function lookOf(context: Context) {
         await remember(turn, worn, !seenBefore);
         if (!seenBefore && !context.signal.aborted) offer();
       }));
+      if (ui.whenAttached) context.defer(ui.whenAttached(start));
+      else start();
     },
   };
 }

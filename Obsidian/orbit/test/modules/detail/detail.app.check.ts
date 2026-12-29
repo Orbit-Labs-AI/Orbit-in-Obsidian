@@ -187,12 +187,12 @@ const judged: typeof steps = [
     await hand.press("agent", "Agent");
     await hand.press("AlphainO", "AlphainO");
     await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);
-    await says("given to AlphainO");
+    await says("Given to AlphainO");
     await hand.picture("given");
   }],
   ["what the agent has handed in is sent back with a reason, handed in again and accepted", async () => {
     await call("task.submit", { tasks: [given], report: "All captions are written." });
-    await says("It waits for you to accept it.");
+    await says("Waiting for you to accept.");
     await hand.picture("handed-in");
     await hand.press("send back", "Send back");
     await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
@@ -201,7 +201,7 @@ const judged: typeof steps = [
     await hand.key("Enter", "Enter", 13, META);
     await holds("it is sent back", given, "status", "in-progress");
     await call("task.submit", { tasks: [given] });
-    await says("It waits for you to accept it.");
+    await says("Waiting for you to accept.");
     await hand.press("accept", "Accept");
     await holds("it is accepted", given, "status", "done");
     await hand.picture("accepted");
@@ -217,13 +217,10 @@ const judged: typeof steps = [
     await hand.until("both texts stand there", () => ["on the Mac", "on the tablet"].every(words => document.querySelector(".orbit-dialog")!.textContent!.includes(words)));
     await hand.picture("versions");
     const shown = await field(task, "title"), choose = async (bar: string, words: string) => {
-      const spot = await hand.run((bar: string, words: string) => {
-        const at = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-alert-bar")].find(one => one.textContent!.includes(bar))!, button = [...at.querySelectorAll<HTMLElement>("button")].find(one => one.innerText.trim() === words)!;
-        button.scrollIntoView({ block: "center" });
-        const { left, top, width, height } = button.getBoundingClientRect();
-        return { x: left + width / 2, y: top + height / 2 };
+      await hand.reach(`the way out of "${bar}"`, (bar: string, words: string) => {
+        const at = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-alert-bar")].find(one => one.textContent!.includes(bar));
+        return [...at?.querySelectorAll<HTMLElement>("button") ?? []].find(one => one.innerText.trim() === words);
       }, bar, words);
-      await hand.click(spot.x, spot.y);
       await hand.until("it is chosen", (bar: string) => !document.querySelector(".orbit-dialog")!.textContent!.includes(bar), bar);
     };
     await choose("Title has two versions", "Take the other one");
