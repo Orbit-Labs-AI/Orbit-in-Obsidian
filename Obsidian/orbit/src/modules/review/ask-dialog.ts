@@ -35,15 +35,15 @@ const WORDS = {
   note: ["一句话说明（可选）", "One sentence (optional)"],
   notePlaceholder: ["希望对方重点看哪里", "What should they focus on?"],
   enough: ["几个人通过才算数", "How many have to approve"],
-  enoughLocked: ["团队要求每个人都要通过，不能放宽。", "The team requires everybody to approve."],
+  enoughLocked: ["团队要求每个人都要通过，不能放宽。", "The team requires everyone to approve, and this cannot be lowered."],
   askAction: ["请 {who} 审阅", "Ask {who}"],
   askAgainAction: ["再次请 {who} 审阅", "Ask {who} again"],
   updateAction: ["保存审阅设置", "Save changes"],
   cancel: ["取消", "Cancel"],
   noteDeleted: ["这篇笔记已删除，无法发起或修改审阅。", "This note was deleted; you cannot submit or update its review."],
-  agentOffer: ["Agent 准备好了审阅人选，点此查看并确认", "An agent prepared a review request for you to check"],
+  agentOffer: ["Agent 已准备好审阅请求，点此查看并确认", "An agent prepared a review request for you to check"],
   open: ["查看", "Open"],
-  failed: ["操作未能完成，请重试。", "Could not save the review. Try again."],
+  failed: ["未能保存审阅，请重试。", "Could not save the review. Try again."],
   leftTag: ["已离开团队", "Left the team"],
 } as const satisfies Record<string, Words>;
 

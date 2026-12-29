@@ -4,7 +4,7 @@ import { service, signal, type Gesture, type Json, type Language, type Moment, t
 export const deviceAccess = {
   auth: { net: "key" },
   model: { net: "key" },
-  forge: { net: "connection" },
+  forge: { net: "connection", processes: "forge.auth-source" },
   card: { web: "card.fetch-online" },
   cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
   export: { net: "never" },
@@ -118,6 +118,7 @@ export interface ProcessHandle {
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }

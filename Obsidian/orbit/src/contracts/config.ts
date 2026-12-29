@@ -137,7 +137,7 @@ export const places = {
   features: [],
   sync: ["method", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
-  writing: ["everyday", "comments", "card-look", "card-load", "diagrams", "export"],
+  writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
   github: ["connection"],

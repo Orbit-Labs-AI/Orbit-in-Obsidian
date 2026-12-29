@@ -4,6 +4,7 @@ import { screens, toast } from "../../ui/index.ts";
 import { logsView } from "./page/index.ts";
 import { journal } from "./read.ts";
 import { reporter } from "./report.ts";
+import { createLogsEraseCopy } from "./erase-copy.ts";
 import { createStateHandlers } from "./state.ts";
 import { journalSources } from "./wire.ts";
 import { createStoreHandlers } from "./store.ts";
@@ -22,6 +23,6 @@ export default implement(logsModule, context => {
         return { shown: "offered" };
       },
     },
-    gives: { ...journalSources(context), "logs.page": logsView(context, of => [...context.own.all(of === "incidents" ? incidentDays : runs)].map(({ $ }) => $.revision)) },
+    gives: { ...journalSources(context), "logs.erase-copies": createLogsEraseCopy(context), "logs.page": logsView(context, of => [...context.own.all(of === "incidents" ? incidentDays : runs)].map(({ $ }) => $.revision)) },
   };
 });

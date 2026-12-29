@@ -44,7 +44,7 @@ test("two windows use one image; another profile reconstructs its view from real
   assert.ok(done.act);
   assert.equal((await two.me.travel(done.act)).is, "on-its-way");
   assert.equal(await two.store.log.proven(done.act), true);
-  const names = await readdir(join(root, "Orbit/log", host.device.id));
+  const names = await readdir(join(root, "Orbit-Ob/log", host.device.id));
   assert.equal(names.length, 1);
   await host.disk.read("log/" + host.device.id + "/" + names[0]!);
   assert.equal((await two.me.travel(done.act)).is, "on-its-way");
@@ -232,7 +232,7 @@ test("a repeated request cannot recreate a deleted task after a fresh disk-only 
   const one = await open();
   const request = { title: "work" }, options = { key: "ticket" };
   const first = await one.me.call(createTask, request, options);
-  await one.me.call(deleteTask, { id: first.out.id });
+  await one.me.call(deleteTask, { id: first.out.id }, { expect: one.me.get(tasks, first.out.id)!.$.revision });
   await one.close();
   const fresh = await open();
   const again = await fresh.me.call(createTask, request, options);
@@ -256,7 +256,7 @@ test("reading back a local file never proves delivery to another device", async 
 function lockableAdapter(files: Map<string, { text: string; mtime: number }>, blockedPrefix: () => string | null) {
   const err = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
   const folders = () => {
-    const set = new Set<string>(["Orbit"]);
+    const set = new Set<string>(["Orbit-Ob"]);
     for (const key of files.keys()) {
       const segs = key.split("/");
       for (let i = 1; i < segs.length; i++) set.add(segs.slice(0, i).join("/"));
@@ -320,7 +320,7 @@ test("a transient folder lock during scan never deletes tracked log files or los
 
   const local1 = projection(), clock1 = new Time();
   const dev1 = await openDevice(local1, clock1);
-  locked = "Orbit/log/" + dev2.dev.id;
+  locked = "Orbit-Ob/log/" + dev2.dev.id;
   await dev1.orbit.store.look();
   assert.equal(dev1.orbit.store.log.files.size, 1);
   await dev1.orbit.store.load(items);
@@ -354,7 +354,7 @@ test("this device's own unreadable file stays marked in log.unread during a scan
   await orbit.store.load(items);
   await orbit.store.commit({ by: { person: "alice" }, via: "window", op: "scanown.create", do: [orbit.store.table(items).change("own-1", { title: "Own" }, true)] });
   const [ownPath] = [...orbit.store.log.files.keys()];
-  locked = "Orbit/" + ownPath;
+  locked = "Orbit-Ob/" + ownPath;
   await orbit.store.look();
   assert.equal(orbit.store.log.files.has(ownPath!), true);
   assert.equal(orbit.store.log.unread.has(ownPath!), true);

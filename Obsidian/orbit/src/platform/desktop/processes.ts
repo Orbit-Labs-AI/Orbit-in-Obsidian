@@ -9,7 +9,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
-import { entry, environment } from "./program.ts";
+import { entry } from "./program.ts";
 import { jobFailed, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
@@ -148,13 +148,13 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly vault?: string;
 }): ProcessesController {
-  async function launch(command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
+  async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault);
+      const start = await entry(command, options.vault, mode);
       at = start.at;
       folder = command.cwd ?? (own = await ownFolder(command.files));
-      child = await spawnProgram(start.path, start.args, { cwd: folder, env: environment(command.env), signal });
+      child = await spawnProgram(start.path, start.args, { cwd: folder, env: start.env, signal });
     } catch (error) {
       if (own) await rm(own, wholly);
       throw startFailure(command, error);
@@ -220,12 +220,12 @@ export function createDesktopProcesses(options: {
     return { child, ended, folder, at };
   }
 
-  return manageProcesses(options, {
+  return manageProcesses({ ...options, windows: process.platform === "win32" }, {
     async run(command, signal, limit) {
       const chunks: Buffer[] = [];
       let total = 0;
       const err = lastWords();
-      const { child, ended, at } = await launch(command, signal, chunk => {
+      const { child, ended, at } = await launch("run", command, signal, chunk => {
         total += chunk.byteLength;
         if (total > limit) throw outputLimit();
         chunks.push(chunk);
@@ -237,7 +237,7 @@ export function createDesktopProcesses(options: {
     },
     async open(command, signal, receive) {
       const words = lastWords();
-      const { child, ended, folder } = await launch(command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
+      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
       return {
         ended,
         folder: Promise.resolve(folder),

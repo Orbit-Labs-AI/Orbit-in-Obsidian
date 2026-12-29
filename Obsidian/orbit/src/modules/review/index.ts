@@ -3,6 +3,7 @@ import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
+import { reviewBoardCode } from "./board-kind.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { askDialogDraw, openAskOperation, type MemberRoster } from "./ask-dialog.ts";
@@ -45,6 +46,7 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
     },
     gives: {
       "review.ask": askDialogDraw(context, reads, names, roster),
+      "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
       "review.reference": reviewReferences(reads),

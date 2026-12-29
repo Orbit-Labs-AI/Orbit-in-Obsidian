@@ -167,7 +167,7 @@ export async function person(name: string, seedFiles: Record<string, string | Bu
       await session.launch({ enableOrbit: first });
       await it.runs();
     },
-    folders: () => ["Orbit", ...readdirSync(join(session.vault, "Orbit"), { recursive: true, withFileTypes: true }).filter(one => one.isDirectory()).map(one => relative(session.vault, join(one.parentPath, one.name)))].map(path => join(session.vault, path)),
+    folders: () => ["Orbit-Ob", ...readdirSync(join(session.vault, "Orbit-Ob"), { recursive: true, withFileTypes: true }).filter(one => one.isDirectory()).map(one => relative(session.vault, join(one.parentPath, one.name)))].map(path => join(session.vault, path)),
     async step(name: string, work: () => Promise<void>) {
       try {
         await work();

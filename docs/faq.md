@@ -8,7 +8,7 @@ They are replaced by one plugin: Orbit in Obsidian (`orbit`). When you use it in
 
 ## Are my notes locked in a proprietary format?
 
-No. Your notes remain ordinary Markdown files in your vault. Orbit stores its structured records (tasks, comments, decisions, reviews, settings) in the `Orbit/` folder inside the vault, separate from your note text.
+No. Your notes remain ordinary Markdown files in your vault. Orbit stores its structured records (tasks, comments, decisions, reviews, settings) in the `Orbit-Ob/` folder inside the vault, separate from your note text.
 
 ## Can I install the current preview in my main vault today?
 

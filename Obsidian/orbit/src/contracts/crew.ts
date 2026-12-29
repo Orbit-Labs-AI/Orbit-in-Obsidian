@@ -427,7 +427,7 @@ export const startPart = operation({
   agent: "may",
   name: { zh: "分出一个子任务", en: "Start a swarm part" },
   what: {
-    zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多两层、同时四个、总共十二个。",
+    zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多 2 层、同时 4 个、总共 12 个。",
     en: "Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.",
   },
   input: shape({
