@@ -1,11 +1,12 @@
 import type { NoteEdit, NoteWritten } from "../../contracts/docmodel.ts";
 import type { CheckedNote, FoundInNote, NoteFinding, NoteRepair } from "../../contracts/lint.ts";
-import type { NoteLinks } from "../../contracts/services.ts";
+import type { NoteLinks } from "../../contracts/lifecycle.ts";
 import type { Caller, Eye, Stop } from "../../kernel/index.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
 
 /** What the rules about links ask of the vault. It is handed in, so that the rules stay pure. */
-export interface Surroundings extends NoteLinks {
+export interface Surroundings extends Pick<NoteLinks, "write"> {
+  follow(link: string, from: string): ReturnType<NoteLinks["follow"]>;
   /** Names of notes or files that resemble this one, the likeliest first, as a link in the note would write them. */
   near(name: string, from: string): readonly string[];
   /** Headings and block IDs of a note, as the part of a link behind `#`. */

@@ -1,7 +1,8 @@
 import { noteMoments } from "../../../contracts/docmodel.ts";
 import { canRegisterPath, fileRegister, type FileKey } from "../../../contracts/document.ts";
 import { copyMarkdown, getMarkdown } from "../../../contracts/export.ts";
-import { clipboard, noteLinks } from "../../../contracts/services.ts";
+import { noteLinks } from "../../../contracts/lifecycle.ts";
+import { clipboard } from "../../../contracts/services.ts";
 import { files, Refusal, type Context, type Eye, type Item, type Of, type Operation, type Point, type Speaker } from "../../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../../platform/word-adapter.ts";
@@ -17,7 +18,7 @@ import { makeBundle, noNote, type MarkdownSource, type MarkdownTools } from "./b
 import type { MakeBundle } from "./parts.ts";
 
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
-export interface MarkdownHost extends Pick<ExportHostAdapter, "getLanguage" | "getVaultName" | "getVaultConfig" | "resolveLink" | "markdownPlace">,
+export interface MarkdownHost extends Pick<ExportHostAdapter, "getLanguage" | "getVaultName" | "getVaultConfig" | "markdownPlace">,
   Pick<WordHostAdapter, "renderMermaid"> {
   picked(): Picked | null;
   readonly stay?: Speaker;
@@ -89,7 +90,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
   async function access(turn: Speaker) {
     const [register, notes] = await Promise.all([getRegister(), getNotes()]);
     const vault = context.use(files, turn), look = context.look(turn);
-    const links = context.has(noteLinks) ? context.use(noteLinks, turn) : null;
+    const links = context.use(noteLinks, turn);
     const resolve = (file: string) => {
       if (!file.startsWith("file:")) return file;
       const row = register.about(file as FileKey, look);
@@ -99,7 +100,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
       vault: host.getVaultName(), language: host.getLanguage().startsWith("zh") ? "zh" : "en",
       breaks: host.getVaultConfig("strictLineBreaks") !== true,
       shared: path => canRegisterPath(path) && register.privacy(path, look) === "shared",
-      follow: (target, from) => links ? links.follow(target, from)?.path ?? null : host.resolveLink(target, from),
+      follow: (target, from) => links.follow(target, from, source.shared)?.path ?? null,
       async read(path) {
         try {
           const current = await notes.read({ file: path }, turn);

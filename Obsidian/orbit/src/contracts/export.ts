@@ -1,6 +1,7 @@
 import { collection, command, contract, files, flag, give, json, list, maybe, one, operation, service, setting, shape, text, way, writes, type Json, type Words } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
-import { clipboard, noteLinks } from "./services.ts";
+import { clipboard } from "./services.ts";
+import { noteLinks } from "./lifecycle.ts";
 
 const cssLimit = 20_000;
 

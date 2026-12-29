@@ -3,7 +3,8 @@ import test from "node:test";
 import { getOutline } from "../../../../src/contracts/docmodel.ts";
 import { registeredFiles } from "../../../../src/contracts/document.ts";
 import { copyMarkdown, getMarkdown, markdownOperations } from "../../../../src/contracts/export.ts";
-import { clipboard, noteLinks, type ClipboardData } from "../../../../src/contracts/services.ts";
+import { noteLinks } from "../../../../src/contracts/lifecycle.ts";
+import { clipboard, type ClipboardData } from "../../../../src/contracts/services.ts";
 import { contract, implement, offer, type Module, type Setup } from "../../../../src/kernel/index.ts";
 import { markdownFor } from "../../../../src/modules/export/markdown/copy.ts";
 import { apply } from "../../../../src/shared/markdown/text.ts";
@@ -34,7 +35,7 @@ async function open() {
   const exports: Module = { of, load: async () => ({ default: implement(of, context => {
     const api = markdownFor(context, {
       picked: () => selection, getVaultName: () => "SecretVault", getVaultConfig: () => false,
-      getLanguage: () => "en", resolveLink: () => null,
+      getLanguage: () => "en",
     }, tools);
     return { operations: api.operations };
   }) }) };
@@ -43,7 +44,7 @@ async function open() {
       const base = super.setup();
       return { ...base, language: "en", services: [...base.services!,
         offer(clipboard, { async write(data) { copied.push(data); } }),
-        offer(noteLinks, { follow: () => null, write: p => p })] };
+        offer(noteLinks, { complete: true, usedBy: () => [], uses: () => [], leads: () => null, follow: () => null, write: p => p, watch: () => () => {} })] };
     }
   }
   const desk = new CopyDesk(new World(), undefined, true, [exports]);

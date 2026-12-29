@@ -19,6 +19,7 @@ import {
 } from "obsidian";
 
 import { createMarkdownPlace, type PackMarkdown, type MarkdownPlace } from "./markdown-place.ts";
+import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
 
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
@@ -468,8 +469,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     },
 
     resolveLink(linkpath, sourcePath) {
-      const target = app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath);
-      return target ? target.path : null;
+      return resolveLinkPath(linkpath, sourcePath, app);
     },
 
     getPropertyType(key, value) {

@@ -47,7 +47,6 @@ const desktopCommand = {
 
 export const platformSupport = {
   files: { feature: "host.safe-path", name: { en: "Vault files", zh: "仓库文件" }, platforms: "all" },
-  noteLinks: { feature: "docmodel.read-by-places", name: { en: "Resolve note links", zh: "解析笔记链接" }, platforms: "all" },
   pages: { feature: "docmodel.patch", name: { en: "Edit a note", zh: "编辑笔记" }, platforms: "all" },
   disk: {
     feature: "host.atomic-write", name: { en: "Save records", zh: "保存记录" },
