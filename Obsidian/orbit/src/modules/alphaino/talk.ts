@@ -49,6 +49,8 @@ export interface Talk {
   readonly closed: Promise<void>;
   reply(message: WorkerStreamReply): void;
   stop(why?: Why): void;
+  /** Ends the worker and lets it forget its storage; the channel may then be closed at once. */
+  close(): void;
 }
 
 function endOf(event: Extract<WorkerEvent, { kind: "settled" }>, isWhole: boolean): Ended {
@@ -72,7 +74,10 @@ export function talk(channel: WorkerChannel, { open, call, take, invoke, say }: 
     for (const ctrl of activeTools.values()) ctrl.abort();
     activeTools.clear();
   };
-  const post = (command: Command): void => { if (state !== "closed") channel.post(command); };
+  const post = (command: Command): void => {
+    if (state === "closed") return;
+    try { channel.post(command); } catch { state = "closed"; }
+  };
   const ask = (): void => {
     if (state === "ending") return post(CLOSE);
     state = "asked";
@@ -158,6 +163,13 @@ export function talk(channel: WorkerChannel, { open, call, take, invoke, say }: 
       post(state === "asked" ? { kind: "cancel", callId } : CLOSE);
       state = "ending";
       ended.resolve({ why });
+    },
+    close() {
+      if (state === "closed") return;
+      abortTools();
+      state = "ending";
+      post(CLOSE);
+      ended.resolve({ why: "interrupted" });
     },
   };
 }
