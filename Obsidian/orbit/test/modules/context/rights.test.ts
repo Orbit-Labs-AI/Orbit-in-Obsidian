@@ -153,7 +153,10 @@ test("a PDF and image are identified before reading any bytes", budget, async t 
   const before = env.vault.counts.reads;
   const packet = await env.pack(makeAsk("?", [item(task), note(files[0]!)]));
   assert.equal(env.vault.counts.reads, before);
-  for (const type of ["pdf", "png"]) assert.ok(packet.omitted.some(o => o.detail.toLowerCase().includes(type)));
+  for (const name of ["Scan.pdf", "Copy.PNG"]) {
+    const omitted = packet.omitted.find(o => o.title === name);
+    assert.ok(omitted && omitted.detail.includes(name.split(".")[1]!.toLowerCase()));
+  }
   assert.doesNotMatch(JSON.stringify(packet), /bytes\./);
 });
 
