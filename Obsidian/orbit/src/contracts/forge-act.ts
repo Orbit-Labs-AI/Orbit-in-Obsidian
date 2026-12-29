@@ -174,34 +174,12 @@ export const facts = shape({
 });
 export type Facts = Of<typeof facts>;
 
-export const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
+const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
 /** Every answer says where it comes from, how old it is, whether something is missing, and why. */
 const told = { source: one(["live", "copy", "none"]), checked: many, partial: flag(), problem: maybe(problem), until: maybe(many) };
 const mode = maybe(one(["open", "copy", "refresh"]));
 const read = { does: "read", agent: "may", uses: [net, secrets] } as const;
 const state = one(["none", "unknown", "pending", "success", "failure"]);
-export const item = shape({
-  number, kind: one(["issue", "pull"]), state: one(["open", "closed", "merged"]),
-  title: text(1024), author: text(100), updated: text(40), labels: list(text(100), 100),
-  checks: state, body: maybe(text(65536)), facts: maybe(facts),
-});
-export const message = shape({
-  author: text(100), body: text(65536), at: text(40), review: maybe(text(32)), id: maybe(number), edited: maybe(text(40)),
-});
-export const reading = shape({ ...told, items: list(item, 500), conversation: list(message, 200) });
-export const copyLimit = { lists: 16, details: 20, items: 2_000, bytes: 4_000_000 };
-const snapshots = list(shape({ key: text(220), answer: reading }), copyLimit.lists + copyLimit.details);
-export type Snapshots = Of<typeof snapshots>;
-export const active = shape({
-  base: text(200), login, id: number, since: moment(), method: one(["token", "gh", "git"]),
-  source: one(["auto", "token", "gh", "git"]), temporary: flag(),
-});
-export const connection = collection({
-  id: "forge.connection", feature: "forge.account-pinned", name: { zh: "这台设备上的 GitHub 连接", en: "GitHub connection on this device" },
-  place: "device", most: 100, key: { key: key("connection") },
-  fields: { revision: number, copies: maybe(snapshots), host: maybe(text(200)), active: maybe(active),
-    blocked: flag(), old: flag(), cleared: many },
-});
 
 export const file = shape({
   path: text(1_000), before: maybe(text(1_000)), is: one(["added", "changed", "removed", "renamed"]), added: many, removed: many,
@@ -318,5 +296,5 @@ export const clearCopies = operation({
   id: "forge.clear-copies", feature: "forge.clear-cache", does: "write", silent: true, agent: "may",
   name: { zh: "清除这台设备的 GitHub 副本", en: "Clear the GitHub copies of this device" },
   what: { zh: "删除从 GitHub 读到的列表、条目和动态；连接、草稿和未确认的操作保留。", en: "Deletes lists, items and news read from GitHub. The connection, drafts and unsettled acts stay." },
-  input: shape({}), writes: [writes(connection, { fields: ["copies", "cleared"] })],
+  input: shape({}), writes: [writes(requests, { delete: true }), writes(news, { delete: true }), writes(pulls, { delete: true })],
 });

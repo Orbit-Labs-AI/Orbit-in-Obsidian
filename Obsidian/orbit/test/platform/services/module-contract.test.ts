@@ -4,10 +4,8 @@ import {
   contract, files, filesChanged, flag, implement, leaving, offer, operation, Orbit, Refusal, shape, text,
   type Context, type FileChange, type Module, type Service,
 } from "../../../src/kernel/index.ts";
-import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type Surroundings } from "../../../src/contracts/services.ts";
+import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type SaveAs, type Surroundings } from "../../../src/contracts/services.ts";
 import { createTestServices, type ServiceKey } from "../../kit/services/index.ts";
-import { oldSecret } from "../../../src/contracts/transfer.ts";
-import { oldGitHubKey } from "../../../src/platform/services/secrets.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const probeAll = operation({
@@ -67,7 +65,7 @@ function createProbeModule(recorded: {
                 const workerReply = (await ch.messages[Symbol.asyncIterator]().next()).value;
                 await clip.write({ text: readBack });
                 const pdf = await prn.pdf("<h1>Hi</h1>", {}, eye.signal);
-                const savedPath = await save.save("out.pdf", pdf, {} as never);
+                const savedPath = await save.save("out.pdf", pdf);
 
                 return {
                   summary: JSON.stringify({
@@ -180,34 +178,6 @@ test("each optional service can be absent alone with bilingual missing text whil
   }
 });
 
-test("only forge can read a legacy GitHub key, and the login is never interpreted as a path", async () => {
-  const world = new World(), mac = new Device(world, []), names: string[] = [];
-  const api = oldGitHubKey({ getSecret(name) {
-    names.push(name);
-    if (name.endsWith("-missing")) return null;
-    if (name.endsWith("-locked")) throw new Error("unrelated secret");
-    return "synthetic";
-  } });
-  const seen: string[] = [];
-  const modules = ["outside", "forge"].map(id => naming(id, [], context => {
-    if (id === "outside") {
-      assert.equal(context.has(oldSecret), false);
-      assert.throws(() => context.use(oldSecret), { code: "off" });
-    } else assert.ok(context.has(oldSecret));
-    seen.push(id);
-  }).module);
-  const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(oldSecret, api)] }));
-  for (const { of } of modules) await world.finish(orbit.part(of.id).start());
-  assert.deepEqual(seen, ["outside", "forge"]);
-  for (const id of ["orbit-projects-github-one/two", "other-user", "orbit-projects-github-user.*", "orbit-projects-github-"])
-    await assert.rejects(api.get(id), { code: "invalid" });
-  assert.equal(names.length, 0);
-  assert.equal(await api.get("orbit-projects-github-alice"), "synthetic");
-  assert.equal(await api.get("orbit-projects-github-missing"), null);
-  await assert.rejects(api.get("orbit-projects-github-locked"), error => !String(error).includes("unrelated secret"));
-  await world.finish(orbit.close());
-});
-
 test("a module gets the services that it names in uses and is refused every other one", { tags: ["host.offline-default"] }, async () => {
   const world = new World(22);
   const mac = new Device(world, []);
@@ -237,4 +207,34 @@ test("a module gets the services that it names in uses and is refused every othe
   assert.ok(!JSON.stringify(refused).includes("SYNTHETIC-KEY"));
   await world.finish(orbit.close());
   await kit.dispose();
+});
+
+test("only the pressed operation can use one page or file, even across repeated service lookups", { tags: ["host.offline-default", "host.safe-fetch"] }, async () => {
+  const world = new World(24), mac = new Device(world, []);
+  const choose = operation({
+    id: "choose.one", does: "reach", feature: "host.safe-fetch", agent: "may", uses: [saveAs],
+    name: { en: "Choose a file", zh: "选择文件" }, what: { en: "Save once.", zh: "保存一次。" },
+    says: (_, language) => language === "zh" ? "保存文件" : "Save a file",
+    input: shape({}), output: shape({ first: flag(), again: flag(), ambient: flag() }),
+  });
+  const of = contract({ id: "choose", name: choose.name, operations: { choose } });
+  const part: Module = { of, load: async () => ({ default: implement(of, context => ({
+    operations: { choose: { async run(_, turn) {
+      const tryIt = async (from?: typeof turn) => !!await context.use(saveAs, from).save("one.md", new Uint8Array());
+      const ambient = await tryIt();
+      return { first: await tryIt(turn), again: await tryIt(turn), ambient };
+    } } },
+  })) }) };
+  const files = offer<SaveAs>(saveAs, { for: who => ({
+    async save(name) { return who.module === "choose" && who.pressed && who.takePress() ? name : null; },
+  }) });
+  const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" }, services: [files] }));
+  try {
+    assert.deepEqual((await world.finish(orbit.me.call(choose, {}))).out, { first: false, again: false, ambient: false });
+    const press = orbit.press();
+    assert.deepEqual((await world.finish(orbit.me.call(choose, {}, { press }))).out, { first: true, again: false, ambient: false });
+    await assert.rejects(world.finish(orbit.me.call(choose, {}, { press })), { code: "person-only" });
+  } finally {
+    await world.finish(orbit.close());
+  }
 });

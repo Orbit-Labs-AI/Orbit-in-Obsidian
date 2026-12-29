@@ -1,6 +1,6 @@
 import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { act, amongOf, cameOf, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { act, amongOf, cameOf, copyLinkMenu, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
@@ -406,7 +406,7 @@ export class Board {
   }
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
-    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key }).filter(line => !(item.row.$.private && line.id === copyLinkMenu.id))].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
     return this.#call({ by: copyViewLink, input }, event)

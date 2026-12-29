@@ -34,6 +34,7 @@ export function reviewed(rule: Writes, of: AnyCollection): string[] {
 export class Tx {
   readonly by: By;
   readonly now: string;
+  readonly via: string;
   words = "";
   old?: string;
   readonly #expect = new Map<string, Viewed>();
@@ -43,6 +44,7 @@ export class Tx {
   readonly #seed: string | undefined;
   readonly #random: (length: number) => string;
   readonly #within: Within;
+  readonly #authorize: ((operation: Operation, input?: unknown) => void) | undefined;
   readonly #visible: (() => Look) | undefined;
   readonly #read: Omit<Look, "by">;
   readonly #edits = new Map<string, Edit>();
@@ -56,17 +58,19 @@ export class Tx {
   readonly #saved: (() => void)[];
   readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"]) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window", authorize?: (operation: Operation, input?: unknown) => void) {
     this.#shared = shared;
     this.#saved = saved;
     this.#shown = shown;
     this.#store = store;
     this.by = by;
+    this.via = via;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
     this.#seed = seed;
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
+    this.#authorize = authorize;
     this.#visible = visible;
     this.#read = read;
   }
@@ -88,6 +92,11 @@ export class Tx {
     const parts = viewed(revision);
     this.#expect.set(parts[0] + "/" + parts[1], parts);
     return [parts[0], parts[1]];
+  }
+  authorize<I>(operation: Operation<I, any, any>, input?: I): void {
+    this.#check();
+    if (!this.#authorize) throw new Refusal("failed", "a caller is required");
+    this.#authorize(operation, input);
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;

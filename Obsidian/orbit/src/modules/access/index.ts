@@ -1,5 +1,5 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState, type Words } from "../../kernel/index.ts";
+import { implement, personSettings, resolveConflict, settings, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
@@ -43,6 +43,18 @@ function guard(context: Context): Guard {
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
     for (const change of changes) {
+      if (change.in === settings.id && !actor.solo) {
+        const at = change.id.indexOf("@");
+        if (at < 0) {
+          if (!actor.maintains) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+        } else {
+          const own = personSettings(change.id.slice(0, at), false, actor.person);
+          if (!own || change.id !== own && change.id !== own + "/private") return {
+            yes: false, code: "not-allowed", says: { en: "Only the person concerned can change personal settings.", zh: "只有本人可以修改个人设置。" },
+          };
+        }
+        continue;
+      }
       const entry = rules.get(change.in);
       if (entry === null) return ambiguous;
       if (!entry || entry.rule.of.place === "device") continue;

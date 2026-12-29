@@ -33,7 +33,6 @@ function size(data: string | Uint8Array) {
 }
 
 export function manageProcesses(options: {
-  readonly windows?: boolean;
   readonly signal: AbortSignal;
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
@@ -96,7 +95,6 @@ export function manageProcesses(options: {
   }
 
   const service: Processes = {
-    windows: options.windows ?? false,
     run(request, callSignal) {
       const command = snapshot(request);
       const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal]);

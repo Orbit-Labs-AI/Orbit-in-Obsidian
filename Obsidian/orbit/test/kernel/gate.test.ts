@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { checked, collection, contract, implement, key, operation, Refusal, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { checked, collection, contract, implement, key, operation, Refusal, resolveConflict, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
@@ -48,6 +48,20 @@ test("the window, the command line and an agent's tool come through one gate and
 });
 
 async function collect(orbit: Orbit) { const acts = []; for await (const some of orbit.store.log.all()) acts.push(...some); return acts.sort((a, b) => a.n - b.n); }
+
+test("a copy of a registered operation is unknown, not a request to switch its module on", { tags: ["ops.check-access"] }, async () => {
+  const { world, orbit } = await start(13), copy = { ...createTask };
+  ok(orbit.me.may(createTask).yes);
+  const may = orbit.me.may(copy);
+  ok(!may.yes);
+  strictEqual(may.code, "unknown");
+  strictEqual(may.module, undefined);
+  await rejects(world.finish(orbit.me.call(copy, { title: "no" })), reason("unknown"));
+  await world.finish(orbit.me.call(switchModule, { module: "tasks", on: false, for: "person" }, { press: orbit.press() }));
+  const off = orbit.me.may(createTask);
+  ok(!off.yes);
+  deepStrictEqual([off.code, off.module], ["off", "tasks"]);
+});
 
 test("only the person in the window does what only a person may do", async () => {
   const { world, orbit } = await start(2), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
@@ -109,6 +123,36 @@ test("a repeated call does nothing twice: at once, later, after a restart, and o
     strictEqual([...store.table(tasks).all()].filter(task => task.id === first!.out.id).length, 1);
     deepStrictEqual(store.table(tasks).rivals(first!.out.id), [], "equal values are no conflict");
   }
+});
+
+test("two offline creations with one key and different inputs never show a mixture of the two", { tags: ["store.field-merge"] }, async () => {
+  const { world, mac } = await start(33), mini = new Device(world, modules, "ada"), hub = new Hub(world);
+  await mini.open();
+  const key = "ticket", a = { title: "Family", due: "2027-05-01", people: ["ann"], body: "Home words" };
+  const b = { title: "Work", people: ["bob"], body: "Office words" };
+  const family = await world.finish(mac.orbit.me.call(createTask, a, { key }));
+  const work = await world.finish(mini.orbit.me.call(createTask, b, { key }));
+  strictEqual(family.out.id, work.out.id);
+  for (const device of [mac, mini, mac, mini]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); }
+  const id = family.out.id, first = mac.orbit.me.get(tasks, id)!.title;
+  await mini.close();
+  await mini.open();
+  await world.finish(mini.orbit.store.load(tasks));
+  for (const { orbit } of [mac, mini]) {
+    const now = orbit.me.get(tasks, id)!, other = first === a.title ? work.act : family.act;
+    const { text: shown, clashes } = await world.finish(orbit.me.text(tasks, id, "body"));
+    const winning = first === a.title ? a : b;
+    deepStrictEqual([now.title, now.due, now.people, shown], [first, first === a.title ? a.due : null, winning.people, winning.body]);
+    deepStrictEqual(clashes.map(c => [c.theirs, c.wrote.act]), [[first === a.title ? b.body : a.body, other]]);
+    const rivals = now.$.open.flatMap(o => o.is === "other-value" && o.wrote.act === other ? [o.field] : []);
+    deepStrictEqual(rivals.sort(), ["body", "due", "people/ann", "people/bob", "title"]);
+    await rejects(world.finish(orbit.me.call(createTask, b, { key })), reason("reused"));
+  }
+  const { me } = mac.orbit;
+  for (const field of ["title", "due", "body"]) {
+    await world.finish(me.call(resolveConflict, { of: tasks.id, key: id, field, take: work.act! }, { expect: me.get(tasks, id)!.$.revision }));
+  }
+  deepStrictEqual([me.get(tasks, id)!.title, me.get(tasks, id)!.due, (await world.finish(me.text(tasks, id, "body"))).text], [b.title, null, b.body]);
 });
 
 test("a dry run shows what would change and changes nothing", async () => {

@@ -36,7 +36,7 @@ async function openMember(world: World, person: string, options: { readonly with
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ draw: drawComment, privacy: () => "shared" }) }) },
   ];
-  const device = new TeamDevice(world, mods, person);
+  const device = new TeamDevice(world, mods, person, { privacy: { tell() {} } });
   const setup = device.setup();
   const services = [
     ...setup.services ?? [],
@@ -156,4 +156,27 @@ test("comment link opens the exact comment on a second device, while missing, de
 
   alice.close();
   bob.close();
+});
+
+test("detail.copy-link refuses private items for the owner and refuses as missing for colleagues, agents, and deleted items without touching clipboard", { tags: ["detail.link", "task.copy-link"] }, async () => {
+  const world = new World(41);
+  const alice = await openMember(world, "ada", { withClipboard: true });
+  const [privTask] = (await world.finish(alice.me.call(createTask, { title: "Only mine", private: true }))).out.tasks as [TaskKey];
+  const [sharedTask] = (await world.finish(alice.me.call(createTask, { title: "For team" }))).out.tasks as [TaskKey];
+
+  await rejects(world.finish(alice.me.call(copyLink, { item: privTask }, { press: alice.orbit.press() })), (err: unknown) => err instanceof Refusal && err.code === "private");
+  strictEqual(alice.copied.length, 0);
+
+  const bob = alice.orbit.as({ person: "bob" }, "window");
+  const bobAgent = alice.orbit.as({ person: "bob", agent: { id: "claude", model: "test" } }, "agent");
+  await rejects(world.finish(bob.call(copyLink, { item: privTask }, { press: alice.orbit.press() })), (err: unknown) => err instanceof Refusal && err.code === "missing");
+  await rejects(world.finish(bobAgent.call(copyLink, { item: privTask })), (err: unknown) => err instanceof Refusal && err.code === "missing");
+  await rejects(world.finish(bobAgent.call(copyLink, { item: "task:doesnotexist" as TaskKey })), (err: unknown) => err instanceof Refusal && err.code === "missing");
+  strictEqual(alice.copied.length, 0);
+
+  await world.finish(alice.me.call(deleteTask, { tasks: [sharedTask] }, { expect: [alice.me.get(tasks, sharedTask)!.$.revision] }));
+  await rejects(world.finish(alice.me.call(copyLink, { item: sharedTask }, { press: alice.orbit.press() })), (err: unknown) => err instanceof Refusal && err.code === "missing");
+  strictEqual(alice.copied.length, 0);
+
+  alice.close();
 });

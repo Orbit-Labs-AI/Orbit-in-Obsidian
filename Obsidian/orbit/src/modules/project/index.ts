@@ -122,7 +122,7 @@ export default implement(projectModule, context => {
     },
     listProjects({ search, called, in: scope }, eye) {
       const query = fold(search ?? "");
-      const rows = [...eye.all(projects)].filter(row => (scope === "all" || row.archived === (scope === "archive")) && fold(row.name).includes(query));
+      const rows = [...eye.all(projects, eye.by.person !== context.me ? "shared" : undefined)].filter(row => (scope === "all" || row.archived === (scope === "archive")) && fold(row.name).includes(query));
       const found = called === undefined ? rows : matches(rows, called);
       found.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
       return { projects: found.slice(0, 500).map(row => ({ key: row.key, name: row.name, note: noteOf(eye, row), archived: row.archived })) };

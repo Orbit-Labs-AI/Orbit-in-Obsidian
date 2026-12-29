@@ -1,5 +1,5 @@
-import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
-import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
+import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
@@ -19,6 +19,12 @@ export interface Trouble { readonly says: Name; readonly wanted?: { readonly val
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
+export function homesOf(all: readonly ModuleState[]) {
+  return new Map<string, Home>(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => {
+    const kind = Object.values(of.key)[0]?.prefix;
+    return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : [];
+  })));
+}
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
 /** Words that are the act itself, such as what is missing when work goes back. Once the item has changed so that it can't be done any more, it is gone. */
@@ -103,6 +109,8 @@ export class Page {
   readonly says: Readonly<Record<string, State<Name | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
+  readonly report = state<Line | null>(null);
+  #reading = 0;
   readonly rivals = state<readonly Rival[]>([]);
   readonly #ports: Ports;
   readonly #send: Send;
@@ -136,6 +144,7 @@ export class Page {
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     for (const { name, code } of this.parts) code?.says?.(key, this.stay, words => { this.says[name]!.value = words; });
     code.watch(key, this.stay, now => { this.#show(now); });
+    if (code.report) this.stay.rights(() => this.#report());
     for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
   }
 
@@ -182,8 +191,11 @@ export class Page {
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
   change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item, actKey?: string): Promise<boolean> {
-    const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
-    return seen ? this.#try(name, write(seen, value), [name], event, { value }, actKey) : Promise.resolve(false);
+    if (!seen) return Promise.resolve(false);
+    const field = this.data.fields[name]!, write = field.write as unknown as (item: Seen, change: unknown) => Act;
+    const base = field.in === "text" ? this.text(name) : null;
+    const item = base?.revision === seen.revision ? { ...seen, was: base.text } : seen;
+    return this.#try(name, write(item, value), [name], event, { value }, actKey);
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
@@ -374,14 +386,15 @@ export class Page {
   async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }, actKey?: string): Promise<boolean> {
     if (!this.writable) return false;
     this.#clear(spot);
+    const writtenTexts = typeof wanted?.value === "string" && this.data.fields[spot]?.in === "text" ? { [spot]: wanted.value } : undefined;
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
-      await this.#do(act, writes, event, { actKey });
+      await this.#do(act, writes, event, { actKey, writtenTexts });
       return true;
     } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> } = {}): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> | undefined } = {}): Promise<Undoing | null> {
     let committed: ActId | undefined;
     return this.#inTurn(writes, async () => {
       const act = typeof make === "function" ? make() : make;
@@ -443,8 +456,18 @@ export class Page {
     const now = shownOf(this.now.peek());
     return !now || Object.entries(this.data.fields).every(([name, field]) => field.in !== "text" || now.texts[name]?.revision === now.item.revision);
   }
+  #report(): void {
+    const next = ++this.#reading;
+    this.report.value = null;
+    if (this.now.peek()?.fate !== "here" || !this.code.report) return;
+    void this.code.report(this.key, this.stay).then(line => {
+      if (!this.#left && next === this.#reading) this.report.value = line;
+    }).catch(error => { if (!this.#left) this.#ports.report(error); });
+  }
+
   #show(now: ItemNow): void {
     this.now.value = now;
+    this.#report();
     const next = this.#isSettled() ? shownOf(now) : null;
     if (next) this.#settled = next;
     this.#findRivals(now).catch(error => { this.#ports.report(error); });
@@ -460,6 +483,19 @@ export class Page {
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
     this.question.value = { step: fresh ?? step, gone: !fresh };
+  }
+
+  async copyPrivate(event?: unknown): Promise<Key | null> {
+    const copy = shownOf(this.now.peek())?.privateCopy;
+    if (!copy) return null;
+    this.#clear("privateCopy");
+    try {
+      const { out } = await this.#send(copy.act(), event);
+      return copy.made(out);
+    } catch (error) {
+      this.#fail("privateCopy", error);
+      return null;
+    }
   }
 
   forget(spot: string): void { this.#clear(spot); }

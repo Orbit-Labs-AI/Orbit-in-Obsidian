@@ -7,9 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 Run “Open GitHub”, choose a project, then choose a repository or use “Add repository”. Enter its name as `owner/name`, for example `Orchard/Guide`. This gives the project a reading list, not permission to publish. A project can list up to 50 repositories. Capitalization does not change which repository a name refers to.
 
-Settings → GitHub shows the connected account and sign-in method. When you open the GitHub view, Auto tries a saved token, then GitHub CLI and Git on a computer. A phone or tablet uses a token. For GitHub Enterprise, set the HTTPS API address in Advanced and check it in the window before connecting. A different server requires its own token. Orbit asks before using a different team login or adopting a sign-in from the previous version. It leaves the previous key untouched.
-
-A pasted token stays in Obsidian’s keychain on this device, or in memory for the current session without a keychain. Other plugins of this vault can read that keychain. Never put the token in a note or a conversation with an agent. After a temporary failure Orbit retries in 15 seconds, then less frequently, or when the network returns. A rejected token is not retried. “Disconnect” disables automatic sign-in and removes Orbit’s saved token and copies without revoking the token on GitHub. To remove just the copies, use Maintenance.
+Enter a personal access token for github.com in the window. Orbit asks GitHub who owns it before saving it in Obsidian’s keychain on this device. Other plugins of this vault can read that keychain. “Disconnect” removes the saved token and forgets the copies. It does not revoke the token on GitHub. Never put it in a note or a conversation with an agent.
 
 Search by title, number, author or label, then filter by kind and state. “Closed” includes merged pull requests. Open a row to read its description and thread, copy the link or open GitHub in a browser. Orbit displays external text literally and offers HTTPS links instead of loading images.
 

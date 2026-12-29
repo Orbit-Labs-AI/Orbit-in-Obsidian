@@ -1,6 +1,7 @@
 import { fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { archiveTask, deleteTask, restoreTask, tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
+
 import type { Context, Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
@@ -18,8 +19,8 @@ const stay = {
 
 function scopeMismatch(look: Look, files: readonly FileKey[], isPrivate: boolean): boolean {
   for (const file of files) {
-    const row = look.get(registeredFiles, file);
-    if (row && row.$.private !== isPrivate) return true;
+    const row = look.get(registeredFiles, file) ?? look.deleted(registeredFiles, file);
+    if (row && Boolean(row.$.private) !== isPrivate) return true;
   }
   return false;
 }
@@ -104,7 +105,7 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
           title: { en: row.title, zh: row.title },
           files: matched,
           revisions: [row.$.revision],
-          stays: !allowed.yes ? allowed.says : row.archived ? stay.archived : row.$.open.length ? stay.open : matched.length !== files.length ? stay.shared : null,
+          stays: !allowed.yes ? allowed.says : row.archived ? stay.archived : row.$.open.length ? stay.open : scopeMismatch(look, matched, Boolean(row.$.private)) ? stay.scope : matched.length !== files.length ? stay.shared : null,
           take(tx) {
             if (tx.need(tasks, row.key).$.revision !== row.$.revision) throw changed();
             tx.do(archiveTask, { tasks: [row.key] });
@@ -137,9 +138,11 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
           ? stay.archived
           : row.$.open.length
             ? stay.open
-            : matched.length !== files.length
-              ? stay.shared
-              : null;
+            : scopeMismatch(look, matched, Boolean(row.$.private))
+              ? stay.scope
+              : matched.length !== files.length
+                ? stay.shared
+                : null;
       const along = !stays && index && parentsWithChildren!.has(row.key)
         ? goingWith(row, index, (one, act) => rights(context, look, look.by, one).may(act)).along
         : [];

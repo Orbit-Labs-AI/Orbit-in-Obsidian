@@ -186,7 +186,7 @@ export function createDesktopProcesses(options: {
     return { child, ended };
   }
 
-  return manageProcesses({ ...options, windows: process.platform === "win32" }, {
+  return manageProcesses(options, {
     async run(command, signal, limit) {
       const chunks: Buffer[] = [];
       let total = 0;

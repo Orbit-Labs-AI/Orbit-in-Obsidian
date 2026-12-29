@@ -787,8 +787,7 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
-      "store.state",
-      "forge.maintenance"
+      "store.state"
     ],
     "tells": "system.state",
     "groups": [

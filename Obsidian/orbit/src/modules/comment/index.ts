@@ -4,6 +4,7 @@ import {
   projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import { readableTasks } from "./readable.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
@@ -350,6 +351,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
+      "comment.task-copy": readableTasks(context, options.privacy),
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": draw,
       comments: {

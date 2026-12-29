@@ -20,6 +20,12 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 - `detail.copy-link` (offered as **Copy link** on items, task rows and item comments whenever the clipboard service is present) returns `{ link }` with an `obsidian://orbit?open=item&…` address through `ui-links` (`link.ts`), optionally pointing to a part or comment (`at`). Only person calls write to the clipboard and show a toast; agents receive the link without touching the local clipboard. Opening a missing, deleted or forbidden item or comment shows one neutral sentence that reveals nothing.
 - `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
 
+## Reading changes
+
+Open History to see the latest edits first. Scrolling brings in earlier entries. Take this value sends the field’s normal change with the revision on the page. It does not undo the rest of the edit. An import is marked as such; a missing author or date stays unknown.
+
+`detail.list-changes` takes an `item` and an optional `limit` of 1 to 100. Pass `more` back as `after`, or supply `act` to open just that entry. A field with `known: false` has no verifiable previous value. A partial page says so. If a batch also changed something the reader cannot see, only the permitted changes appear, without the batch’s report or output.
+
 ## How a module adds a kind of item
 
 1. Describe the page in the contract of the module with `itemKind("lamp")`: `field`, `part`, `item`. The control follows from the type of the record. Use `addLabel` to name the menu that adds details. A page that can't be drawn is refused when the module is loaded.

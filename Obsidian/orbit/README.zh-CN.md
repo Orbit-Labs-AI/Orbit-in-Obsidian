@@ -6,7 +6,7 @@
 
 `orbit` 插件可在 Obsidian `1.15.0` 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。npm 仓库没有 `1.15` 版的类型声明，因此类型检查使用此前发布的 `1.14.4` 版，防止误用新版接口。
 
-启用旧版 Orbit 插件时，统一插件只显示状态栏提示和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。旧版开关在“设置 → 第三方插件”中。如果已手动关闭 Orbit，请在那里重新启用 Orbit，再选择“切回旧版插件”。
+本机已安装的旧版 Orbit 插件处于启用状态时，统一插件保持暂停，只显示状态栏提示（手机端显示持续短提示）和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。切换后旧插件保留安装并保持关闭，位于设置 → 第三方插件中；重新启用任一旧插件时新版会自动暂停。
 
 [Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示这台设备的状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
@@ -43,6 +43,12 @@
 “重新决定”会让依赖该决策的任务重新等待。选好后，输入框会显示上次的理由。可以修改，也可以清空，让新决定不带理由。新决策可以源自或取代之前的决策。用“打开决策”搜索列表，或从归档和回收站恢复决策。
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
+
+## 提交说明和任务历史
+
+在验收通过之前，可以先阅读按钮旁的提交说明。退回后，原因会显示在同一处。点阅读全文可打开历史中的这条记录，还能滚动查看更早的修改，点采用这个值恢复单个字段。
+
+Agent 调用 `task.get` 时，`said` 会给出当前的提交说明或原因。没有可见的说明时返回 `null`。说明被截短时，回答会标为 `partial`，可用 `detail.list-changes` 读取完整记录。
 
 ## 团队投票
 
@@ -82,6 +88,10 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 ## 在各处之间走动
 
 点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
+
+## 从电脑发送请求
+
+在源码中的本包目录下运行 `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`。使用与构建时相同的 Node 版本，并启用 Obsidian 命令行。[宿主](src/platform/host/README.zh-CN.md#外部请求)会核对注册的仓库和已打开的仓库的实际路径。如果 Orbit 请你决定，在该仓库中回答。超时不代表修改失败。把返回的凭据交给 `--became` 查询，不要重复发送。
 
 ## 构建与测试
 

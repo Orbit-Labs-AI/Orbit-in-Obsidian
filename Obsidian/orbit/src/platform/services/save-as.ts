@@ -1,4 +1,4 @@
-import { Refusal, type Gesture } from "../../kernel/index.ts";
+import { Refusal } from "../../kernel/index.ts";
 import type { BorrowedReport } from "../borrowed.ts";
 import type { SaveAs } from "../../contracts/services.ts";
 import { portableName } from "../host/names.ts";
@@ -7,15 +7,6 @@ export { portableName };
 
 export function sanitizeSaveName(name: string): string {
   return portableName(name);
-}
-
-function requireGesture(by: Gesture): void {
-  if (!by || typeof by !== "object") {
-    throw new Refusal("not-allowed", {
-      en: "Saving a file requires a direct user action.",
-      zh: "另存文件需要用户直接操作。",
-    });
-  }
 }
 
 interface FilePickerWindow {
@@ -29,8 +20,7 @@ export function createBrowserSaveAs(win?: FilePickerWindow): SaveAs | undefined 
   const picker = win?.showSaveFilePicker;
   if (typeof picker !== "function") return undefined;
   return {
-    async save(name, data, by) {
-      requireGesture(by);
+    async save(name, data) {
       const safe = sanitizeSaveName(name);
       try {
         const handle = await picker.call(win, { suggestedName: safe });
@@ -60,8 +50,7 @@ export async function createObsidianSaveAs(options: {
     const desktopSave = mod.createDesktopSaveAs();
     if (!desktopSave) return undefined;
     return {
-      async save(name, data, by) {
-        requireGesture(by);
+      async save(name, data) {
         return await desktopSave(sanitizeSaveName(name), data);
       },
     };

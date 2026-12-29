@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { blanks, copyLink, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { deleteDraft, DRAFTS_KEPT, drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
@@ -79,6 +79,20 @@ test("a text is saved against the version it was begun from, also after a week, 
   await change(key!, { description: "theirs" });
   deepStrictEqual(await world.finish(page.save("description", "abcd", old)), { changed: page.text("description") });
   strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "theirs");
+});
+
+test("taking an earlier description uses the full text at the displayed revision, never a later value", { tags: ["task.history"] }, async () => {
+  const { world, me, make, open, change } = await alone(), [key] = await make({ title: "Book", description: "Early edition" });
+  const whole = "a".repeat(limits.firstWords + 1);
+  await change(key!, { description: whole });
+  const page = await open(key!), shown = page.item!;
+  strictEqual(page.text("description")?.text, whole);
+  strictEqual(await world.finish(page.change("description", "Early edition", click, shown)), true);
+  strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "Early edition");
+  const old = page.item!;
+  await change(key!, { description: "Someone else's words" });
+  strictEqual(await world.finish(page.change("description", whole, click, old)), false);
+  strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "Someone else's words");
 });
 
 test("a save never waits forever: the same words at a newer revision come back as changed, and a missing revision ends as failed", async () => {
@@ -682,13 +696,14 @@ test("a read-only text part without an empty hint appears only while it has word
 
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
-  deepStrictEqual(folds(), []);
+  const history = ["detail.history", "History", false];
+  deepStrictEqual(folds(), [history]);
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false]]);
+  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false], history]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], ["facts", "1 more fact", false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], history, ["facts", "1 more fact", false]]);
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
   deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", false]);
