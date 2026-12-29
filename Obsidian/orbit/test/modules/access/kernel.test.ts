@@ -332,7 +332,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
     "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
     "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
-    "forge.publications", "git.receipts", "graph.places", "guard.private-moves", "guard.signer-pin",
+    "forge.publications", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves", "guard.signer-pin",
     "history.looks", "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
     "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves",

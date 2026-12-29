@@ -3,7 +3,7 @@ import {
 } from "../kernel/index.ts";
 import type { AnyCollection, By, KeyOf, Of, Rec, Revision, Stamp, Watch, Words } from "../kernel/index.ts";
 import { recordRule, recordRules, type Known } from "./access-records.ts";
-import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
+import { placeRules, touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { decisions } from "./decision.ts";
 import { kinds } from "./component.ts";
@@ -13,7 +13,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
 
-export { touches, touching, type Deed, type Touch, type Touches } from "./access-touches.ts";
+export { placeRules, touches, touching, type Deed, type PlaceRule, type Touch, type Touches } from "./access-touches.ts";
 
 export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
@@ -114,12 +114,6 @@ export interface Why {
 }
 /** `reminds`: he may, because the team only shows its rules for now, and this is what he should know. */
 export type PlaceMay = { readonly yes: true; readonly reminds?: Why } | ({ readonly yes: false } & Why);
-
-/** How another module decides about places, such as `guard` about protected paths. Everyone has to say yes; null: nothing to say. */
-export type PlaceRule = (touch: Touch, by: Actor) => PlaceMay | null;
-export const placeRules = point<Record<string, never>, PlaceRule>({
-  id: "access.place-rules", feature: "access.check", eager: true, name: { zh: "谁可以改动文件", en: "Who may change files" },
-});
 
 const from = text(1_000, { zh: "规则所在的文件夹或笔记", en: "The folder or note that says so" });
 const about = shape({
