@@ -12,7 +12,8 @@ import { syncChanged } from "./sync.ts";
 import {
   collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import { clipboard } from "./services.ts";
 
 export type IncidentDayKey = Key<"day">;
 export type RunKey = Key<"run">;
@@ -181,7 +182,7 @@ export interface Past {
     readonly acts: readonly {
       readonly act: Act;
       readonly fresh: boolean;
-      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+      readonly happened: readonly { readonly event: Event; readonly change: Change }[];
     }[];
     readonly next: string | null;
     readonly arrived: string;
@@ -216,7 +217,7 @@ export interface StateSource {
 }
 
 /** `changes`: the signals after which its entries are read again. Records that `read` looks at need none. */
-export const stateSources = point<{ readonly changes?: readonly Signal<any>[] }, StateSource>({
+export const stateSources = point<{ readonly changes?: readonly Signal<never>[] }, StateSource>({
   id: "logs.state-sources",
   feature: "logs.state",
   name: { zh: "当前状态来源", en: "Live state sources" },
@@ -457,7 +458,7 @@ export const getState = operation({
   feature: "logs.state",
   does: "read",
   agent: "may",
-  name: { zh: "查看当前状态", en: "Read current state" },
+  name: { zh: "读取当前状态", en: "Read current state" },
   what: { zh: "列出正在进行、等待、同步和无法继续的事项，附原因与可做的一步，最急的在前。等本人决定的事在 inbox.list。", en: "Lists what is running, waiting, syncing or blocked right now, with the reason and one action for each, the most urgent first. What waits for the person's decision is in inbox.list." },
   input: shape({
     bucket: maybe(one(stateBuckets, { zh: "只列这一类", en: "Only this group" })),
@@ -517,7 +518,8 @@ export const openLogs = operation({
     ...listFilter,
     run: maybe(key("run")),
   }),
-  example: { input: { tab: "state" } },
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  example: { input: { tab: "state" }, output: { shown: "here" } },
 });
 
 export const logsPage = view({
@@ -535,33 +537,21 @@ export const logsModule = contract({
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
   collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
-  uses: [runtimeDiagnostics],
+  uses: [clipboard, runtimeDiagnostics],
+  signals: [stateChanged],
+  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, getState },
+  points: [stateSources, runSources],
   gives: [
     give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
+    command(openLogs, { icon: "scroll-text" }),
+    command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
+    logsPage,
     give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
     give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
   ],
-  signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, recordIncident, recordRun, getState },
-  points: [stateSources, runSources],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
     zh: "日志与状态由这台设备上的程序维护。不要改写记录，也不要把日志内容发给他人。",
     en: "Orbit maintains logs and state on this device. Do not edit the records or send their contents to others.",
   },
 });
-
-/**
- * Pieces to land after piece 1 (library/agent/design/journal.md).
- * Each piece moves its slice into logsModule and adds its handlers in src/modules/logs/index.ts; the last removes this.
- */
-export const toBuild = {
-  page: {
-    operations: { openLogs },
-    gives: [
-      command(openLogs, { icon: "scroll-text" }),
-      command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
-      logsPage,
-    ],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;
