@@ -5,7 +5,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
   ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
@@ -63,7 +63,26 @@ const setting = (set: Record<string, unknown>) => hand.run(async set => {
   await orbit.still();
 }, set);
 
-if (scenario === "mobile") {
+if (scenario === "legacy") {
+  step("the old Agent and middle tabs lead to native Files without destroying their saved state", async () => {
+    for (const pane of ["agent", "middle"]) {
+      await hand.run(async pane => {
+        const app = (window as any).app, leaf = app.workspace.getLeftLeaf(true);
+        await leaf.setViewState({ type: "split-explorer-" + pane, active: true, state: { splitPane: pane, sortOrder: "alphabeticalReverse" } });
+        await app.workspace.revealLeaf(leaf);
+        (window as any).oldTab = leaf;
+      }, pane);
+      await hand.press("old " + pane + " tab", "Open Files");
+      await sidebar();
+      await hand.until("Files is visible", () => document.querySelector(".orbit-split")?.clientHeight);
+      const old = await hand.run(() => (window as any).oldTab.getViewState());
+      assert.equal(old.type, "split-explorer-" + pane);
+      const state = old.state;
+      assert.equal(state.splitPane, pane);
+      assert.equal(state.sortOrder, "alphabeticalReverse");
+    }
+  });
+} else if (scenario === "mobile") {
   step("Obsidian mobile: Files remains usable on phone and tablet in both orientations", async () => {
     const size = (width: number, height: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride",
       { width, height, deviceScaleFactor: 1, mobile: true });

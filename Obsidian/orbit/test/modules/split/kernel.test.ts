@@ -652,9 +652,10 @@ test("an explicit ordinary note takes precedence over a metadata mark until clea
   assert.equal(await kind(), "record");
 });
 
-test("the ground leaves the native file explorer as the only file list", () => {
-  const redundant = splitModule.gives.filter(g => String(g.kind) === "view" || (g.data as { at?: string }).at === "pane-header");
-  assert.deepEqual(redundant.map(item => item.id), []);
+test("only the two saved Split Explorer tab types have replacements and neither registers a second file list", { tags: ["split.three-panes"] }, () => {
+  const tabs = splitModule.gives.filter(g => String(g.kind) === "view");
+  assert.deepEqual(tabs.map(g => (g.data as { type?: string }).type).sort(), ["split-explorer-agent", "split-explorer-middle"]);
+  assert.equal(splitModule.gives.some(g => (g.data as { at?: string }).at === "pane-header"), false);
 });
 
 test("deleting the old file while closed removes its assignments on reopen without erasing manual ones", { tags: ["split.section-rules"] }, async () => {

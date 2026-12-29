@@ -1,6 +1,6 @@
 import {
   collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
-  operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, way, whole, writes,
+  operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Of } from "../kernel/index.ts";
 
@@ -378,6 +378,14 @@ export const undoLastChange = operation({
   input: emptyInput, output: shape({ undone: flag() }),
   writes: [writes(places, { fields: ["section", "kind", "prior"] }), writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] })],
   says: (_, lang) => lang === "zh" ? "撤销上次分区修改" : "Undo the last file section change",
+});
+
+export const openFiles = operation({
+  id: "split.open-files", feature: "split.three-panes", does: "reach", agent: "may",
+  name: { zh: "打开文件列表", en: "Open Files" },
+  what: { zh: "从旧分栏标签页打开 Obsidian 的文件列表。", en: "Show Obsidian’s Files list from a saved pane tab." },
+  input: shape({ pane: one(["agent", "middle"]) }), output: shape({ shown: flag() }),
+  says: (_, lang) => lang === "zh" ? "打开文件列表" : "Open Files",
 });
 
 export const openAgent = operation({
@@ -804,6 +812,13 @@ export const splitStatusPart = settingsPart({
   at: "files/file-list", order: 20,
 });
 
+const legacyTab = (pane: "agent" | "middle") => view({
+  id: `split.previous-${pane}`, type: `split-explorer-${pane}`, feature: "split.three-panes", keepLayout: true,
+  name: pane === "agent" ? { zh: "Agent 栏", en: "Agent pane" } : { zh: "中栏", en: "Middle pane" },
+  icon: "folder-tree", place: "side",
+  replaces: ["personal", "team"].map(line => `${line}/orbit-split-explorer/view/split-explorer-${pane}`),
+});
+
 export const splitModule = contract({
   id: "split",
   guards: true,
@@ -813,7 +828,7 @@ export const splitModule = contract({
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
     createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
-    moveDeviceRulesToVault, openAgent, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
+    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
     status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
     updatePane, updateRules,
   },
@@ -826,7 +841,7 @@ export const splitModule = contract({
   properties: [workspaceProperty],
   gives: [
     command(createSnapshot, { replaces: replaces("save-split") }),
-    dialogHistory,
+    dialogHistory, legacyTab("agent"), legacyTab("middle"),
     visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),

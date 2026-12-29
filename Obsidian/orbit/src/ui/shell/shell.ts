@@ -100,9 +100,12 @@ export class Shell extends Component {
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#stage);
+        const { type } = what.data as ViewData;
         const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
-        for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
+        for (const one of types) {
+          const View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#stage, one);
+          this.#plugin.registerView(one, leaf => new View(leaf));
+        }
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }

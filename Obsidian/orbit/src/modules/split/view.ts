@@ -1,6 +1,6 @@
 import {
   createSnapshot, deviceRules, deviceState, dialogHistory, dialogPaneManager, listHistory, moveDeviceRulesToVault,
-  panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type PaneConfig,
+  openFiles, panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type PaneConfig,
 } from "../../contracts/split.ts";
 import type { Line, Lines, Screen, Stay } from "../../kernel/index.ts";
 import {
@@ -45,7 +45,8 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
     void panesLive.value;
     void stateLive.value;
     const resolved = engine.resolve(engine.context), selected = editing.value;
-    if (selected) {
+    const shared = surface.may(updatePane, { action: "create" });
+    if (selected && shared.yes) {
       const pane = selected === "new" ? null : selected;
       const save = async () => {
         const label = name.value.trim();
@@ -72,6 +73,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
     }
     const localHidden = engine.readDeviceState(engine.context).localHidden;
     return [
+      !shared.yes && h(AlertBar, { tone: "ink", text: [shared.says.zh, shared.says.en] }),
       ...resolved.all.map((pane, index) => {
         const label: Words = [pane.name.zh, pane.name.en], local = localHidden[pane.id];
         const move = (by: number) => {
@@ -82,13 +84,17 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
         };
         const apply = (action: "show" | "hide" | "remove" | "set-catch-all", scope: "device" | "vault" = "vault") =>
           stay.call(updatePane, { action, scope, pane: pane.id });
+        const visibility = !pane.hidden && h(Button, {
+          label: local ? W.showLocal : W.hideLocal, onPress: () => apply(local ? "show" : "hide", "device"),
+        });
+        if (!shared.yes) return !pane.hidden && h(ActionRow, { key: pane.id, label }, [h(Chip, { label }), visibility]);
         return h(ActionRow, { key: pane.id, label }, [
           h(Button, { label, icon: "pencil", onPress: () => edit(pane) }),
           index > 0 && h(UnfoldingAction, { label: ["上移", "Move up"], icon: "arrow-up", onPress: () => move(-1) }),
           index + 1 < resolved.all.length && h(UnfoldingAction, { label: ["下移", "Move down"], icon: "arrow-down", onPress: () => move(1) }),
           pane.section === "human" && (resolved.catchAllId === pane.id ? h(Chip, { label: W.catchAllTag })
             : !local && !pane.hidden && h(Button, { label: W.setCatchAll, onPress: () => apply("set-catch-all") })),
-          h(Button, { label: local ? W.showLocal : W.hideLocal, onPress: () => apply(local ? "show" : "hide", "device") }),
+          visibility,
           (pane.hidden || stay.workspace.kind === "team") && h(Button, {
             label: pane.hidden ? W.showVault : W.hideVault, onPress: () => apply(pane.hidden ? "show" : "hide"),
           }),
@@ -97,7 +103,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
           }),
         ]);
       }),
-      h(Button, { label: W.addPane, icon: "plus", onPress: () => edit("new") }),
+      shared.yes && h(Button, { label: W.addPane, icon: "plus", onPress: () => edit("new") }),
     ];
   });
 
@@ -192,6 +198,14 @@ export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
     }
     show(lines);
   });
+
+export function previousTab(screen: Screen, stay: Stay, pane: "agent" | "middle") {
+  const label: Words = ["打开文件列表", "Open Files"];
+  mount(screen, stay, () => h(EmptyState, {
+    icon: "folder-tree", density: "inline", reason: ["各栏现在都在 Obsidian 的文件列表里。", "Your panes are now together in Obsidian’s Files list."],
+    primary: { label, onPress: () => stay.call(openFiles, { pane }) },
+  }));
+}
 
 export function mountPaneManager(screen: Screen, stay: Stay, engine: SplitEngine): void {
   mount(screen, stay, surface => drawPaneManagerDialog(surface, engine));

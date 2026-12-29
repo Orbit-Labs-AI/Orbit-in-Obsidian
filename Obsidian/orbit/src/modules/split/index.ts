@@ -1,7 +1,7 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, toggleKindVisibility, togglePane,
-  settingShowHidden, settingHiddenExceptions, settingLayout,
+  settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
@@ -13,7 +13,7 @@ import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.t
 import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
 import { hiddenVisibility, revealKey } from "./hidden.ts";
 import { mountSidebar } from "./sidebar.ts";
-import { mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
+import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
 function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
@@ -471,11 +471,21 @@ export default implement(splitModule, (context, owner) => {
         },
       },
 
+      openFiles: {
+        async run({ pane }, caller) {
+          if (engine.readDeviceState(caller).unified) await caller.call(toggleUnified, { unified: false });
+          if (engine.resolve(caller).visible.some(p => p.id === pane)) await caller.call(togglePane, { pane, collapsed: false });
+          if (!await host?.showExplorer?.()) throw new Refusal("missing", {
+            zh: "请先启用 Obsidian 的文件列表。", en: "Enable Files in Obsidian first.",
+          });
+          return { shown: true };
+        },
+      },
+
       openAgent: {
         async run(_, caller) {
           if (!engine.resolve(caller).hasAgentPane) throw new Refusal("no-agent-pane", markKind.refuses!["no-agent-pane"]!);
-          await caller.call(togglePane, { pane: "agent", collapsed: false });
-          return { shown: host?.showExplorer ? await host.showExplorer() : true };
+          return (await caller.call(openFiles, { pane: "agent" })).out;
         },
       },
 
@@ -685,6 +695,8 @@ export default implement(splitModule, (context, owner) => {
     },
 
     gives: {
+      "split.previous-agent": (screen, stay) => previousTab(screen, stay, "agent"),
+      "split.previous-middle": (screen, stay) => previousTab(screen, stay, "middle"),
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
       "split.status-summary": statusSettingsLines(Boolean(dots)),

@@ -35,7 +35,8 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
     ]);
     const bar = head.ownerDocument.createElement("div");
     bar.setAttribute("role", "separator");
-    bar.setAttribute("aria-label", host.language.value === "zh" ? pane.name.zh : pane.name.en);
+    head.id = "orbit-split-head-" + pane.id;
+    bar.setAttribute("aria-labelledby", head.id);
     bar.setAttribute("aria-orientation", "horizontal");
     bar.tabIndex = 0;
     const announcement = head.ownerDocument.createElement("span");

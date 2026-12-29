@@ -10,7 +10,7 @@ const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => `orbit-${declared.what.id}`;
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, stage: Stage) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, stage: Stage, registeredAs = typeOf(declared)) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -22,7 +22,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
 
-    getViewType() { return typeOf(declared); }
+    getViewType() { return data.keepLayout ? registeredAs : typeOf(declared); }
     getDisplayText() { return belongs() ? this.title ?? inLanguage([name.zh, name.en], language()) : NEUTRAL.title; }
     override getIcon() { return belongs() ? icon : NEUTRAL.icon; }
     override getState() { return { ...super.getState(), ...this.#kept }; }
@@ -30,7 +30,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     override async setState(state: unknown, result: ViewStateResult) {
       await super.setState(state, result);
       const { kept, input, lost } = restored(data.input, state);
-      this.#kept = kept;
+      this.#kept = data.keepLayout && state && typeof state === "object" && !Array.isArray(state)
+        ? state as Record<string, unknown> : kept;
       if (!this.#shown || this.#lost !== lost || !same(this.#input, input)) this.#show(input, lost);
     }
 

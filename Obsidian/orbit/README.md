@@ -9,7 +9,7 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 ## Files in panes
 
-Open **Files** in the sidebar. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
+Open **Files** in the sidebar. In an older Agent or middle tab, choose **Open Files** to get there without losing the saved tab. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
 
 Choose **Pane options**, then **Manage panes**. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. **Use one list** returns to the original file tree. Run **Switch between panes and one list** to bring the panes back.
 
