@@ -75,17 +75,18 @@ const openGeneral = () => hand.run(async () => { const { orbit } = (window as an
 const general = async () => {
   await openGeneral();
 };
-/** The row of the look, marked so that a finger finds it too. */
+/** The row of the look, marked so that a finger finds it too. Short names stand side by side; longer ones open a menu. */
 const lookRow = (now: string, at = hand) => at.until("the look is " + now, (name, now) => {
-  const row = [...document.querySelectorAll<HTMLElement>(".setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
-  const control = row?.querySelector<HTMLElement>(".orbit-setting-select");
-  if (!row || control?.querySelector<HTMLElement>(".orbit-setting-select-now")?.innerText.trim() !== now) return false;
+  const row = [...document.querySelectorAll<HTMLElement>(".setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name), select = row?.querySelector<HTMLElement>(".orbit-setting-select"), segmented = row?.querySelector<HTMLElement>(".orbit-segmented");
+  const shown = select ? select.querySelector<HTMLElement>(".orbit-setting-select-now")?.innerText.trim() : segmented?.querySelector<HTMLElement>('[role=radio][aria-checked="true"]')?.innerText.trim();
+  const control = shown === now ? select ?? segmented : undefined;
+  if (!row || !control) return false;
   row.dataset.look = "";
   row.scrollIntoView({ block: "center" });
-  const { left, top, width, height } = control.getBoundingClientRect(), seen = document.elementFromPoint(left + width / 2, top + height / 2);
+  const point = control.querySelector<HTMLElement>('[role=radio][aria-checked="true"]') ?? control, { left, top, width, height } = point.getBoundingClientRect(), seen = document.elementFromPoint(left + width / 2, top + height / 2);
   return Boolean(seen && control.contains(seen));
 }, words.row, now);
-const openLooks = () => hand.reach("the look", () => document.querySelector("[data-look] .orbit-setting-select"));
+const openLooks = async () => { if (await hand.run(() => Boolean(document.querySelector("[data-look] .orbit-setting-select")))) await hand.reach("the look", () => document.querySelector("[data-look] .orbit-setting-select")); };
 const pickLook = (name: string) => hand.press("the look " + name, name);
 /** Nothing of the look row leaves the settings page, and what is pressed is large enough. */
 const rowHolds = async (target: number) => assert.deepEqual(await hand.run(target => {

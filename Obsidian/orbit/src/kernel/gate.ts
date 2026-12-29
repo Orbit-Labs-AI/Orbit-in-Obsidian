@@ -715,7 +715,7 @@ export class Gate {
   #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean, visible?: Look, onNotice?: (words: Words) => void): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     const outer = invoked.keys().next().value;
-    let asks = false;
+    let asks = this.#team() && changes.some(c => c.in === settings.id && !c.id.includes("@"));
     const need = (op: Operation, input?: unknown, reversed = false) => {
       const note = allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : stepCaller(caller), op, input, changes, undefined, visible));
       if (note) onNotice?.(note);
@@ -1284,7 +1284,7 @@ export class Gate {
     const takeNotice = (words: Words) => { notice ??= words; };
     const asks = this.#effects(caller, invoked, changes, undoing, pressed || !!options.dry, hasSeen, visible, takeNotice);
     const signal = AbortSignal.any([call.signal, living.signal, ...(leaves(operation) && caller.run ? [caller.run.reads.signal] : [])]);
-    let because = cause?.act;
+    let because = cause?.act, teamApproval = false;
     if (options.dry || options.plan !== undefined || (by.agent && asks) || (undoing && tx.words)) {
       const list = changes.flatMap(c => Object.entries(c.set).map(([path, value]) => ({ what: `${c.in}/${c.id}/${path}`, after: JSON.stringify(value) })));
       const say = (language: keyof Words) => {
@@ -1317,6 +1317,7 @@ export class Gate {
           throw new Refusal("ask-first", "a personal confirmation is required", plan);
         }
         if (yes) { this.#agreements.delete(seal); because = yes; }
+        teamApproval = this.#team() && operation === updateSettings && changes.some(c => c.in === settings.id && !c.id.includes("@"));
       }
       if (!changes.length && undoing && tx.words) return { out, plan };
       this.#effects(caller, invoked, changes, undoing, pressed, hasSeen, visible, takeNotice);
@@ -1398,7 +1399,7 @@ export class Gate {
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(proposal && { proposal: true as const }),
-      ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
+      ...(teamApproval && { teamApproval: true }), ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
       ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, act => {
       if (asks && requestOf(caller, this.#store.person) === "agent") this.#approvedAgentRequests.add(act);
       for (const fn of saved) {

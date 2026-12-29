@@ -21,12 +21,15 @@ export interface Actor extends By {
   readonly solo: boolean;
   readonly now: number;
   readonly restores: boolean;
+  readonly beginning?: boolean;
+  /** An agent never has the rights of a maintainer. Its person has them, and the gate asks her before anything of this act is written. */
+  readonly proposes?: boolean;
 }
 
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
   const local = by.person === here.me;
   const solo = local && here.workspace.kind === "solo";
-  return { solo, maintains: solo || local && here.role() === "maintainer" };
+  return { solo, maintains: solo || !by.agent && local && here.role() === "maintainer" };
 }
 
 export { recordAccess, recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
@@ -73,7 +76,7 @@ const agentsWords = { may: { zh: "Agent 可以修改", en: "Agents may change it
  * a folder's record gets another `path` when the folder is moved. Who owns a note stands in the note itself (`propertyReads`), never here.
  */
 export const places = collection({
-  id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
+  id: "access.places", teamRight: "member", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
   key: { place: key("place") }, shownAs: "path",
   fields: {
     path: text(1_000, { zh: "文件夹路径；笔记则为上次设置时的路径", en: "The folder; for a note, where it was when this was last set" }),
@@ -251,7 +254,7 @@ export const carryRules = operation({
 });
 
 export const enforceRules = setting({
-  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, when: { workspace: "team", role: "maintainer" },
+  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, unverified: true, when: { workspace: "team", role: "maintainer" },
   name: { zh: "强制执行编辑规则", en: "Enforce folder edit rules" },
   replaces: [{ key: "team/orbit-identity/setting/access.enforce", read: was => typeof was === "boolean" ? was : undefined }],
   what: { zh: "不让修改时，笔记以只读打开，同步也会拦下越权的修改。", en: "When edits are stopped, such notes open read-only and sync holds back edits against the rules." },

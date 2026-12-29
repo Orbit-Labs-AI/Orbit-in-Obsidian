@@ -58,7 +58,7 @@ for (const zh of [false, true]) {
     const still = () => hand.until("the native page has settled", () =>
       !document.getAnimations().some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity));
     assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, sign), 0);
-    const folder = join(session.vault, "Orbit/log");
+    const folder = join(session.vault, "Orbit-Ob/log");
     const files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl"));
     const filesWithContent = await Promise.all(files.map(async file => ({ file, text: await readFile(join(folder, file), "utf8") })));
     const saved = filesWithContent.find(row => row.text.includes(title))!;
@@ -97,16 +97,21 @@ for (const zh of [false, true]) {
       await list();
     } else assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, sign), 0);
     await hand.reach("Maintenance", maintenanceRow, label);
-    await hand.until("the review button", text => document.body.innerText.includes(text), zh ? "查看原因" : "Review problem");
     await hand.until("Maintenance finishes opening", words => {
-      const button = [...document.querySelectorAll("button")].find(node => node.innerText.trim() === words);
+      const state = [...document.querySelectorAll<HTMLElement>(".orbit-setting-state")]
+        .find(node => node.getClientRects().length > 0 && node.innerText.includes(words));
+      const button = state?.querySelector<HTMLButtonElement>("button");
       if (!button) return false;
       const { left, top, width, height } = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-    }, zh ? "查看原因" : "Review problem");
+    }, warning);
     await still();
     await hand.picture(lang + "-maintenance");
-    await hand.press("the settings route", zh ? "查看原因" : "Review problem");
+    await hand.reach("the problem route", words => {
+      const state = [...document.querySelectorAll<HTMLElement>(".orbit-setting-state")]
+        .find(node => node.getClientRects().length > 0 && node.innerText.includes(words));
+      return state?.querySelector<HTMLButtonElement>("button") ?? null;
+    }, warning);
     await hand.until("the problem and its effect", dialogSays, zh ? "你做过的修改还在" : "Your work is still there");
     assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText), /MARK|team|member|团队|成员|unreadable log|日志中的/i);
     await fit(lang + "-problem");
@@ -121,7 +126,8 @@ for (const zh of [false, true]) {
     await hand.until("back in the note", () => !document.querySelector(".orbit-dialog"));
     console.log(lang, "system.health-indicator:", hasStatus ? "status bar and settings" : "settings without a status bar", "then repair and quiet");
     await hand.until("settings warning clears", () => !/有些记录暂时读不了|Some records could not be read/.test(document.body.innerText));
-    await hand.reach("Advanced", label => [...document.querySelectorAll<HTMLElement>(".setting-item-name")].find(node => node.innerText.trim() === label), zh ? "高级" : "Advanced");
+    await hand.reach("Advanced settings", () => [...document.querySelectorAll<HTMLButtonElement>(".modal button.orbit-setting-fold")]
+      .find(node => node.getClientRects().length && node.getAttribute("aria-expanded") === "false" && /^(Advanced settings|高级设置)/.test(node.innerText.trim())) ?? null);
     await hand.pressRow(zh ? "本机日志" : "Device log");
     await hand.until("the device log", dialogSays, zh ? "搜索本机日志" : "Search the device log");
     await fit(lang + "-log");

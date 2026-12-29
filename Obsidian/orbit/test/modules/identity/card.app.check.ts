@@ -91,7 +91,13 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     assert.doesNotMatch(words, TEAM);
     await hand.picture("me");
     await hand.press("my identity", "Identity and devices");
-    await hand.until("the page of my identity stands", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content")].some(one => one.getClientRects().length && one.innerText.includes("Only you and your agents use this vault")));
+    await hand.until("the page of my identity stands", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-identity.page']")].some(one => {
+      if (!one.getClientRects().length) return false;
+      const text = one.innerText;
+      return text.includes("Identity and devices") && text.includes("My devices") && text.includes("Agents here");
+    }));
+    assert.doesNotMatch(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-identity.page']")].filter(one => one.getClientRects().length).map(one => one.innerText).join("\n")), TEAM);
+    await hand.until("my card is closed", () => ![...document.querySelectorAll<HTMLElement>(".orbit-identity-card")].some(one => !one.closest("[data-leaving]") && one.getClientRects().length > 0));
     assert.doesNotMatch(await front(), /It was written/);
   }],
   ["at 390 by touch the name is as good to press", async () => {
