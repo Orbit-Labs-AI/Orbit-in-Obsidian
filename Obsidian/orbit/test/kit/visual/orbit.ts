@@ -36,6 +36,10 @@ export function orbitFullTextOf(place: Element): string | null {
   if (colName && colName.closest(".orbit-columns-entry")?.querySelector(".orbit-columns-full-word")) {
     return colName.textContent;
   }
+  const graphName = place.closest(".orbit-dependency-graph-name");
+  if (graphName && graphName.closest(".orbit-dependency-graph-cell")?.querySelector(".orbit-dependency-graph-whole")) {
+    return graphName.textContent;
+  }
   const tip = place.closest(".orbit-tooltip");
   if (tip) {
     const id = tip.getAttribute("aria-describedby");

@@ -381,16 +381,22 @@ function checkOverlap(
     if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true" || safeClosest(el, "[inert]")) continue;
     const layer = overlayLayerOf(el, ctx);
     const clip = outerClipOf(el, ctx);
-    let vis: Bounds | null = null;
+    let hitPoint: readonly [number, number] | null = null;
+    let bestArea = 0;
     for (const r of controlRectsOf(el)) {
       const cand = paintedNow(r, clip, ctx, el);
-      if (cand && cand.width >= 2 && cand.height >= 2 && (!vis || cand.width * cand.height > vis.width * vis.height)) {
-        vis = cand;
+      if (!cand || cand.width < 2 || cand.height < 2) continue;
+      const rcx = r.left + r.width / 2;
+      const rcy = r.top + r.height / 2;
+      if (rcx < cand.left || rcx > cand.right || rcy < cand.top || rcy > cand.bottom) continue;
+      const area = cand.width * cand.height;
+      if (area > bestArea) {
+        bestArea = area;
+        hitPoint = [rcx, rcy];
       }
     }
-    if (!vis) continue;
-    const cx = vis.left + vis.width / 2;
-    const cy = vis.top + vis.height / 2;
+    if (!hitPoint) continue;
+    const [cx, cy] = hitPoint;
     if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
     const hit = ctx.doc.elementFromPoint(cx, cy);
     if (!hit || !ctx.rootEl.contains(hit)) continue;
@@ -811,7 +817,7 @@ function checkSmallTargets(
     if (cs.pointerEvents === "none") continue;
     const tag = el.localName || el.tagName.toLowerCase();
     const role = el.getAttribute("role")?.toLowerCase();
-    if ((tag === "a" || role === "note") && cs.display === "inline") continue;
+    if ((tag === "a" || role === "link" || role === "note") && cs.display === "inline") continue;
     if (!NATIVE_CONTROL_TAGS.has(tag) && (!role || !WIDGET_ROLES.has(role)) && cs.cursor !== "pointer") continue;
     if (tag === "input") {
       const type = ((el as HTMLInputElement).type || "").toLowerCase();
