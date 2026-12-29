@@ -1,5 +1,5 @@
 import {
-  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, oldFolder, pathPrivacy, policyChanged, privateFolder,
+  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
 import { deviceSettings, digest, implement, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
@@ -129,6 +129,7 @@ export default implement(guardModule, context => {
   return {
     gives: { "guard.check": {
       get generation() { return generation; }, privacy,
+      async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },
       delivered(direction) {
         const review = reviews.get(direction), list = lists.get(direction);
@@ -142,6 +143,9 @@ export default implement(guardModule, context => {
       going: check("going"), coming: check("coming"),
     } },
     operations: {
+      listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
+      showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
+      restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },
       guardStatus({ offset = 0 }) {
         return {
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,

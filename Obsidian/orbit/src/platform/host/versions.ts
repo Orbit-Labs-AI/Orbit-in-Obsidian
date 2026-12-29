@@ -1,3 +1,4 @@
+import type { Version } from "../../contracts/guard.ts";
 import { Refusal } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 
@@ -6,8 +7,6 @@ const lifetime = 30 * 86_400_000, room = 512 * 1024 * 1024;
 const lock = <T>(work: () => Promise<T>) => navigator.locks.request("orbit:versions", work);
 const missing = () => new Refusal("missing", { en: "This version is no longer on this device.", zh: "本机已没有这个版本。" });
 
-type Reason = "carrier" | "takeover" | "module" | "merge" | "restore";
-interface Version { id: string; path: string; reason: Reason; at: string; bytes: number }
 interface Usage { used: number; count: number; oldest: number }
 
 async function inventory(local: Local, now: number, list: boolean) {
@@ -33,7 +32,7 @@ async function inventory(local: Local, now: number, list: boolean) {
   return { usage, keys, remove };
 }
 
-export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Reason, now: number, limit = room): Promise<void> {
+export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Version["reason"], now: number, limit = room): Promise<void> {
   const bytes = new Uint8Array(previous);
   try {
     await lock(async () => {
