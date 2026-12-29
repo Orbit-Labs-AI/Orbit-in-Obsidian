@@ -35,7 +35,7 @@ export function archiveOf(raw: string): string {
   return clean;
 }
 export const archiveFolder = setting({
-  id: "lifecycle.archive-folder", feature: "lifecycle.archive", for: "team", level: "advanced", at: "files/folders", order: 30,
+  id: "lifecycle.archive-folder", feature: "lifecycle.archive", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 30,
   type: text(200, { en: "Folder in the vault", zh: "仓库中的文件夹" }),
   normal: "Archive",
   name: { zh: "归档文件夹", en: "Archive folder" },
@@ -307,7 +307,7 @@ export const archiveDays = setting({
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
 export const attachmentLists = setting({
-  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
+  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
   name: { zh: "附件清单", en: "Attachment lists" },
   what: { zh: "Orbit 按所在文件夹里的附件更新这些 JSON 清单：路径、曾用名和引用它的笔记。", en: "Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them." },
   says: { none: { zh: "Orbit {不维护附件清单}。", en: "Orbit {keeps no attachment list}." }, one: { zh: "Orbit 维护附件清单{<first>}。", en: "Orbit keeps the attachment list {<first>}." }, some: { zh: "Orbit 维护{<first> 等 <n> 份}附件清单。", en: "Orbit keeps {<first> and <more|other list|other lists>}." } },
