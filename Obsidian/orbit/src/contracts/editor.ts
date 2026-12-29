@@ -376,6 +376,7 @@ export interface NoteMarkClick {
 }
 
 export interface NoteEditStep {
+  readonly origin?: "editor" | "disk";
   mapPos(at: number, side?: number): number;
   readonly invertedDesc: NoteEditStep;
 }
@@ -393,7 +394,7 @@ export interface NoteMarkHost {
   rectOf(id: string): DOMRect | null;
   scrollTo(from: number, to?: number): void;
   onViewport(listener: () => void): () => void;
-  /** A disk edit replaces the whole text in one step. Look up the passage again when its range collapses. */
+  /** A disk update can be a patch of any size. Its mapped positions are not evidence of a local edit. */
   onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
 }
 
