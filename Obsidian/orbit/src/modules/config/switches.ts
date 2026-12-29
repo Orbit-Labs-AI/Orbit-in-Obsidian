@@ -1,6 +1,6 @@
 import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
 import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
-import { Button, Checkbox, component, h, mount, s, SettingIntro, SettingSheet, state, type Host, type Language } from "../../ui/index.ts";
+import { Button, component, h, mount, s, SettingIntro, SettingRow, SettingSheet, state, Switch, type Host, type Language } from "../../ui/index.ts";
 import { aliasesOf, sayName, toWords } from "./sentence.ts";
 
 const off: Name = { zh: "已停用，笔记和记录都还在。", en: "Switched off; its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
@@ -31,7 +31,7 @@ export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed }
 const FeatureRow = component({
   id: "config-feature",
   name: ["一项功能", "A feature"],
-  purpose: ["功能的名称和用途，勾上就是在用。", "The name of a feature and what it is for; a tick says that it is used."],
+  purpose: ["功能的名称、用途和开关，在右边启用或停用。", "The name of a feature, what it is for, and its switch at the right edge."],
   props: { id: s.text(), stay: s.own<SettingsStay>(), press: s.own<() => Event | null>() },
   words: {},
   role: "group",
@@ -55,8 +55,14 @@ const FeatureRow = component({
   return () => {
     const one = all.value.find(one => one.id === id);
     if (!one) return null;
-    const start = first(all.value, one), note = one.state === "failed" ? one.says ?? failed : one.state !== "off" ? one.what : start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` };
-    return h(Checkbox, { label: toWords(one.name), checked: on, tone: "quiet", ...note.zh && note.en ? { note: toWords(note) } : {}, onChange: next => { void turn(next); } });
+    const start = first(all.value, one);
+    const notes = one.state === "failed"
+      ? [{ icon: "circle-alert", text: toWords(one.says ?? failed), tone: "warn" as const }]
+      : one.state === "off"
+        ? [{ icon: "info", text: toWords(start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` }) }]
+        : [];
+    return h(SettingRow, { name: toWords(one.name), what: toWords(one.what), small: true, notes },
+      h(Switch, { label: toWords(one.name), on, onChange: next => { void turn(next); } }));
   };
 });
 

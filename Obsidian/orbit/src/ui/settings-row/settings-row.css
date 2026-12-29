@@ -502,6 +502,25 @@
     border-radius: var(--radius-m) !important;
   }
 
+  .orbit-settings .setting-item.mod-navigable + .setting-item.mod-navigable {
+    border-block-start: 1px solid var(--background-modifier-border);
+    border-start-start-radius: 0 !important;
+    border-start-end-radius: 0 !important;
+  }
+
+  .orbit-settings .setting-item.mod-navigable > .setting-item-icon {
+    flex: none;
+    display: flex;
+    align-items: center;
+    margin-inline-end: 12px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-settings .setting-item.mod-navigable > .setting-item-icon > svg {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
   .orbit-settings .setting-item.mod-navigable .setting-item-name {
     font-size: var(--orbit-text);
     font-weight: 500;
@@ -511,6 +530,11 @@
   .orbit-settings .setting-item.mod-navigable .setting-item-description {
     font-size: var(--orbit-small);
     line-height: 1.52;
+  }
+
+  .orbit-settings .setting-item.mod-navigable .setting-item-value {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
   }
 
   @media (hover: hover) {

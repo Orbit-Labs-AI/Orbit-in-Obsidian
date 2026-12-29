@@ -436,6 +436,7 @@ export interface TabRow {
 
 export interface TabPage {
   readonly id: string;
+  readonly icon?: string;
   readonly name: string;
   readonly desc: string;
   readonly value: () => string;
