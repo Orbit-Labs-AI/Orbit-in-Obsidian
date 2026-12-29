@@ -421,12 +421,13 @@ export const updateLook = operation({
 
 const kindOf = maybe(text(40, { zh: "显示哪一类：task、decision 或 review；不写就是任务", en: "What is shown: task, decision or review; tasks without it" }))
 const start = maybe(text(200, { zh: "已保存视图的编号，或自带视图的名称：today、all、mine、agents", en: "The key of a saved view, or one that is always there: today, all, mine, agents" }))
+const person = maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" }))
 
 export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
-  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
+  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }), person }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": noView, "no-kind": noKind },
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
@@ -483,7 +484,7 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
 export const toBuild = {
-  "board-links": { operations: { copyViewLink }, takes: { "board.open": { person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })) } } },
+  "board-links": { operations: { copyViewLink } },
   "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
@@ -501,7 +502,7 @@ export const boardLink = way("link", openBoard, {
     if (p.review) return { open: "review", path: p.review }
     if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"
-    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [personOfLogin(p.member)] } }) } : { open: "board" }
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", person: personOfLogin(p.member) } : { open: "board" }
     if (panel === "decisions" || panel === "choices") return { open: "decision" }
     if (panel === "reviews") return { open: "review" }
     if (["mentions", "posts", "notices", "comments", "discussions"].includes(panel)) return { open: "inbox" }

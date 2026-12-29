@@ -34,7 +34,9 @@ export default implement(boardModule, context => {
     operations: {
       async openBoard(input, { by }) {
         ofTasks(input.of)
-        const shown = input.view ? { ...input, view: forWorkspace(input.view, context.workspace.kind) } : input
+        const { person, ...rest } = input
+        const base = context.workspace.kind === "team" && person !== undefined ? { ...rest, person } : rest
+        const shown = base.view ? { ...base, view: forWorkspace(base.view, context.workspace.kind) } : base
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })

@@ -96,7 +96,7 @@ export class Board {
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
+    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))

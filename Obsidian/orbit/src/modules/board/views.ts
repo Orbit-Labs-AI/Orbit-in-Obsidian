@@ -77,9 +77,20 @@ export const savedView = (look: Look, context: ViewContext, key: string): Saved 
 }
 
 /** The one place that knows how the board begins, for the screen, a visit, an agent and a note. */
-export function startOf(look: Look, context: ViewContext, { start, view }: { readonly start?: string | undefined; readonly view?: BoardView | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
-  const id = start ?? (view?.layout === "today" ? "today" : "all"), built = builtins(context.workspace).find(one => one.start === id), saved = built ? undefined : savedView(look, context, id)
-  return built || saved ? { start: id, view: forWorkspace({ ...built?.view ?? viewOf(saved!), ...view }, context.workspace), ...saved && { saved } } : null
+export function startOf(look: Look, context: ViewContext, { start, view, person }: { readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly person?: string | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
+  const member = context.workspace === "team" ? person : undefined
+  const raw = start ?? (member ? "all" : view?.layout === "today" ? "today" : "all")
+  const id = member && raw === "today" ? "all" : raw
+  const built = builtins(context.workspace).find(one => one.start === id), saved = built ? undefined : savedView(look, context, id)
+  if (!built && !saved) return null
+  const base = { ...built?.view ?? viewOf(saved!), ...view }
+  if (!member) return { start: id, view: base, ...saved && { saved } }
+  const { assignees: _dropAssignees, ...otherFilters } = base.filters ?? {}
+  return {
+    start: id,
+    view: { ...base, ...base.layout === "today" && { layout: "list" }, filters: { ...otherFilters, concerns: [member] } },
+    ...saved && { saved },
+  }
 }
 export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
 
