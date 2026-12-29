@@ -70,7 +70,7 @@ export default implement(guardModule, context => {
         missing.set(path, { path, device, version, record });
         unexpected ||= record;
         overlapping ||= !!previous;
-        same &&= !!previous && previous.version === version && previous.device === device;
+        same &&= !!version && previous?.version === version && previous.device === device;
       }
     }
     if (old !== reviews.get(direction) || key !== JSON.stringify(policy(context)))
@@ -107,11 +107,11 @@ export default implement(guardModule, context => {
           })),
         };
       },
-      decideDeletions: { async run({ batch, action }) {
+      decideDeletions: { async run({ batch, action }, turn) {
         const review = current(policy(context)).find(one => one.batch === batch);
         if (!review || review.decided) throw new Refusal("stale", decideDeletions.refuses!["stale"]!);
         review.decided = action;
-        try { context.emit(deletionDecided, null); }
+        try { context.emit(deletionDecided, null, turn); }
         catch (error) { review.decided = null; throw error; }
         return { requested: review.files.size };
       } },

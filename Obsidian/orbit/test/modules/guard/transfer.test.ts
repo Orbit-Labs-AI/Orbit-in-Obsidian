@@ -160,6 +160,14 @@ test("a personal override can only lower the team ceiling; a team cannot raise i
   await rejects(set({ [deletionLimit.id]: 101 }));
 });
 
+test("a missing version cannot justify an Orbit removal or consume somebody's confirmation", { tags: ["guard.mass-deletion"] }, async t => {
+  const { guard, status, decide } = await open(t);
+  const files = [file("Orbit/log/x/y.jsonl", { tracked: true, gone: true, byOrbit: true })];
+  strictEqual((await guard.going(files, signal)).size, 1);
+  await decide((await status()).waiting[0]!.batch, "confirm");
+  strictEqual((await guard.going(files, signal)).size, 1);
+});
+
 test("changing privacy makes the old review unreadable and invalidates the decision", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
   const { guard, set, decide, status } = await open(t, "team");
   await set({ [privateFolder.id]: "" });
