@@ -40,7 +40,7 @@ interface Review {
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 function policy(context: Context, founding = false) {
-  const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
+  const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>(), archives = new Set<string>();
   const base = context.get(settings, "guard");
   const choice = base?.values[privateFolder.id];
   const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
@@ -51,12 +51,12 @@ function policy(context: Context, founding = false) {
   let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
   let limit = limits.value;
   if (skips.locked) for (const folder of skips.value) excluded.add(normalize(folder));
-  if (archive.locked && archive.value) excluded.add(normalize(archive.value));
+  if (archive.locked && archive.value) archives.add(normalize(archive.value));
   function add(key: string, value: unknown) {
     if (value == null || key === deletionLimit.id && limits.locked || key === excludedFolders.id && skips.locked || key === archiveFolder.id && archive.locked) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
       for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
-    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) excluded.add(normalize(value));
+    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) archives.add(normalize(value));
     else if (key === privateFolder.id) {
       const name = oldFolder(value);
       if (name === undefined) known = false;
@@ -90,7 +90,7 @@ function policy(context: Context, founding = false) {
     }
   }
   const lists = team ? context.setting(attachmentLists).filter(attachmentListPathAllowed).map(normalize) : [];
-  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort(), lists };
+  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort(), archives: [...archives].sort(), lists };
 }
 
 function checkPrivacy(file: Moving, direction: Direction, privacy: Guard["privacy"]): GuardReason | undefined {
@@ -351,12 +351,12 @@ export default implement(guardModule, (context, caller) => {
         return team.place({ does: "create", path }, actor) ?? { yes: true };
       },
       excluded(path) {
-        const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
-        if (context.signal.aborted) return true;
-        if (rules.lists.includes(clean)) return false;
-        return privacy(clean, false) === "private" ||
-          clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part)) ||
-          rules.excluded.some(folder => clean === folder || clean.startsWith(folder + "/"));
+        const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase(), scope = privacy(clean, false);
+        if (context.signal.aborted || scope === "private") return true;
+        if (clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part))) return true;
+        if (rules.archives.some(folder => clean === folder || clean.startsWith(folder + "/"))) return true;
+        if (rules.excluded.some(folder => clean === folder || clean.startsWith(folder + "/"))) return !(scope === "shared" && rules.lists.includes(clean));
+        return false;
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },

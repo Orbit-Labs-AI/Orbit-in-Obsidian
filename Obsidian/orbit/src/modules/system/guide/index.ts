@@ -13,7 +13,7 @@ import { openSearch } from "../../../contracts/search.ts";
 import { openFiles } from "../../../contracts/split.ts";
 import { guideContract, guideHost, guideProgress, moduleGuides, moduleSeenKey, noteSeen, seenLimit, type TourStatus } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
-import { Refusal, updateSettings, type AnyOperation, type Context, type Implementation, type Json, type Speaker } from "../../../kernel/index.ts";
+import { Refusal, updateSettings, type AnyOperation, type Context, type Implementation, type Json, type Speaker, type Stay } from "../../../kernel/index.ts";
 import { screens } from "../../../ui/index.ts";
 import { ModuleCoach } from "./coach.ts";
 import { tourOf } from "./module-tours.ts";
@@ -30,7 +30,7 @@ const openers: Readonly<Record<string, { readonly op: AnyOperation; readonly inp
 };
 
 export function guideHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof guideContract> {
-  let walk: Walk | null = null, release: (() => void) | undefined, coach: ModuleCoach | null = null;
+  let walk: Walk | null = null, release: (() => void) | undefined, coach: ModuleCoach | null = null, moduleStay: Stay | undefined;
   const hold = (active: boolean) => {
     if (active) {
       if (!release && !context.signal.aborted) release = context.work.hold("tour");
@@ -72,7 +72,7 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
     if (ui.watchSurfaces) context.defer(ui.watchSurfaces(change => { made.surface(change); }));
     return coach = made;
   };
-  context.defer(() => { coach?.destroy(); coach = null; walk?.stop(); hold(false); });
+  context.defer(() => { coach?.destroy(); coach = null; walk?.stop(); hold(false); moduleStay = undefined; });
   if (context.has(screens)) coachOf();
 
   return {
@@ -114,7 +114,8 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
       "system.first-steps": async (screen, stay) => {
         const { showFirstSteps } = await import("./view.ts");
         const ui = context.use(screens);
-        showFirstSteps(screen, stay, ui, context.use(guideHost), ui.stay(context.signal));
+        moduleStay ??= ui.stay(context.signal);
+        showFirstSteps(screen, stay, ui, context.use(guideHost), moduleStay);
       },
     },
   };
