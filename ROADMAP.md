@@ -19,7 +19,6 @@ This roadmap lists only what is still ahead for Orbit in Obsidian. It intentiona
 ## Next
 
 - Complete real-device testing on iPhone and iPad ([#116](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/116)).
-- Add on-device local semantic search defaulting to EmbeddingGemma 2 (downloaded on first use under its license, integrity, and disk limits) alongside existing remote embeddings and reranking ([#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38)).
 - Support multiple local subscription and API login profiles per person via Pi Durable and supported Pi model/login integrations once provider registration and policy allow it, keeping all credentials strictly outside the vault, prompts, logs, and sync ([#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38), [#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)).
 - Add automated workflow rules (`flow`) and expand agent tools and multi-agent collaboration walkthroughs ([#37](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/37), [#43](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/43), [#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44)).
 - Launch opt-out, content-free usage reporting for direct builds while keeping community-directory builds completely free of telemetry ([#46](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/46)).

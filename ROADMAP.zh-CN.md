@@ -19,7 +19,6 @@ updated: 2026-12-29
 ## 下一步
 
 - 完成 iPhone 与 iPad 真机测试（[#116](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/116)）。
-- 在现有远程向量嵌入与重排之外，新增默认采用 EmbeddingGemma 2 的本机离线语义搜索（首次使用时下载，遵守其许可、完整性与磁盘上限）（[#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38)）。
 - 在服务商登记与政策允许后，通过 Pi Durable 及受支持的 Pi 模型与登录集成支持每位成员配置多个本地订阅与 API 登录账号，所有密钥与凭据始终保存在仓库、提示词、日志与同步之外（[#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38)、[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)）。
 - 新增自动工作流规则（`flow`），并扩展 Agent 工具与多 Agent 协作走查（[#37](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/37)、[#43](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/43)、[#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44)）。
 - 面向直接下载的构建启用可关闭、不含任何笔记内容的使用情况上报服务，同时保持社区目录构建完全不含该代码（[#46](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/46)）。
