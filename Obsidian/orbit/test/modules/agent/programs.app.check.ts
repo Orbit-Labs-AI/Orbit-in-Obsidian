@@ -67,7 +67,7 @@ try {
       writeFileSync(join(dir, "act"), "hangs");
       done(await ask("stopped"));
       await hand.until("at work", shows, "Claude Code · Working");
-      await hand.until("the first words", shows, "Nine ");
+      await hand.until("the first words", shows, "Nine");
       await hand.picture("1-at-work");
       const { pid, cwd } = seen().findLast(one => one.pid)!;
       assert.ok(isAlive(pid!));
