@@ -62,7 +62,7 @@ Allows your own agents to modify notes and tasks without asking for confirmation
 
 ### Longest run (`agent.minutes`)
 
-Then it stops; what is done stays, and it can go on.
+Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued.
 
 | Property | Value |
 | --- | --- |
@@ -77,7 +77,7 @@ Then it stops; what is done stays, and it can go on.
 
 ### Where other agent programs are (`agent.program-paths`)
 
-Needed only where Orbit doesn't find an installed program.
+Gives the full path of agent programs. It is needed only where Orbit doesn't find an installed program.
 
 | Property | Value |
 | --- | --- |
@@ -95,7 +95,7 @@ Needed only where Orbit doesn't find an installed program.
 
 ### Try again after an interruption (`agent.try-again`)
 
-It may cost a second request to the model, so it is off at first.
+Tries again by itself after an interruption. This may cost another request to the model, so it is off by default.
 
 | Property | Value |
 | --- | --- |

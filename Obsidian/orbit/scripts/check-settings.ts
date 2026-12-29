@@ -668,7 +668,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (!place?.group.parts?.some((one: any) => one.part === part.id)) fail(`${ctx}: pages.ts doesn't have it in ${part.page}/${part.group}`);
     for (const field of ["why", "does"]) if (!part[field]?.trim()) fail(`${ctx}: missing ${field}`);
     const alone = place?.page.when?.workspace !== "team";
-    for (const [key, entry] of Object.entries<any>({ name: part.name, ...part.says, ...part.captions, ...part.notes })) for (const language of ["zh", "en"] as const) {
+    for (const [key, entry] of Object.entries<any>({ name: part.name, ...part.what && { what: part.what }, ...part.options, ...part.says, ...part.captions, ...part.notes })) for (const language of ["zh", "en"] as const) {
       const at = `${ctx} ${key}.${language}`;
       if (!entry?.[language]?.trim()) { fail(`${at}: missing`); continue; }
       checkForbidden(entry[language].replace(/[{}]|<[^>]*>/g, ""), at);

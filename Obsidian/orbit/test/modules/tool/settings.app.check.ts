@@ -105,12 +105,12 @@ await walk(session, hand, "tool-settings in Obsidian", ready, [
         () => {
           const fold = document.querySelector<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold");
           const text = document.querySelector<HTMLElement>(".vertical-tab-content-container")?.innerText ?? "";
-          return fold?.getAttribute("aria-expanded") === "true" && text.includes("Connect a program") && text.includes("Save the instructions");
+          return fold?.getAttribute("aria-expanded") === "true" && text.includes("Connect a program") && text.includes("Instructions for outside agents");
         },
       );
       await hand.picture("2-agents-programs");
 
-      await press("open Connect a program dialog", "Connect a program");
+      await hand.pressRow("Connect a program");
       await hand.until(
         "connectDialog opens",
         () => !!document.querySelector(".orbit-dialog .orbit-tool-connect"),

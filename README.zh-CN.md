@@ -24,7 +24,7 @@
   <em>照片、图注和日期分成三项子任务，便于逐项核对。</em>
 </p>
 
-> 这是内部开发版，只能在新建的空仓库中用虚构数据单独测试。请勿同时启用旧版 Orbit 插件，也不要依赖团队权限限制。
+> 这是内部开发版，只能在新建的空仓库中用虚构数据单独测试；迁移已有旧版 Orbit 插件的仓库前，请先阅读[更新与迁移](docs/update.zh-CN.md)。不要依赖团队权限限制。
 
 [完整指南](docs/README.zh-CN.md) · [平台兼容性](SUPPORT.zh-CN.md#平台支持状态) · [更新日志](CHANGELOG.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
@@ -37,7 +37,7 @@
 3. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`。Linux 上在解压后的目录中运行 `bash ./install.sh`。核对完整路径，确认选择 `Orbit Test` 或输入它的编号。安装程序只会安装并启用一个插件 `orbit`。
 4. 重新打开仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，确认 Orbit in Obsidian 已开启。关闭设置。如果出现“Orbit 可以用了”窗口，请核对设置，再点“开始使用”。
 
-如果只有插件压缩包，或是自己从源码构建的插件，请改用[手动安装](docs/install.zh-CN.md#手动安装)。如果要更新已有的测试仓库，请先阅读[更新与迁移](docs/update.zh-CN.md)。
+如果只有插件压缩包，或是自己从源码构建的插件，请改用[手动安装](docs/install.zh-CN.md#手动安装)。如果要更新已有的测试仓库，请先阅读[更新与迁移](docs/update.zh-CN.md)。用过早期的多插件版本，请保持旧插件启用并运行安装程序，打开 Obsidian 后点击状态栏的**新版 Orbit 已暂停，查看切换方式**完成切换；旧记录会复制一份过来，原来的文件保持不变。
 
 <details>
 <summary>使用 Git 和 Node.js 22.19.0 或更新版本从源码构建</summary>

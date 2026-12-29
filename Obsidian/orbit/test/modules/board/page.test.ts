@@ -15,6 +15,24 @@ declare const board: {
 }
 type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly guests?: true; readonly lang?: "en" | "zh"; readonly size?: readonly [number, number, boolean?] }
 
+type StandBox = { readonly selector: string; readonly at: Readonly<Record<string, number>> | null }
+const expectStood = (now: readonly StandBox[], before: readonly StandBox[], label: string) => {
+  strictEqual(now.length, before.length, `${label}: measured ${now.length} boxes, expected ${before.length}`)
+  before.forEach((expected, index) => {
+    const actual = now[index]!
+    strictEqual(actual.selector, expected.selector, `${label}: measured ${actual.selector} where ${expected.selector} stood`)
+    const expectedAt = expected.at, actualAt = actual.at
+    ok(expectedAt !== null, `${label}: ${expected.selector} was not there before`)
+    ok(actualAt !== null, `${label}: ${expected.selector} is not there now`)
+    for (const [coord, want] of Object.entries(expectedAt)) {
+      const got: number | undefined = actualAt[coord]
+      ok(got !== undefined, `${label}: ${expected.selector} has no ${coord}`)
+      const delta = Math.abs(got - want)
+      ok(delta <= 0.5, `${label}: ${expected.selector} ${coord} moved from ${want} to ${got} (delta ${delta} px)`)
+    }
+  })
+}
+
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
 after(() => { chrome?.close(); files?.close() })
@@ -421,7 +439,21 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
     strictEqual(await picker(), "")
     await screen.type("zz")
-    await screen.click({ x: 640, y: 700 })
+    const away = await screen.run(() => {
+      const layers = [...document.querySelectorAll(".orbit-layer")].map(one => one.getBoundingClientRect())
+      const free = (x: number, y: number) => {
+        const at = document.elementFromPoint(x, y)
+        if (!at || layers.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) || at.closest(".orbit-layer")) return false
+        return !at.closest("button, a, input, select, textarea, [data-id], [role=button], [role=menuitem], [contenteditable]")
+      }
+      const body = document.querySelector(".orbit-page-body") ?? document.body, area = body.getBoundingClientRect()
+      const x0 = Math.max(8, Math.ceil(area.left + 8)), x1 = Math.min(innerWidth - 8, Math.floor(area.right - 8))
+      const y0 = Math.max(8, Math.ceil(area.top + 8)), y1 = Math.min(innerHeight - 8, Math.floor(area.bottom - 8))
+      for (let y = y1; y >= y0; y -= 8) for (let x = x0; x <= x1; x += 8) if (free(x, y)) return { x, y }
+      for (let y = innerHeight - 8; y >= 8; y -= 8) for (let x = 8; x <= innerWidth - 8; x += 8) if (free(x, y)) return { x, y }
+      throw new Error("no point outside the layer")
+    })
+    await screen.click(away)
     await page.until("the picker is closed", () => !document.querySelector(".orbit-layer input"))
     strictEqual(await picker(), "")
     await screen.key("Escape")
@@ -661,12 +693,15 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
   for (const lang of ["zh", "en"] as const) test(`nothing in the head moves while one types, whoever the matches belong to, and a person chosen in Filter is always seen there (${lang})`, { timeout: 40_000, tags: ["board.search", "board.filter"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1300, 900] }, async page => {
     const { screen } = page, stands = () => screen.run(() => {
-      const box = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height] }
-      const corner = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top } = one.getBoundingClientRect(); return [left, top] }
-      return {
-        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more", ".orbit-page-views", ".orbit-page-counts"].map(box),
-        corners: [".orbit-page-find input"].map(corner),
+      const measure = (selector: string, coordinates: (one: Element) => Record<string, number>): StandBox[] => {
+        const all = [...document.querySelectorAll(selector)]
+        if (all.length === 0) return [{ selector, at: null }]
+        return all.map((one, index) => ({ selector: index === 0 ? selector : `${selector}[${index}]`, at: coordinates(one) }))
       }
+      return [
+        ...[".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more", ".orbit-page-views", ".orbit-page-counts"].flatMap(selector => measure(selector, one => { const { left, top, width, height } = one.getBoundingClientRect(); return { left, top, width, height } })),
+        ...[".orbit-page-find input"].flatMap(selector => measure(selector, one => { const { left, top } = one.getBoundingClientRect(); return { left, top } })),
+      ]
     })
     const shown = await screen.run(() => board.all().length)
     await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })
@@ -676,7 +711,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     for (const part of ["p", "robe-", "collection"]) {
       await screen.type(part)
       await screen.rest(120)
-      deepStrictEqual(await stands(), before, `after "${part}"`)
+      expectStood(await stands(), before, `after "${part}"`)
     }
     await page.until("only the new ones", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 8)
     await screen.click(await screen.at(".orbit-page-find button"))

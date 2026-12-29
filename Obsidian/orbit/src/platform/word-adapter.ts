@@ -32,7 +32,7 @@ export interface WordHostAdapter {
     paperSize?: StillPaperSize,
     signal?: AbortSignal,
   ): Promise<WordExportResult>;
-  saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void): Promise<string>;
+  saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void, privateCopy?: boolean): Promise<string>;
 }
 
 interface AppInternals {
@@ -192,8 +192,8 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
 
     renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(++nextWordJob, doc, availableFonts, paperSize, signal),
 
-    async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void): Promise<string> {
-      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath, undefined, check);
+    async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void, privateCopy?: boolean): Promise<string> {
+      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath, undefined, check, privateCopy);
     },
   };
 }

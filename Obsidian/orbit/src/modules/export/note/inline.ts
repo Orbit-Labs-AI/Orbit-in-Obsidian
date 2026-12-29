@@ -41,6 +41,7 @@ import {
   pictureName,
   privateAddressName,
   pushText,
+  safePrivateLinkWords,
   scalePictureDimensions,
   stripVaultPath,
   tidyFlow,
@@ -88,6 +89,7 @@ export interface NoteExportWays {
   readonly note?: (
     ref: NoteEmbedTarget, from: string,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
+  readonly privateTarget?: (target: string, from: string) => boolean;
   readonly picture?: (ref: {
     readonly target: string;
     readonly alt: string;
@@ -497,6 +499,12 @@ export async function renderInlineRange(
       return;
     }
     const name = stripVaultPath(tok.target);
+    if (state.ways.privateTarget?.(tok.target, ctx.file)) {
+      const keep = safePrivateLinkWords(tok.alias, tok.target);
+      state.omissions.add("vault-link");
+      if (keep) flow.push(makeTextRun(keep, activeMarks));
+      return;
+    }
     const words = tok.alias?.trim() || (tok.heading ? name + " > " + tok.heading : name);
     state.omissions.add("vault-link");
     if (words) flow.push(makeTextRun(words, activeMarks));
@@ -522,6 +530,12 @@ export async function renderInlineRange(
       : PRIVATE_SCHEME_RE.test(address)
         ? privateAddressName(address)
         : stripVaultPath(decodeUriSafe(address));
+    if (!EXTERNAL_URL_RE.test(address) && !address.startsWith("#") && state.ways.privateTarget?.(decodeUriSafe(address), ctx.file)) {
+      const words = safePrivateLinkWords(stillRunsToPlain(inner), decodeUriSafe(address));
+      state.omissions.add("vault-link");
+      if (words) flow.push(...inner);
+      return;
+    }
     const runs = inner.length > 0 ? inner : fallback ? [makeTextRun(fallback, activeMarks)] : [];
     flow.push(...linkRuns(ctx, state, address, title, runs));
   };
@@ -647,7 +661,7 @@ export async function resolvePicture(
       ...(height !== undefined ? { height } : {}),
     }, from);
     if (!res) {
-      state.omissions.add("picture-missing", 1, stripVaultPath(target));
+      state.omissions.add("picture-missing", 1, state.ways.privateTarget?.(target, from) ? undefined : stripVaultPath(target));
       return null;
     }
     const scaled = scalePictureDimensions(res.width, res.height, width, height);
