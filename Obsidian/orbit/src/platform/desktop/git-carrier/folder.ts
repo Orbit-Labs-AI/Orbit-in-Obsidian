@@ -3,7 +3,8 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat as targetStat } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
 import { blobId } from "../git/index.ts";
 import { most, neverMoves } from "./left-out.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
@@ -18,7 +19,7 @@ const clone = (from: string, to: string) => copyFile(from, to, constants.COPYFIL
 export function fileIssue(error: unknown): HeldWhy {
   const code = (error as NodeJS.ErrnoException).code;
   if (["EBUSY", "EPERM", "EACCES", "ENOENT", "EMFILE", "ENFILE", "EAGAIN"].includes(code ?? "")) return "busy";
-  if (["full", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
+  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
   if (code === "EEXIST") return "uncertain";
   if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP", "EXDEV", "ENOTSUP"].includes(code ?? "")) return "name";
   throw error;
@@ -39,16 +40,20 @@ export class Folder {
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
-  readonly #rules: readonly string[];
+  readonly #rules: string[];
+  readonly #marks = new Map<string, string>();
+  readonly #blobs = new Map<string, string>();
   policy = "";
   readonly #frozen = new Map<string, Buffer>();
   #staged = false;
 
-  constructor(root: string, format: string, gitDir: string, common: string) {
+  constructor(root: string, format: string, gitDir: string, common: string, excludes?: string) {
     this.#root = root;
     this.#format = format;
     this.#landing = join(gitDir, ".orbit-landing");
-    this.#rules = ["exclude", "attributes"].map(name => join(common, "info", name));
+    const git = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git");
+    this.#rules = [join(common, "info/exclude"), join(common, "info/attributes"), join(git, "attributes"),
+      excludes ? resolve(root, excludes.replace(/^~(?=[/\\])/, homedir())) : join(git, "ignore")];
   }
 
   get pending() { return this.#staged; }
@@ -159,12 +164,38 @@ export class Folder {
       }
     }
     const marks: string[] = [];
+    this.#marks.clear();
+    this.#blobs.clear();
     for (const file of rules) {
       const status = await stat(file);
-      if (status) marks.push(file, stamp(status));
+      if (!status) continue;
+      this.#marks.set(file, stamp(status));
+      marks.push(file, stamp(status));
+      if (file.endsWith(".gitignore") && status.isFile() && status.size < 1_048_576) {
+        const bytes = await readFile(file).catch(error => { fileIssue(error); return null; });
+        if (bytes) this.#blobs.set(file, blobId(this.#format, bytes));
+      }
     }
     this.policy = JSON.stringify(marks);
     return found;
+  }
+
+  matches(rules: ReadonlyMap<string, string>) {
+    for (const [path, oid] of rules) if (this.#blobs.get(join(this.#root, path)) !== oid) return false;
+    return true;
+  }
+
+  async unchangedRules(paths: string[]) {
+    const files = new Set(this.#rules);
+    for (const path of paths) for (let dir = dirname(join(this.#root, path)); ; dir = dirname(dir)) {
+      files.add(join(dir, ".gitignore")).add(join(dir, ".gitattributes"));
+      if (dir === this.#root || dir === dirname(dir)) break;
+    }
+    for (const path of files) {
+      const now = await stat(path);
+      if ((now && stamp(now)) !== (this.#marks.get(path) ?? null)) return false;
+    }
+    return true;
   }
 
   async inUse(paths: string[]) {
@@ -246,7 +277,8 @@ export class Folder {
       try {
         if (!installed && moved && !current) await clone(prior, file);
         const changed = moved && (await this.#read(prior, path))?.seen.oid !== seen;
-        if (changed || !installed && current && (moved || !seen)) {
+        const third = !installed && current && (moved || !seen) && (await this.#read(file, path))?.seen.oid !== seen;
+        if (changed || third) {
           if (moved) {
             const ext = extname(file), copy = file.slice(0, file.length - ext.length) + " (Orbit kept " + id + ")" + ext;
             if (!await stat(copy)) await clone(prior, copy);

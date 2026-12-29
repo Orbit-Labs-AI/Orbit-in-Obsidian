@@ -199,6 +199,7 @@ export abstract class Recorder {
       }
     }
     if (!remove.length && !add.length) return null;
+    if (offer && offer.expected !== parent) throw new GitError("invalid-input");
     return this.#import(header, [...remove, ...add], signal, offer);
   }
 
@@ -248,9 +249,9 @@ export abstract class Recorder {
     }
   }
 
-  async fetch(remote: string, branch: string, options: Transfer = {}) {
+  async fetch(remote: string, branch: string, options: Transfer & { head?: string } = {}) {
     const ref = refName("refs/heads/" + branch);
-    const head = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
+    const head = options.head ?? await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
     const tips = head ? ["--negotiation-tip=" + oid(head, this.objectFormat), "--negotiation-tip=refs/remotes/*"] : [];
     const key = createHash("sha256").update(branch).digest("hex");
     const result = await this.#transfer(remote, ["fetch", ...tips, "--verbose", "--porcelain", "--progress", "--no-tags",
@@ -273,8 +274,10 @@ export abstract class Recorder {
     const next = oid(commit, this.objectFormat), lease: string[] = [];
     if (options.expected !== undefined) {
       const base = oid(options.expected, this.objectFormat);
-      const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal, env });
-      if (parents !== next + " " + base) throw new GitError("invalid-input");
+      if (!env.GIT_OBJECT_DIRECTORY) {
+        const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal });
+        if (parents !== next + " " + base) throw new GitError("invalid-input");
+      }
       lease.push("--force-with-lease=" + ref + ":" + base);
     }
     await this.#transfer(remote, ["push", ...lease, "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit", next + ":" + ref], options, env);

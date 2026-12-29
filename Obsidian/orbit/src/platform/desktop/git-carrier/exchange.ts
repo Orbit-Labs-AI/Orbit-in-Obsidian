@@ -113,7 +113,7 @@ export class Exchange {
         const touched = [...this.#touched], policy = folder.policy;
         this.#touched.clear();
         try {
-          for (const path of await folder.look(all ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
+          for (const path of await folder.look(all || this.#refresh ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
             this.#open.add(path);
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
@@ -180,7 +180,7 @@ export class Exchange {
 
   async #ask(signal: AbortSignal) {
     const { repo, remote, copy, passed } = this.#is;
-    const tip = await repo.fetch(remote.fetch, remote.branch, { signal }).catch(away);
+    const tip = await repo.fetch(remote.fetch, remote.branch, { signal, head: copy.head }).catch(away);
     await passed("fetched");
     if (!tip) throw new Trouble("no-branch");
     await copy.verify(signal);
@@ -300,7 +300,7 @@ export class Exchange {
     const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
     const paths = [...candidates].filter(path => !neverMoves(path));
     if (!paths.length) return;
-    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, this.#rules).catch(error => {
+    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, folder.matches(this.#rules) ? undefined : this.#rules).catch(error => {
       if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
       throw error;
     });
@@ -412,7 +412,7 @@ export class Exchange {
           remote: remote.push, branch: remote.branch, expected: this.#tip, approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal)) return false;
-            await copy.check(signal);
+            await copy.verify(signal);
             this.#authorized();
             copy.pending = { from: this.#tip, to };
             await copy.save();
@@ -446,18 +446,14 @@ export class Exchange {
   }
 
   async #approved(paths: string[], signal: AbortSignal) {
-    const { folder, repo, excludes, ignoreCase } = this.#is;
-    const [rules, converted] = await Promise.all([
-      repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }), repo.converted(paths, signal),
-    ]);
-    const ignored = new Set(rules);
-    let ready = true;
-    for (const path of paths) {
-      if (converted.has(path)) { this.held.set(path, "type-off"); ready = false; }
-      else if (ignored.has(path)) { this.held.set(path, "excluded"); ready = false; }
-      else if (this.#touched.has(path) || !await folder.unchanged(path)) { this.touch(path); ready = false; }
+    const { folder } = this.#is;
+    signal.throwIfAborted();
+    if (!await folder.unchangedRules(paths)) { this.invalidateRules(); return false; }
+    for (const path of paths) if (this.#touched.has(path) || !await folder.unchanged(path)) {
+      this.touch(path);
+      return false;
     }
-    return ready;
+    return true;
   }
 
   async #objects(paths: string[], signal: AbortSignal) {
@@ -503,7 +499,7 @@ export class Exchange {
         if (bytes) missing.add(this.#there.get(path)!);
       }
     };
-    if (list.length) await copy.check(signal);
+    if (list.length) await copy.verify(signal);
     const batch: Page[] = [];
     const flush = async () => {
       const results = await Promise.allSettled(batch.splice(0).map(land));

@@ -245,6 +245,11 @@ export class GitCarrier implements Carrier, Transport {
       if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
       const [phase] = explained(error);
       this.#asked = clock.now();
+      if (error instanceof Trouble && error.kind === "policy") {
+        await this.#close();
+        this.#guard?.ignoresChanged(this.#ignored);
+        this.#all = true;
+      }
       if (all) this.#all = true;
       if (!this.#opened || this.#opened.exchange.waiting || phase === "working" || phase === "paused") {
         const wait = phase === "working" || phase === "paused" ? 5_000 : pauses.retry;
@@ -268,7 +273,7 @@ export class GitCarrier implements Carrier, Transport {
       const exchange = new Exchange({
         repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common),
+        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();

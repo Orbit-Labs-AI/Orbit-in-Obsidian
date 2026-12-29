@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CommitInfo, GitRepository } from "../git/index.ts";
 import { Trouble } from "./trouble.ts";
@@ -17,11 +18,15 @@ export class WorkingCopy {
   #refs = "";
   #branch = "";
   #head = "";
+  get head() { return this.#head; }
+  readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
   #mark = "";
+  #policy = "";
   pending: { from: string; to: string } | undefined;
 
   constructor(repo: GitRepository, root: string, device: string, alone: () => Promise<void>) {
     this.#repo = repo;
+    this.#watch.add(join(root, ".git"));
     this.#file = join(device, "position-" + key(root) + ".json");
     this.#alone = alone;
   }
@@ -32,9 +37,10 @@ export class WorkingCopy {
     const { folder, common } = this.#repo, entries = await readdir(folder);
     if (entries.includes("HEAD.lock") || !ownLock && entries.includes("index.lock")) throw new Trouble("locked");
     if (entries.some(name => operation.test(name))) throw new Trouble("unfinished");
-    const paths = [join(folder, "HEAD"), join(folder, "index"), join(folder, "config.worktree"),
+    const paths = [...this.#watch, join(folder, "HEAD"), join(folder, "index"), join(folder, "config.worktree"),
       join(common, "config"), join(common, "packed-refs"), join(common, "refs/heads", this.#branch)];
-    return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s => path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : String(s.ctimeNs), error => {
+    return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s =>
+      path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : s.isDirectory() && path.endsWith(".git") ? s.dev + ":" + s.ino : String(s.ctimeNs), error => {
       if (error.code !== "ENOENT") throw error;
       return "-";
     })))).join("/");
@@ -49,7 +55,7 @@ export class WorkingCopy {
   async check(signal: AbortSignal, starting = false) {
     const repo = this.#repo;
     const [{ branch, remote, author, signs, hooks, crlf, excludes, ignoreCase }, head, unresolved] = await Promise.all([
-      repo.settings(signal), repo.head(signal), repo.unresolved(signal), this.#alone(),
+      repo.settings(signal, this.#watch), repo.head(signal), repo.unresolved(signal), this.#alone(),
     ]);
     if (unresolved) throw new Trouble("unfinished");
     if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head || !remote)) throw new Trouble("moved");
@@ -61,6 +67,9 @@ export class WorkingCopy {
     if (signs) throw new Trouble("signs");
     if (hooks.length) throw new Trouble("hooks");
     if (crlf) throw new Trouble("conversion");
+    const policy = key(excludes, ignoreCase, author);
+    if (this.#policy && policy !== this.#policy) throw new Trouble("policy");
+    this.#policy = policy;
     const refs = "refs/orbit/" + key(repo.folder, repo.common, branch, remote) + "/";
     if (this.#refs && this.#refs !== refs) throw new Trouble("moved");
     this.#refs = refs;

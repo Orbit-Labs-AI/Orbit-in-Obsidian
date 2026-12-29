@@ -112,7 +112,7 @@ class Repository extends Recorder {
 
   refs(signal?: AbortSignal) { return refs(this.#git, signal); }
 
-  settings(signal?: AbortSignal) { return settings(this.#git, this.#gitDir, this.#commonDir, signal); }
+  settings(signal?: AbortSignal, watch?: Set<string>) { return settings(this.#git, this.#gitDir, this.#commonDir, signal, watch); }
 
   converted(paths: readonly string[], signal?: AbortSignal, source?: string) {
     return converted(this.#git, paths, signal, source && oid(source, this.objectFormat));
