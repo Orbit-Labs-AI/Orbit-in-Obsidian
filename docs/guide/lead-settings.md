@@ -5,7 +5,7 @@ English | [简体中文](lead-settings.zh-CN.md)
 > [!CAUTION]
 > An agent drafted this page. A person has not checked it yet.
 
-Before changing a setting for the team, press the underlined word and read where the change counts. Even a maintainer can change a setting just for one computer.
+Before changing a setting for the team, read its explanation and the words at the right of the section's heading, which say where the change counts. Even a maintainer can change a setting just for one computer.
 
 ## Suggest a setting, or lock it
 

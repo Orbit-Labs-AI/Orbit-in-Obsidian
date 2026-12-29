@@ -41,7 +41,9 @@ const notAChange = () => new Refusal("not-a-change", runSteps.refuses["not-a-cha
 const denied = () => new Refusal("not-allowed", { zh: "请求者不能执行这项修改。", en: "The requester cannot make this change." });
 const finished = (row: Plan) => row.state !== "working" && row.state !== "waits";
 const keyOf = (plan: PlanKey, index: number) => `${plan}/${index + 1}`;
-const reversibleWrite = (operation: AnyOperation) => operation.does === "write" && operation.writes.every(rule => rule.place !== "device");
+export const reversibleWrite = (operation: AnyOperation): boolean => operation.does === "write"
+  && operation.writes.every(rule => rule.place !== "device")
+  && (operation.with ?? []).every(reversibleWrite);
 const choice = (steps: readonly Step[]) => steps.flatMap((step, n) => step.state === "next" ? [n + 1] : []);
 const waiting = (step: Change, name: Words): Step => ({
   ...step, state: "next", says: name, texts: null, because: [], question: null, shown: "", why: null, act: null, out: null,

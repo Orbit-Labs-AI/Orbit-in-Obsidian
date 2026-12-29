@@ -199,7 +199,11 @@ export function windowFor(context: Context) {
     notice?.close();
     mount(screen, stay, () => h(Sheet, { screen, stay, active, ui: context.use(screens) }));
   };
-  const maintenance: Lines = (_, show) => show([{ kind: "act", id: "property.tidy", act: { by: openTidy, input: {}, name: tidySettingsName, icon: "list-checks" } }]);
+  const maintenance: Lines = (_, show) => show([{
+    kind: "row", id: "property.tidy", name: { zh: "整理笔记属性", en: "Tidy the properties of notes" },
+    what: { zh: "检查已有笔记的属性，预览后统一补全或改正。每次整理都可以撤销。", en: "Checks the properties of existing notes and completes or corrects them after a preview. Each run can be undone." },
+    control: { words: { zh: "整理", en: "Tidy" }, act: { by: openTidy, input: {}, name: tidySettingsName } },
+  }]);
   const open = async (input: Of<typeof openTidy.input>) => { await context.use(screens).open(tidyDialog, input); };
   let person: Stay | undefined;
   const finished = (result: Tidied) => {

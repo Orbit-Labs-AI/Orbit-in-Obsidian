@@ -505,6 +505,20 @@ test("disconnect while Maintenance starts is quiet; a real loading fault still r
   }
 });
 
+test("whoever is led to a setting finds the advanced part of its page open, and only then", { tags: ["config.unified-settings"] }, () => {
+  const settings = loadRegisterSettings(["document.excluded-folders", "layout.text-width-default"]);
+  const modules: ModuleState[] = [{ id: "document", name: { zh: "文档", en: "Documents" }, what: { zh: "文档", en: "Documents" }, state: "running", takes: [], settings }];
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules }), folds: Folds = new Map();
+  const tab = connectSettingsTab({ host: fakeHost("en"), stay, folds, tab: {
+    device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+  } });
+  tab.leadTo("layout.text-width-default");
+  assert.equal(folds.get("general")?.peek() ?? false, false);
+  tab.leadTo("document.excluded-folders");
+  assert.equal(folds.get("files")?.peek(), true);
+  tab();
+});
+
 test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
   let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
   const part: SettingsPartItem = {
@@ -522,7 +536,7 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.ok(page);
   assert.equal(page.warns(), false);
   const before = refreshes;
-  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  notify([{ kind: "state", id: "problem", tone: "warn", name: { zh: "有些记录暂时读不了", en: "Unreadable records" } }]);
   assert.equal(page.warns(), true);
   assert.equal(page.value(), "Unreadable records");
   notify([]);
@@ -533,14 +547,14 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.equal(stopped, 1);
 });
 
-test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {
+test("General tells which kind of workspace the vault is, at its top and above every setting", { tags: ["identity.overview"] }, () => {
   const modules: ModuleState[] = [{ id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: loadRegisterSettings(["ui.language"]) }];
   const parts = [workspacePart, lookPart].map(({ id, data }): SettingsPartItem => ({ id, module: id.split(".")[0]!, data: data as never, code: () => {}, load: async () => () => {} }));
   for (const [workspace, words] of [[{ kind: "solo" }, "个人空间"], [{ kind: "team", name: "海岸鸟类", role: "member" }, "团队空间"]] as const) {
     const { stay } = createStandinStay({ workspace, modules });
     const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
     assert.equal(general.value(), words);
-    assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+    assert.deepEqual(general.groups.slice(1).map(({ rows }) => rows.map(({ id }) => id)), [["part:identity.workspace"], ["ui.language", "part:ui.look"]]);
   }
 });
 

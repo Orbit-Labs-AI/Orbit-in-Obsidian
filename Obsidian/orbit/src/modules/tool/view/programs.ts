@@ -129,16 +129,16 @@ export function saveSkillHandler(context: Context) {
   };
 }
 
-const EMPTY_PROGRAMS: Name = {
-  zh: "还没有连接其他程序。连接后，Claude Code、Codex、Pi 等这台电脑上的程序可以读取非私密内容并直接执行可撤销的修改。",
-  en: "No programs connected yet. Once connected, Claude Code, Codex, Pi and other programs on this computer read what you can read except private things and make reversible changes with Undo.",
+const CONNECTED_PROGRAMS: Name = {
+  zh: "连接后，Claude Code、Codex、Pi 等这台电脑上的程序可以读取非私密内容并直接执行可撤销的修改。每个程序可以单独断开。",
+  en: "Once connected, Claude Code, Codex, Pi and other programs on this computer read what you can read except private things and make reversible changes with Undo. Each program can be disconnected on its own.",
 };
 
 const WAITING_CALL: Name = { zh: "等待首次连接", en: "Waiting for first call" };
 const HOW_TO_CONNECT: Name = { zh: "连接方法", en: "How to connect" };
 const DISCONNECT: Name = { zh: "断开", en: "Disconnect" };
 const CONNECT_PROGRAM: Name = { zh: "连接程序", en: "Connect a program" };
-const SAVE_INSTRUCTIONS: Name = { zh: "保存外部说明", en: "Save the instructions" };
+const SAVE_INSTRUCTIONS: Name = { zh: "给外部 Agent 的说明", en: "Instructions for outside agents" };
 
 function formatLastUsed(used: string): Name {
   const date = new Date(used);
@@ -177,68 +177,38 @@ export function drawProgramsPart(context: Pick<Context, "has">): Lines {
         const mayCreate = stay.may(createAccess, { agent: "claude-code", name: "Claude Code" });
         if (!mayCreate.yes && mayCreate.code === "off") {
           const says = !context.has(localDoor) || mayCreate.says.en === "Unavailable here" ? localDoor.missing : mayCreate.says;
-          show([{ kind: "says", id: "tool.programs.computer-only", says, places: {} }]);
+          show([{ kind: "row", id: "tool.programs.computer-only", name: CONNECT_PROGRAM, what: says }]);
           return;
         }
       }
 
-      const lines: Line[] = [];
-      const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.access.localeCompare(b.access));
-      if (sorted.length === 0) {
-        lines.push({
-          kind: "says",
-          id: "tool.programs.empty",
-          says: EMPTY_PROGRAMS,
-          places: {},
-        });
-      } else {
-        for (const row of sorted) {
-          const acts = [
-            {
-              opens: connectDialog,
-              input: { access: row.access },
-              icon: "terminal",
-              name: HOW_TO_CONNECT,
-            },
-            ...(canDelete ? [{
-              by: deleteAccess,
-              input: { access: row.access },
-              expect: row.$.revision,
-              icon: "unplug",
-              name: DISCONNECT,
-            }] : []),
-          ];
-          lines.push({
-            kind: "item",
-            id: `tool.access.${row.access}`,
-            icon: "plug",
-            name: { zh: row.name, en: row.name },
-            beside: row.used ? formatLastUsed(row.used) : WAITING_CALL,
-            ...(row.used ? {} : { waits: true as const }),
-            acts,
-          });
-        }
-      }
-
-      lines.push({
-        kind: "act",
+      const lines: Line[] = [{
+        kind: "row",
         id: "tool.programs.connect",
-        act: {
-          opens: connectDialog,
-          input: {},
-          icon: "plug",
-          name: CONNECT_PROGRAM,
-        },
-      });
+        name: CONNECT_PROGRAM,
+        what: CONNECTED_PROGRAMS,
+        control: { words: { zh: "连接", en: "Connect" }, act: { opens: connectDialog, input: {}, name: CONNECT_PROGRAM } },
+      }];
+      const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.access.localeCompare(b.access));
+      for (const row of sorted) {
+        lines.push({
+          kind: "item",
+          id: `tool.access.${row.access}`,
+          name: { zh: row.name, en: row.name },
+          beside: row.used ? formatLastUsed(row.used) : WAITING_CALL,
+          ...(row.used ? {} : { waits: true as const }),
+          acts: [
+            { opens: connectDialog, input: { access: row.access }, icon: "terminal", name: HOW_TO_CONNECT },
+            ...canDelete ? [{ by: deleteAccess, input: { access: row.access }, expect: row.$.revision, icon: "unplug", name: DISCONNECT }] : [],
+          ],
+        });
+      }
       lines.push({
-        kind: "act",
+        kind: "row",
         id: "tool.programs.save-skill",
-        act: {
-          by: saveSkill,
-          input: {},
-          icon: "file-down",
-          name: SAVE_INSTRUCTIONS,
-        },
+        name: SAVE_INSTRUCTIONS,
+        what: saveSkill.what,
+        control: { words: { zh: "保存", en: "Save" }, act: { by: saveSkill, input: {}, name: SAVE_INSTRUCTIONS } },
       });
       show(lines);
     };

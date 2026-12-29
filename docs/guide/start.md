@@ -6,7 +6,7 @@ Orbit runs inside Obsidian and brings tasks, comments, decisions, export and set
 
 ## Before you begin
 
-> Use this build only in a new, empty test vault, never in one with real notes, and never enable it beside earlier Orbit plugins. If you are rehearsing a move from an earlier Orbit test vault, follow [Come from an earlier Orbit](earlier.md) first.
+> Use this build only in a new, empty test vault, never in one with real notes. If you are rehearsing a move from an earlier Orbit test vault, follow [Come from an earlier Orbit](earlier.md) first so Orbit stays asleep beside the old plugins until you switch.
 
 You need Obsidian 1.15 or newer on a computer (macOS, Windows or Linux) and a verified plugin zip file (the one-click offline installer is not published yet). Unpacking the plugin zip gives you an `orbit` folder containing `main.js`, `manifest.json` and `styles.css`.
 

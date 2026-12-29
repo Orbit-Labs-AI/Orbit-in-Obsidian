@@ -37,7 +37,7 @@
 | `true` | 拉取前，Orbit 先问 GitHub 有没有更新。 |
 | `false` | Orbit 直接拉取，不先问 GitHub。 |
 
-### 使用 Git 实时备份 (`git.backup`)
+### Git 实时备份 (`git.backup`)
 
 将这台设备上的修改自动备份至 Git 仓库，不从远端拉取或覆盖本地文件。仅支持电脑端，适合与 Obsidian Sync 配合使用或保留完整版本历史。
 

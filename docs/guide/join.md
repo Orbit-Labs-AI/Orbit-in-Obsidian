@@ -38,7 +38,7 @@ Every device that syncs the vault holds a copy of the vault's files, so removing
 
 ## What the team sets, and what stays yours
 
-Settings work as described in [Change a setting](settings.md#change-a-setting). When you press an underlined word in a setting sentence, the card shows where a change counts: **For the whole team**, **On all your devices**, or **On this device only**.
+Settings work as described in [Change a setting](settings.md#change-a-setting). The words at the right of a section's heading say where its changes count: **For the whole team**, **All your devices** or **This device**.
 
 - Team settings show a lock sign to members who are not maintainers and display **This setting counts for the whole team; only a maintainer can change it**.
 - When the team sets a suggested value for a personal or device setting that differs from yours, the setting shows the suggested value below its explanation. Press the arrow beside its name to follow the team's value again.
