@@ -34,7 +34,6 @@ import {
   PlainField,
   popover,
   s,
-  Segmented,
   SettingIntro,
   SettingItemRow,
   state,
@@ -194,30 +193,12 @@ const IdentityPage = component(
         { opens: "dialog" as const },
       );
 
-    const startingAnew = () =>
-      Object.assign(
-        (from: From) => {
-          const choice = state<string>("me");
-          return confirm({
-            title: W.renewTitle,
-            says: W.renewSays,
-            tone: "danger",
-            also: h(Segmented, {
-              label: W.renewChoiceLabel,
-              value: choice,
-              options: [
-                { id: "me", label: W.renewMe },
-                { id: "other", label: W.renewOther },
-              ],
-            }),
-            act: {
-              label: W.renewConfirm,
-              onPress: async ({ event }) => { await stay.call(renewDevice, { before: choice.peek() === "other" ? "other" : "me" }, pressed(event)); },
-            },
-          })(from);
-        },
-        { opens: "dialog" as const },
-      );
+    const startingAnew = () => confirm({
+      title: W.renewTitle,
+      says: W.renewSays,
+      tone: "danger",
+      act: { label: W.renewConfirm, onPress: async ({ event }) => { await stay.call(renewDevice, { before: "me" }, pressed(event)); } },
+    });
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });

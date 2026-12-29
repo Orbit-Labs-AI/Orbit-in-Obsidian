@@ -113,6 +113,22 @@ describe("the page Identity and devices in a window, on real kernels with real s
     await screen.run(() => { identity.errors.length = 0; });
   });
 
+  for (const language of ["zh", "en"] as const) test(`starting anew keeps the person: the dialog says so, offers no other and gives this device a new code (${language})`, { timeout: 40_000, tags: ["identity.trust"] }, async t => {
+    const page = await Page.open(t, language), { screen } = page, own = () => identity.rows("Mac").then(rows => rows.find(row => row.is === "this")!);
+    const before = await screen.run(own), words = language === "zh" ? { start: "重新开始…", go: "重新开始", keeps: "还不能换人" } : { start: "Start anew…", go: "Start anew", keeps: "can’t be handed to somebody else yet" };
+    await page.press("", W[language].advanced);
+    await page.press("", words.start);
+    await page.until("the dialog", (keeps: string) => document.querySelector('[role="alertdialog"]')?.textContent?.includes(keeps), words.keeps);
+    assert.equal(await screen.run(() => document.querySelectorAll('[role="alertdialog"] [role="radio"], [role="alertdialog"] input').length), 0);
+    await page.press("", words.go);
+    await page.until("the dialog closes", () => document.querySelector('[role="alertdialog"]') === null);
+    await screen.run(() => identity.again());
+    const after = await screen.run(own);
+    assert.notEqual(after.source, before.source);
+    assert.equal(after.person, before.person);
+    await page.clean();
+  });
+
   const scenes: Readonly<Record<string, readonly (readonly [name: string, act: () => Promise<unknown>, says: RegExp])[]>> = {
     pairing: [
       ["1-alone", async () => {}, /^(?!.*iPad)/s],
