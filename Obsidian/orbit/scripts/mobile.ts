@@ -1,25 +1,20 @@
-import { join, resolve } from "node:path";
-import { serverFS } from "typescript/fs";
-import { API, formatDiagnostics } from "typescript/sync";
+import { spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const nodeTypes = /[/\\]node_modules[/\\]@types[/\\]node(?:[/\\]|$)/;
+const compiler = join(dirname(fileURLToPath(import.meta.resolve("typescript/package.json"))), "bin/tsc");
+const desktop = "src/platform/desktop/";
 
 export function mobileErrors(dir: string) {
-  const api = new API({ fs: {
-    directoryExists: path => nodeTypes.test(path) ? false : serverFS.useOS,
-    fileExists: path => nodeTypes.test(path) ? false : serverFS.useOS,
-    readFile: path => nodeTypes.test(path) ? undefined : serverFS.useOS,
-    getAccessibleEntries: serverFS.useOS, realpath: serverFS.useOS, stat: serverFS.useOS,
-    writeFile: serverFS.useOS, removeFile: serverFS.useOS,
-  } });
-  try {
-    const config = api.parseConfigFile(join(dir, "tsconfig.mobile.json"));
-    if (config.errors.length) return formatDiagnostics(config.errors, api);
-    const program = api.createProgram(config.fileNames, config.options);
-    return formatDiagnostics(program.getSemanticDiagnostics(config.fileNames), api);
-  } finally {
-    api.close();
-  }
+  const { error, status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [compiler, "-p", "tsconfig.mobile.json", "--pretty", "false"],
+    { cwd: dir, encoding: "utf8", maxBuffer: 16_000_000 },
+  );
+  if (error) throw error;
+  const found = stdout.split(/\n(?=\S)/).map(text => text.trimEnd()).filter(Boolean);
+  if (status !== 0 && !found.length) throw new Error(`The type check for the phone ended with ${status}: ${stderr}`);
+  return found.filter(text => !text.startsWith(desktop)).join("\n");
 }
 
 if (import.meta.main) {
