@@ -7,7 +7,7 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 
 const [shots] = process.argv.slice(2);
-const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
+const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n\`\`\`mermaid\nflowchart LR\n  A[查潮位] --> B[进港]\n\`\`\`\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
 const session = await openOrbitApp({ name: "export-dialog", deadlineMs: 170_000, seedFiles: { "Harbour.md": guide, "Rules.md": "# Rules\n", "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "")), out = join(session.vault, "..", "exported");
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
@@ -42,7 +42,11 @@ await walk(session, hand, "export-dialog", ready, [
     before = await windows();
     await command("workspace:export-pdf");
     await drawn();
-    await says("the paths of the linked notes");
+    await says("the paths of notes");
+    assert.deepEqual(await hand.run(async () => {
+      const { exportModule: module } = (window as any).app.plugins.plugins.orbit, job = module.pdf.createDocument(module.notesIn(["Harbour.md"]), "Harbour");
+      try { await job.build(module.pdf.settings); return [...job.root.querySelectorAll(".mermaid")].map(one => (one as HTMLElement).querySelectorAll(":scope > svg").length); } finally { job.destroy(); }
+    }), [1], "a diagram is in the file, although nobody has scrolled to it");
     assert.deepEqual(await hand.run(() => document.querySelectorAll(".modal-container .modal").length), 0);
     await hand.picture("1-pdf-en");
   }],
@@ -50,14 +54,14 @@ await walk(session, hand, "export-dialog", ready, [
     await answer(join(out, "Harbour.pdf"));
     await hand.press("paper", "A4");
     await hand.press("A5", "A5");
-    await says("148 × 210");
-    await hand.clickOn(".orbit-dialog .orbit-disclosure button, .orbit-dialog .orbit-disclosure [role=button]");
-    await hand.until("open-when-saved switch stands", () => Boolean(document.querySelector(".orbit-dialog [role=switch]")));
-    await hand.clickOn(".orbit-dialog [role=switch]");
-    await hand.until("nothing is opened on this computer", () => document.querySelector(".orbit-dialog [role=switch]")!.getAttribute("aria-checked") === "false");
-    await hand.run(() => { document.querySelector('.orbit-dialog [data-page="2"]')!.scrollIntoView({ block: "center" }); });
-    await hand.clickOn('.orbit-dialog [data-page="2"]');
-    await says("pages 2-");
+    await says("A5");
+    await hand.press("what follows the saving", "Links and saving");
+    await hand.reach("open when saved", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1));
+    await hand.until("nothing is opened on this computer", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1)!.getAttribute("aria-checked") === "false");
+    await hand.press("what follows the saving", "Links and saving");
+    await drawn();
+    await hand.reach("the number below the first page", () => document.querySelector('.orbit-dialog [data-page="1"] .orbit-export-number'));
+    await says("Pages 2-");
     await hand.picture("2-pages-en");
     await hand.press("export", "Export");
     await gone();
@@ -85,9 +89,9 @@ await walk(session, hand, "export-dialog", ready, [
     await menuOf("Set");
     await hand.press("the entry", "Export…");
     await drawn();
-    await says("148 × 210");
-    await hand.press("multi mode", "one file");
-    await hand.press("one for each", "one file for each note");
+    await says("A5");
+    await hand.press("several notes", "One file");
+    await hand.press("one for each", "One file for each note");
     await hand.press("export", "Export");
     await gone();
     assert.deepEqual((await readdir(out)).sort(), ["Harbour.docx", "Harbour.pdf", "One.pdf", "Two.pdf"]);
@@ -109,7 +113,7 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await drawn();
-    await says("148 × 210 毫米");
+    await says("A5");
     await hand.picture("4-pdf-zh-dark");
     await hand.press("close", "取消");
     await gone();

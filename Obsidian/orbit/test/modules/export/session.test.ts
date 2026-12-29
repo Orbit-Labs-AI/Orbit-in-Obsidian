@@ -108,11 +108,14 @@ describe("one export to PDF", () => {
     } finally { world.dispose(); }
   });
 
-  it("chooses pages by clicking the first and, with Shift, the last one", { tags: ["export.pdf-dialog"] }, async () => {
+  it("leaves a page out by the number below it and takes it back, with Shift all from the last one on, and a press on the page changes nothing", { tags: ["export.pdf-dialog"] }, async () => {
     const { world, session } = await opened(undefined, { pagesFor: () => 5 });
     try {
-      const page = (number: number, shiftKey = false) => { world.dom.document.querySelector(`[data-page="${number}"]`)!.dispatchEvent(new world.dom.window.MouseEvent("click", { bubbles: true, shiftKey })); return [session.pages.value, session.range.value]; };
-      assert.deepEqual([page(2), page(3, true), page(4), page(1), page(5, true)], [["some", "2-5"], ["some", "2-3"], ["some", "4-5"], ["all", ""], ["all", ""]]);
+      const press = (find: string, shiftKey = false) => { world.dom.document.querySelector(find)!.dispatchEvent(new world.dom.window.MouseEvent("click", { bubbles: true, shiftKey })); return [session.pages.value, session.range.value]; };
+      const page = (number: number, shiftKey = false) => press(`[data-page="${number}"] .orbit-export-number`, shiftKey);
+      assert.deepEqual([page(2), page(4), page(5, true), page(2), page(4), page(5)], [["some", "1, 3-5"], ["some", "1, 3, 5"], ["some", "1, 3"], ["some", "1-3"], ["some", "1-4"], ["all", ""]]);
+      assert.deepEqual([page(1), page(5, true)], [["some", "2-5"], ["all", ""]], "after the last page has gone, all are back");
+      assert.deepEqual(press('[data-page="3"]'), ["all", ""]);
     } finally { world.dispose(); }
   });
 

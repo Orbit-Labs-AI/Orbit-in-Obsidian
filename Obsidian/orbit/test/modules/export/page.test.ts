@@ -40,7 +40,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
   test("paper is chosen by a press on its word, the preview follows, and Mod+Enter saves with it", { tags: ["export.pdf-dialog", "export.pdf-paper"] }, t => use(t, "", async ({ screen, until, press }) => {
     await press("A4");
     await press("A5");
-    await until(() => bench.printed.at(-1)?.pageSize === "A5" && document.querySelector(".orbit-dialog")!.textContent!.includes("148 × 210"));
+    await until(() => bench.printed.at(-1)?.pageSize === "A5" && document.querySelector(".orbit-dialog")!.textContent!.includes("A5"));
     await screen.key("Meta+Enter");
     await until(() => !document.querySelector(".orbit-dialog"));
     deepStrictEqual(await screen.run(() => [bench.written, bench.said, bench.kept?.pageSize]), [["/Users/lin/Documents/Harbour.pdf"], ["Saved as /Users/lin/Documents/Harbour.pdf"], "A5"]);
@@ -83,36 +83,51 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     deepStrictEqual(await screen.run(() => bench.errors.splice(0)), ["Printing took too long"]);
   }));
 
-  test("by keyboard alone: Enter opens the format choice, and Tab reaches every choice and Export", t => use(t, "", async ({ screen, until }) => {
+  test("by keyboard alone: arrows change the format, Tab reaches every choice, the pages and Export, and Enter looks at a page closely", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until }) => {
+    const here = () => screen.run(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? ""), to = async (words: string) => { for (let turn = 0; turn < 22 && await here() !== words; turn += 1) await screen.key("Tab"); strictEqual(await here(), words); };
     await until(() => document.activeElement?.textContent === "Export");
-    for (let turn = 0; turn < 16 && !await screen.run(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() === "PDF"); turn += 1) await screen.key("Tab");
-    await screen.key("Enter");
-    await until(() => document.querySelector(".orbit-layer [role=radiogroup]") !== null);
-    await screen.key("ArrowDown");
+    await to("PDF");
+    await screen.key("ArrowRight");
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-sheet") !== null);
-    for (let turn = 0; turn < 16 && !await screen.run(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() === "Word"); turn += 1) await screen.key("Tab");
-    await screen.key("Enter");
-    await until(() => document.querySelector(".orbit-layer [role=radiogroup]") !== null);
-    await screen.key("ArrowUp");
+    await to("Word");
+    await screen.key("ArrowLeft");
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-page canvas") !== null);
     const seen: string[] = [];
-    for (let turn = 0; turn < 16; turn += 1) { await screen.key("Tab"); seen.push(await screen.run(() => (document.activeElement as HTMLElement).innerText.trim() || document.activeElement!.getAttribute("role") || "")); }
-    for (const words of ["all 5 pages", "A4", "Portrait", "More", "Cancel", "Export"]) ok(seen.some(one => one.startsWith(words)), `${words}: ${seen}`);
+    for (let turn = 0; turn < 18; turn += 1) { await screen.key("Tab"); seen.push(await here()); }
+    for (const words of ["A4", "Portrait", "All 5 pages", "1", "Page breaks", "Fonts", "Cancel", "Export"]) ok(seen.includes(words), `${words}: ${seen}`);
+    strictEqual(seen.filter(one => /^\d$/.test(one)).length <= 2, true, "the pages are one stop, however many there are");
+    await to("1");
+    await screen.key("ArrowRight");
+    await screen.key("Space");
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Pages 1, 3-5") && document.querySelector("[data-page='2']")!.hasAttribute("data-left-out"));
+    await screen.key("Enter");
+    await until(() => document.querySelector(".orbit-export-look")!.hasAttribute("data-close"));
   }));
 
-  test("vault links notice sits quietly with inline Text only, and pressing it switches internalLinks to plain", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of the linked notes"));
-    strictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog .orbit-alert-bar").length), 0);
-    await press("Text only");
+  test("whole sheets stand beside each other; a press on one brings it to reading size and back, one on its number leaves it out", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until }) => {
+    const middle = (find: string) => screen.run((find: string) => { const { left, top, width, height } = document.querySelector(find)!.getBoundingClientRect(); return { x: left + width / 2, y: Math.min(top + height / 2, innerHeight - 200) }; }, find);
+    const [whole, beside] = await screen.run(() => { const [one, two] = [...document.querySelectorAll(".orbit-export-page")].map(page => page.getBoundingClientRect()), look = document.querySelector(".orbit-export-look")!.getBoundingClientRect(); return [one!.top >= look.top && one!.bottom <= look.bottom, two!.left > one!.right && two!.top === one!.top]; });
+    deepStrictEqual([whole, beside], [true, true]);
+    const before = await screen.run(() => document.querySelector(".orbit-export-page")!.getBoundingClientRect().width);
+    await screen.click(await middle(".orbit-export-page canvas"));
+    await until((before: number) => document.querySelector(".orbit-export-page")!.getBoundingClientRect().width > before * 1.8, before);
+    await screen.click(await middle(".orbit-export-page canvas"));
+    await until((before: number) => Math.abs(document.querySelector(".orbit-export-page")!.getBoundingClientRect().width - before) < 1, before);
+    await screen.click(await middle("[data-page='2'] .orbit-export-number"));
+    await until(() => document.querySelector("[data-page='2']")!.hasAttribute("data-left-out") && document.querySelector(".orbit-dialog")!.textContent!.includes("Pages 1, 3-5"));
+  }));
+
+  test("one line says what links carry out of the vault, and its word keeps the text only", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
+    await press("text only");
     await until(() => bench.printed.at(-1)?.internalLinks === "plain");
-    await until(() => !document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of the linked notes"));
+    await until(() => !document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
   }));
 
   test("own text for the header is typed where the choices are", { tags: ["export.pdf-header"] }, t => use(t, "", async ({ screen, until, press }) => {
     const part = async (name: string) => { await screen.run((name: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-disclosure button, .orbit-disclosure [role=button], .orbit-disclosure summary")].find(one => one.textContent!.trim().startsWith(name))!.click(); }, name); await screen.rest(120); };
-    await part("More");
     await part("Header and footer");
     await press("Nothing");
     await screen.type("Draft {{date}}");
