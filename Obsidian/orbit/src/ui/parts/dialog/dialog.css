@@ -144,13 +144,6 @@
     cursor: grab;
   }
 
-  /* A finger takes the window by its head. */
-  @media (hover: none) {
-    .orbit-dialog-move {
-      display: none;
-    }
-  }
-
   .orbit-dialog-pages {
     position: relative;
     flex: 1 1 auto;

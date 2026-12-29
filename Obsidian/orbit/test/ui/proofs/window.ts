@@ -62,8 +62,8 @@ export const windows: readonly Proof[] = [
     await screen.run(() => { document.body.classList.add("is-mobile"); for (const [name, value] of [["top", "59px"], ["bottom", "34px"]]) document.body.style.setProperty("--safe-area-inset-" + name, value!); });
     try {
       await (await late(screen))(60);
-      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, sheet: "sheet" in dialog.dataset }; });
-      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, sheet: true });
+      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, stands: dialog.closest<HTMLElement>(".orbit-layer")!.dataset.stands }; });
+      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, stands: "sheet" });
       await screen.key("Escape");
     } finally {
       await screen.run(() => { document.body.classList.remove("is-mobile"); for (const name of ["top", "bottom"]) document.body.style.removeProperty("--safe-area-inset-" + name); });

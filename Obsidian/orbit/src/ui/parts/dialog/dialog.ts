@@ -3,7 +3,7 @@ import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { sheetIn } from "../../frame.ts";
-import { focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
+import { FIELD, focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import type { From } from "../../press.ts";
@@ -112,6 +112,8 @@ export const Dialog = component({
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
   const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), ownHeight = state(0), placed = state(false);
+  /** On a phone it is as high as what it holds and never gets lower while it is open. Where a person writes, or goes on to another matter, it takes the whole page for good. */
+  const grown = state(0), whole = state(false);
   let moved = Boolean(kept), sized = kept !== null && kept.width !== null;
   const least = () => ({ width: Math.min(LEAST.width, room.peek().width), height: Math.min(LEAST.height, room.peek().height) });
   /** Where it stands while another one stands beside it. */
@@ -149,6 +151,10 @@ export const Dialog = component({
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
+    if (page.peek()) {
+      grown.value = Math.max(grown.peek(), ownHeight.peek());
+      if (ui.props.peek().pages.length > 1 || frame.current.querySelector(FIELD)) whole.value = true;
+    }
     rise();
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
   };
@@ -197,7 +203,9 @@ export const Dialog = component({
     box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
+    const { width: across } = room.peek();
     room.value = roomOf(win.peek());
+    if (room.peek().width !== across) grown.value = 0;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
@@ -249,10 +257,10 @@ export const Dialog = component({
   let armed = false;
   return ({ title, news, foot: actions, heading: drawn, tools, back, pages }) => {
     if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
-    const { left, top, width: wide } = page.value ? sheetIn(room.value, room.value.height, true) : seen.value;
-    const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
+    const sheet = page.value ? sheetIn(room.value, room.value.height, true) : null, { left, top, width: wide } = sheet ?? seen.value;
+    const high = sheet ? whole.value ? sheet.height : null : tall.value === null ? null : seen.value.height;
     const maxH = Math.max(0, room.value.height - 2 * EDGE_PX);
-    const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
+    const most = sheet?.height ?? high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
     const now = JSON.stringify([wide, title, pages.at(-1)!.key, news.map(({ key }) => key)]);
     if (now !== about) { about = now; reason = 0; }
     const scarce = most - Math.max(around.value, reason) < CONTENT_EM * letter.value;
@@ -263,7 +271,7 @@ export const Dialog = component({
     }
     layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
+    const style = { left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top) }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
@@ -273,7 +281,7 @@ export const Dialog = component({
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
-              !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
+              !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
             const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;
