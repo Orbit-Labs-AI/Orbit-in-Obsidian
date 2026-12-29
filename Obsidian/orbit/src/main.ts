@@ -7,6 +7,7 @@ import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { release } from "./contracts/services.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -210,7 +211,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;

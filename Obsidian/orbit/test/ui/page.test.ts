@@ -2,6 +2,7 @@ import { provePages } from "./kit/pages.ts";
 import { above } from "./proofs/above.ts";
 import { actions } from "./proofs/actions.ts";
 import { answers } from "./proofs/answers.ts";
+import { chartGrid } from "./proofs/chart-grid.ts";
 import { charts } from "./proofs/charts.ts";
 import { confirms } from "./proofs/confirm.ts";
 import { dialog } from "./proofs/dialog.ts";
@@ -24,4 +25,4 @@ import { tones } from "./proofs/tones.ts";
 import { windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ above, confirms, windows, toasts, folds, actions, answers, charts, words, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });
+provePages({ above, confirms, windows, toasts, folds, actions, answers, charts, chartGrid, words, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });
