@@ -274,8 +274,14 @@ export function fileAccess(
           }
         },
       };
-      const effect = (operation: string): Writer => module === "lifecycle" && (localOperation === operation || localOperation === "lifecycle.retry")
-        ? { ...writer, origin: { ...writer.origin, via: "window" } } : writer;
+      const effect = (kind: "move" | "trash"): Writer => {
+        if (module !== "lifecycle") return writer;
+        const requested = kind === "move"
+          ? localOperation === "lifecycle.archive" || localOperation === "lifecycle.restore"
+          : !by.agent && localOperation === "lifecycle.delete";
+        if (!requested && (by.agent || localOperation !== "lifecycle.retry")) return writer;
+        return { ...writer, origin: { ...writer.origin, via: by.agent ? "agent" : "window" } };
+      };
       const change = <T>(paths: string[], work: () => Promise<T>) => locks.run(paths, () => {
         writer.check();
         return work();
@@ -306,12 +312,12 @@ export function fileAccess(
           const target = assertVaultPath(to, pathOptions);
           if (source === target) return false;
           const links = options?.links;
-          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive"), links, options?.evidence));
+          return change([source, target], () => backend.move(source, target, effect("move"), links, options?.evidence));
         },
         trashDestination: () => backend.trashDestination?.(),
         async trash(path, review) {
           const clean = assertVaultPath(path, pathOptions);
-          await change([clean], () => backend.trash(clean, effect("lifecycle.delete"), module === "lifecycle" ? review : undefined));
+          await change([clean], () => backend.trash(clean, effect("trash"), module === "lifecycle" ? review : undefined));
         },
       };
     },
