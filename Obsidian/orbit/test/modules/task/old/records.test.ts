@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { tasks as collection, type FileKey } from "../../../../src/contracts/task.ts";
+import { nameOfAssignee, tasks as collection, type FileKey } from "../../../../src/contracts/task.ts";
 import { Tx } from "../../../../src/kernel/store/tx.ts";
 import { readJournalTask, readNote, readTaskLogs, repeatOf, settle, toRecords, type Known, type OldPage, type TakenTask } from "../../../../src/modules/task/old/index.ts";
+import { eligible } from "../../../../src/modules/task/rights.ts";
+import { heldOf } from "../../../../src/shared/held.ts";
 import { open, type Device } from "../../../kernel/store/adapter.ts";
 import type { Remark } from "../../../../src/shared/old.ts";
 import { seeded } from "../../../kit/world/world.ts";
@@ -112,6 +114,18 @@ async function take(device: Device, all: readonly TakenTask[], previous = new Ma
   }
   return sets;
 }
+test("a task with an unknown maker does not belong to the person who imports it", async t => {
+  const device = await open(1);
+  t.after(() => device.close());
+  const note = readNote("Plan.md", "---\norbit_kind: document-task\norbit_permission: owner\n---\nDraft", "team");
+  await take(device, taken(note).tasks);
+  const [row] = device.store.lookUp.all(collection);
+  assert.ok(row);
+  const held = heldOf(row, id => id, (field, member) => device.store.lookUp.wrote(collection, row.key, field, member), nameOfAssignee);
+  assert.deepEqual([held.editing, held.askedBy, held.madeBy], ["asker", null, null]);
+  assert.equal(eligible("update", { person: device.person }, held), false);
+});
+
 test("a second reading, here or on another device, makes nothing twice and adds only what was missing", async () => {
   const a = await open(1), b = await open(2, { person: "ben" }), raw = pageOf([{ data: old(1, { links: ["Docs/Late.md"] }), text: "First" }, { data: old(2) }]), random = seeded(3);
   const early = toRecords(settle([readNote(path, raw, "team")]), { ...known, file: () => null }), sums = new Map<string, string>();
