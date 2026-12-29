@@ -49,7 +49,10 @@
 
 面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform`。这是唯一会触发拉取请求检查的事件：向主题分支推送普通提交、修改标题或正文、切换草稿状态或其他标签都不会触发。它会运行 `Fast checks`、选定的插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上的 `windows`，以及在 `macos-latest` 上的 `cross-platform`；`Verify` 确认所有必选任务都成功。修改后需要重跑时，先移除再重新添加 `ci: cross-platform`。在 `state: ready` 之前添加它不会触发运行。
 
-推送 `ci/package` 会运行 `.github/workflows/next-package.yml`：构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml`，在 `windows-latest` 和 `ubuntu-latest` 上分 5 个分片运行 Obsidian 应用检查，并在虚构仓库上运行 `Obsidian/orbit/test/e2e/installer-app.mjs` 的安装程序检查。`.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。
+每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 运行 Obsidian 应用检查：Ubuntu 用按实测时间划分的十三个分片运行全部用例，Windows 只用四个分片运行标记为平台敏感的用例（文件与名称、Git 与同步、接手、导出、附件与回收站、程序启动与重启、密钥链、窗口与弹出窗口，以及独立任务中的安装程序）。推送 `ci/package-try` 会用同一工作流在每个系统运行一个选定分片，并只在 Windows 运行安装程序任务；推送 `ci/package-all` 会在两个系统上运行全部用例。
+安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。
+
+`.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。
 
 拉取最新 `next` 后，可在干净的主题分支上用 `node scripts/ci.mjs origin/next` 在本地预览同样的检查；设置 `PR_TITLE` 可以校验拟用的拉取请求标题。完整平台检查用 `node scripts/ci.mjs --phase daily`。
 
