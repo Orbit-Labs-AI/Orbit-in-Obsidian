@@ -70,6 +70,26 @@ test("team vault markers block install without override, allow install with over
   }
 });
 
+test("only the legacy Personal identity manifest prompts an upgrade before installing Personal", {
+  tags: ["guard.install-personal-preflight"],
+}, async t => {
+  const vault = await tempVault(t);
+  const identity = path.join(vault, ".obsidian", "plugins", "orbit-identity");
+  await mkdir(identity);
+  for (const [name, message] of [
+    ["Orbit in Obsidian Personal", "upgrade to 0.0.9"],
+    ["Orbit in Obsidian", "Team edition plugin orbit-identity"],
+  ] as const) {
+    await writeFile(path.join(identity, "manifest.json"), JSON.stringify({ id: "orbit-identity", name }));
+    const report = await runInstallPreflight(vault, { mode: "install", targetEdition: "personal" });
+    equal(report.ok, false);
+    const conflict = report.issues.find(issue => issue.code === "mixed-edition");
+    ok(conflict);
+    equal(conflict.path, ".obsidian/plugins/orbit-identity");
+    ok(conflict.says.en.includes(message));
+  }
+});
+
 test("personal vault preflight validates store markers, folder identity, settings, scan scope, symlinks and build files", {
   tags: ["guard.install-personal-preflight"],
 }, async t => {

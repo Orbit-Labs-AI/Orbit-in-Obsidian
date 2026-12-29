@@ -16,7 +16,7 @@ function disclosureOf({ handle, name, providerName, destination }: Plan, price: 
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
     ? `每个 Token 是一小段文字。每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
-    : "Orbit 不知道它的价格，所以每月费用上限管不到它。";
+    : "Orbit 不知道它的价格，所以每月费用限额管不到它。";
   const en = known
     ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
     : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
@@ -51,8 +51,8 @@ function askedAgain(terms: Terms, read: Read | null | undefined): Words {
 
 export function withheld(terms: Terms, consents: readonly Consent[], seal?: string, usageProblem: "failed" | "absent" = "failed"): Blocked | null {
   if (seal !== undefined && seal !== terms.seal) return blockedBy("changed",
-    "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请先查看新的条件，再重新开始。",
-    "Model, account, key, price or limits changed since you looked, so nothing was sent. Review the new terms and start again.");
+    "模型、账号、密钥、价格或限额在你查看后已变化，因此没有发送。请先查看新的条件，再重新开始。",
+    "Model, account, key, price, or limit changed since you checked, so nothing was sent. Check the new terms and start again.");
   const given = consents.filter(({ account, model, notice }) => account === terms.account && model === terms.model && notice);
   if (!given.some(({ notice }) => notice === terms.notice)) return given[0] ? { why: "consent", says: askedAgain(terms, given[0].read) } : blockedBy("consent",
     `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
@@ -61,11 +61,11 @@ export function withheld(terms: Terms, consents: readonly Consent[], seal?: stri
   if (used === null || !Number.isFinite(used) || used < 0) {
     return usageProblem === "absent"
       ? blockedBy("usage-off",
-        "这个版本还不能统计本月用量，Orbit 守不住每月费用上限，所以不会发送。请更新版本，或将每月费用上限设为 0（不限制）。",
+        "这个版本还不能统计本月用量，Orbit 守不住每月费用限额，所以不会发送。请更新版本，或将每月费用限额设为 0（不限制）。",
         "This version can't track monthly usage yet, so Orbit can't keep to the monthly limit and nothing is sent. Update Orbit, or set the monthly limit to 0 to remove the limit.")
       : blockedBy("usage-off",
-        "现在读不到本月用量，Orbit 守不住每月费用上限，所以不会发送。请等本月用量可读后再试。",
+        "现在读不到本月用量，Orbit 守不住每月费用限额，所以不会发送。请等本月用量可读后再试。",
         "This month's usage can't be read right now, so Orbit can't keep to the monthly limit and nothing is sent. Try again once monthly usage can be read.");
   }
-  return used >= limit * 1_000_000 ? blockedBy("month-limit", `这台设备已经达到每月 ${limit} 美元的上限。`, `This device has reached its limit of $${limit} for the month.`) : null;
+  return used >= limit * 1_000_000 ? blockedBy("month-limit", `这台设备已达到每月 ${limit} 美元的费用限额。`, `This device has reached its limit of $${limit} for the month.`) : null;
 }

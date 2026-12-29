@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailModule, items as detailItems } from "../../../src/contracts/detail.ts";
+import { detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
@@ -14,6 +14,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 
 class EmbedDevice extends Device {
   readonly pages = new MemoryPages();
+  readonly reads: string[] = [];
   readonly state = new Map<Key, { title: string; state: string; deleted?: boolean }>([
     ["task:t1" as Key, { title: "Ship release", state: "In progress" }],
     ["decision:d1" as Key, { title: "Pick harbour", state: "Open" }],
@@ -79,7 +80,10 @@ class EmbedDevice extends Device {
     const vault: Files = {
       all: () => [...this.pages.files.keys()].map(info),
       get: path => (this.pages.files.has(path) ? info(path) : undefined),
-      read: async path => this.pages.files.get(path)!,
+      read: async path => {
+        this.reads.push(path);
+        return this.pages.files.get(path)!;
+      },
       bytes: async path => new TextEncoder().encode(this.pages.files.get(path)!),
       write: async (path, seen, text) => {
         if (seen !== null || this.pages.files.has(path)) return false;
@@ -184,7 +188,19 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   });
   t.after(() => dev.close());
 
-  const { out: places } = await dev.world.finish(dev.orbit.me.call(listPlaces, { item: "task:t1" as Key }));
+  const item = "task:t1" as Key;
+  dev.reads.length = 0;
+  const stop = dev.orbit.me.items(detailParts, all => {
+    const part = all.find(one => one.id === "embed.where");
+    assert.ok(part?.code);
+    part.code.says?.(item, dev.orbit.me, () => {});
+    part.code.rows?.(item, dev.orbit.me, () => {});
+  });
+  await dev.world.run();
+  stop();
+  assert.deepEqual(dev.reads, []);
+  const { out: places } = await dev.world.finish(dev.orbit.me.call(listPlaces, { item }));
+  assert.deepEqual(dev.reads, ["A.md", "B.md"]);
   assert.equal(places.places.length, 3);
   assert.deepEqual([...new Set(places.places.map(p => p.path))].sort(), ["A.md", "B.md"]);
 

@@ -35,7 +35,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
         });
         await reload();
       } catch {
-        toast(ui.ground, { text: ["处理失败，请刷新重试。", "Could not settle this item. Reload and try again."], tone: "crit" });
+        toast(ui.ground, { text: ["处理失败，请刷新后重试。", "Could not update this item. Reload and try again."], tone: "crit" });
       }
     };
 
@@ -45,7 +45,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
         await stay.call(retryMove, { ticket: issue.ticket }, { press: screen.pressed(event) });
         await reload();
       } catch {
-        toast(ui.ground, { text: ["重试失败。", "Could not retry this move."], tone: "crit" });
+        toast(ui.ground, { text: ["重试失败，请稍后再试。", "Could not retry this move. Try again later."], tone: "crit" });
       }
     };
 
@@ -90,7 +90,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
             draw: row => row.files.map(f => f.path ?? f.file).join(", "),
           },
         ],
-        empty: ["没有失去笔记的条目。", "No loose items."],
+        empty: ["没有失去笔记的条目。", "No items without their note."],
         actions: row => [
           ...(row.choices.includes("archive") ? [{
             id: "archive",

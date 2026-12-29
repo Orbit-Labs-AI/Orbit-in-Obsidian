@@ -119,9 +119,8 @@ async function drawDiagramInObsidian(app: App, language: string, source: string,
   }
 }
 
-let nextWordJob = 0;
-
 function renderWordInWorker(
+  id: number,
   doc: StillDocument,
   availableFonts?: ReadonlySet<string>,
   paperSize?: StillPaperSize,
@@ -129,7 +128,6 @@ function renderWordInWorker(
 ): Promise<WordExportResult> {
   if (signal?.aborted) return Promise.reject(new Error("Word export cancelled."));
   const worker = startWorker("word");
-  const id = ++nextWordJob;
   return new Promise<WordExportResult>((resolve, reject) => {
     const stop = () => {
       signal?.removeEventListener("abort", onAbort);
@@ -171,6 +169,7 @@ function renderWordInWorker(
 }
 
 export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
+  let nextWordJob = 0;
   const app = plugin.app;
   const appInternals = app as unknown as AppInternals;
   const isMobile = Boolean(Platform.isMobile || appInternals.isMobile);
@@ -191,7 +190,7 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
 
     drawDiagram: (language, source, sourcePath) => drawDiagramInObsidian(app, language, source, sourcePath),
 
-    renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(doc, availableFonts, paperSize, signal),
+    renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(++nextWordJob, doc, availableFonts, paperSize, signal),
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
       const dir = folderPath?.replace(/\/+$/, "") || "/";

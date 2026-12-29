@@ -9,13 +9,13 @@ Shows by program what agents and modules did and where each piece of work stands
 | Module | `logs` |
 | Needs | `events`, [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 6 not stated |
+| Platforms | 5 all, 1 different ([details](platforms.md)) |
 
 ## Operations
 
-### Clear local error log (`logs.clear-incidents`)
+### Clear device error log (`logs.clear-incidents`)
 
-Clears local error and refusal entries on this device when clicked by the person; workspace acts are untouched.
+Clears error and refusal entries on this device when clicked by the person; workspace acts are untouched.
 
 | Property | Value |
 | --- | --- |
@@ -38,7 +38,7 @@ No input.
 
 | Code | Meaning |
 | --- | --- |
-| `person-only` | Only the person in the window can clear local error logs. |
+| `person-only` | Only the person in the window can clear this device’s error log. |
 
 #### Example
 
@@ -48,9 +48,9 @@ No input.
 }
 ```
 
-### Clear local run traces (`logs.clear-runs`)
+### Clear device run traces (`logs.clear-runs`)
 
-Clears local agent run traces on this device when clicked by the person; workspace acts are untouched.
+Clears agent run traces on this device when clicked by the person; workspace acts are untouched.
 
 | Property | Value |
 | --- | --- |
@@ -72,7 +72,7 @@ No input.
 
 | Code | Meaning |
 | --- | --- |
-| `person-only` | Only the person in the window can clear local run traces. |
+| `person-only` | Only the person in the window can clear this device’s run traces. |
 
 #### Example
 
@@ -89,7 +89,7 @@ Records a module error, refused operation, job or sync failure in this device's 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `logs.incidents` |
 
 #### Input
@@ -142,7 +142,7 @@ Records an agent run's question summary, read sources, written acts and timestam
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `logs.runs` |
 
 #### Input
@@ -189,5 +189,39 @@ Records an agent run's question summary, read sources, written acts and timestam
     "outcome": "answered",
     "question": "Summarize open tasks"
   }
+}
+```
+
+### Read current state (`logs.state`)
+
+Lists what is running, waiting, syncing or blocked right now, with the reason and one action for each, the most urgent first. What waits for the person's decision is in inbox.list.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `logs.state` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `bucket` | `enum: blocked \| waiting \| syncing \| running` | No | Only this group |
+| `module` | `string (<= 80)` | No | Only this module |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `at` | `date-time` | Yes | — |
+| `counts` | `object` | Yes | — |
+| `items` | `array<object> (<= 200)` | Yes | — |
+| `missing` | `array<object> (<= 50)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
 }
 ```
