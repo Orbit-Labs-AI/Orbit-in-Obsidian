@@ -50,7 +50,7 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     return { now, at, end, door };
   };
 
-  const put = async <Input>(turn: Turn, work: ManagedWork<Input>, now: NoteText, change: NoteChange, decision: DecisionKey, block: string, acts: readonly ActId[]) => {
+  const put = async <Input>(turn: Turn, work: ManagedWork<Input>, now: NoteText, change: NoteChange, decision: DecisionKey, block: string, acts: readonly ActId[], onKeep?: () => void) => {
     const door = await notes.door(turn);
     const row = turn.get(decisions, decision);
     if (!row || row.archived || row.$.private) throw missing();
@@ -59,35 +59,63 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     const { from, to, insert } = change;
     const nextText = now.text.slice(0, from) + insert + now.text.slice(to);
     notes.preflight(now.path, nextText, turn);
-    const written = await door.write({
-      file, key: turn.key, undo: "own step",
-      make(current) {
-        notes.writable(current.path, turn);
-        notes.checkSyncAtCommit(syncAt);
-        if (current.path !== now.path || current.version !== now.version || turn.get(decisions, decision)?.$.revision !== row.$.revision) throw changed();
-        notes.preflight(current.path, current.text.slice(0, from) + insert + current.text.slice(to), turn);
-        return [change];
-      },
-    }, work);
-    const receipt = digest(JSON.stringify([file, written.version, turn.key, decision]));
     const reverse = { from, to: from + insert.length, insert: now.text.slice(from, to) };
-    backs.set(receipt, { by: turn.by, file, version: written.version, decision, revision: row.$.revision, reverse, acts });
-    if (backs.size > 50) backs.delete(backs.keys().next().value!);
-    try {
-      await notes.record(written.path, nextText, turn);
-    } catch (failure) {
-      backs.delete(receipt);
+    const sameNote = async (): Promise<boolean> => {
+      try {
+        const seen = await door.read({ file }, turn);
+        return seen.path === now.path && seen.text === now.text;
+      } catch (readError) {
+        ui?.host.report(readError);
+        return false;
+      }
+    };
+    const revert = async (expectedVersion?: string, rawBack?: readonly NoteChange[]): Promise<boolean> => {
+      let after: NoteText;
+      try {
+        after = await door.read({ file }, turn);
+      } catch (readError) {
+        ui?.host.report(readError);
+        return false;
+      }
+      if (after.path === now.path && after.text === now.text) return true;
+      if (after.path !== now.path || after.text !== nextText || (expectedVersion !== undefined && after.version !== expectedVersion)) return false;
       try {
         await door.write({
-          file, key: `${turn.key}:rollback`, undo: "none",
+          file, key: `${turn.key}:rollback`, undo: "none", ...(rawBack && { rawBack }),
           make(current) {
-            if (current.path !== written.path || current.version !== written.version) throw changed();
+            if (current.path !== after.path || current.version !== after.version || current.text !== nextText) throw changed();
             return [reverse];
           },
         }, work);
       } catch (rollbackError) {
         ui?.host.report(rollbackError);
       }
+      return sameNote();
+    };
+    let written: Awaited<ReturnType<typeof door.write>>;
+    try {
+      written = await door.write({
+        file, key: turn.key, undo: "own step",
+        make(current) {
+          notes.writable(current.path, turn);
+          notes.checkSyncAtCommit(syncAt);
+          if (current.path !== now.path || current.version !== now.version || turn.get(decisions, decision)?.$.revision !== row.$.revision) throw changed();
+          notes.preflight(current.path, current.text.slice(0, from) + insert + current.text.slice(to), turn);
+          return [change];
+        },
+      }, work);
+    } catch (failure) {
+      if (!(await revert())) onKeep?.();
+      throw failure;
+    }
+    const receipt = digest(JSON.stringify([file, written.version, turn.key, decision]));
+    backs.set(receipt, { by: turn.by, file, version: written.version, decision, revision: row.$.revision, reverse, acts });
+    if (backs.size > 50) backs.delete(backs.keys().next().value!);
+    try {
+      await notes.record(written.path, nextText, turn);
+    } catch (failure) {
+      backs.delete(receipt);
+      if (!(await revert(written.version, written.rawBack))) onKeep?.();
       throw failure;
     }
     if (ui && !turn.by.agent) {
@@ -135,6 +163,7 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         groups.flatMap(row => Object.values(row.folders).filter(folder => folder && now.path.startsWith(folder + "/")).map(folder => ({ row, folder })))
           .sort((a, b) => b.folder.length - a.folder.length)[0]?.row;
       const voters = project ? [...new Set([...project.members, ...project.lead ? [project.lead] : []])] : [];
+      let keepDecision = false;
       const acts: ActId[] = [];
       try {
         const made = await turn.call(createDecision, { question, options, related: [file], ...team && { voters, closes, open: true } }, { key: "decision:" + turn.key });
@@ -142,10 +171,16 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         if (made.act) acts.push(made.act);
         const block = blockText(decision, question);
         const change = selected ? replaceSelection(selected, block) : insertBlock(now.text, at, block);
-        const placed = await put(turn, { operation: quickDecision, input, turn }, now, change, decision, block, acts);
+        const placed = await put(turn, { operation: quickDecision, input, turn }, now, change, decision, block, acts, () => { keepDecision = true; });
         return { shown: "placed" as const, ...placed };
       } catch (failure) {
-        await restored(turn, acts);
+        if (!keepDecision) await restored(turn, acts);
+        else if (ui && !turn.by.agent) {
+          toast(ui.here, {
+            key: `decision-kept:${turn.key}`,
+            text: ["未能还原笔记，已保留这条决策。", "Could not restore the note, so the decision was kept."],
+          });
+        }
         throw failure;
       }
     } },

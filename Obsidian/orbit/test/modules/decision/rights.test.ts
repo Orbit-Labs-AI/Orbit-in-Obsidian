@@ -2,15 +2,20 @@ import { test } from "node:test";
 import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
 import {
-  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
-  startVote, updateDecision, vote, withdraw, type DecisionKey,
+  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, getDecision, objectToDecision, reopenDecision, restoreDecision, reword,
+  startVote, turned, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
+import { trustDevice } from "../../../src/contracts/identity.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { Refusal, undo, type Of, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { device as thisDeviceOf, type ThisDevice } from "../../../src/platform/host/device.ts";
+import { deviceServices } from "../../../src/platform/host/kernel.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
-import { asks, desk, hands, hides } from "./fixture.ts";
+import { asks, Clock, desk, hands, hides } from "./fixture.ts";
 
 const guarded = { skip: !modules.some(({ of }) => of.id === "access") && "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" };
 type Edit = Omit<Of<typeof updateDecision.input>, "decision">;
@@ -400,4 +405,176 @@ test("the owner undoes his own answer to an open vote, but not once something el
   if (!guarded.skip) await assert.rejects(back(act), only("decided"));
   await back(carried);
   assert.equal((await a.get()).state, "decided");
+});
+
+test("after a colleague joins, a solo decision stays owned by its creator across trusted devices with the real identity module and stays incomplete when untrusted", { tags: ["decision.rights", "decision.start-end", "decision.tie-breaker"] }, async () => {
+  const world = new Clock(88), hub = new Hub(world);
+  const [hostA1, hostA2, hostB1, hostC1] = await Promise.all([
+    thisDeviceOf(projection()),
+    thisDeviceOf(projection()),
+    thisDeviceOf(projection()),
+    thisDeviceOf(projection()),
+  ]);
+
+  const makeDevice = (host: ThisDevice, person: string, team: boolean, name: string, called: string, maintains = false) => {
+    const config = { person, team };
+    class RealDevice extends Device {
+      readonly config = config;
+      override host() { return { ...super.host(), device: { id: host.id } }; }
+      override setup() {
+        const base = super.setup();
+        return {
+          ...base,
+          person: config.person,
+          workspace: { kind: config.team ? "team" as const : "solo" as const, name: config.team ? "Press" : "" },
+          ...(maintains ? { environment: { role: "maintainer" as const } } : {}),
+          services: [...base.services!, ...deviceServices(host, { name, form: "computer", called })],
+        };
+      }
+    }
+    return new RealDevice(world, modules, person);
+  };
+
+  const startDevice = async (device: Device) => {
+    const orbit = await device.open(), { me } = orbit;
+    for (const id of ["access", "identity", "decision"] as const) await world.finish(orbit.part(id).start());
+    await world.run();
+    const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+      world.finish(me.call(op, input, { press: orbit.press(), ...options }));
+    const get = async (key: DecisionKey) => (await call(getDecision, { decision: key })).out;
+    return { device, orbit, me, call, get };
+  };
+
+  const a1Dev = makeDevice(hostA1, "me", false, "Ann Mac", "Ann");
+  const alone = await startDevice(a1Dev);
+  const { decisions: [openKey] } = (await alone.call(createDecision, {
+    question: "Solo open?",
+    options: [{ words: "A" }, { words: "B" }],
+  })).out;
+  const { decisions: [decidedA1] } = (await alone.call(createDecision, {
+    question: "Solo decided on A1?",
+    options: [{ words: "Yes" }, { words: "No" }],
+  })).out;
+  const { decisions: [decidedA2] } = (await alone.call(createDecision, {
+    question: "Solo decided for A2?",
+    options: [{ words: "East" }, { words: "West" }],
+  })).out;
+  for (const key of [decidedA1!, decidedA2!]) {
+    const seen = await alone.get(key);
+    await alone.call(conclude, { decision: key, wording: seen.wording, outcome: [seen.options[0]!.id], reason: "Solo choice" });
+  }
+  const openRaw = alone.me.get(decisions, openKey!)!;
+  assert.equal(openRaw.$.made.by?.person, "me");
+  assert.equal(openRaw.$.made.device, hostA1.id);
+  await world.finish(a1Dev.orbit.close());
+
+  a1Dev.config.person = "ann";
+  a1Dev.config.team = true;
+
+  const a1 = await startDevice(a1Dev);
+  const a2Dev = makeDevice(hostA2, "ann", true, "Ann Pad", "Ann");
+  const b1Dev = makeDevice(hostB1, "bob", true, "Bob Mac", "Bob");
+  const c1Dev = makeDevice(hostC1, "cara", true, "Cara Mac", "Cara", true);
+  const [a2, b1, c1] = await Promise.all([startDevice(a2Dev), startDevice(b1Dev), startDevice(c1Dev)]);
+  const syncAll = async () => {
+    for (let round = 0; round < 2; round++) {
+      for (const dev of [a1Dev, a2Dev, b1Dev, c1Dev]) await world.finish(hub.meet(dev, "git"));
+      await world.run();
+    }
+  };
+
+  try {
+    const a1Open = await a1.get(openKey!);
+    const a1Dec1 = await a1.get(decidedA1!);
+    const a1Dec2 = await a1.get(decidedA2!);
+    assert.deepEqual([a1Open.state, a1Open.poll!.owner, a1Open.poll!.tieBreaker], ["draft", "ann", "ann"]);
+    assert.deepEqual([a1Dec1.state, a1Dec1.poll!.owner, a1Dec1.poll!.tieBreaker], ["decided", "ann", "ann"]);
+    assert.deepEqual([a1Dec2.state, a1Dec2.poll!.owner, a1Dec2.poll!.tieBreaker], ["decided", "ann", "ann"]);
+
+    await a1.call(reopenDecision, { decision: decidedA1! });
+    assert.equal((await a1.get(decidedA1!)).state, "draft");
+    await a1.call(startVote, { decision: decidedA1! });
+    assert.equal((await a1.get(decidedA1!)).state, "open");
+    await a1.call(startVote, { decision: openKey!, rules: { quorum: 2 } });
+    assert.equal((await a1.get(openKey!)).state, "open");
+
+    await syncAll();
+
+    for (const peer of [a2, b1, c1]) {
+      for (const key of [openKey!, decidedA2!]) {
+        const seen = await peer.get(key);
+        assert.deepEqual([seen.state, seen.outcome, seen.poll!.owner, seen.poll!.tieBreaker], ["incomplete", null, "", ""]);
+      }
+      await assert.rejects(peer.call(reopenDecision, { decision: decidedA2! }), only("not-owner"));
+      await assert.rejects(peer.call(updateDecision, { decision: openKey!, set: { priority: "high" } }), only("not-owner"));
+      const seenDec2 = await peer.get(decidedA2!);
+      await assert.rejects(peer.call(archiveDecision, { decisions: [decidedA2!] }), only("not-owner"));
+      await assert.rejects(peer.call(deleteDecision, { decisions: [decidedA2!] }, { expect: seenDec2.revision }), only("not-owner"));
+    }
+    const b1OpenUntrusted = await b1.get(openKey!);
+    await assert.rejects(b1.call(vote, { decision: openKey!, wording: b1OpenUntrusted.wording, options: [b1OpenUntrusted.options[1]!.id] }, { expect: b1OpenUntrusted.revision }), only("not-voting"));
+
+    const turnedOnB1: { decision: DecisionKey; state: string }[] = [];
+    b1.me.on(turned, ev => { turnedOnB1.push(ev); });
+
+    await a2.call(trustDevice, { key: hostA1.key! });
+    await b1.call(trustDevice, { key: hostA1.key!, person: "ann" });
+    await world.run();
+
+    assert.ok(turnedOnB1.some(ev => ev.decision === decidedA2 && ev.state === "decided"), "trusting A1 emits turned for previously incomplete solo decision");
+
+    const a2Dec2 = await a2.get(decidedA2!);
+    assert.deepEqual([a2Dec2.state, a2Dec2.poll!.owner, a2Dec2.poll!.tieBreaker], ["decided", "ann", "ann"]);
+    await a2.call(reopenDecision, { decision: decidedA2! });
+    assert.equal((await a2.get(decidedA2!)).state, "draft");
+    await a2.call(startVote, { decision: decidedA2! });
+    assert.equal((await a2.get(decidedA2!)).state, "open");
+
+    await syncAll();
+
+    for (const peer of [a1, a2, b1]) {
+      const seen = await peer.get(openKey!);
+      assert.deepEqual([seen.state, seen.poll!.owner, seen.poll!.tieBreaker], ["open", "ann", "ann"]);
+    }
+    await assert.rejects(b1.call(updateDecision, { decision: openKey!, set: { priority: "low" } }), only("not-owner"));
+
+    const a1OpenVote = await a1.get(openKey!);
+    await a1.call(vote, { decision: openKey!, wording: a1OpenVote.wording, options: [a1OpenVote.options[0]!.id] }, { expect: a1OpenVote.revision });
+    const b1OpenVote = await b1.get(openKey!);
+    await b1.call(vote, { decision: openKey!, wording: b1OpenVote.wording, options: [b1OpenVote.options[1]!.id] }, { expect: b1OpenVote.revision });
+    await syncAll();
+
+    const a1BeforeEnd = await a1.get(openKey!);
+    await a1.call(conclude, { decision: openKey!, wording: a1BeforeEnd.wording, review: a1BeforeEnd.revision }, { expect: a1BeforeEnd.revision });
+    await world.run(world.now + 120_000);
+    await syncAll();
+
+    for (const peer of [a1, a2, b1]) {
+      const tied = await peer.get(openKey!);
+      assert.deepEqual([tied.state, tied.poll!.owner, tied.poll!.tieBreaker, tied.outcome], ["tie", "ann", "ann", null]);
+    }
+    const c1StillUntrusted = await c1.get(openKey!);
+    assert.deepEqual([c1StillUntrusted.state, c1StillUntrusted.poll!.owner, c1StillUntrusted.poll!.tieBreaker, c1StillUntrusted.outcome], ["incomplete", "", "", null]);
+
+    const b1Tied = await b1.get(openKey!);
+    await assert.rejects(b1.call(conclude, { decision: openKey!, wording: b1Tied.wording, review: b1Tied.revision, outcome: [b1Tied.options[1]!.id], reason: "Bob tries" }, { expect: b1Tied.revision }), only("tied"));
+    await assert.rejects(c1.call(conclude, { decision: openKey!, wording: c1StillUntrusted.wording, review: c1StillUntrusted.revision, outcome: [c1StillUntrusted.options[0]!.id], reason: "Cara tries" }, { expect: c1StillUntrusted.revision }), only("not-owner"));
+
+    const a2Tied = await a2.get(openKey!);
+    await a2.call(conclude, { decision: openKey!, wording: a2Tied.wording, review: a2Tied.revision, outcome: [a2Tied.options[0]!.id], reason: "Ann breaks tie on A2" }, { expect: a2Tied.revision });
+    await syncAll();
+
+    for (const peer of [a1, a2, b1]) {
+      const settled = await peer.get(openKey!);
+      assert.deepEqual([settled.state, settled.poll!.owner, settled.poll!.tieBreaker, settled.outcome?.options], ["decided", "ann", "ann", [a2Tied.options[0]!.id]]);
+    }
+    assert.deepEqual([(await c1.get(openKey!)).state, (await c1.get(openKey!)).outcome], ["incomplete", null]);
+
+    await c1.call(trustDevice, { key: hostA1.key!, person: "ann" });
+    await world.run();
+    const c1AfterTrust = await c1.get(openKey!);
+    assert.deepEqual([c1AfterTrust.state, c1AfterTrust.poll!.owner, c1AfterTrust.poll!.tieBreaker, c1AfterTrust.outcome?.options], ["decided", "ann", "ann", [a2Tied.options[0]!.id]]);
+  } finally {
+    for (const dev of [a1Dev, a2Dev, b1Dev, c1Dev]) await world.finish(dev.orbit.close());
+  }
 });
