@@ -92,6 +92,8 @@ The last two commands need Obsidian Desktop. The [isolated harness](../orbit-col
 
 A check that fails runs once more on its own at the end. A passing retry is `moody` and does not block the run (exit 0). Two failures mean `failed` (exit 1). A missing, interrupted or silent check leaves the run `broken` (exit 2) unless another check failed twice. To add a check, print its result and exit nonzero on failure. For multiple parts, declare a literal array such as `export const appParts = ["desk", "phone"]` and read the selected name from `process.argv[2]`. Save screenshots under `process.env.ORBIT_APP_PICTURES`.
 
+`node Obsidian/orbit/test/modules/ui/look.app.check.ts` walks through the choice between Orbit's look and one's own theme in Obsidian; name one of its `appParts` to run that part alone. `npm run check:look` says whether the look in the package is the one its map gives; [the module](src/modules/ui/README.md) explains how to change it.
+
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
 
 ## Task comments
