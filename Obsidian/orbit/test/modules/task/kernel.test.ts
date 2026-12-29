@@ -7,6 +7,13 @@ import {
 } from "../../../src/contracts/task.ts";
 import { helper, judged, only, people, two } from "./fixture.ts";
 
+test("undo a split on a shared task without needing the original step text", { tags: ["task.split"] }, async () => {
+  const { alice, key } = await two();
+  const { act, out } = await alice.me(splitTask, { task: key, into: [{ title: "Part" }] });
+  await alice.me(undo, { act }, { press: alice.orbit.press() });
+  assert.equal(alice.get(out.tasks[0]), undefined);
+});
+
 test("A1: an agent brings no task to done: not by create, split, update, import of a file, undo or the choice in a conflict", async () => {
   const { alice, key } = await two();
   await assert.rejects(alice.agent(createTask, { title: "Mine", status: "done" }), only("person-only"));

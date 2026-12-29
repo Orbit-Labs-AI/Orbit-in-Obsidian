@@ -221,11 +221,12 @@ test("stopping a wait for a private parent keeps its missing ID out of the share
   await second.orbit.close();
 });
 
-test("undo refuses a guarded creation when the original input cannot be reconstructed", async () => {
+test("undo of a shared copy does not need the original source", async () => {
   const { me, orbit } = await start();
   const { out: id } = await me.call(write, common);
   const copyAct = await me.call(copy, { id });
-  await assert.rejects(Promise.resolve(me.call(undo, { act: copyAct.act! })), { code: "private" });
+  await me.call(undo, { act: copyAct.act! });
+  assert.deepEqual([...me.all(notes)].map(row => row.id), [id]);
   await orbit.close();
 });
 

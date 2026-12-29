@@ -710,6 +710,22 @@ test("crashing at every disk write step across create, reply, resolve and reopen
   }
 });
 
+test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.write", "comment.reply"] }, async () => {
+  let shared = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  const root = await one.call(createComment, { on: { item: NOTE_A }, text: "Question" });
+  const reply = await one.call(replyTo, { thread: root.out.thread, text: "Answer" });
+  const other = await one.call(createComment, { on: { item: NOTE_A }, text: "A different question" });
+  for (const act of [reply.act!, other.act!]) {
+    shared = false;
+    await assert.rejects(one.call(undo, { act }), refused("private"));
+    shared = true;
+    await one.call(undo, { act });
+  }
+  assert.equal(one.comment(reply.out.comment), undefined);
+  assert.equal(one.thread(other.out.thread), undefined);
+});
+
 test("undoing a resolve restores the open thread state", { tags: ["comment.resolve"] }, async () => {
   const { one } = await start(["me"]);
   const { out } = await one.call(createComment, { on: { item: NOTE_A }, text: "Check undo of resolve" });

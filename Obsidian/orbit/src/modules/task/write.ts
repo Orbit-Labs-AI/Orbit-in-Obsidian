@@ -147,6 +147,7 @@ export function writes(work: Work): Writes {
       return { tasks: keys };
     },
     splitTask: {
+      async checkUndo(act, eye) { for (const change of act.do) need(eye, change.id as TaskKey); },
       async look({ task, into }, eye) {
         return into.some(part => part.step !== undefined) ? eye.text(tasks, task, "description") : null;
       },
