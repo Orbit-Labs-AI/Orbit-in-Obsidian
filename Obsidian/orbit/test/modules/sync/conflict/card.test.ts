@@ -10,7 +10,7 @@ import { domHost } from "../../../ui/dom-host.ts";
 
 const tags = ["sync.conflict-card"];
 const conflict = "conflict:meeting", path = "Notes/Plan.md";
-const input = { conflict };
+const input = { conflict } as const;
 type Comparison = Of<typeof readConflict.output>;
 const by = { person: "Ada", device: "Phone", at: null };
 const question = (key: ConflictKey = conflict): Comparison => readConflict.output.check({

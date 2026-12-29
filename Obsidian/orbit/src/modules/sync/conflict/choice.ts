@@ -67,7 +67,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
     const { current, options } = await alternatives(issue, seen, copies);
     snapshot.check();
     const receipt = eye.get(conflictReceipts, receiptKey(conflict));
-    const prior = receipt?.binding === round && receipt.actor === digest(canonical(eye.by)) ? receipt : undefined;
+    const prior = receipt && receipt.binding === round && receipt.actor === digest(canonical(eye.by)) ? receipt : undefined;
     const finish = prior && prior.intent.after === seen.sum ? prior.intent : undefined;
     const allowed = finish ? [finish.choice.take] : [...options.keys()];
     const review = finish?.review ?? sha256(canonical([eye.by, conflict, path, round, revision, picks, issue, seen.sum, allowed]));

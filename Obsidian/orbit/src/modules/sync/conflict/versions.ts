@@ -57,7 +57,7 @@ export function versions(
   }
   if (!onlyCurrent && review && allowed.includes("current") && current !== before && current !== after) {
     folds.push({ id: "current", says: ["笔记现在的内容", "Now in the note"], draw: () => [
-      current && sentence(["{now}", "{now}"], { now: asWritten(current) }), action("current"),
+      !!current && sentence(["{now}", "{now}"], { now: asWritten(current) }), action("current"),
     ] });
   }
   if (picks.length) folds.push({
@@ -77,16 +77,16 @@ export function versions(
     });
   };
   return [
-    (source(first) || source(second)) && sentence(["第一版：{first}　第二版：{second}", "First: {first} · Second: {second}"], {
+    !!(source(first) || source(second)) && sentence(["第一版：{first}　第二版：{second}", "First: {first} · Second: {second}"], {
       first: source(first) ? author(first.by, me) : ["未知", "Unknown"],
       second: source(second) ? author(second.by, me) : ["未知", "Unknown"],
     }, "side"),
     plain ? h(Diff, { key: entry.conflict, before, after, names }) : [details(first, version.first), details(second, version.second)],
-    onlyCurrent && current && sentence(["笔记现在的内容：{now}", "Now in the note: {now}"], { now: asWritten(current) }),
+    onlyCurrent && !!current && sentence(["笔记现在的内容：{now}", "Now in the note: {now}"], { now: asWritten(current) }),
     folds.length > 0 && h(Disclosure, { label: ["核对详情", "Review details"], place: "sync.conflict", folds }),
     h(ActionRow, {
       label: ["保留哪个版本", "Which version to keep"],
       end: h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", toward: "start", blocked, onPress: () => open(entry.path) }),
-    }, review && allowed.filter(take => take !== "current" || onlyCurrent).map(action)),
+    }, !!review && allowed.filter(take => take !== "current" || onlyCurrent).map(action)),
   ];
 }
