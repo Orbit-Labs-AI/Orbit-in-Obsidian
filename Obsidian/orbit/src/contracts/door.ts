@@ -63,6 +63,7 @@ export type HostRefusalReason =
   | "too-large"
   | "used-up"
   | "payment"
+  | "rate-limit"
   | "denied"
   | "service"
   | "stream-cut"

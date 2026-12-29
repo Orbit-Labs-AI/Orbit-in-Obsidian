@@ -88,7 +88,7 @@ const steps: [string, () => Promise<void>][] = [
     await last("failed: stream-cut");
     providers.refuse(429);
     await ask("and now?");
-    await last("failed: provider");
+    await last("failed: rate-limit");
     assert.equal(await entries(), 3);
     await free();
     await hand.until("both questions show why and what to do next", () => {

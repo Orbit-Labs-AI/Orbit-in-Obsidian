@@ -131,7 +131,7 @@ test("what stopped the answer and one next step are visible in both languages, w
     ["refused", /declined.*rephrase/i, /拒绝.*换个问法/],
     ["service", /service.*later/i, /服务.*稍后/],
     ["payment", /payment.*credit/i, /付费.*余额/],
-    ["used-up", /limiting requests.*later/i, /请求频率.*稍后/],
+    ["rate-limit", /limiting requests.*later/i, /请求频率.*稍后/],
     ["broken", /no answer.*again/i, /没有收到回答.*再问/],
   ] as const) {
     const words = reasons[whyOf(code)];
@@ -143,9 +143,9 @@ test("what stopped the answer and one next step are visible in both languages, w
 
 test("each refusal of the door ends the request with a reason that is true", { tags: ["model.why-not", "agent.progress"] }, async () => {
   const said: Record<string, unknown> = {}, wanted = {
-    "month-limit": "limit", "used-up": "provider", payment: "payment", "answer-full": "cut", refused: "refused", denied: "denied",
+    "month-limit": "limit", "used-up": "provider", "rate-limit": "rate-limit", payment: "payment", "answer-full": "cut", refused: "refused", denied: "denied",
     stopped: "interrupted", broken: "model", unreachable: "unreachable", offline: "offline", changed: "changed", consent: "changed",
-    "no-account": "account", "no-key": "no-key", "key-refused": "key-refused", "net-off": "net-off",
+    "no-account": "changed", "no-key": "changed", "key-refused": "key-refused", "net-off": "net-off",
     gone: "gone", "too-large": "too-large", level: "level", longest: "longest", service: "service", "stream-cut": "stream-cut",
   } satisfies Partial<Record<Parameters<Sent["no"]>[0], Why>>;
   const lab = await new Lab().open();

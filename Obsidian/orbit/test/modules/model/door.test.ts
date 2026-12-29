@@ -514,7 +514,7 @@ test("what never left or was turned away costs nothing, and no reply repeats the
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
     ["without a connection", (it: Opened) => { it.web.setHandler(async () => { throw Object.assign(new Error("no route"), { sent: false }); }); }, "unreachable", 0],
     ["cut off on its way", (it: Opened) => { it.web.setHandler(async () => { throw new Error("reset"); }); }, "broken", 1],
-    ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
+    ["busy", (it: Opened) => { it.providers.refuse(429); }, "rate-limit", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
     ["a message is not a key error code", (it: Opened) => {
       it.web.setHandler(async () => ({ status: 400, headers: {}, body: new TextEncoder().encode(JSON.stringify({ error: { message: "API_KEY_INVALID" } })) }));

@@ -59,6 +59,7 @@ const hostRefusals: Readonly<Record<HostRefusalReason, true>> = {
   "too-large": true,
   "used-up": true,
   payment: true,
+  "rate-limit": true,
   denied: true,
   service: true,
   "stream-cut": true,

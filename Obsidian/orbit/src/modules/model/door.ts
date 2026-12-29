@@ -34,7 +34,7 @@ const keyReasons: Readonly<Record<string, HostRefusalReason>> = {
 };
 
 const refusedWith: Readonly<Record<number, HostRefusalReason>> = {
-  400: "refused", 401: "key-refused", 402: "payment", 403: "denied", 404: "gone", 413: "too-large", 422: "refused", 429: "used-up",
+  400: "refused", 401: "key-refused", 402: "payment", 403: "denied", 404: "gone", 413: "too-large", 422: "refused", 429: "rate-limit",
 };
 const doubtsKey = new Set([400, 401, 403]);
 
@@ -237,7 +237,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
           }, scope);
         } catch (error) {
           const said = error instanceof Refusal ? error.code : "broken";
-          if (reserved && !left) await count(exchangeId, null, said === "used-up" || said === "payment" ? "used-up" : undefined);
+          if (reserved && !left) await count(exchangeId, null, said === "used-up" || said === "payment" || said === "rate-limit" ? "used-up" : undefined);
           const reason = until.aborted || closed ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
         } finally {
