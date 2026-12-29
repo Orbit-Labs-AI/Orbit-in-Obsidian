@@ -83,7 +83,7 @@ function fixture(t) {
   write("safe\n");
   git("add", "note");
   commit("chore(repo): initial files");
-  return { cwd, run, git, write, commit, check, warnings };
+  return { cwd, env, run, git, write, commit, check, warnings };
 }
 
 test("a trusted hook copy covers old branches with no scripts and permits real merges", t => {
@@ -193,6 +193,53 @@ test("hooks read the index, strip verbose editor comments and name whitespace er
   const scissors = "# " + "-".repeat(24) + " >8 " + "-".repeat(24);
   write(`# editor comment\n\nfix(core): keep the subject\n${scissors}\n${credential}\n`, "message");
   check(["message", "message"]);
+});
+
+test("a growing range reads the history once and checks blobs in bounded batches", t => {
+  const { cwd, env, git } = fixture(t);
+  const commits = Array.from({ length: 32 }, (_, i) => {
+    const message = `test(repo): change ${i}\n\n:100644 100644 a b M\n${"f".repeat(40)}`;
+    return [
+      "commit refs/heads/series",
+      `committer Test <test@example.invalid> ${1700000000 + i} +0000`,
+      `data ${Buffer.byteLength(message)}`, message,
+      ...(i ? [] : ["from refs/heads/main"]),
+      "M 100644 inline note", `data ${String(i).length}`, String(i), ""
+    ].join("\n");
+  });
+  const imported = spawnSync("git", ["fast-import", "--quiet"], {
+    cwd, env, input: commits.join("\n") + "\n", encoding: "utf8", timeout: 20000
+  });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(git("rev-list", "--count", "main..series"), "32");
+  const commands = base => {
+    const trace = join(cwd, "trace-" + base);
+    const result = spawnSync(process.execPath, [checker, "range", base, "series"], {
+      cwd, env: { ...env, GIT_TRACE2_EVENT: trace }, encoding: "utf8", timeout: 20000
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(trace, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line))
+      .filter(event => event.event === "start").map(event => event.argv[1]);
+  };
+  const one = commands("series~1");
+  const many = commands("main");
+  assert.equal(many.filter(name => name === "log").length, 1);
+  assert.deepEqual(many, one);
+  assert.ok(many.length <= 8, many.join(", "));
+});
+
+test("raw path and message delimiters cannot disguise a refusal or change its commit attribution", t => {
+  const { git, write, commit, check } = fixture(t);
+  const base = git("rev-parse", "HEAD");
+  const name = process.platform === "win32" ? "a note with spaces" : ":header\nwith\ttabs";
+  write(credential, name);
+  git("--literal-pathspecs", "add", "--", name);
+  commit("test(repo): include a path with separators\n\n:100644 100644 a b M");
+  const introduced = git("rev-parse", "--short=12", "HEAD");
+  git("--literal-pathspecs", "rm", "-q", "--", name);
+  commit("test(repo): remove the path");
+  commit("test(repo): leave an empty last commit");
+  check(["range", base, "HEAD"], new RegExp(introduced + ": Possible credential: " + name));
 });
 
 test("range checks inspect intermediate commits and a merge's own files", t => {
