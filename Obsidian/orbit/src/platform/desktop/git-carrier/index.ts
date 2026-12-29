@@ -11,7 +11,7 @@ import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
 import type { DeviceSummary } from "../../../contracts/transfer.ts";
 import { Folder } from "./folder.ts";
-import { isPrivate, most, neverMoves } from "./left-out.ts";
+import { most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
 import { isKeptCopy } from "./aside.ts";
@@ -405,7 +405,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   carries(path: string, bytes: number): ReturnType<Carrier["carries"]> {
-    const why = neverMoves(path) ?? (isPrivate(path) ? "private" : bytes > most ? "too-large" : null);
+    const why = neverMoves(path) ?? (bytes > most ? "too-large" : null);
     return why ? { yes: false, why, says: heldReasons[why] } : { yes: true };
   }
 

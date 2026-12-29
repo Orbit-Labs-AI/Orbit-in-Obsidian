@@ -259,7 +259,7 @@ const access = key("access", { zh: "哪个程序", en: "Which program" });
 export const createAccess = operation({
   id: "tool.create-access", feature: "tool.programs", does: "write", silent: true, agent: "never", uses: [secrets], when: { device: "computer" },
   name: { zh: "连接一个程序", en: "Connect a program" },
-  what: { zh: "让这台电脑上的一个程序以你的名义在这个仓库中工作。它能读你能读的内容，私密内容除外；修改前会先问你。", en: "Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things, and asks before it changes anything." },
+  what: { zh: "让这台电脑上的一个程序以你的名义在这个仓库中工作。它能读你能读的内容，私密内容除外。可撤销的修改会直接进行，其他操作会先问你。你可以让更多类型的修改也先问你，也可以随时断开它。", en: "Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things. Changes that can be undone go ahead; everything else asks you first. You can have it ask first for more kinds of change, and disconnect it at any time." },
   input: shape({ agent: text(40, { zh: "短名，例如 claude-code", en: "Its short name, such as claude-code" }), name: text(80, { zh: "显示的名称", en: "The name that is shown" }) }),
   output: shape({ access: key("access") }), writes: [writes(accesses, { create: true })],
   refuses: {
