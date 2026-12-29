@@ -104,7 +104,7 @@ const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }
 export const viewsLines = (board: Board): Line[] => {
   const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
   const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
-  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
+  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && !(start === "all" && Object.keys(board.at.value).length) && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
   for (const { start, name } of builtins(board.stay.workspace.kind)) open(start, pair(name), "open")
   for (const one of own) open(one.view, asWritten(one.name), "change", board.alone ? undefined : words.onlyMe)
   for (const one of shared) open(one.view, asWritten(one.name), "talk", words.shared)

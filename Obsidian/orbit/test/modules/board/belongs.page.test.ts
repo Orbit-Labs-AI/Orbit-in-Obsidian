@@ -32,7 +32,7 @@ const rows = (screen: Screen) => screen.run(() => document.querySelectorAll('.or
 const headings = (screen: Screen) => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=group]")].length)
 
 /** Eighty projects with long names on top of those of the data, and two notes about which there are tasks. */
-async function stand(lang: "en" | "zh", size: readonly [number, number, boolean], work: (screen: Screen, made: { readonly guide: string; readonly rings: string }) => Promise<void>) {
+async function stand(lang: "en" | "zh", size: readonly [number, number, boolean], work: (screen: Screen, made: { readonly guide: string; readonly rings: string; readonly empty: string }) => Promise<void>) {
   const ask = new URLSearchParams([["data", "solo"], ["lang", lang], ["start", "all"], ...NOTES.map(path => ["note", path])]), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
   try {
     await screen.size(...size)
@@ -43,7 +43,7 @@ async function stand(lang: "en" | "zh", size: readonly [number, number, boolean]
       await board.make({ title: "Draw the rings", project: guide, files: [rings], due: "2020-01-01" })
       await board.make({ title: "Colour the rings", project: guide, files: [rings] })
       await board.make({ title: "Sow the seeds", project: guide, files: [seeds] })
-      return { guide, rings: rings! }
+      return { guide, rings: rings!, empty: (await board.call("project.create", { name: "Empty so far" }))["project"]! }
     }, NOTES)
     await work(screen, made)
     deepStrictEqual(await screen.run(() => board.errors), [])
@@ -52,7 +52,7 @@ async function stand(lang: "en" | "zh", size: readonly [number, number, boolean]
 const picture = async (screen: Screen, name: string) => { if (shots) { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, `${name}.png`), await screen.picture()) } }
 
 describe("projects and notes at the title", { concurrency: 2 }, () => {
-  test("one of eighty projects is found by typing; it narrows the board, its notes stand below it, and the same press leads back", { timeout: 55_000, tags: ["board.belongs"] }, t => stand("en", [1280, 900, false], async (screen, { guide, rings }) => {
+  test("one of eighty projects is found by typing; it narrows the board, its notes stand below it, and the same press leads back", { timeout: 55_000, tags: ["board.belongs"] }, t => stand("en", [1280, 900, false], async (screen, { guide, rings, empty }) => {
     await press(screen, "h2 button")
     await until(screen, "the list", (find: string) => document.querySelector(find), line(`project.${guide}`))
     const took = await screen.run(async () => {
@@ -79,12 +79,18 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
     strictEqual(await screen.run(() => document.querySelector(".orbit-page-narrowed")), null)
     await press(screen, "h2 button")
     await until(screen, "the chosen note", (find: string) => document.querySelector(find)?.getAttribute("aria-current") === "page", line(`note.${rings}`))
+    const signed = (id: string) => screen.run((id: string) => !!document.querySelector(`[data-line="${id}"] .orbit-menu-sign svg`), id)
+    deepStrictEqual([await signed("board.view.all"), await signed(`board.at.note.${rings}`)], [false, true], "All tasks gives way to what is chosen")
     await picture(screen, "belongs-chosen-1280-en")
     await press(screen, line(`note.${rings}`))
     await titleIs(screen, "Tree rings of the north")
     await press(screen, "h2 button")
     await press(screen, line(`project.${guide}`))
     await titleIs(screen, "All tasks")
+    await press(screen, "h2 button")
+    await press(screen, line(`project.${empty}`))
+    await until(screen, "an empty project", () => document.querySelector(".orbit-empty-state")?.textContent?.includes("No task here yet"))
+    strictEqual(await screen.run(() => [...document.querySelectorAll("button")].filter(one => /^New task$/.test(one.innerText.trim())).length), 1, "one New task is enough")
   }))
 
   test("at 360 px by finger, in Chinese: every line is 44 px high, long names stay inside, and nothing scrolls sideways", { timeout: 55_000, tags: ["board.belongs"] }, () => stand("zh", [360, 740, true], async (screen, { guide }) => {

@@ -49,7 +49,7 @@ const Shown = component({
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : narrowedOf(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
-    : !Object.values(board.shown.value!.hidden).some(n => typeof n === "number" && n > 0) ? h(EmptyState, { reason: words.none, primary: { label: words.create, onPress: () => board.create() } })
+    : !Object.values(board.shown.value!.hidden).some(n => typeof n === "number" && n > 0) ? h(EmptyState, { reason: words.none })
     : h(EmptyState, { reason: words.closed, primary: board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) } })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, failed = board.loadFailed.value
