@@ -79,9 +79,24 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
-export default implement(documentModule, context => {
+export default implement(documentModule, async context => {
   const guarded = context.isOn(guardModule);
   let guard: Guard | undefined;
+  let onGuardChange: (() => void) | undefined;
+  if (guarded) {
+    let initial: { readonly code: Guard | undefined; load(): Promise<Guard> } | undefined;
+    context.items(transferGuard, items => {
+      const item = items.find(one => one.module === guardModule.id);
+      initial ??= item;
+      guard = item?.code;
+      onGuardChange?.();
+    });
+    if (!guard && initial) {
+      await initial.load().catch(() => undefined);
+      if (!context.signal.aborted && !guard && initial.code) guard = initial.code;
+    }
+    if (context.signal.aborted) throw new Refusal("off", '"document" was switched off', { module: documentModule.id });
+  }
   const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
   const noteScope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
   let lifecycleRunning = false;
@@ -445,10 +460,7 @@ export default implement(documentModule, context => {
       }));
   };
   if (guarded) {
-    context.items(transferGuard, items => {
-      guard = items.find(item => item.module === guardModule.id)?.code;
-      recheck();
-    });
+    onGuardChange = recheck;
     context.hear(policyChanged, recheck);
   }
 
@@ -481,7 +493,7 @@ export default implement(documentModule, context => {
     scheduleSnapshot();
   }
 
-  if (!guarded) adoptPrivatePaths();
+  if (!guarded || guard) adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();
