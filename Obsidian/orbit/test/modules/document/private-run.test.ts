@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { ensureFile, getFile } from "../../../src/contracts/document.ts";
+import { ensureFile, getFile, type FileRegister } from "../../../src/contracts/document.ts";
 import { agentEntry, contract, implement, type AgentEntry } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "./harness.ts";
@@ -59,4 +59,14 @@ test("an unregistered private path is visible and counts as a read in the owner'
     assert.equal(entry.drew(caller), own);
     if (own) await assert.rejects(world.finish(caller.call(ensureFile, { path: "Plan.md" })), { code: "private" });
   }
+});
+
+test("every file lookup requires a caller, including alias comparisons", { tags: ["document.move-tracking"] }, async t => {
+  const { register, orbit, world, path } = await desk(t);
+  const { file } = (await world.finish(orbit.me.call(ensureFile, { path }))).out;
+  const needsCaller: { [K in Exclude<keyof FileRegister, "watch">]: Parameters<FileRegister[K]> extends Required<Parameters<FileRegister[K]>> ? true : false } = {
+    privacy: true, keyOf: true, about: true, canonical: true, keysOf: true, same: true,
+  };
+  assert.equal(register.same(file, register.canonical(file, orbit.me), orbit.me), needsCaller.same);
+  assert.throws(() => Reflect.apply(register.privacy, register, [path]), TypeError);
 });

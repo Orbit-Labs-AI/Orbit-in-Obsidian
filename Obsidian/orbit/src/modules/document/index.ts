@@ -278,26 +278,26 @@ export default implement(documentModule, context => {
   const register: FileRegister = {
     privacy(path, eye) {
       const scope = privacy(path);
-      if (!eye || scope === "unknown") return scope;
+      if (scope === "unknown") return scope;
       const key = originalAt(path) ?? index.keyOf(path, scope === "private");
       if (key) return eye.get(registeredFiles, key) ? scope : "unknown";
       return scope === "private" && !eye.readPrivate() ? "unknown" : scope;
     },
-    keyOf(path, eye = context) {
+    keyOf(path, eye) {
       if (privacy(path) === "unknown") return undefined;
       const mine = privacy(path) === "private";
       const key = originalAt(path) ?? index.keyOf(path, mine);
       return key && eye.get(registeredFiles, key)?.$.private === mine ? key : undefined;
     },
-    about(key, eye = context) {
+    about(key, eye) {
       const row = index.rowOf(key);
       if (row && privacy(row.path) === "unknown") return { is: "unknown", key };
       return index.about(key, eye, vault);
     },
-    canonical(key, eye = context) {
+    canonical(key, eye) {
       return index.keysOf(key, eye)[0] ?? key;
     },
-    keysOf(target, eye = context) {
+    keysOf(target, eye) {
       const key = target.startsWith("file:") ? target as FileKey : originalAt(target) ?? index.keyOf(target);
       if (!key) return [];
       const row = index.rowOf(key);
@@ -305,7 +305,7 @@ export default implement(documentModule, context => {
       if (!target.startsWith("file:") && privacy(target) === "private" && !row.$.private) return [];
       return index.keysOf(key, eye);
     },
-    same(a, b, eye = context) {
+    same(a, b, eye) {
       return a === b || register.canonical(a, eye) === register.canonical(b, eye);
     },
     watch(listener) {

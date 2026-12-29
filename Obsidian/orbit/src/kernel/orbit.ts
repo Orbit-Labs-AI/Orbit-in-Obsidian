@@ -562,7 +562,9 @@ export class Orbit {
       let reads = new Set<string>(), pending = reads;
       const run = (act?: Act, local = false) => {
         const next = pending = new Set<string>();
-        const observe = (of: string, id?: string) => { next.add(id === undefined ? of : of + "/" + id); };
+        const observe: NonNullable<Caller["observe"]> = (of, id) => {
+          if (typeof of === "string") next.add(id === undefined ? of : of + "/" + id);
+        };
         const publish = (value: unknown, error?: unknown) => {
           if (pending !== next || end.signal.aborted) return;
           if (error === undefined) reads = next;

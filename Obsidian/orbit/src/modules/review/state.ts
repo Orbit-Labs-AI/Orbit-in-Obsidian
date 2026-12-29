@@ -13,8 +13,8 @@ export interface ReadNote { readonly path: string; readonly raw: string; readonl
 export function refuse(code: keyof typeof reviewRefusals): never { throw new Refusal(code, reviewRefusals[code]); }
 export const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 export const noteTitle = (path: string | null, fallback: string): string => path ? (path.split("/").at(-1) ?? path).replace(/\.md$/i, "") || path : fallback;
-export const sameFileKey = (register: FileRegister | undefined, a: FileKey, b: FileKey, eye?: Look): boolean => a === b || (register ? register.same(a, b, eye) : false);
-export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye?: Look): FileKey => register ? register.canonical(key, eye) : key;
+export const sameFileKey = (register: FileRegister | undefined, a: FileKey, b: FileKey, eye: Look): boolean => a === b || (register ? register.same(a, b, eye) : false);
+export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye: Look): FileKey => register ? register.canonical(key, eye) : key;
 
 export function findReviewsForFile(look: Look, register: FileRegister | undefined, file: FileKey): Review[] {
   const canonical = canonicalFileKey(register, file, look), preferred = reviewKeyOf(canonical), out: Review[] = [];
