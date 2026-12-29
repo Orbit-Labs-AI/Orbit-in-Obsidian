@@ -1,8 +1,8 @@
 import { MarkdownView, setIcon, TFile, TFolder, type App, type EventRef, type Menu, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
-  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth, TEXT_WIDTH_MAX, TEXT_WIDTH_MIN,
+  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth,
   type HostMenuEntry, type LayoutHost, type MenuTarget, type RenderedStatusEntry,
-  type StartupEntry, type StatusBarHandlers, type TextWidthSliderState,
+  type StartupEntry, type StatusBarHandlers,
 } from "../../contracts/layout.ts";
 import type { Json } from "../../kernel/index.ts";
 
@@ -19,6 +19,8 @@ const OBSIDIAN_VIEW_KEYS: Readonly<Record<string, string>> = {
   "webviewer-history": "plugins.webviewer.history-name",
 };
 const IDLE_BLUR_MS = 10 * 60_000;
+/** The entry that holds what has no room in the bar. */
+const MORE = "more";
 
 interface ObsidianInternals {
   dragManager?: { draggable?: unknown };
@@ -66,73 +68,61 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     container.addClass("orbit-status-bar-host");
     return container;
   };
-  const clearStatusBar = () => { container?.remove(); container = null; };
+  const items = new Map<string, HTMLElement>();
+  let handlers: StatusBarHandlers | null = null;
+  const clearStatusBar = () => { container?.remove(); container = null; items.clear(); };
   const statusBarCapacity = () => {
     const width = (container?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : undefined))?.innerWidth ?? 1200;
     return width < 640 ? 2 : width < 900 ? 3 : DEFAULT_STATUS_MAX_VISIBLE;
   };
 
-  const mountSlider = (root: HTMLElement, entry: RenderedStatusEntry, slider: TextWidthSliderState, language: "zh" | "en") => {
-    const { resolved } = slider;
-    const item = root.createSpan({ cls: "status-bar-item orbit-status-item orbit-text-width", attr: { "data-status-id": entry.id, "data-source": resolved.source } });
-    setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), entry.icon || "move-horizontal");
-    const input = item.createEl("input", {
-      cls: "orbit-text-width-slider slider",
-      attr: {
-        type: "range", min: String(TEXT_WIDTH_MIN), max: String(TEXT_WIDTH_MAX), step: "1",
-        "aria-label": language === "zh" ? `正文宽度：${resolved.pixels} 像素（${resolved.value}）` : `Text width: ${resolved.pixels} px (${resolved.value})`,
-        "aria-valuetext": `${resolved.pixels} px`,
-      },
+  /** An entry keeps its element while it stands in the bar: a slip that was opened from it stays, and so does the focus. */
+  const itemFor = (root: HTMLElement, id: string) => {
+    const known = items.get(id);
+    if (known) return known;
+    const item = root.ownerDocument.createElement("span");
+    items.set(id, item);
+    bindPress(item, event => {
+      if (!handlers || !item.hasAttribute("role")) return;
+      if (id === MORE) handlers.onMore(item, event); else handlers.onPress(id, item, event);
     });
-    input.value = String(resolved.fallbackValue);
-    const badge = item.createSpan({
-      cls: "orbit-text-width-badge mod-clickable",
-      attr: {
-        role: "button", tabindex: "0", "data-source": resolved.source,
-        "aria-label": language === "zh" ? `恢复默认正文宽度（当前 ${resolved.pixels} 像素）` : `Reset text width to default (now ${resolved.pixels} px)`,
-      },
-      text: entry.words,
-    });
-    let rafId = 0;
-    const win = input.ownerDocument.defaultView;
-    input.addEventListener("input", () => {
-      item.dataset.dragging = "";
-      badge.setText(slider.words(Number(input.value)));
-      if (rafId || !win) return;
-      rafId = win.requestAnimationFrame(() => { rafId = 0; slider.onPreview(Number(input.value)); });
-    });
-    input.addEventListener("change", () => { if (rafId && win) { win.cancelAnimationFrame(rafId); rafId = 0; } delete item.dataset.dragging; slider.onCommit(Number(input.value)); });
-    input.addEventListener("dblclick", () => slider.onReset());
-    bindPress(badge, () => slider.onReset());
+    return item;
+  };
+  const dress = (item: HTMLElement, cls: string, attributes: Readonly<Record<string, string>>, icon: string, words: string) => {
+    const now = JSON.stringify([cls, attributes, icon, words]);
+    if (item.dataset.drawn === now) return;
+    for (const { name } of [...item.attributes]) item.removeAttribute(name);
+    item.className = cls;
+    for (const [name, value] of Object.entries(attributes)) item.setAttribute(name, value);
+    item.replaceChildren();
+    if (icon) setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), icon);
+    if (words) item.createSpan({ cls: "orbit-status-item-text", text: words });
+    item.dataset.drawn = now;
   };
 
-  const renderStatusBar = (visible: readonly RenderedStatusEntry[], overflow: readonly RenderedStatusEntry[], handlers: StatusBarHandlers) => {
+  const renderStatusBar = (visible: readonly RenderedStatusEntry[], overflow: readonly RenderedStatusEntry[], next: StatusBarHandlers) => {
     if (!options.desktop) { clearStatusBar(); return; }
-    if (!visible.length && !overflow.length) { if (container) { container.replaceChildren(); container.hidden = true; } return; }
-    const root = ensureContainer();
+    handlers = next;
+    if (!visible.length && !overflow.length) { items.clear(); if (container) { container.replaceChildren(); container.hidden = true; } return; }
+    const root = ensureContainer(), zh = next.language === "zh", press = { role: "button", tabindex: "0" };
     root.hidden = false;
-    root.replaceChildren();
-    for (const entry of visible) {
-      if (entry.slider) { mountSlider(root, entry, entry.slider, handlers.language); continue; }
-      const item = root.createSpan({
-        cls: entry.clickable ? "status-bar-item mod-clickable orbit-status-item" : "status-bar-item orbit-status-item",
-        attr: { "data-status-id": entry.id, "data-tone": entry.tone, ...(entry.clickable ? { role: "button", tabindex: "0" } : {}) },
-      });
-      if (entry.icon) setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), entry.icon);
-      item.createSpan({ cls: "orbit-status-item-text", text: entry.words });
-      if (entry.clickable) bindPress(item, event => handlers.onPress(entry.id, event));
-    }
+    const stand = visible.map(entry => {
+      const item = itemFor(root, entry.id);
+      dress(item, `status-bar-item orbit-status-item${entry.clickable ? " mod-clickable" : ""}`, {
+        "data-status-id": entry.id, "data-tone": entry.tone, ...entry.clickable && press,
+        ...entry.sign && { "aria-label": `${entry.name[next.language]}${zh ? "：" : ": "}${entry.words}`, "data-tooltip-position": "top" },
+      }, entry.icon, entry.sign ? "" : entry.words);
+      return item;
+    });
     if (overflow.length) {
-      const more = root.createSpan({
-        cls: "status-bar-item mod-clickable orbit-status-item orbit-status-more",
-        attr: {
-          role: "button", tabindex: "0", "aria-haspopup": "menu", "data-overflow-count": String(overflow.length),
-          "aria-label": handlers.language === "zh" ? `更多 (${overflow.length})` : `More (${overflow.length})`,
-        },
-      });
-      more.createSpan({ text: `… ${overflow.length}` });
-      bindPress(more, event => handlers.onMore(more, event));
+      const more = itemFor(root, MORE);
+      dress(more, "status-bar-item orbit-status-item mod-clickable orbit-status-more", {
+        ...press, "aria-haspopup": "menu", "data-overflow-count": String(overflow.length), "aria-label": zh ? `更多 (${overflow.length})` : `More (${overflow.length})`,
+      }, "", `… ${overflow.length}`);
+      stand.push(more);
     }
+    for (const [id, item] of items) if (!stand.includes(item)) { item.remove(); items.delete(id); }
+    if (stand.some((item, at) => root.children[at] !== item)) root.replaceChildren(...stand);
   };
 
   const applyDeviceWidth = (pixels: number | null) => {

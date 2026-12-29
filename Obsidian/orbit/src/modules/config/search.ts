@@ -33,6 +33,8 @@ type Around = {
   readonly stay: SettingsStay; readonly tab: SettingsTab; readonly now: Search; readonly mod: string; env(): SettingEnv;
   modules(): readonly ModuleState[]; /** The pages that are there, each with the line below its name. */
   pages(): ReadonlyMap<string, string>; commands(): readonly Line[];
+  /** Opens what stands behind the fold of a page. */
+  unfold(page: string): void;
 };
 
 const Cause = component({
@@ -45,7 +47,7 @@ const Cause = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { of, around: { stay, modules, tab } } = ui.props.peek(), verdict = state<Verdict | "failed" | null>(null), mended = state(false);
+  const { of, around } = ui.props.peek(), { stay, modules, tab } = around, verdict = state<Verdict | "failed" | null>(null), mended = state(false);
   const settings = modules().flatMap(({ settings = [] }) => settings), concerned = settings.filter(({ id }) => of.causes.some(cause => "setting" in cause && cause.setting === id));
   let turn = 0;
   const look = () => {
@@ -61,7 +63,8 @@ const Cause = component({
       const setting = settings.find(({ id }) => id === by.setting)!;
       if (by.to === null) {
         const { page, advanced } = levelOf(setting);
-        return tab.open(advanced ? [page.id, `${page.id}.advanced`] : [page.id], setting.id);
+        if (advanced) around.unfold(page.id);
+        return tab.open([page.id], setting.id);
       }
       const target = targetScopeOf(setting, stay.workspace);
       if (!target.writable || readExplain(stay, setting).locked) return look();
@@ -106,7 +109,7 @@ const Results = component({
     shown = typed;
     ui.life.after(0, () => tab.settle());
   });
-  const go = (page: PageId, advanced = false, row?: string) => () => tab.open(advanced ? [page, `${page}.advanced`] : [page], row);
+  const go = (page: PageId, advanced = false, row?: string) => () => { if (advanced) around.unfold(page); return tab.open([page], row); };
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
       case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: asWritten(around.pages().get(hit.of.id) ?? "") });

@@ -5,8 +5,8 @@ import { fill, pair, type Words } from "../words.ts";
 import type { Pressed } from "./press.ts";
 
 const words = {
-  off: ["“{name}”已关闭。", "{name} is switched off."],
-  on: ["开启", "Switch on"],
+  off: ["“{name}”已停用。", "{name} is switched off."],
+  on: ["启用", "Switch on"],
   device: ["“{name}”在这台设备上用不了。", "{name} does not work on this device."],
   gone: ["这一项现在用不了。", "That can't be used here now."],
   elsewhere: ["“{name}”在这里用不了。", "{name} is not available here."],

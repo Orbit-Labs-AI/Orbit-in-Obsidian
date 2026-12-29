@@ -72,9 +72,9 @@ const checkDialogLayout = async (label: string, width: number, dark: boolean, fo
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 
-step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-note editor-width overrides leaf, and hiding setting works", async () => {
-  await hand.until("status bar text-width slider mounted", () =>
-    Boolean(document.querySelector(".orbit-status-bar-host .orbit-text-width .orbit-text-width-slider")));
+step("bar: the width of the text is a sign whose slip has the slider, commands adjust CSS vars, per-note editor-width overrides leaf, and hiding setting works", async () => {
+  const sign = () => document.querySelector<HTMLElement>('.orbit-status-bar-host [data-status-id="layout.text-width-status"]');
+  await hand.until("the width of the text stands in the bar as a sign", sign);
 
   await hand.run(async () => {
     const app = (window as any).app;
@@ -93,28 +93,35 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
     const app = (window as any).app;
     await app.workspace.getLeaf("tab").openFile(app.vault.getAbstractFileByPath("Notes/wide.md"));
   });
-  await hand.until("wide note applies 1300px on leaf and shows note badge", () => {
-    const badge = document.querySelector<HTMLElement>(".orbit-text-width-badge");
+  await hand.until("a note with a width of its own takes it, and the bar says so in words", () => {
     const leaf = (window as any).app.workspace.activeLeaf;
     const leafPx = leaf?.view?.containerEl?.style?.getPropertyValue("--file-line-width");
-    return leafPx === "1300px" && badge?.getAttribute("data-source") === "note" && badge.innerText === (document.documentElement.lang === "zh" ? "本篇 1300 像素" : "1300 px, this note");
+    return leafPx === "1300px" && document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]')?.innerText.trim() === (document.documentElement.lang === "zh" ? "本篇 1300 像素" : "1300 px, this note");
   });
 
   await hand.picture("status-bar-wide-note");
-  const bar = await hand.run(() => {
-    const items = [...document.querySelectorAll<HTMLElement>(".status-bar-item.plugin-orbit")].filter(one => one.offsetWidth), color = (one: Element) => getComputedStyle(one).color;
-    const slider = document.querySelector<HTMLInputElement>(".orbit-text-width-slider")!, badge = document.querySelector(".orbit-text-width-badge")!, entry = items.find(one => one.innerText === "Orbit");
-    const rest = color(badge);
-    slider.value = "20";
-    slider.dispatchEvent(new Event("input"));
-    return { words: items.map(one => one.innerText.trim()), entry: entry && color(entry), rest, dragged: color(badge), says: badge.textContent };
+  await hand.run(async () => {
+    const app = (window as any).app;
+    await app.workspace.getLeaf("tab").openFile(app.vault.getAbstractFileByPath("Notes/plain.md"));
   });
-  assert.equal(bar.words.filter(one => /px/.test(one)).length, 1, `the width stands once in ${bar.words.join(" | ")}`);
-  assert.equal(bar.rest, bar.entry, "the width is as quiet as the word Orbit beside it");
-  assert.notEqual(bar.dragged, bar.rest, "only a hand on the slider colours it");
-  assert.equal(bar.says, "900 px");
-  await hand.run(() => document.querySelector(".orbit-text-width-slider")!.dispatchEvent(new Event("change")));
-  await hand.until("letting go of the slider sets the width", () => document.body.style.getPropertyValue("--file-line-width") === "900px");
+  await hand.until("in order it is a sign again, which says itself when a pointer rests on it", () => {
+    const sign = document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]')!;
+    return sign.innerText.trim() === "" && /700/.test(sign.getAttribute("aria-label") ?? "");
+  });
+  const width = () => document.body.style.getPropertyValue("--file-line-width"), stored = () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700, type: { check: (value: unknown) => value } });
+  await hand.reach("the sign", sign);
+  await hand.until("the slip stands", () => document.querySelector('.orbit-popover input[type="range"]'));
+  await hand.picture("width-slip");
+  const before = await hand.run(stored);
+  await hand.run(() => { const slide = document.querySelector<HTMLInputElement>('.orbit-popover input[type="range"]')!; slide.value = "900"; slide.dispatchEvent(new Event("input", { bubbles: true })); });
+  await hand.until("the note follows the hand", () => document.body.style.getPropertyValue("--file-line-width") === "900px");
+  assert.equal(await hand.run(stored), before, "nothing is stored while one drags");
+  await hand.run(() => { document.querySelector('.orbit-popover input[type="range"]')!.dispatchEvent(new Event("change", { bubbles: true })); });
+  await hand.until("it is stored when the hand lets go", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700, type: { check: (value: unknown) => value } }) === 900);
+  assert.ok(await hand.run(() => !!document.querySelector(".orbit-popover")), "and the slip stays for another try");
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("the slip has closed", () => !document.querySelector(".orbit-popover"));
+  assert.equal(await hand.run(width), "900px", "letting go of the slider sets the width");
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:layout.reset-text-width"));
   await hand.until("and it can be taken back", () => document.body.style.getPropertyValue("--file-line-width") === "");
 
@@ -122,13 +129,13 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.update"), { set: { "layout.status-bar-entries": ["Text width"] }, for: "device" });
   });
-  await hand.until("hiding Text width removes slider", () => !document.querySelector(".orbit-status-bar-host .orbit-text-width"));
+  await hand.until("hiding Text width takes the sign away", () => !document.querySelector('[data-status-id="layout.text-width-status"]'));
 
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.update"), { set: { "layout.status-bar-entries": [] }, for: "device" });
   });
-  await hand.until("clearing hidden list restores slider", () => Boolean(document.querySelector(".orbit-status-bar-host .orbit-text-width")));
+  await hand.until("clearing the hidden list brings it back", sign);
 });
 
 /** As a person comes to the dialog: the word Orbit in the status bar, then the line of its menu. */

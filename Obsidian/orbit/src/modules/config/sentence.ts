@@ -176,9 +176,10 @@ export function optionsOf(setting: Setting, env?: SettingEnv): readonly ChoiceIt
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   if (kind === "flag") {
     const normalId = setting.normal ? "on" : "off";
-    return (["on", "off"] as const).map(id => {
-      const entry = says[id];
-      const label: Words = entry ? [braceWord(entry.zh), braceWord(entry.en)] : id === "on" ? ["开启", "On"] : ["关闭", "Off"];
+    const sides = setting.optionWhat && normalId === "off" ? ["off", "on"] as const : ["on", "off"] as const;
+    return sides.map(id => {
+      const entry = says[id], own = setting.optionName?.[id];
+      const label: Words = own ? toWords(own) : entry ? [braceWord(entry.zh), braceWord(entry.en)] : id === "on" ? ["开启", "On"] : ["关闭", "Off"];
       return { id, label, isDefault: id === normalId };
     });
   }

@@ -28,7 +28,48 @@ const stand = () => {
 const openIt = async (screen: Screen) => { await screen.run(stand); await screen.click(await screen.at("#view button")); await screen.rest(60); };
 const follow = async (screen: Screen) => { await screen.click(await screen.at(".orbit-dialog-body:not([inert]) .orbit-item-link")); await screen.rest(60); };
 
+/** A dialog of as many lines as `lines` says, which may change while it is open. */
+const late = async (screen: Screen) => {
+  await screen.run(() => {
+    const { createElement: e, Button } = orbit, lines = orbit.state(1);
+    Object.assign(window, { lines });
+    orbit.stand("view", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, {
+      key: "late", title: ["晚到", "Late"], start: {}, draw: () => Array.from({ length: lines.value }, (_, index) => e("p", { key: index }, "一行")),
+    }); } }), "padding:20px");
+  });
+  await screen.click(await screen.at("#view button"));
+  await screen.rest(60);
+  return async (lines: number) => {
+    await screen.run((lines: number) => { (window as unknown as { lines: { value: number } }).lines.value = lines; }, lines);
+    await screen.rest(80);
+    const [, top, , height] = await frame(screen);
+    return { top, height };
+  };
+};
+
 export const windows: readonly Proof[] = [
+  { name: "a window that fills only after it has opened goes up to have room and never down; where a person has put it, it stays", async run({ screen }) {
+    const fill = await late(screen), first = await fill(1), full = await fill(9), less = await fill(2);
+    assert.ok(full.height > first.height && full.top < first.top, JSON.stringify({ first, full }));
+    assert.deepEqual([less.top, less.height < full.height], [full.top, true]);
+    const head = await screen.at(".orbit-dialog-head");
+    await screen.drag(head, { x: head.x + 40, y: head.y + 90 });
+    assert.deepEqual([(await fill(2)).top - less.top, (await fill(9)).top - less.top], [90, 90]);
+    await screen.key("Escape");
+  } },
+  { name: "on a phone it stands below the clock with round corners and ends above the bar there, and its ground goes on to the lower edge", async run({ screen }) {
+    await screen.size(360, 780, true);
+    await screen.run(() => { document.body.classList.add("is-mobile"); for (const [name, value] of [["top", "59px"], ["bottom", "34px"]]) document.body.style.setProperty("--safe-area-inset-" + name, value!); });
+    try {
+      await (await late(screen))(60);
+      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, sheet: "sheet" in dialog.dataset }; });
+      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, sheet: true });
+      await screen.key("Escape");
+    } finally {
+      await screen.run(() => { document.body.classList.remove("is-mobile"); for (const name of ["top", "bottom"]) document.body.style.removeProperty("--safe-area-inset-" + name); });
+      await screen.size(760, 900, false);
+    }
+  } },
   { name: "one window goes from a matter to the next: size and place stay, the title has the focus, and back is the link, the place in the text and what was typed", async run({ screen }) {
     await openIt(screen);
     await screen.type("aaa");

@@ -12,15 +12,15 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once.
+Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Options that few people need sit folded under **Advanced** on the same page. To go back to Orbit's normal value, press **Remove my choice**.
+Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. A single setting appears there directly. To go back to Orbit's normal value, press **Remove my choice**.
 
 ## Switch a feature off
 
 Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
 
-Open Features in Orbit's settings and toggle the feature off. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
+Open Features in Orbit's settings and take the tick away. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
 
 ## Your name and your devices
 

@@ -33,6 +33,20 @@
     border-radius: 0;
   }
 
+  /* Below the clock of a phone it stands like the sheets of Obsidian. */
+  .orbit-dialog[data-sheet] {
+    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
+  }
+
+  /* Its ground goes on behind what Obsidian or the keyboard keeps for itself below. */
+  .orbit-dialog[data-page]::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    block-size: 100vh;
+    background: inherit;
+  }
+
   .orbit-dialog-inside {
     flex: 1 1 auto;
     min-block-size: 0;
@@ -128,6 +142,13 @@
 
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
+  }
+
+  /* A finger takes the window by its head. */
+  @media (hover: none) {
+    .orbit-dialog-move {
+      display: none;
+    }
   }
 
   .orbit-dialog-pages {
@@ -262,6 +283,10 @@
 
   .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
     border-radius: 0;
+  }
+
+  .orbit-dialog[data-short][data-sheet] .orbit-dialog-controls {
+    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
   }
 
   .orbit-dialog[data-short] .orbit-dialog-pages,

@@ -70,24 +70,28 @@ export const PAGES: readonly Page[] = [
         "of": [
           "layout.status-bar-entries"
         ],
-        "zh": "状态栏里不显示什么",
-        "en": "what the status bar leaves out"
+        "zh": "隐藏的状态栏条目",
+        "en": "hidden status bar items"
       },
       {
         "of": [
           "config.keep-own-appearance"
         ],
-        "zh": "外观由谁决定",
-        "en": "who decides the look"
+        "zh": "本机外观",
+        "en": "this device's own appearance"
       },
       {
         "of": [
           "calendar.holidays"
         ],
-        "zh": "日历标不标节假日",
-        "en": "whether the calendar marks holidays"
+        "zh": "法定节假日标记",
+        "en": "public holiday markers"
       }
-    ]
+    ],
+    "lead": {
+      "zh": "设置窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。",
+      "en": "Set the window's appearance, the default due date of new tasks and the width of note text. They affect display and defaults only and never change your notes."
+    }
   },
   {
     "id": "features",
@@ -98,7 +102,7 @@ export const PAGES: readonly Page[] = [
     },
     "what": [
       {
-        "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着",
+        "zh": "停用功能不会删除笔记和记录",
         "en": "Switch off what you don't use; notes and records stay"
       }
     ],
@@ -147,24 +151,44 @@ export const PAGES: readonly Page[] = [
         ]
       },
       {
+        "id": "protection",
+        "level": "advanced",
+        "name": {
+          "zh": "保护规则",
+          "en": "Protection"
+        }
+      },
+      {
         "id": "git",
         "level": "advanced",
         "as": "lines",
         "name": {
           "zh": "这台设备上的 Git",
           "en": "Git on this device"
-        }
+        },
+        "scope": "device"
       }
     ],
     "advanced": [
       {
         "of": [
+          "guard."
+        ],
+        "zh": "批量删除的确认上限",
+        "en": "the limit for deleting many files"
+      },
+      {
+        "of": [
           "git."
         ],
-        "zh": "这台设备上 Git 的检查间隔、分支和程序",
-        "en": "how often Git looks on this device, its branch and program"
+        "zh": "Git 的检查间隔、分支和程序",
+        "en": "how often Git looks, its branch and program"
       }
-    ]
+    ],
+    "lead": {
+      "zh": "配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会改动已保存的笔记。",
+      "en": "Configure how this device stays in sync with your other devices, and what protects you when many files are deleted at once. Changing these settings does not alter saved notes."
+    }
   },
   {
     "id": "files",
@@ -183,10 +207,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -259,10 +285,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [

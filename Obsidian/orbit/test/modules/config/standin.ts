@@ -68,6 +68,7 @@ export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[
       ...(row.words ? { words: row.words } : {}),
       ...(row.when ? { when: row.when } : {}),
       ...(row.optionWhen ? { optionWhen: row.optionWhen } : {}),
+      ...(row.optionWhat ? { optionWhat: row.optionWhat } : {}),
       ...(row.restarts ? { restarts: true } : {}),
     }));
   }

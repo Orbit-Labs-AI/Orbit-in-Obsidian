@@ -1,7 +1,7 @@
-import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import type { Stay, Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
-import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import type { Surroundings } from "../../contracts/services.ts";
+import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
 import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
@@ -9,14 +9,15 @@ import { matchesWhen } from "./sentence.ts";
 const words = {
   ready: ["Orbit 可以用了", "Orbit is ready"],
   readyIn: ["“{name}”的 Orbit 可以用了", "Orbit is ready in “{name}”"],
-  found: ["它按这台设备的情况设成这样。带下划线的词可以改，以后也能在设置里改。", "This is what it found and set here. Change any underlined word now, or later in the settings."],
-  later: [`以后想改什么，都在 Obsidian 设置的“${PRODUCT_NAME}”里。`, `Whatever you want to change later is in Obsidian's settings, under ${PRODUCT_NAME}.`],
+  computer: ["以后从右下角的 Orbit 打开看板、收件箱和设置。", "Orbit at the bottom right opens the board, your inbox and the settings."],
+  tablet: ["以后从左侧边栏打开看板和收件箱。", "The left sidebar has the board and your inbox."],
+  phone: ["以后从右下角的菜单打开看板和收件箱。", "The menu at the bottom right has the board and your inbox."],
+  found: ["它按这台设备的情况设成这样，带下划线的词可以改。", "This is how it is set for this device. Any underlined word can be changed."],
   updated: ["Orbit 更新了", "Orbit was updated"],
-  brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
+  brought: ["更新带来了下面的设置，带下划线的词可以改。", "This is new. Any underlined word can be changed."],
   choice: ["更新带来了下面的选择。", "The update brings this choice."],
-  paletteOne: ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."],
-  palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
+  on: ["继续", "Continue"],
 } satisfies Record<string, Words>;
 
 type Settings = { readonly settings: readonly string[] };
@@ -35,11 +36,13 @@ export function finished(tx: Tx, { settings }: Settings): void {
 }
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
-export const paletteWords = (count: number): Words => count === 1 ? words.paletteOne : words.palette;
 
-/** Only a setting has underlined words; a choice in pictures says itself what a press does. */
-export const introWords = (again: boolean, lines: readonly Line[]): Words =>
-  lines.some(line => "setting" in line) ? again ? words.brought : words.found : again ? words.choice : words.later;
+/** Where Orbit is found on this device, and what stands below. Only a setting has underlined words; a choice in pictures says itself what a press does. */
+export function introWords(again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] {
+  const underlined = lines.some(line => "setting" in line);
+  if (again) return [underlined ? words.brought : words.choice];
+  return [words[form], ...underlined ? [words.found] : []];
+}
 
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
@@ -54,7 +57,17 @@ const FirstPage = component({
   id: "config-first-page",
   name: ["首页", "First page"],
   purpose: ["第一次启动时，用几句话说清 Orbit 设成了什么样。", "Says in a few sentences how Orbit is set when it starts for the first time."],
-  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), onDone: s.act() },
+  props: {
+    stay: s.own<SettingsStay>(),
+    again: s.flag(),
+    lines: s.own<readonly Line[]>(),
+    form: s.own<Surroundings["form"]>(),
+    /** Where Start leads: the first of the ways in that are there now. */
+    front: s.own<() => MenuLine | undefined>(),
+    /** What a module offers to somebody who is new here, such as the guide. */
+    aside: s.own<() => readonly MenuLine[]>(),
+    onDone: s.act(),
+  },
   words: {},
   role: "group",
   keys: [],
@@ -62,21 +75,22 @@ const FirstPage = component({
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
   /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
-  const go = () => {
-    const { stay, onDone } = ui.props.peek();
+  const go = (from: From) => {
+    const { stay, again, front, onDone } = ui.props.peek(), leads = again ? undefined : front();
     for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
     onDone();
+    return leads?.onPress(from);
   };
-  return ({ stay, lines, intro, ways, onDone }) => {
-    const open = ways();
-    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
-      h(SettingIntro, { text: intro }),
+  return ({ stay, again, lines, form, aside, onDone }) => {
+    const beside = again ? [] : aside();
+    return h(SettingSheet, {
+      act: h(Button, { label: again ? words.on : words.go, tone: "main", onPress: go }),
+      ...beside.length > 0 && { beside: beside.map(({ id, icon, label, onPress }) => h(Button, { key: id, label, ...icon && { icon }, onPress: from => { onDone(); return onPress(from); } })) },
+    },
+      ...introWords(again, lines, form).map((text, index) => h(SettingIntro, { key: `intro-${index}`, text })),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
-        : h(PartRowView, { key: line.id, part: line.part, stay, offers })),
-      open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
-        h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
-      open.length > 0 && h(SettingIntro, { key: "palette", text: paletteWords(open.length) }));
+        : h(PartRowView, { key: line.id, part: line.part, stay, offers })));
   };
 });
 
@@ -87,15 +101,15 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
 }
 
 /** Everything runs already; the page only tells, and waits for nobody. It stands in the first window: the one in which Orbit was switched on may be the settings, which close. */
-export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
+export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form: Surroundings["form"]) {
   const lines = firstLines(stay, await firstOf(stay.modules), await firstOf(stay.parts));
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
   openDialog(ui.host.home, ui.host.life, {
-    key: "config.start", start: {}, width: "small",
+    key: "config.start", start: {},
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
+    draw: page => h(FirstPage, { stay, again, lines: untold, form, front: () => ui.lines("ribbon")[0], aside: () => ui.lines("config.start"), onDone: () => { page.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },

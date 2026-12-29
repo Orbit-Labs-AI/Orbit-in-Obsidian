@@ -130,12 +130,11 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
     assert.equal(reset.source, "normal");
     assert.equal(reset.pixels, 700);
 
-    const slider = env.getVisible().find(e => e.id === "layout.text-width-status")?.slider;
-    assert.ok(slider, "desktop status bar exposes text-width slider");
-    const writesBeforePreview = signals.length;
-    slider.onPreview(65);
-    assert.equal(env.appliedDevice.at(-1), 1350);
-    assert.equal(signals.length, writesBeforePreview, "preview drag does zero config writes");
+    const entry = () => { const { sign, words } = env.getVisible().find(e => e.id === "layout.text-width-status")!; return { sign, words }; };
+    assert.deepEqual(entry(), { sign: true, words: "700 像素" });
+    env.setNoteWidth(75);
+    assert.deepEqual(entry(), { sign: false, words: "本篇 1450 像素" }, "only a width that belongs to the note is said in words");
+    env.setNoteWidth(null);
 
     await env.world.finish(env.orbit.close());
     assert.ok(env.getCleared() >= 1);

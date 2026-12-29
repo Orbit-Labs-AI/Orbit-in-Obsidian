@@ -147,6 +147,7 @@ export const Dialog = component({
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
+    rise();
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
@@ -163,6 +164,7 @@ export const Dialog = component({
     if (page.peek()) return null;
     settle();
     const from = real(), before = [box.peek(), height.peek(), sized] as const, wasMoved = moved;
+    moved = true;
     return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value, sized] = before; moved = wasMoved; } };
   };
   /** An edge is there only while the window is none of a phone, and what it does with it. */
@@ -180,10 +182,17 @@ export const Dialog = component({
   };
 
   let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
+  const topFor = (own: number) => { const { top, height: high } = room.peek(); return top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)); };
+  /** What fills only after it has opened gets its room above; nothing goes down while somebody reads. */
+  const rise = () => {
+    if (!begun || moved || page.peek() || lent.peek() || layer.paired) return;
+    const top = topFor(ownHeight.peek()), at = box.peek();
+    if (top < at.top) box.value = { ...at, top };
+  };
   /** In the middle of the window, where it was before, or beside its partner. */
   const stand = () => {
-    const { left, top, width: wide, height: high } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
-    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)), width: box.peek().width, height: own };
+    const { left, width: wide } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
+    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
     room.value = roomOf(win.peek());
@@ -253,7 +262,7 @@ export const Dialog = component({
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
-      createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
+      createElement("section", { ...ui.at(undefined, { page: page.value, sheet: page.value && room.value.top > 0, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
@@ -261,7 +270,7 @@ export const Dialog = component({
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
               !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
-              h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") }))),
+              h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
             const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;
             return createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },

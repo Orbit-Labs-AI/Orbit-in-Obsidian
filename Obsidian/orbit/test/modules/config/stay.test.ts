@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup, type ModuleState } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
+import { firstLines, introWords } from "../../../src/modules/config/start.ts";
+import { listed } from "../../../src/modules/config/switches.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => !["ui", "access", ...teamModules.map(({ of }) => of.id)].includes(of.id)), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -30,7 +31,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /activity|flow/.test(id)), kind === "team" ? ["feature:activity", "feature:flow"] : []);
   }
 });
 
@@ -67,7 +68,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
+  assert.deepEqual(rows("writing"), ["off:card", "export.replace-builtin-pdf", "writing.advanced"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
@@ -102,14 +103,24 @@ test("a page without any setting is over too when it is closed, and agents may c
   assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
-test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
   const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
-  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => introWords(again, lines).map(words => /带下划线的词|underlined word/.test(words));
+  const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
+  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
   for (const again of [false, true]) {
     assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
     assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
   }
-  assert.notDeepEqual(introWords(true, [choice]), introWords(false, [choice]));
+  const place = (again: boolean, form: "computer" | "tablet" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|^Orbit at the bottom right/, /左侧边栏|left sidebar/, /右下角的菜单|menu at the bottom right/].findIndex(one => one.test(words)));
+  assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);
+});
+
+test("Features names what a person can do without, in its order; what lies beneath stands there only once it was switched off by itself or has failed", () => {
+  const one = (id: string, state: ModuleState["state"], needs: readonly string[] = [], more: Partial<ModuleState> = {}): ModuleState => ({ id, name: { zh: id, en: id }, what: { zh: id, en: id }, state, needs, takes: [], ...more });
+  const ids = (...all: ModuleState[]) => listed(all).map(({ id }) => id);
+  assert.deepEqual(ids(one("anchor", "running"), one("metrics", "idle"), one("ui", "running", [], { fixed: true }), one("task", "running"), one("board", "idle", ["task"])), ["task", "metrics"]);
+  assert.deepEqual(ids(one("task", "running"), one("board", "off", ["task"]), one("model", "failed")), ["task", "board", "model"]);
+  assert.deepEqual(ids(one("task", "off"), one("board", "off", ["task"])), ["task"], "what only follows says nothing of its own");
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
@@ -117,6 +128,4 @@ test("the first page holds the settings that are marked for it, in their order, 
   const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
   assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
-  assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
-  assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
 });

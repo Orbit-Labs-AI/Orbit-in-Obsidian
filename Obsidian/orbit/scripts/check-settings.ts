@@ -29,6 +29,7 @@ export interface RegisterSetting {
   readonly words: readonly { readonly zh: string; readonly en: string }[];
   readonly when?: Readonly<Record<string, unknown>>;
   readonly optionWhen?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly optionWhat?: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
   readonly replaces: readonly { readonly edition: string; readonly plugin: string; readonly key: string }[];
   readonly fromOld?: string;
   readonly page: string;
@@ -537,8 +538,12 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (!s.why?.trim()) fail(`${ctx}: missing why`);
     if (!s.does?.trim()) fail(`${ctx}: missing does`);
     const enNoDomains = (s.what?.en || "").replace(/\b[a-z0-9-]+\.(?:com|org|io|md|docx)\b/gi, "DOMAIN");
-    if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.en must be one sentence`);
-    if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.zh must be one sentence`);
+    if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 3) fail(`${ctx}: what.en must be at most three sentences`);
+    if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 3) fail(`${ctx}: what.zh must be at most three sentences`);
+    if (s.optionWhat !== undefined) {
+      const known = Object.keys(s.type?.options ?? {}), told = Object.keys(s.optionWhat);
+      if (known.length !== told.length || known.some(id => !s.optionWhat![id]?.zh.trim() || !s.optionWhat![id]?.en.trim())) fail(`${ctx}: optionWhat explains every option in both languages, or none`);
+    }
 
     const validateWhen = (whenObj: Readonly<Record<string, unknown>>, label: string) => {
       const allowedWhen: Record<string, readonly string[]> = {

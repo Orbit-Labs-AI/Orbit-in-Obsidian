@@ -52,7 +52,7 @@ export const updateLook = operation({
 });
 
 export const lookPart = settingsPart({
-  id: "ui.look", feature: "ui.look", name: { zh: "窗口的外观", en: "Look of the window" }, icon: "palette", at: "general/basics", order: 20, first: 20,
+  id: "ui.look", feature: "ui.look", name: { zh: "窗口外观", en: "Window appearance" }, icon: "palette", at: "general/basics", order: 20, first: 20,
 });
 
 /** Who somebody is that a field offers, and by what else he is found. The module that owns the field gives one with each of its choices. */

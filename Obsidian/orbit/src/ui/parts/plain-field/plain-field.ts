@@ -54,6 +54,8 @@ export const PlainField = component({
     validate: s.optional(s.own<(value: string) => Words | undefined>()),
     /** Stores it. The event is the press, the key or the letters that asked for it, for an operation that only a person may start. */
     onCommit: s.optional(s.act<[value: string, event: Event | undefined]>()),
+    /** While the slider is being dragged: what a view may show already, before it is let go and stored. */
+    onSlide: s.optional(s.act<[value: string]>()),
     /** This value is stored and stands in the field, so a slip can close; nothing is said while newer words stand there. */
     onDone: s.optional(s.act<[value: string]>()),
     debounceMs: s.preset(s.number({ min: 0 }), 0),
@@ -65,6 +67,8 @@ export const PlainField = component({
     min: s.optional(s.number()),
     max: s.optional(s.number()),
     step: s.preset(s.number({ min: 0 }), 1),
+    /** A button at each side of a number takes a step. */
+    steps: s.preset(s.flag(), false),
     clearable: s.preset(s.flag(), false),
     keychain: s.optional(s.words()),
     scope: s.optional(s.choice("team", "person", "device")),
@@ -97,6 +101,8 @@ export const PlainField = component({
     nothing: ["空白", "nothing"],
     slider: ["{label}滑块", "{label} slider"],
     notNumber: ["请输入有效数字。", "Enter a valid number."],
+    less: ["减少 {step}", "Less by {step}"],
+    more: ["增加 {step}", "More by {step}"],
     tooSmall: ["不能小于 {min}。", "Must be at least {min}."],
     tooLarge: ["不能大于 {max}。", "Must be at most {max}."],
   },
@@ -291,7 +297,7 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, steps, clearable, keychain, scope, onReset, onSlide, changed, first } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
@@ -312,6 +318,11 @@ export const PlainField = component({
     const sliderVal = Number.isFinite(parsed) ? clamp(parsed, sliderMin, sliderMax) : sliderMin;
     const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);
 
+    const stepper = (sign: string, delta: 1 | -1, words: "less" | "more") => createElement("button", {
+      ...ui.at("step"), type: "button", tabIndex: -1, "aria-label": ui.say(fill(ui.words(words), { step })), "aria-controls": ids.control,
+      disabled: delta < 0 ? min !== undefined && parsed <= min : max !== undefined && parsed >= max,
+      onClick: (event: Event) => { stepNumber(delta, event); },
+    }, createElement(Icon, { name: sign }));
     const inputEl = kind === "code"
       ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
         createElement("div", ui.at("code-bar"),
@@ -352,6 +363,7 @@ export const PlainField = component({
         }))
       : createElement("div", ui.at("row", { kind, mono: isMono, numeric: isNum }),
         icon && createElement("span", ui.at("lead"), createElement(Icon, { name: icon })),
+        kind === "number" && steps && !locked && stepper("minus", -1, "less"),
         kind === "slider" && createElement("div", ui.at("range-wrap"),
           createElement("span", { class: "orbit", id: ui.id("slider-name"), "data-unseen": "" }, ui.say(fill(ui.words("slider"), { label }))),
           createElement("input", {
@@ -366,7 +378,9 @@ export const PlainField = component({
             "aria-valuetext": sliderText,
             onInput: (event: InputEvent) => {
               if (locked) return;
-              type((event.currentTarget as HTMLInputElement).value, event);
+              const { value } = event.currentTarget as HTMLInputElement;
+              type(value, event);
+              onSlide?.(value);
             },
             onChange: (event: Event) => {
               if (locked) return;
@@ -397,7 +411,8 @@ export const PlainField = component({
           },
           onKeyDown,
         }),
-        unit && createElement("span", ui.at("unit"), unitText),
+        unit && createElement("span", { ...ui.at("unit"), onClick: () => { inputRef.current?.focus(); } }, unitText),
+        kind === "number" && steps && !locked && stepper("plus", 1, "more"),
         clearable && !locked && raw.length > 0 && createElement("span", ui.at("clear"), createElement(UnfoldingAction, {
           icon: "x",
           label: ui.words("clear"),
