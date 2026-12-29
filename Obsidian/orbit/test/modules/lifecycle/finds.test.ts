@@ -179,6 +179,7 @@ test("nothing is read before the start is over", { tags: ["lifecycle.health-chec
   assert.equal(providerCalls, 0);
 
   await world.finish(orbit.caughtUp());
+  assert.ok(providerCalls > 0, "the idle startup check did not inspect a gone file");
 
   const afterFinds = (await world.finish(orbit.me.call(listFinds, {}))).out;
   assert.ok(providerCalls > 0);
@@ -246,6 +247,9 @@ test("loose items appear when a note disappears outside Orbit, kept items are no
   const afterSettle = (await world.finish(me.call(listFinds, {}))).out;
   assert.deepEqual(afterSettle.loose.map(x => x.id).sort(), [c1, t1].sort());
   assert.equal((await world.finish(me.call(listWaiting, {}))).out.entries.filter(e => e.kind === "settle").length, 0);
+
+  await world.finish(me.call(settle, { stamp: afterSettle.stamp, items: [{ id: c1, choice: "delete" }] }, { expect: afterSettle.expect }));
+  assert.deepEqual((await world.finish(me.call(listFinds, { of: "loose" }))).out.loose.map(one => one.id), [t1]);
 
   const fileSecond = (await world.finish(me.call(ensureFile, { path: "Plans/Second.md" }))).out.file;
   const t2 = (await world.finish(me.call(createTask, { title: "Second loose task", files: [fileSecond] }))).out.tasks[0]!;
@@ -436,6 +440,53 @@ test("judge case: the same note in a private and a shared folder keeps private f
     (err: unknown) => err instanceof Refusal && err.code === "private",
   );
 
+  await device.close();
+});
+
+test("a preview is limited to what was shown, and a returning file invalidates it", { tags: ["lifecycle.settle-and-retry"] }, async () => {
+  const { world, device, me } = await openFull({ seed: 109 });
+  const path = "Plans/Launch.md";
+  const file = (await world.finish(me.call(ensureFile, { path }))).out.file;
+  const a = (await world.finish(me.call(createDecision, { question: "First", related: [file] }))).out.decisions[0]!;
+  const b = (await world.finish(me.call(createDecision, { question: "Second", related: [file] }))).out.decisions[0]!;
+  device.vault.remove(path);
+  await world.run();
+  const page = (await world.finish(me.call(listFinds, { of: "loose", limit: 1 }))).out;
+  const id = page.loose[0]!.id;
+  const apply = (...ids: string[]) => world.finish(me.call(settle, {
+    stamp: page.stamp, items: ids.map(id => ({ id, choice: "archive" as const })),
+  }, { expect: page.expect }));
+  await assert.rejects(apply(id === a ? b : a), { code: "outdated" });
+  await assert.rejects(apply(id, id), { code: "outdated" });
+  device.vault.create(path, "New text");
+  await world.run();
+  await assert.rejects(apply(id), { code: "outdated" });
+  assert.equal(me.get(decisions, a)?.archived, false);
+  assert.equal(me.get(decisions, b)?.archived, false);
+  await device.close();
+});
+
+test("a shared choice can be made from a mixed preview without copying private references to the shared log", { tags: ["lifecycle.settle-and-retry", "lifecycle.notice-digest"] }, async () => {
+  const { world, device, me } = await openFull({ seed: 110 });
+  const secret = "Private/Launch.md", common = "Plans/Launch.md";
+  device.vault.seed(secret, "Hidden");
+  const file = (await world.finish(me.call(ensureFile, { path: common }))).out.file;
+  const local = (await world.finish(me.call(ensureFile, { path: secret }))).out.file;
+  const d = (await world.finish(me.call(createDecision, { question: "Shared", related: [file] }))).out.decisions[0]!;
+  const c = (await world.finish(me.call(createComment, { on: { item: local }, text: "Private matter" }))).out.thread;
+  device.vault.remove(common);
+  device.vault.remove(secret);
+  await world.run();
+  const page = (await world.finish(me.call(listFinds, { of: "loose" }))).out;
+  assert.deepEqual(page.loose.map(row => row.id).sort(), [d, c].sort());
+  await world.finish(me.call(settle, { stamp: page.stamp, items: [{ id: d, choice: "keep" }] }, { expect: page.expect }));
+  assert.equal(me.get(kept, d)?.$.private, false);
+  assert.deepEqual((await world.finish(me.call(listFinds, { of: "loose" }))).out.loose.map(row => row.id), [c]);
+  const logs = await world.finish(device.disk.list("log"));
+  for (const log of logs) {
+    const data = await world.finish(device.disk.read(log));
+    assert.ok(![secret, local, c, "Private matter"].some(word => data?.includes(word)));
+  }
   await device.close();
 });
 

@@ -1,6 +1,6 @@
 import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
+import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, listFinds, moves, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
 import { historyPage, report, type Check } from "./finds.ts";
 import { retry, settleItems } from "./settle.ts";
@@ -137,9 +137,11 @@ export default implement(lifecycleModule, async context => {
   return {
     alarms() {
       if (ready) return;
-      context.work.once("start", "idle", () => {
+      context.work.once("start", "idle", async caller => {
         ready = true;
-        wakeInbox(check);
+        if (!context.has(files)) return;
+        const { out } = await caller.call(listFinds, { of: "loose", limit: 1 });
+        if (out.counts.some(row => row.count)) wakeInbox(check);
       });
     },
     gives: {
