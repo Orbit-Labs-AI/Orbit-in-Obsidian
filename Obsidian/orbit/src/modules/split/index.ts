@@ -22,7 +22,7 @@ import { hiddenVisibility, protectedPath, revealKey } from "./hidden.ts";
 import { revealInPane, watchFinding } from "./find.ts";
 import { mountMoveToDialog } from "./move-to.ts";
 import { mountSidebar } from "./sidebar.ts";
-import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
+import { previousTab, mountHistoryDialog, mountPaneManager, historySettingsLines, statusSettingsLines } from "./view.ts";
 
 function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
@@ -853,6 +853,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
       "split.status-summary": statusSettingsLines(Boolean(dots)),
+      "split.history": historySettingsLines,
       [panes.id]: mayChangeShared(panes),
       [places.id]: mayChangeShared(places),
       [vaultRules.id]: mayChangeShared(vaultRules),

@@ -5,6 +5,7 @@ import { handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, te
 import { modules } from "../../../src/modules/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { pressedId, pressesOf } from "../../kit/lines.ts";
 
 type Status = Of<typeof teamGuardStatus.output>;
 const status: Status = { verified: true, administrator: "alice", maintains: true, maintainers: ["alice", "bob"], diverged: false, fallbackActive: false,
@@ -48,7 +49,7 @@ test("only the verified super administrator sees the handover, and an unknown ro
   let lines: readonly Line[] = [];
   let send!: (s: Status) => void;
   const end = draw({ ...stay, answer(_op, _input, receive) { send = s => receive(s as never, stay); return () => {}; } }, value => { lines = value; });
-  const actions = () => lines.flatMap(line => line.kind === "item" ? line.acts ?? [] : []).map(act => "opens" in act ? act.opens.id : act.by.id);
+  const actions = () => lines.flatMap(pressesOf).map(pressedId);
   send(status);
   assert.ok(actions().includes(handOverDialog.id));
   send({ ...status, administrator: "bob" });

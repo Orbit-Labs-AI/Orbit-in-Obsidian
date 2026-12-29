@@ -163,7 +163,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
       await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
     } else {
-      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .markdown-source-view .cm-sizer .cm-content');
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
 

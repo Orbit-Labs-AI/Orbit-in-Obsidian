@@ -9,7 +9,7 @@ Each time you create a task, AlphainO can look through your notes and leave a co
 
 ## Make a rule
 
-1. In Orbit settings, open **Agents** and find **Automations**. Choose **Add the first one**, or **Add an automation** if you already have one.
+1. In Orbit settings, open **Agents** and find **Automations**. Press **Add** beside it.
 2. Keep the example or replace it with a request such as “Find my notes about this task and suggest a first step.”
 3. Check the model and the account that will pay for the requests, then choose **Turn on**.
 4. [Create a task](tasks.md) such as “Plan the next reading session”. Look in its comments for the answer.

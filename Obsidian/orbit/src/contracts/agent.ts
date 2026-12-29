@@ -185,7 +185,7 @@ export const tryAgain = setting({
   normal: false,
   name: { zh: "中断后自动再试", en: "Try again after an interruption" },
   short: { zh: "中断后自动再试", en: "Try again after a break" },
-  what: { zh: "可能多用一次模型请求，所以默认不重试。", en: "It may cost a second request to the model, so it is off at first." },
+  what: { zh: "运行中断后自动重试。重试可能产生额外的模型请求，因此默认关闭。", en: "Tries again by itself after an interruption. This may cost another request to the model, so it is off by default." },
   says: {
     on: { zh: "请求中断后，Orbit {自动再试一次}。", en: "When a request breaks off, Orbit {tries once more by itself}." },
     off: { zh: "请求中断后，Orbit {等我重新开始}。", en: "When a request breaks off, Orbit {waits until I start it again}." },
