@@ -19,7 +19,6 @@ import type { DeviceInfo, DeviceSummary } from "../../../../src/contracts/transf
 import { reviewCleanup, type CleanupSource } from "../../../../src/platform/services/obsolete.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 
-const tags = ["system.clean-shared"];
 const root = "Collaboration/state/";
 const silent = "d42c1267-349d-42af-8bea-afb079f95f63";
 const live = "9b559c72-332d-48be-aeb7-25cc2392217b";
@@ -74,7 +73,7 @@ function workspace() {
   return { disk, old, moved, state, devices, commits, review, signal, clock, source, world };
 }
 
-test("only a recognized retired index and a genuinely silent device marker qualify, never a profile, note or pending record", { tags }, async () => {
+test("only a recognized retired index and a genuinely silent device marker qualify, never a profile, note or pending record", { tags: ["system.clean-shared"] }, async () => {
   const { disk, review, old, moved, devices, state, clock, commits } = workspace();
   const before = disk.names();
   const preview = await review();
@@ -94,7 +93,7 @@ test("only a recognized retired index and a genuinely silent device marker quali
   equal((await review()).files.length, 0);
 });
 
-test("one immutable set is approved under the lock; replacement, revocation, interruption and competing writers publish nothing", { tags }, async () => {
+test("one immutable set is approved under the lock; replacement, revocation, interruption and competing writers publish nothing", { tags: ["system.clean-shared"] }, async () => {
   const { disk, review, state, commits, signal } = workspace();
   const yes = async () => { ok(state.locked); return true; };
   for (const change of [
@@ -118,7 +117,7 @@ test("one immutable set is approved under the lock; replacement, revocation, int
   deepStrictEqual(commits, [[snapshot]]);
 });
 
-test("the approved legacy paths are read from the Git tip even though ordinary sync excludes Collaboration", { tags }, async () => {
+test("the approved legacy paths are read from the Git tip even though ordinary sync excludes Collaboration", { tags: ["system.clean-shared"] }, async () => {
   const { source, devices, clock, signal } = workspace();
   equal(neverMoves(marker), "excluded");
   equal(neverMoves(snapshot), "excluded");
@@ -143,7 +142,7 @@ test("the approved legacy paths are read from the Git tip even though ordinary s
   deepStrictEqual(plan.files.map(file => file.path), [marker, snapshot]);
 });
 
-test("only excluded Collaboration layouts can be cleaned; Agent/collaboration still travels through ordinary sync", { tags }, async () => {
+test("only excluded Collaboration layouts can be cleaned; Agent/collaboration still travels through ordinary sync", { tags: ["system.clean-shared"] }, async () => {
   const { disk, review, signal, commits } = workspace();
   const first = "Collaboration/index/ada.json", travelling = "Agent/collaboration/index/ada.json";
   const device = "Agent/collaboration/devices/ada--" + silent + ".json";
@@ -158,7 +157,7 @@ test("only excluded Collaboration layouts can be cleaned; Agent/collaboration st
 });
 
 test("the final identity check refuses a still-open excluded index without a normal carrier entry", {
-  tags, skip: process.platform === "win32",
+  tags: ["system.clean-shared"], skip: process.platform === "win32",
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-retired-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -235,7 +234,7 @@ async function team(t: TestContext, kind: "solo" | "team" = "team", supported = 
   return { world, orbit, local, state, preview, accept, migrate, commits, openAgent, visible: () => visible };
 }
 
-test("personal vaults and unsupported transports have no shared action even for a maintainer", { tags }, async t => {
+test("personal vaults and unsupported transports have no shared action even for a maintainer", { tags: ["system.clean-shared"] }, async t => {
   for (const [kind, supported] of [["solo", true], ["team", false]] as const) {
     const { orbit, preview, commits, visible } = await team(t, kind, supported);
     equal(visible(), false);
@@ -245,7 +244,7 @@ test("personal vaults and unsupported transports have no shared action even for 
   }
 });
 
-test("a concurrent agent rebuild cannot take over the maintainer's sync release after cleanup commits", { tags }, async t => {
+test("a concurrent agent rebuild cannot take over the maintainer's sync release after cleanup commits", { tags: ["system.clean-shared"] }, async t => {
   const { world, orbit, local, preview, migrate, commits, openAgent } = await team(t);
   await world.finish(orbit.part("sync").start());
   await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
@@ -270,7 +269,7 @@ test("a concurrent agent rebuild cannot take over the maintainer's sync release 
   ok(rebuilt.status === "fulfilled" && rebuilt.value.out.read === 1);
 });
 
-test("a commit stalled past the job deadline releases its own sync hold and lets the next cleanup run", { tags }, async t => {
+test("a commit stalled past the job deadline releases its own sync hold and lets the next cleanup run", { tags: ["system.clean-shared"] }, async t => {
   const { world, orbit, local, state, preview, accept, migrate, commits } = await team(t);
   await world.finish(orbit.part("sync").start());
   await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
@@ -289,7 +288,7 @@ test("a commit stalled past the job deadline releases its own sync hold and lets
   deepStrictEqual(commits, [[marker, snapshot]]);
 });
 
-test("a maintainer reviews after takeover; cancel, expiry and an agent cannot use the review, and sync resumes on every exit", { tags }, async t => {
+test("a maintainer reviews after takeover; cancel, expiry and an agent cannot use the review, and sync resumes on every exit", { tags: ["system.clean-shared"] }, async t => {
   const { world, orbit, local, state, preview, accept, migrate, commits, visible } = await team(t);
   await world.finish(orbit.part("sync").start());
   await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
