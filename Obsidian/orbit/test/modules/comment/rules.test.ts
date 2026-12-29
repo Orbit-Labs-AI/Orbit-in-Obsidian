@@ -242,12 +242,12 @@ test("readable task projection hides private comments and closes unclosed code f
   assert.equal(readable([{ ...base, text: "```\na\n```\nb" }]).match(/```/g)?.length, 2);
 });
 
-test("delete and restore declarations are separate from replyTo and declare agent asks and events", { tags: ["comment.delete"] }, () => {
+test("delete and restore declarations are separate from replyTo and allow agents and declare events", { tags: ["comment.delete"] }, () => {
   assert.equal(replyTo.writes.some(rule => rule.delete), false);
   for (const op of [deleteComment, restoreComment, deleteThread, restoreThread]) {
     assert.equal(op.feature, "comment.delete");
     assert.equal(op.does, "write");
-    assert.equal(op.agent, "asks");
+    assert.equal(op.agent, "may");
     assert.ok(op.refuses && "private" in op.refuses);
     if (op !== restoreThread) assert.ok("not-yours" in op.refuses && "old-record" in op.refuses && "unknown-author" in op.refuses, op.id);
     assert.equal(op.writes.some(rule => rule.delete), op !== restoreThread, op.id);
