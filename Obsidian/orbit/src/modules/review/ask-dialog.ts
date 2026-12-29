@@ -13,7 +13,7 @@ import { screens } from "../../ui/host.ts";
 import { follow } from "./follow.ts";
 import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
-import { cleanPath, notePrivacy, refuse } from "./state.ts";
+import { cleanPath, notePrivacy, readVaultFile, refuse } from "./state.ts";
 import { peopleOf } from "./told.ts";
 
 export interface AskMember {
@@ -185,8 +185,9 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
           if (life.ended || stay.signal.aborted) return;
           current.value = out;
           if (out.path) {
-            const raw = await reads.vault.read(out.path).catch(() => null);
-            if (!life.ended && raw !== null) suggested.value = extractFrontmatterReviewers(raw);
+            const register = await reads.register();
+            const read = await readVaultFile(out.path, stay, register, reads.vault).catch(() => null);
+            if (!life.ended && read?.is === "note") suggested.value = extractFrontmatterReviewers(read.note.raw);
           }
           if (!initializedFromReview && out.exists) {
             initializedFromReview = true;

@@ -476,7 +476,7 @@ export const openWaiting = operation({
   id: "review.open-list", feature: "review.explorer-list", does: "read", agent: "may",
   name: { zh: "在分栏中查看待审阅的笔记", en: "Show notes to review in the panes" },
   what: { zh: "把分栏视图中的文件列表换成等你审阅的笔记；再按一次换回来。", en: "Shows the notes that wait for you in place of the files of a pane; once more brings the files back." },
-  input: shape({}), output: shownWhere, replaces: ["team/orbit-split-explorer/operation/show-review"], example: { input: {}, output: { shown: "here" } },
+  input: shape({}), output: shownWhere, example: { input: {}, output: { shown: "here" } },
 });
 
 export const enoughApprovals = setting({
@@ -515,7 +515,7 @@ export const reviewItem = on.item({
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "centre", order: 100, as: "own" }),
     people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "folded", order: 200, as: "own" }),
     comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "folded", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "时间线", en: "Timeline" }, place: "folded", order: 400, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 

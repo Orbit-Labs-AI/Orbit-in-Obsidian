@@ -62,10 +62,8 @@
 {"old":"personal/orbit-split-explorer/command/save-split","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
 {"old":"team/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"team/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"team/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"personal/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"personal/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"personal/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-upper","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-middle","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-agent","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
