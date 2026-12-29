@@ -121,6 +121,33 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("it says so", () => document.querySelector(".orbit-foot-line")!.textContent!.includes("Undone"))
   }))
 
+  for (const layout of ["list", "table"] as const) {
+    test(`dragging across the middle of a ${layout} row previews nesting; Escape cancels, dropping nests and Undo restores`, { timeout: 40_000, tags: ["board.nest"] }, () => stand({ lang: "en", view: { layout, group: "status", order: [{ field: "rank" }] } }, async page => {
+      const { screen } = page
+      const [from, into] = await screen.run(() => {
+        const rows = [...document.querySelectorAll<HTMLElement>("[role=row][data-id]")]
+        const roots = rows.flatMap(one => {
+          const pair = [...board.keys].find(([, key]) => one.dataset.id?.endsWith(key))
+          if (!pair || one.getBoundingClientRect().bottom > innerHeight - 60) return []
+          const item = board.get(pair[0])
+          return !item.parent && !["done", "canceled"].includes(item.status) ? [{ id: pair[0], status: item.status }] : []
+        })
+        const first = roots.find(one => roots.some(other => other !== one && other.status === one.status))!
+        return [first.id, roots.find(one => one !== first && one.status === first.status)!.id] as const
+      })
+      const point = (id: string) => screen.at(`[data-id$="${page.key(id)}"] .orbit-${layout}-words`)
+      const start = await point(from), end = await point(into)
+      await screen.drag(start, end, { drop: false })
+      ok(await screen.run(() => document.querySelector("[role=status][data-moving]")?.textContent?.includes("Subtask of")))
+      await screen.key("Escape")
+      await screen.mouse("mouseReleased", end)
+      strictEqual((await page.get(from)).parent, null)
+      await screen.drag(start, end)
+      await page.is(from, "parent", page.key(into))
+      await page.press("Undo", ".orbit-foot-line")
+      await page.is(from, "parent", null)
+    }))
+  }
   test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])

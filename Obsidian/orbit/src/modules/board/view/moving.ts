@@ -66,6 +66,7 @@ export function movesOf(board: Board): Moves<Row> {
     return { doing, along, says, state: put.status !== undefined }
   }
   return {
+    stamp: ({ item }) => item.row.$.revision,
     means({ item }, to) {
       const found = find(item, to)
       if ("refused" in found) return { refused: pair(found.says ?? refusals[found.refused]) }

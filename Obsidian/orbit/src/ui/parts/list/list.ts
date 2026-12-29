@@ -132,7 +132,7 @@ export const List = component({
       set.drawn().map(({ index, away }) => { const line = list[index]!; return createElement(LineView, { key: line.id, line, index, away, stop: index === here, chosen: chosen && line.row !== null ? chosen.value.has(line.id) : null, asked: set.asked.value === line.id, how: how.value, doing }); }),
       createElement("i", { ...ui.at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } })),
     !list.length && createElement("div", ui.at("empty"), drawCell(ui.say, empty)),
-    guard(steps.after));
+    guard(steps.after), set.notice());
   };
 });
 

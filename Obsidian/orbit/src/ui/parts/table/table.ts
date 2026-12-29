@@ -231,7 +231,7 @@ const DenseTable = component({
       !list_.length && createElement("div", at("empty"), drawCell(say, empty)),
       held.value > 0 && createElement("i", { ...at("fill"), key: "\nheld", "aria-hidden": "true", style: { inlineSize: `${held.value}px` } })),
       createElement("div", { ...at("path"), style: { insetBlockStart: `${head.current?.offsetHeight ?? 0}px` } }, whereabouts(set, props.name, say)),
-      guard(steps.after));
+      guard(steps.after), set.notice());
   };
 });
 
