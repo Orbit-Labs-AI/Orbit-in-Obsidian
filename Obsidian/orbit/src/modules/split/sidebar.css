@@ -15,22 +15,47 @@
 
 .orbit-split > [data-orbit-pane] > .nav-files-container { padding-block: 0; }
 
-.orbit-split > :is([data-empty], [data-folded], [hidden]) {
+.orbit-split > :is([data-folded], [hidden]) {
   display: none;
 }
 
 .orbit-split-head {
   flex: none;
   min-width: 0;
-  padding-inline: 5px;
+  padding-inline: 8px 4px;
 }
 
-.orbit-split-head > .orbit-root {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 36px;
-  gap: 4px;
+@layer orbit.parts {
+  .orbit-split-head .orbit-action-row {
+    flex-wrap: nowrap;
+    gap: 2px;
+    min-block-size: 36px;
+  }
+
+  .orbit-split-head .orbit-action-row > .orbit-button {
+    flex: 0 1 auto;
+    max-inline-size: 60%;
+    gap: 2px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-split-head .orbit-action-row > .orbit-button:hover {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-split-head .orbit-action-row-end {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    justify-content: flex-end;
+  }
+
+  .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action {
+    flex: none;
+  }
 }
 
 .orbit-split-height {
@@ -39,15 +64,6 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-
-.orbit-split-head .orbit-button {
-  min-width: 0;
-  justify-content: flex-start;
-}
-
-.orbit-split-head .orbit-button-words {
-  overflow-wrap: anywhere;
 }
 
 .orbit-split > [role=separator] {
@@ -74,5 +90,4 @@
 
 @media (pointer: coarse) {
   .orbit-split > [role=separator] { flex-basis: 44px; }
-  .orbit-split-head :is(.orbit-unfolding-action, .orbit-button) { min-height: 44px; min-width: 44px; }
 }

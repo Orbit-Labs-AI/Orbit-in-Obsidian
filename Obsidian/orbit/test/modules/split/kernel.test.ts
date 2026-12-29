@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deviceRules, deviceState, vaultRules, restoreStep, importRules, followPaths, createInPane, createSnapshot, inspectPath,
-  listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane,
+  deviceRules, deviceState, vaultRules, restoreStep, importRules, followPaths, createInPane, createSnapshot, expandAll, inspectPath,
+  listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane, setSort,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
 } from "../../../src/contracts/split.ts";
@@ -1017,4 +1017,21 @@ test("both stores can snapshot and restore a selection of 2,600 notes", { tags: 
   await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
   const { out } = await world.finish(orbit.me.call(inspectPath, { path }));
   assert.deepEqual([out.section, out.kind], ["agent", "audit"]);
+});
+
+test("each pane is sorted by itself, and without a pane or an order all of them follow Obsidian's list again", { tags: ["split.pane-options"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const orders = () => [...orbit.me.all(deviceState)][0]?.sortOrder;
+  await world.finish(orbit.me.call(setSort, { pane: "upper", order: "byModifiedTime" }));
+  await world.finish(orbit.me.call(setSort, { pane: "agent", order: "alphabeticalReverse" }));
+  assert.deepEqual(orders(), { upper: "byModifiedTime", agent: "alphabeticalReverse" });
+  await world.finish(orbit.me.call(setSort, { pane: "upper" }));
+  assert.deepEqual(orders(), { agent: "alphabeticalReverse" });
+  assert.deepEqual((await world.finish(orbit.me.call(setSort, {}))).out.sorted, ["upper", "middle", "agent"]);
+  assert.deepEqual(orders(), {});
+});
+
+test("expanding a pane that isn't in the file list says so instead of answering with nothing", { tags: ["split.pane-options"] }, async () => {
+  const { orbit } = await openSplit();
+  await assert.rejects(async () => { await orbit.me.call(expandAll, { pane: "middle", open: true }); }, { code: "missing" });
 });

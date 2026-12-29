@@ -46,6 +46,8 @@ import { FilterChip } from "../../src/ui/parts/filter-chip/filter-chip.ts";
 import { examples as footLine } from "./parts/foot-line/examples.ts";
 import { FootLine } from "../../src/ui/parts/foot-line/foot-line.ts";
 import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
+import { examples as iconRow } from "./parts/icon-row/examples.ts";
+import { IconRow } from "../../src/ui/parts/icon-row/icon-row.ts";
 import { InteractiveBlock } from "../../src/ui/parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "../../src/ui/parts/item-link/item-link.ts";
@@ -140,6 +142,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: KeyHint.declaration, examples: keyHint },
   { group: "actions", declaration: UnfoldingAction.declaration, examples: unfoldingAction },
   { group: "actions", declaration: Toolbar.declaration, examples: toolbar },
+  { group: "actions", declaration: IconRow.declaration, examples: iconRow },
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },

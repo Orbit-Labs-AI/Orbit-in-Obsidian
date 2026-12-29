@@ -5,12 +5,14 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"].includes(scenario), scenario);
+const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
 const seedFiles: Record<string, string> = {
   ...scenario === "file-moves" && {
     "Desk/one.md": "[read](../Books/page.md) and `../Books/page.md`", "Books/page.md": "# Book",
     "Port/New/empty.md": "# Empty", "Index.md": "[one](Desk/one.md)",
   },
+  ...["strip", "bar", "finger"].includes(scenario) && Object.fromEntries(Object.keys(FOLDERS).flatMap(name => ["autumn", "spring"].map(season => [`${name}/${name.toLowerCase()}-${season}.md`, "# " + name]))),
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
   ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
   ...(scenario === "team" || scenario === "solo-private") && { "Private/brief.md": "# Private" },
@@ -21,7 +23,7 @@ const seedFiles: Record<string, string> = {
   "Drafts/legacy-agent.md": "# Legacy agent note\n",
 };
 const session = await openOrbitApp({ name: "split-" + scenario, deadlineMs: 90_000, seedFiles });
-if (scenario === "scale") {
+if (scenario === "scale" || scenario === "expand") {
   await Promise.all(Array.from({ length: 25 }, async (_, lane) => {
     for (let f = lane; f < 500; f += 25) {
       const dir = join(session.vault, "Group-" + String(f).padStart(3, "0"));
@@ -67,6 +69,54 @@ const setting = (set: Record<string, unknown>) => hand.run(async set => {
   await orbit.me.call(orbit.named("config.update"), { set, for: "device" });
   await orbit.still();
 }, set);
+
+const names = (pane: string) => hand.run(pane => [...document.querySelectorAll<HTMLElement>(`[data-orbit-pane="${pane}"] .tree-item-self`)]
+  .filter(row => row.getClientRects().length).map(row => row.dataset.path!), pane);
+const lists = (what: string, pane: string, wanted: readonly string[]) => hand.until(what, (pane, wanted) =>
+  [...document.querySelectorAll<HTMLElement>(`[data-orbit-pane="${pane}"] .tree-item-self`)].filter(row => row.getClientRects().length).map(row => row.dataset.path).join() === wanted, pane, wanted.join());
+const icon = (folder: string) => `#orbit-split-head-middle [data-choice="${folder}"]`;
+const options = async (pane: string, ...words: string[]) => {
+  await hand.clickOn(`#orbit-split-head-${pane} .orbit-unfolding-action`);
+  for (const line of words) await hand.press(line, line);
+  while (await hand.run(() => !!document.querySelector(".orbit-menu"))) { await hand.key("Escape", "Escape", 27); await settle(); }
+};
+const withIcons = () => hand.run(async folders => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("split.update-pane"), { action: "update", pane: "middle", folders });
+  await orbit.still();
+}, Object.entries(FOLDERS).map(([path, icon]) => ({ path, icon })));
+const phone = async (width: number, height: number) => {
+  const size = () => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+  if (!await hand.run(() => (window as any).app.isMobile)) {
+    await size();
+    await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+    await new Promise(done => setTimeout(done, 2500));
+    await hand.until("mobile Files is ready", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+    await ready();
+    await pastFirstPage(hand);
+    if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
+  }
+  await hand.run(() => (window as any).app.workspace.leftSplit.collapse());
+  await settle();
+  await size();
+  await hand.until("new viewport", width => screen.width === width, width);
+  await new Promise(done => setTimeout(done, 600));
+  await hand.run(async () => {
+    const { workspace } = (window as any).app;
+    await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
+    if (workspace.leftSplit.collapsed) workspace.leftSplit.expand();
+  });
+  await sidebar();
+  await settle();
+  await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
+};
+const touch = async (from: { x: number; y: number }, dx: number) => {
+  const send = (type: string, x?: number) => session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: from.y }] });
+  await send("touchStart", from.x);
+  for (let i = 1; i <= 8; i++) { await send("touchMove", from.x + dx * i / 8); await new Promise(done => setTimeout(done, 16)); }
+  await send("touchEnd");
+};
 
 if (scenario === "solo-private") {
   step("a solo vault keeps both choices inside Private across a rename and restart", async () => {
@@ -221,36 +271,14 @@ if (scenario === "solo-private") {
   });
 } else if (scenario === "mobile") {
   step("Obsidian mobile: Files remains usable on phone and tablet in both orientations", async () => {
-    const size = (width: number, height: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride",
-      { width, height, deviceScaleFactor: 1, mobile: true });
-    await size(390, 844);
-    await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
-    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
-    await new Promise(done => setTimeout(done, 2500));
-    await hand.until("mobile Files is ready", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
-    await ready();
-    await pastFirstPage(hand);
-    if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
     for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
-      await hand.run(() => (window as any).app.workspace.leftSplit.collapse());
-      await settle();
-      await size(width, height);
-      await hand.until("new viewport", width => screen.width === width, width);
-      await new Promise(done => setTimeout(done, 600));
-      await hand.run(async () => {
-        const { workspace } = (window as any).app;
-        await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
-        if (workspace.leftSplit.collapsed) workspace.leftSplit.expand();
-      });
-      await sidebar();
-      await settle();
-      await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
+      await phone(width, height);
       const fit = await hand.run(() => {
         const list = document.querySelector<HTMLElement>(".orbit-split")!;
         const box = list.getBoundingClientRect();
-        const top = list.querySelector(".orbit-split-head button")!.getBoundingClientRect();
+        const targets = [...list.querySelectorAll(".orbit-split-head:not([hidden]) button")].map(button => button.getBoundingClientRect());
         return { left: box.left, width: box.width, right: box.right, height: box.height,
-          button: top.height, overflow: list.scrollWidth - list.clientWidth };
+          button: Math.min(...targets.flatMap(({ width, height }) => [width, height])), overflow: list.scrollWidth - list.clientWidth };
       });
       console.log("Mobile", width, fit);
       await hand.picture(String(width));
@@ -259,6 +287,157 @@ if (scenario === "solo-private") {
     await hand.clickOn("#orbit-split-head-middle button");
     await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
       document.querySelectorAll("[data-orbit-pane][data-folded]").length === 1);
+  });
+} else if (scenario === "strip") {
+  const all = ["Drafts", "Maps", "Notes", "Photos", "Reports", "Rings", "Species", "Stations", "Volunteers", "Weather"], species = ["Species/species-autumn.md", "Species/species-spring.md"];
+  step("a click on a folder above the pane lists only its files, and another click all of them", async () => {
+    await sidebar();
+    await withIcons();
+    await lists("all folders", "middle", all);
+    const agent = await names("agent");
+    await hand.clickOn(icon("Species"));
+    await lists("only Species", "middle", species);
+    assert.deepEqual(await names("agent"), agent);
+    await settle();
+    await hand.picture("scoped");
+    await hand.clickOn(icon("Species"));
+    await lists("all folders again", "middle", all);
+    await hand.picture("all");
+  });
+  step("a pane is sorted by itself, and Obsidian's own button sorts every pane", async () => {
+    const bar = (order: string) => hand.run(order => (window as any).app.workspace.getLeavesOfType("file-explorer")[0].view.setSortOrder(order), order);
+    const pinned = (folders: readonly { path: string; icon: string }[]) => hand.run(async folders => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.update-pane"), { action: "update", pane: "upper", folders });
+      await orbit.still();
+    }, folders);
+    const rings = ["Rings", "Rings/rings-autumn.md", "Rings/rings-spring.md"], back = [rings[0]!, rings[2]!, rings[1]!];
+    await pinned([{ path: "Rings", icon: "scan-barcode" }]);
+    await lists("Rings is pinned", "upper", ["Rings"]);
+    await options("upper", "Expand all");
+    await lists("Rings is open", "upper", rings);
+    await hand.clickOn(icon("Species"));
+    await options("middle", "Sort by", "File name (Z to A)");
+    await lists("the pane from Z to A", "middle", [...species].reverse());
+    assert.deepEqual(await names("upper"), rings);
+    await bar("alphabetical");
+    await lists("the pane like the whole list", "middle", species);
+    await bar("alphabeticalReverse");
+    await lists("the other pane follows too", "upper", back);
+    await lists("and this one", "middle", [...species].reverse());
+    await bar("alphabetical");
+    await pinned([]);
+    await lists("Species as before", "middle", species);
+  });
+  step("after a restart the pane shows the same folder in the same order", async () => {
+    await options("middle", "Sort by", "File name (Z to A)");
+    await lists("Species from Z to A", "middle", [...species].reverse());
+    await session.relaunch();
+    await ready();
+    await sidebar();
+    await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+    await settle();
+    await lists("as it was left", "middle", [...species].reverse());
+    await hand.clickOn(icon("Species"));
+    await lists("all folders", "middle", all);
+  });
+} else if (scenario === "bar") {
+  step("the open note is found in the pane that holds it, and Obsidian's own bar folds and filters all panes", async () => {
+    await sidebar();
+    await options("middle", "Auto-reveal current file");
+    const open = (path: string) => hand.run(async path => {
+      const { app } = window as any;
+      await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(path));
+    }, path);
+    await open("Rings/rings-spring.md");
+    await hand.until("Rings opens in the middle pane", () => document.querySelector('[data-orbit-pane="middle"] .is-active[data-path="Rings/rings-spring.md"]'));
+    await open("Drafts/legacy-agent.md");
+    await hand.until("Drafts opens in the Agent pane", () => document.querySelector('[data-orbit-pane="agent"] .is-active[data-path="Drafts/legacy-agent.md"]'));
+    assert.equal((await names("middle")).includes("Drafts/idea.md"), false);
+    const bar = (run: string) => hand.run(run => {
+      const { view } = (window as any).app.workspace.getLeavesOfType("file-explorer")[0];
+      if (run === "follow") view.onToggleAutoReveal(); else if (run === "fold") view.tree.toggleCollapseAll(); else view.onSearchChanged(run);
+    }, run);
+    const folded = (await names("agent")).filter(path => !path.includes("/"));
+    await bar("follow");
+    await bar("fold");
+    await lists("the Agent pane is folded too", "agent", folded);
+    await bar("legacy");
+    await lists("the filter reaches the Agent pane", "agent", ["Drafts"]);
+    await bar("");
+    await lists("and leaves it again", "agent", folded);
+  });
+} else if (scenario === "expand") {
+  step("Expand all with 20,000 files goes on in parts: the list scrolls while it opens", async () => {
+    await sidebar();
+    await settle();
+    await hand.run(() => {
+      const w = window as any, begun = performance.now(), state = w.frames20k = { gaps: [] as number[], during: 0, took: 0, at: begun };
+      const list = document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!;
+      const tick = () => {
+        const now = performance.now();
+        state.gaps.push(now - state.at);
+        state.at = now;
+        const before = list.scrollTop;
+        if (list.querySelector(".nav-file-title")) list.scrollTop += 400;
+        if (list.scrollTop > before) state.during++;
+        if (now - begun < 1500) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      const { orbit } = w.app.plugins.plugins.orbit.running;
+      w.expanding = orbit.me.call(orbit.named("split.expand-all"), { pane: "middle", open: true }).then((answer: any) => { state.took = performance.now() - begun; return answer.out.folders; });
+    });
+    const folders = await hand.run(() => (window as any).expanding);
+    await new Promise(done => setTimeout(done, 1600));
+    const { gaps, during, took } = await hand.run(() => (window as any).frames20k);
+    const sorted = [...gaps].sort((a: number, b: number) => a - b);
+    console.log("Expanded", folders, "in", took, "frames", gaps.length, "scrolled during", during, "median", sorted[gaps.length >> 1], "longest", sorted.at(-1));
+    const row = await hand.run(() => ({ rows: document.querySelectorAll('[data-orbit-pane="middle"] .tree-item-self').length,
+      icons: document.querySelectorAll("#orbit-split-head-middle [data-choice]").length, more: document.querySelector("#orbit-split-head-middle .orbit-icon-row-more")?.textContent }));
+    console.log("Mounted", row);
+    await hand.picture("open");
+    assert.ok(folders >= 500, String(folders));
+    assert.ok(during > gaps.length / 2, "the list stood still");
+    assert.ok(sorted.at(-1)! < 100, "a frame took " + sorted.at(-1));
+    assert.ok(row.icons <= 40 && row.rows < 400);
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.expand-all"), { pane: "middle", open: false });
+    });
+    await hand.until("all folded again", () => !document.querySelector('[data-orbit-pane="middle"] .nav-file-title[data-path^="Group"]'));
+  });
+} else if (scenario === "finger") {
+  step("by finger: the row is swiped, each sign has 44 px and +N opens the rest by name", async () => {
+    for (const [width, height] of [[390, 844], [820, 1180]] as const) {
+      await phone(width, height);
+      if (width === 390) await withIcons();
+      await hand.until("the row stands", selector => document.querySelector(selector), icon("Stations"));
+      await settle();
+      const row = await hand.run(() => {
+        const track = document.querySelector<HTMLElement>("#orbit-split-head-middle .orbit-icon-row-track")!, box = track.getBoundingClientRect();
+        const sizes = [...document.querySelectorAll("#orbit-split-head-middle button")].map(button => { const { width, height } = button.getBoundingClientRect(); return [Math.round(width), Math.round(height)]; });
+        return { x: box.right - 12, y: box.top + box.height / 2, room: track.scrollWidth - track.clientWidth, sizes, more: document.querySelector("#orbit-split-head-middle .orbit-icon-row-more")?.textContent ?? "" };
+      });
+      console.log("Finger", width, JSON.stringify(row));
+      await hand.picture(String(width));
+      assert.ok(row.sizes.every(([w, h]) => w! >= 44 && h! >= 44), JSON.stringify(row.sizes));
+      if (!row.room) continue;
+      await touch(row, -120);
+      await hand.until("the row has moved", () => document.querySelector("#orbit-split-head-middle .orbit-icon-row-track")!.scrollLeft > 40);
+      assert.equal(await hand.run(() => (window as any).app.workspace.leftSplit.collapsed), false, "the drawer stays open");
+      await settle();
+      await hand.clickOn("#orbit-split-head-middle .orbit-icon-row-more");
+      await hand.until("the rest by name", () => document.querySelector(".orbit-menu"));
+      await hand.picture(width + "-more");
+      const rest = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu [data-line]")].map(line => line.dataset.line!));
+      assert.ok(rest.includes("Stations"), rest.join());
+      await hand.press("Stations", "Stations");
+      await lists("only Stations", "middle", ["Stations/stations-autumn.md", "Stations/stations-spring.md"]);
+      await settle();
+      await hand.picture(width + "-chosen");
+      await hand.clickOn(icon("Stations"));
+      await hand.until("all again", () => document.querySelector('[data-orbit-pane="middle"] [data-path="Weather"]'));
+    }
   });
 } else if (scenario === "hidden") {
   step("opt-in dot folders are native, protected folders stay out, and switching off forgets only the listing", async () => {
@@ -288,7 +467,7 @@ if (scenario === "solo-private") {
   };
   step("assign a folder to a new pane, rename it, move it up and hide it", async () => {
     await sidebar();
-    await hand.press("empty pane opens manager", "Pinned");
+    await options("middle", "Manage panes");
     await hand.press("create", "Add pane");
     await editName("Reading");
     await hand.clickOn('.orbit-dialog button[role="combobox"]');
@@ -313,8 +492,7 @@ if (scenario === "solo-private") {
   step("the pane menu collapses its native folders", async () => {
     await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
     await hand.until("Notes opened", () => document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
-    await hand.press("options", "Pane options", "left", 1);
-    await hand.press("collapse", "Collapse all");
+    await options("middle", "Collapse all");
     await hand.until("Notes closed", () => !document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
   });
 } else if (scenario === "solo" || scenario === "team") {
@@ -532,14 +710,17 @@ if (scenario === "solo-private") {
     assert.ok(labels.some(t => /Switch to Agent/.test(t)) && labels.some(t => /2 (files|items)|Move 2/i.test(t)), labels.join(", "));
   });
   step("the divider resizes only; unified and split return to the same sidebar", async () => {
-    const height = () => hand.run(() => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight);
+    const height = () => hand.run(() => document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight);
+    const parts = () => hand.run(() => [...document.querySelector(".orbit-split")!.children].map(el => (el as HTMLElement).offsetHeight).join(" "));
+    console.log("Parts", await parts());
     const before = await height();
     await hand.run(() => document.querySelector<HTMLElement>('.orbit-split [role="separator"]:not([hidden])')!.focus());
     await hand.key("ArrowDown", "ArrowDown", 40);
     await hand.until("divider announces the new proportion", () => [...document.querySelectorAll(".orbit-split-height")].some(e => e.textContent?.includes("%")));
-    await hand.until("taller Files pane", before => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight > before, before);
+    await hand.until("taller Files pane", before => document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight > before, before);
     const after = await height();
     assert.ok(after - before <= 17);
+    console.log("Parts", await parts());
     assert.equal(await hand.run(() => document.querySelectorAll('[data-orbit-pane][data-folded]').length), 0);
     const drag = async (touch: boolean, delta: number) => {
       const { x, y } = await hand.run(() => {
@@ -554,9 +735,9 @@ if (scenario === "solo-private") {
       }
     };
     await drag(false, -28);
-    await hand.until("mouse adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after - 28);
+    await hand.until("mouse adjusted height", h => Math.abs(document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight - h) <= 2, after - 28);
     await drag(true, 28);
-    await hand.until("touch adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after);
+    await hand.until("touch adjusted height", h => Math.abs(document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight - h) <= 2, after);
     const toggle = () => hand.run(() => (window as any).app.commands.executeCommandById("orbit:split.toggle-unified"));
     await toggle();
     await hand.until("native Files", () => !document.querySelector('[data-orbit-pane]') && document.querySelectorAll('.nav-files-container').length === 1);
@@ -565,7 +746,7 @@ if (scenario === "solo-private") {
     await settle();
     console.log("Height", before, after, await height(), await hand.run(() =>
       [...document.querySelectorAll<HTMLElement>("[data-orbit-pane]")].map(e => [e.clientHeight, e.getAttribute("style"), e.innerText.slice(0, 100)])));
-    await hand.until("restored height", h => Math.abs((document.querySelector('[data-orbit-pane="middle"]')?.clientHeight ?? 0) - h) <= 1, after);
+    await hand.until("restored height", h => Math.abs((document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')?.offsetHeight ?? 0) - h) <= 1, after);
   });
   step("two lists and plain Files are live choices; switching off restores Files immediately", async () => {
     await setting({ "split.layout": "lists" });
@@ -693,6 +874,8 @@ if (scenario === "solo-private") {
   });
 } else {
   step("the native folder menu marks, clears and restores inheritance", async () => {
+    await sidebar();
+    await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
     const folder = "Notes";
     const openMenu = async () => {
       const at = await hand.run(folder => {

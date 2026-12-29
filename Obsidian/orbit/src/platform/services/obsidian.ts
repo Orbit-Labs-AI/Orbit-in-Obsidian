@@ -48,7 +48,8 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
-import { splitHost, type SplitHostAdapter } from "../../contracts/split.ts";
+import { listHost, splitHost, type ListHost, type SplitHostAdapter } from "../../contracts/split.ts";
+import { openPanes } from "./explorer-parts.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSplitHost } from "./split-host.ts";
 import { createMoveHost, createLinkHost } from "./split-moves.ts";
@@ -305,7 +306,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
-  const splitHostSvc = createObsidianSplitHost(app, { desktop });
+  const onScreen = openPanes();
+  const splitHostSvc = createObsidianSplitHost(app, { desktop, onScreen });
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
@@ -320,6 +322,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<SplitHostAdapter>(splitHost, splitHostSvc),
     offer(moveHost, createMoveHost(app)), offer(linkHost, createLinkHost(app)),
+    offer<ListHost>(listHost, onScreen.host),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
   if (desktop) {

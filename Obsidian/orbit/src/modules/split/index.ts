@@ -114,8 +114,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     engine.markDirty();
     engine.notify("rules");
   };
-
-  if (host?.explorer && context.has(screens)) mountSidebar(engine, context.use(screens), host.explorer);
+  const sidebar = host?.explorer && context.has(screens) ? mountSidebar(engine, context.use(screens), host.explorer) : undefined;
   if (host?.watchMeta) context.defer(host.watchMeta(path => {
     engine.classifier.forgetPath(path);
     engine.notify("kind", [path]);
@@ -430,6 +429,14 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         return { snapshot };
       },
 
+      expandAll: {
+        async run({ pane, open }) {
+          const folders = await sidebar?.unfoldAll(pane, open);
+          if (folders === undefined) throw new Refusal("missing", { zh: "这一栏现在没有显示在文件列表里。", en: "This pane isn't in the file list now." });
+          return { folders };
+        },
+      },
+
       followPaths: {
         ...review,
         do(tx, { scope, moves }) {
@@ -664,6 +671,14 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         engine.ensureDeviceState(tx);
         tx.change(deviceState, context.device, { scope: { [pane]: folder } });
         return { pane, folder };
+      },
+
+      setSort(tx, { pane, order }) {
+        const { sortOrder } = engine.ensureDeviceState(tx), sorted = pane ? [pane] : engine.readConfiguredPanes(tx).map(p => p.id);
+        tx.change(deviceState, context.device, {
+          sortOrder: { ...!pane && replaceMap(sortOrder, {}), ...Object.fromEntries(sorted.map(id => [id, order ?? null])) },
+        });
+        return { sorted };
       },
 
       status(_, eye) { return engine.status(eye); },

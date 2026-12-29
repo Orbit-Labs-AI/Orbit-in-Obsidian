@@ -93,11 +93,20 @@ export interface NoteMeta {
 }
 
 export interface ExplorerItem { readonly path: string; readonly children?: readonly ExplorerItem[] }
+export interface PaneShows { readonly folder: string | null; readonly order: SortOrder | null }
+export interface PaneList {
+  readonly head: HTMLElement;
+  readonly body: HTMLElement;
+  readonly order: string;
+  show(what: PaneShows): void;
+  unfoldAll(open: boolean, breathe: () => Promise<boolean>): Promise<number>;
+}
 export interface NativeLists {
   readonly root: ExplorerItem;
+  readonly follows?: { readonly on: boolean; toggle(): void };
   find(path: string): ExplorerItem | null;
-  attach(ids: readonly PaneId[], primary: PaneId, includes: (id: PaneId, item: ExplorerItem) => boolean): {
-    readonly panes: readonly { readonly head: HTMLElement; readonly body: HTMLElement; collapse(): void }[];
+  attach(ids: readonly PaneId[], primary: PaneId, includes: (id: PaneId, item: ExplorerItem) => boolean, hears: ListHears): {
+    readonly panes: readonly PaneList[];
     refresh(folders: ReadonlySet<string>): void;
     close(): void;
   };
@@ -805,21 +814,22 @@ export const dialogHistory = dialog({
   icon: "history", size: "large",
 });
 
-const kindMenu = (id: string, kind: string, order: number, zh: string, en: string) => way("menu", markKind, {
-  id, at: ["file", "folder", "files-multi"], group: "change", order, name: { zh, en },
+export const KIND_ICONS: Readonly<Record<AgentItemKind, string>> = { record: "scroll-text", audit: "bot-message-square" };
+const kindMenu = (id: string, kind: string, order: number, icon: string, zh: string, en: string) => way("menu", markKind, {
+  id, at: ["file", "folder", "files-multi"], group: "change", order, icon, name: { zh, en },
   input: { kind, marked: true },
 });
 
 export const menuNewFolder = way("menu", createInPane, {
   id: "split.menu-new-folder",
-  at: "folder", group: "change", order: 31,
+  at: "folder", group: "change", order: 31, icon: "folder-plus",
   name: { zh: "在此新建文件夹", en: "New folder here" },
   input: { kind: "folder" },
 });
 
 export const menuNewNote = way("menu", createInPane, {
   id: "split.menu-new-note",
-  at: "folder", group: "change", order: 30,
+  at: "folder", group: "change", order: 30, icon: "square-pen",
   name: { zh: "在此新建笔记", en: "New note here" },
   input: { kind: "note" },
 });
@@ -828,7 +838,7 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
   const logs = kind === "record";
   return way("menu", toggleKindVisibility, {
     id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
-    at: "folder", group: "open", order: logs ? 22 : 23,
+    at: "folder", group: "open", order: logs ? 22 : 23, icon: KIND_ICONS[kind],
     name: {
       zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
       en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
@@ -839,14 +849,14 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
-  at: ["file", "folder", "files-multi"], group: "change", order: 42,
+  at: ["file", "folder", "files-multi"], group: "change", order: 42, icon: "bot",
   name: { zh: "切换到 Agent 分区", en: "Switch to Agent file section" },
   input: { section: "agent" },
 });
 
 export const menuSwitchHuman = way("menu", switchSection, {
   id: "split.menu-switch-human",
-  at: ["file", "folder", "files-multi"], group: "change", order: 43,
+  at: ["file", "folder", "files-multi"], group: "change", order: 43, icon: "user",
   name: { zh: "切换到人工分区", en: "Switch to Human file section" },
   input: { section: "human" },
 });
@@ -864,9 +874,9 @@ export interface ListHears {
   drop?(pane: PaneId, place: ListPlace, what: Dragged): void;
   paste?(pane: PaneId, place: ListPlace, what: { readonly paths: readonly string[]; readonly cut: boolean }): Promise<readonly string[]>;
   order?(rows: readonly ListRow[]): readonly ListRow[];
+  sorted?(): void;
 }
 export interface ListHost {
-  dropTarget(el: HTMLElement, place: ListPlace, hears: ListHears): () => void;
   watchReveal(route: (path: string) => Promise<boolean>): () => void;
   select(pane: PaneId, paths: readonly string[]): void;
   unfold(pane: PaneId, folder: string, open: boolean): void;
@@ -935,9 +945,12 @@ export const dialogMoveTo = dialog({
 export const setSort = operation({
   id: "split.set-sort", feature: "split.pane-options", does: "write", agent: "may", silent: true,
   name: { zh: "更改一栏的排序", en: "Sort a pane" },
-  what: { zh: "更改一栏在这台设备上的排序方式，其他栏不变。", en: "Changes how one pane is sorted on this device; the others stay as they are." },
-  input: shape({ pane: paneIdText, order: sortOrderType }),
-  output: shape({ pane: paneIdText, order: sortOrderType }),
+  what: {
+    zh: "更改一栏在这台设备上的排序方式，其他栏不变。不写排序方式时，跟随 Obsidian 文件列表的排序；不写栏时，对所有栏生效。",
+    en: "Changes how one pane is sorted on this device; the others stay as they are. Without an order it is sorted like Obsidian's file list; without a pane this holds for all panes.",
+  },
+  input: shape({ pane: maybe(paneIdText), order: maybe(sortOrderType) }),
+  output: shape({ sorted: list(paneIdText, 32) }),
   writes: [writes(deviceState, { create: true, fields: ["sortOrder"] })],
 });
 
@@ -964,7 +977,6 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
 }
 
 export const splitToBuild = {
-  strip: { operations: { expandAll, setSort } },
   dragging: {
     gives: [
       dialogMoveTo,
@@ -1005,10 +1017,10 @@ export const splitModule = contract({
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
   collections: [deviceRules, deviceState, moves, panes, places, snapshots, vaultRules],
   operations: {
-    applyLocalRules, continueMove, copyFiles, createInPane, createSnapshot, followPaths, importRules, inspectPath,
+    applyLocalRules, continueMove, copyFiles, createInPane, createSnapshot, expandAll, followPaths, importRules, inspectPath,
     keepMove, keepPrevious, listHistory, listPanes, markKind, moveFiles,
     moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
-    status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLast, undoLastChange, undoMove,
+    setSort, status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLast, undoLastChange, undoMove,
     updatePane, updateRules,
   },
   events: [panesChanged, placeChanged, rulesChanged],
@@ -1022,12 +1034,12 @@ export const splitModule = contract({
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
-    kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
-    kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
-    kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
+    kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
+    kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
+    kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     menuNewFolder,
     menuNewNote,
-    kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
+    kindMenu("split.menu-ordinary", "ordinary", 47, "file", "取消标记，设为普通项目", "Clear mark and make ordinary"),
     visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
