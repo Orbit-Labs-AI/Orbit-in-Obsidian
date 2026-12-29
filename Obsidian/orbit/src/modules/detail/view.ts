@@ -1,9 +1,10 @@
 import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
 import { repeatWords } from "../../shared/days/repeat.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { deletionOf, endOf, newsOf, questionWords } from "../../shared/question.ts";
 import {
@@ -560,19 +561,32 @@ export class PageView extends View {
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
   readonly #restoredStep = state<string | null>(null);
   #stepComposer: ComposerHandle | null = null;
+  readonly #identity = state<IdentityReads | undefined>(undefined);
+  readonly #identityTick = state(0);
   form: DetailForm | null = null;
 
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
       data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen) => page.make(name, words, event, seen ?? undefined),
-      choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
+      choices: name => page.choices(name), nameOf: (name, value) => { void this.#identityTick.value; void this.#identity.value; return page.code.nameOf(name, value, stay); },
       problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
     this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
     const { drafts } = this;
     life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
+    if (typeof stay.items === "function") {
+      life.own(stay.items(identityReads, items => {
+        const item = items[0];
+        if (!item) { this.#identity.value = undefined; return; }
+        if (item.code) { this.#identity.value = item.code; return; }
+        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
+      }));
+    }
+    if (typeof stay.on === "function") {
+      stay.on(identityChanged, () => { this.#identityTick.value += 1; });
+    }
   }
 
   path(): Child {
@@ -625,6 +639,16 @@ export class PageView extends View {
     } });
   }
 
+  #author(input: AuthorInput) {
+    void this.#identityTick.value;
+    const { stay } = this.page;
+    return nameAuthor(input, {
+      me: stay.me,
+      workspace: this.workspace,
+      identity: this.#identity.value,
+      nameOf: id => stay.nameOf(id),
+    });
+  }
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
@@ -632,8 +656,10 @@ export class PageView extends View {
       const time = new Date(at);
       return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
     })() : null;
-    if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
-    const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
+    if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
+    const named = this.#author(stamp);
+    if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
+    const who = authorLabel(named);
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
   version({ path, field }: Rival, { value }: Version): Words {
@@ -669,7 +695,7 @@ export class PageView extends View {
   readonly #other = state(true);
 
   lineWords(line: Line): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? authorLabel(this.#author({ person: one.person })) : one.title])));
   }
   line(line: Line, at: number): Child {
     const items = Object.values(line.with ?? {}).flatMap(one => typeof one === "object" && "item" in one ? [one] : []), said = this.lineWords(line);
