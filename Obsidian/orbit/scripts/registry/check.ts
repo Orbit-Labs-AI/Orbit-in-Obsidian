@@ -1,6 +1,6 @@
 import type {
   ContractLike, Declaration, Feature, FeatureId, FeatureView, ItemView, Kind,
-  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, RenamedLivesOn, Solo, SuccessorRef, Takeover, TestState,
+  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, RenamedLivesOn, Solo, SuccessorRef, SuccessorValue, Takeover, TestState,
 } from "./types.ts";
 import { kinds, platforms } from "./types.ts";
 import { taggedFeatures } from "../../test/kit/features.ts";
@@ -134,17 +134,157 @@ export function hasDeclaredSymbol(source: string, symbol: string): boolean {
   return dotted.test(stripped);
 }
 
-export function fixedPartOf(key: OldKey): string {
+const oldSettingsFile = /^Obsidian\/orbit\/src\/shared\/old-settings[^/]*\.ts$/;
+const transferPlacesFile = "Obsidian/orbit/src/modules/transfer/places.ts";
+
+function isDroppedListReader(file: string, sym: string): boolean {
+  const base = sym.split(".")[0] ?? "";
+  if (oldSettingsFile.test(file) && /^DROPPED(?:_|$)/.test(base)) return true;
+  if (file === transferPlacesFile && base === "left") return true;
+  return false;
+}
+
+function scanDelimited(source: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  let i = start;
+  let prev = "";
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < source.length) {
+        const c = source[i]!;
+        i++;
+        if (c === "\\" && i < source.length) { i++; continue; }
+        if (c === quote) break;
+      }
+      prev = quote;
+      continue;
+    }
+    if (ch === "/" && (!prev || "=([,:;!&|?{}+-*/%^~<>".includes(prev))) {
+      i++;
+      let inClass = false;
+      while (i < source.length) {
+        const c = source[i]!;
+        i++;
+        if (c === "\\" && i < source.length) { i++; continue; }
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) break;
+        else if (c === "\n") break;
+      }
+      prev = "/";
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    if (!/\s/.test(ch)) prev = ch;
+    i++;
+  }
+  return source.length;
+}
+
+function splitDroppedBlocks(file: string, stripped: string): { active: string; dropped: string } {
+  if (!oldSettingsFile.test(file) && file !== transferPlacesFile) {
+    return { active: stripped, dropped: "" };
+  }
+  const ranges: [number, number][] = [];
+  if (oldSettingsFile.test(file)) {
+    const re = /\b(?:export\s+)?const\s+DROPPED(?:_[A-Z0-9_]*)?\b[^=]*=\s*\[/g;
+    for (let m = re.exec(stripped); m !== null; m = re.exec(stripped)) {
+      const openIdx = m.index + m[0].length - 1;
+      const endIdx = scanDelimited(stripped, openIdx, "[", "]");
+      ranges.push([m.index, endIdx]);
+      re.lastIndex = endIdx;
+    }
+  } else {
+    let i = 0;
+    let prev = "";
+    while (i < stripped.length) {
+      const ch = stripped[i]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < stripped.length) {
+          const c = stripped[i]!;
+          i++;
+          if (c === "\\" && i < stripped.length) { i++; continue; }
+          if (c === quote) break;
+        }
+        prev = quote;
+        continue;
+      }
+      if (ch === "/" && (!prev || "=([,:;!&|?{}+-*/%^~<>".includes(prev))) {
+        i++;
+        let inClass = false;
+        while (i < stripped.length) {
+          const c = stripped[i]!;
+          i++;
+          if (c === "\\" && i < stripped.length) { i++; continue; }
+          if (c === "[") inClass = true;
+          else if (c === "]") inClass = false;
+          else if (c === "/" && !inClass) break;
+          else if (c === "\n") break;
+        }
+        prev = "/";
+        continue;
+      }
+      if (stripped.startsWith("left", i)) {
+        const before = i > 0 ? stripped[i - 1]! : "";
+        const afterWord = stripped[i + 4] ?? "";
+        if (!/[A-Za-z0-9_$.]/.test(before) && !/[A-Za-z0-9_$]/.test(afterWord)) {
+          const prefix = stripped.slice(Math.max(0, i - 20), i);
+          let j = i + 4;
+          while (j < stripped.length && /\s/.test(stripped[j]!)) j++;
+          if (stripped[j] === "(" && !/\b(?:const|let|var|function)\s+$/.test(prefix)) {
+            const endIdx = scanDelimited(stripped, j, "(", ")");
+            ranges.push([i, endIdx]);
+            i = endIdx;
+            prev = ")";
+            continue;
+          }
+        }
+      }
+      if (!/\s/.test(ch)) prev = ch;
+      i++;
+    }
+  }
+  if (!ranges.length) return { active: stripped, dropped: "" };
+  let active = "";
+  let dropped = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    active += stripped.slice(cursor, start) + " ";
+    dropped += stripped.slice(start, end) + "\n";
+    cursor = end;
+  }
+  active += stripped.slice(cursor);
+  return { active, dropped };
+}
+
+function containsKey(source: string, fixed: string): boolean {
+  return source.includes(fixed) || source.replace(/\\([/.])/g, "$1").includes(fixed);
+}
+
+function literalPartsOf(key: OldKey): readonly string[] {
   const parsed = parseOldKey(key);
-  if (!parsed) return "";
-  if (parsed.kind !== "record") return parsed.id;
+  if (!parsed) return [];
+  if (parsed.kind !== "record") return [parsed.id];
   const trimmed = parsed.id.replace(/^<config>\/plugins\//, "");
   const parts = trimmed
     .split(/<[^>]+>/)
     .map(p => p.replace(/^\/+|\/+$/g, ""))
     .filter(p => p.length > 0);
   const nonExt = parts.filter(p => !/^\.[a-z0-9]+$/i.test(p));
-  const pool = nonExt.length ? nonExt : parts;
+  return nonExt.length ? nonExt : parts;
+}
+
+export function fixedPartOf(key: OldKey): string {
+  const pool = literalPartsOf(key);
   return [...pool].sort((a, b) => b.length - a.length)[0] ?? "";
 }
 
@@ -811,7 +951,8 @@ export function check(input: RegistryInput, release = false) {
       if (targets.length || why !== undefined || source !== undefined) {
         errors.push(`${key}: lives-on rows use reader, test, and optional successor (not to, why, or source)`);
       }
-      let readerSource: string | null = null;
+      let readerActive: string | null = null;
+      let readerDropped = "";
       let testSource: string | null = null;
       if (!text(reader)) {
         errors.push(`${key}: lives-on row requires reader as "<file>#<symbol>"`);
@@ -821,12 +962,19 @@ export function check(input: RegistryInput, release = false) {
         const sym = hash > 0 ? reader.slice(hash + 1) : "";
         if (hash < 0 || reader.indexOf("#", hash + 1) >= 0 || !safeRepoPath(file) || !file.startsWith("Obsidian/orbit/src/") || !/\.(?:ts|tsx|mts|js|mjs)$/.test(file) || !symbolShape.test(sym)) {
           errors.push(`${key}: reader "${reader}" must be "Obsidian/orbit/src/<file>#<symbol>"`);
+        } else if (isDroppedListReader(file, sym)) {
+          errors.push(`${key}: reader "${reader}" points to a dropped-item list, not an active reader`);
         } else if (readFile) {
           const raw = readFile(file);
           if (raw === null) {
             errors.push(`${key}: reader file "${file}" does not exist in the repository`);
           } else {
-            readerSource = readStripped(file);
+            const stripped = readStripped(file);
+            if (stripped !== null) {
+              const split = splitDroppedBlocks(file, stripped);
+              readerActive = split.active;
+              readerDropped = split.dropped;
+            }
             if (!hasDeclaredSymbol(raw, sym)) {
               errors.push(`${key}: reader symbol "${sym}" is not declared in "${file}"`);
             }
@@ -853,23 +1001,53 @@ export function check(input: RegistryInput, release = false) {
         }
       }
       let validSuccessor = false;
+      let normalizedSuccessor: SuccessorValue | undefined;
       if (successor !== undefined) {
-        if (!text(successor) || !hasRegisteredSuccessor(successor)) {
+        if (Array.isArray(successor)) {
+          if (!successor.length) {
+            errors.push(`${key}: successor list cannot be empty`);
+          } else {
+            const seenSucc = new Set<string>();
+            let allOk = true;
+            for (const item of successor) {
+              if (!text(item) || !hasRegisteredSuccessor(item)) {
+                errors.push(`${key}: successor "${String(item)}" is not a declared item or feature`);
+                allOk = false;
+              } else if (seenSucc.has(item)) {
+                errors.push(`${key}: duplicate successor "${item}"`);
+                allOk = false;
+              } else {
+                seenSucc.add(item);
+              }
+            }
+            if (allOk) {
+              validSuccessor = true;
+              normalizedSuccessor = successor as readonly SuccessorRef[];
+            }
+          }
+        } else if (!text(successor) || !hasRegisteredSuccessor(successor)) {
           errors.push(`${key}: successor "${String(successor)}" is not a declared item or feature`);
         } else {
           validSuccessor = true;
+          normalizedSuccessor = successor;
         }
       }
       const fixed = fixedPartOf(key as OldKey);
-      const hasLiteral = Boolean(fixed) && Boolean(readerSource?.includes(fixed) || testSource?.includes(fixed));
-      if (readFile && readerSource !== null && testSource !== null && !hasLiteral) {
+      const droppedPart = readFile && readerActive !== null && readerDropped
+        ? literalPartsOf(key as OldKey).find(part => !containsKey(readerActive!, part) && containsKey(readerDropped, part))
+        : undefined;
+      if (droppedPart) {
+        errors.push(`${key}: reader "${reader}" only lists "${droppedPart}" as dropped/left, not as an active reader`);
+      }
+      const hasLiteral = Boolean(fixed) && Boolean(readerActive?.includes(fixed) || testSource?.includes(fixed));
+      if (readFile && readerActive !== null && testSource !== null && !hasLiteral) {
         if (!validSuccessor) {
           errors.push(`${key}: fixed part "${fixed}" does not appear in reader or test; name a registered successor`);
         } else if (known(key as OldKey)) {
-          renamedLivesOn.push({ old: key as OldKey, successor: successor!, reader: reader!, test: testRef! });
+          renamedLivesOn.push({ old: key as OldKey, successor: normalizedSuccessor!, reader: reader!, test: testRef! });
         }
       } else if (validSuccessor && known(key as OldKey)) {
-        renamedLivesOn.push({ old: key as OldKey, successor: successor!, reader: reader ?? "", test: testRef ?? "" });
+        renamedLivesOn.push({ old: key as OldKey, successor: normalizedSuccessor!, reader: reader ?? "", test: testRef ?? "" });
       }
       claim(key as OldKey, "old.jsonl", {
         from: key as OldKey,

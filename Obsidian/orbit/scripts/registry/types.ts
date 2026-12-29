@@ -146,19 +146,20 @@ export type Module = Name & {
 };
 
 export type SuccessorRef = Ref | `feature:${FeatureId}`;
+export type SuccessorValue = SuccessorRef | readonly SuccessorRef[];
 export type Old = {
   readonly old: string;
   readonly to?: FeatureId | readonly FeatureId[];
   readonly why?: string;
   readonly reader?: string;
   readonly test?: string;
-  readonly successor?: SuccessorRef;
+  readonly successor?: SuccessorValue;
   readonly source?: string;
   readonly fromContract?: true;
 };
 export type RenamedLivesOn = {
   readonly old: OldKey;
-  readonly successor: SuccessorRef;
+  readonly successor: SuccessorValue;
   readonly reader: string;
   readonly test: string;
 };
@@ -171,7 +172,7 @@ export type ToolEntry = Name & {
 
 export type Takeover = { readonly from: OldKey } & (
   | { readonly to: Ref | `feature:${FeatureId}` | readonly `feature:${FeatureId}`[] }
-  | { readonly reader: string; readonly test: string; readonly successor?: SuccessorRef }
+  | { readonly reader: string; readonly test: string; readonly successor?: SuccessorValue }
   | { readonly why: string; readonly source?: string }
 );
 export type TestState = "named" | "passed";

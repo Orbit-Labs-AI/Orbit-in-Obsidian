@@ -699,3 +699,168 @@ test("lives-on rows verify reader files, declared symbols, test probes, fixed-pa
     assert.match(res.errors.join("\n"), expected, label);
   }
 });
+
+test("lives-on checker refuses dropped-item lists (DROPPED_SETTINGS and places.ts left) and accepts list successors", () => {
+  const files = new Map<string, string>([
+    ["Obsidian/orbit/src/shared/old-settings.ts", [
+      'export const DROPPED_SETTINGS = [{ plugin: "orbit-notify", key: "bulletinOnStart", reason: "remembered-instead" }, { plugin: "orbit-projects", key: "openIn", reason: "remembered-instead" }] as const;',
+      'export function readLegacyProjectRoot(value: unknown) { return typeof value === "string" ? value : "projectRoot"; }',
+    ].join("\n")],
+    ["Obsidian/orbit/src/shared/old-settings-workspace.ts", [
+      'export const DROPPED_WORKSPACE_SETTINGS = [{ plugin: "orbit-sync", key: "signersPin", reason: "record-not-setting" }] as const;',
+    ].join("\n")],
+    ["Obsidian/orbit/src/modules/transfer/places.ts", [
+      'const read = (id: string, at: RegExp, by: string) => ({ id, at, by });',
+      'const left = (id: string, at: RegExp) => ({ id, at });',
+      'export const oldPlaces = [',
+      '  read("team-settings", /^Collaboration\\/team\\/scope\\.json$/, "transfer.retry"),',
+      '  read("told", /^orbit-notify\\/delivery\\//, "inbox.take-over"),',
+      '  left("caches", /^orbit-notify\\/delivery\\/.+cursors\\.json$/),',
+      '  left("canvases", /^Collaboration\\/records\\/canvases\\//),',
+      '];',
+    ].join("\n")],
+    ["Obsidian/orbit/src/modules/shelf/split-op.ts", "export function splitPinOps() { return true; }\n"],
+    ["Obsidian/orbit/test/modules/shelf/dropped.test.ts", [
+      'import { test } from "node:test";',
+      'test("legacy settings and places", () => {',
+      '  const samples = ["bulletinOnStart", "signersPin", "projectRoot", "Collaboration/team/scope.json", "cursors.json", "Collaboration/records/canvases"];',
+      '  return samples.length;',
+      '});',
+    ].join("\n")],
+    ["Obsidian/orbit/test/modules/shelf/split-op.test.ts", [
+      'import { test } from "node:test";',
+      'test("covers split successor operations", () => {});',
+    ].join("\n")],
+  ]);
+  const readFile = (p: string) => files.get(p) ?? null;
+
+  const rejected: readonly [string, Record<string, unknown>, RegExp][] = [
+    [
+      "DROPPED_SETTINGS cited directly",
+      {
+        old: "team/orbit-notify/setting/bulletinOnStart",
+        reader: "Obsidian/orbit/src/shared/old-settings.ts#DROPPED_SETTINGS",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+      },
+      /dropped-item list/,
+    ],
+    [
+      "DROPPED_WORKSPACE_SETTINGS cited directly",
+      {
+        old: "team/orbit-sync/setting/signersPin",
+        reader: "Obsidian/orbit/src/shared/old-settings-workspace.ts#DROPPED_WORKSPACE_SETTINGS",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+      },
+      /dropped-item list/,
+    ],
+    [
+      "real function in old-settings.ts cited for key that only stands in DROPPED_SETTINGS",
+      {
+        old: "team/orbit-notify/setting/bulletinOnStart",
+        reader: "Obsidian/orbit/src/shared/old-settings.ts#readLegacyProjectRoot",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+        successor: "operation:shelf.pin",
+      },
+      /only lists "bulletinOnStart" as dropped\/left/,
+    ],
+    [
+      "places.ts left helper cited directly",
+      {
+        old: "team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/cursors.json",
+        reader: "Obsidian/orbit/src/modules/transfer/places.ts#left",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+      },
+      /dropped-item list/,
+    ],
+    [
+      "places.ts oldPlaces cited for record that only stands in left(...)",
+      {
+        old: "team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/cursors.json",
+        reader: "Obsidian/orbit/src/modules/transfer/places.ts#oldPlaces",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+      },
+      /only lists "cursors\.json" as dropped\/left/,
+    ],
+    [
+      "places.ts oldPlaces cited for canvases record that only stands in left(...) even with successor",
+      {
+        old: "team/orbit-board/record/Collaboration/records/canvases/<uuid>.canvas",
+        reader: "Obsidian/orbit/src/modules/transfer/places.ts#oldPlaces",
+        test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+        successor: "feature:shelf.pin",
+      },
+      /only lists "Collaboration\/records\/canvases" as dropped\/left/,
+    ],
+    [
+      "empty successor list",
+      {
+        old: "team/demo/operation/legacy.split",
+        reader: "Obsidian/orbit/src/modules/shelf/split-op.ts#splitPinOps",
+        test: "Obsidian/orbit/test/modules/shelf/split-op.test.ts#covers split successor operations",
+        successor: [],
+      },
+      /successor list cannot be empty/,
+    ],
+    [
+      "successor list with unregistered member",
+      {
+        old: "team/demo/operation/legacy.split",
+        reader: "Obsidian/orbit/src/modules/shelf/split-op.ts#splitPinOps",
+        test: "Obsidian/orbit/test/modules/shelf/split-op.test.ts#covers split successor operations",
+        successor: ["operation:shelf.pin", "operation:shelf.ghost"],
+      },
+      /successor "operation:shelf\.ghost" is not a declared item or feature/,
+    ],
+    [
+      "duplicate successor in list",
+      {
+        old: "team/demo/operation/legacy.split",
+        reader: "Obsidian/orbit/src/modules/shelf/split-op.ts#splitPinOps",
+        test: "Obsidian/orbit/test/modules/shelf/split-op.test.ts#covers split successor operations",
+        successor: ["operation:shelf.pin", "operation:shelf.pin"],
+      },
+      /duplicate successor "operation:shelf\.pin"/,
+    ],
+  ];
+
+  for (const [label, row, expected] of rejected) {
+    const ctx = sample();
+    ctx.input.released.add(row["old"] as OldKey);
+    ctx.input.old.push(row);
+    const res = check({ ...ctx.input, readFile } as unknown as RegistryInput, true);
+    assert.match(res.errors.join("\n"), expected, label);
+  }
+
+  const accepted = sample();
+  accepted.input.released.add("team/orbit-board/setting/projectRoot");
+  accepted.input.released.add("team/orbit-board/record/Collaboration/team/scope.json");
+  accepted.input.released.add("team/demo/operation/legacy.split");
+  accepted.input.old.push(
+    {
+      old: "team/orbit-board/setting/projectRoot",
+      reader: "Obsidian/orbit/src/shared/old-settings.ts#readLegacyProjectRoot",
+      test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+    },
+    {
+      old: "team/orbit-board/record/Collaboration/team/scope.json",
+      reader: "Obsidian/orbit/src/modules/transfer/places.ts#oldPlaces",
+      test: "Obsidian/orbit/test/modules/shelf/dropped.test.ts#legacy settings and places",
+    },
+    {
+      old: "team/demo/operation/legacy.split",
+      reader: "Obsidian/orbit/src/modules/shelf/split-op.ts#splitPinOps",
+      test: "Obsidian/orbit/test/modules/shelf/split-op.test.ts#covers split successor operations",
+      successor: ["operation:shelf.pin", "operation:shelf.unpin"],
+    },
+  );
+  const okRes = check({ ...accepted.input, readFile } as unknown as RegistryInput, true);
+  assert.deepEqual(okRes.errors, []);
+  assert.deepEqual(okRes.renamedLivesOn, [
+    {
+      old: "team/demo/operation/legacy.split",
+      successor: ["operation:shelf.pin", "operation:shelf.unpin"],
+      reader: "Obsidian/orbit/src/modules/shelf/split-op.ts#splitPinOps",
+      test: "Obsidian/orbit/test/modules/shelf/split-op.test.ts#covers split successor operations",
+    },
+  ]);
+});

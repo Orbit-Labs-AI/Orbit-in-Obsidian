@@ -50,7 +50,8 @@ async function main() {
     if (result.renamedLivesOn.length) {
       console.error(`renamed lives-on rows requiring audit (${result.renamedLivesOn.length}):`);
       for (const row of result.renamedLivesOn) {
-        console.error(`  ${row.old} -> ${row.successor} [reader: ${row.reader}; test: ${row.test}]`);
+        const succ = Array.isArray(row.successor) ? row.successor.join(", ") : row.successor;
+        console.error(`  ${row.old} -> ${succ} [reader: ${row.reader}; test: ${row.test}]`);
       }
     }
     process.exitCode = 1;
@@ -82,7 +83,8 @@ async function main() {
       if (result.renamedLivesOn.length) {
         console.log(`renamed lives-on (${result.renamedLivesOn.length}):`);
         for (const row of result.renamedLivesOn) {
-          console.log(`  ${row.old} -> ${row.successor} [reader: ${row.reader}; test: ${row.test}]`);
+          const succ = Array.isArray(row.successor) ? row.successor.join(", ") : row.successor;
+          console.log(`  ${row.old} -> ${succ} [reader: ${row.reader}; test: ${row.test}]`);
         }
       }
       console.log(`proof: ${summary.proofReader}`);
