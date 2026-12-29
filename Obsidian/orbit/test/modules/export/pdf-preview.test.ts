@@ -7,6 +7,8 @@ import { PREVIEW_CANVASES_MAX, PREVIEW_CANVAS_MAX_PIXELS, PdfPreview } from "../
 const PAGES = 100;
 const A4_POINTS = Object.freeze({ width: 595, height: 842 });
 const WIDE_SLOT_PX = 4000;
+const NARROW_POINTS = Object.freeze({ width: 227, height: 842 });
+const NARROW_PLACE_PX = 320;
 const CARD_POINTS = Object.freeze({ width: 255, height: 142 });
 const CARD_SLOT_PX = 390;
 const CARDS_IN_VIEW = 14;
@@ -24,7 +26,6 @@ class FakeElement {
   clientWidth = 0;
   scrollTop = 0;
   scrollLeft = 0;
-  scrollWidth = 1000;
   tabIndex = -1;
   width = 0;
   height = 0;
@@ -46,11 +47,12 @@ class FakeElement {
   }
 
   get className() { return [...this.classes].join(" "); }
+  get scrollHeight() { return this.children.reduce((sum, child) => sum + laidOut(child, this).height, 0); }
+  get scrollWidth() { return this.children.reduce((most, child) => Math.max(most, laidOut(child, this).width), 0); }
   set className(val: string) {
     this.classes.clear();
     for (const part of val.split(" ").filter(Boolean)) this.classes.add(part);
   }
-  get scrollHeight() { return 1000; }
   append(...children: FakeElement[]) {
     for (const child of children) {
       child.remove();
@@ -85,6 +87,14 @@ class FakeElement {
   }
 }
 
+/** The table of sheets as dialog.css lays it out where the place is narrower than the sheets: one sheet wide, each as high as its paper. */
+function laidOut(pages: FakeElement, place: FakeElement): { width: number; height: number } {
+  const sheet = Math.min(parseFloat(String(pages.style["--orbit-export-wide"])), place.clientWidth), tall = sheet / Number(pages.style["--orbit-export-ratio"]);
+  const count = pages.children.length;
+  if (place.hasAttribute("data-close")) return { width: sheet, height: count * (tall + 18) + (count - 1) * 26 };
+  return { width: count * sheet + (count - 1) * 26, height: tall + 44 };
+}
+
 interface FakeObserver {
   callback: (entries: { target: FakeElement; isIntersecting: boolean }[]) => void;
   targets: FakeElement[];
@@ -99,9 +109,9 @@ interface FakeDocument {
   createElement(tag: string): FakeElement;
 }
 
-function previewEnvironment(opts: { slotWidth?: number; points?: { width: number; height: number } } = {}) {
+function previewEnvironment(opts: { slotWidth?: number; points?: { width: number; height: number }; pages?: number } = {}) {
   const slotWidth = opts.slotWidth ?? 810;
-  const points = opts.points ?? A4_POINTS;
+  const paper = { points: opts.points ?? A4_POINTS, pages: opts.pages ?? PAGES };
   const observers: FakeObserver[] = [];
   const createdTags: string[] = [];
 
@@ -132,20 +142,21 @@ function previewEnvironment(opts: { slotWidth?: number; points?: { width: number
   };
 
   const page = {
-    getViewport: ({ scale }: { scale: number }) => ({ width: points.width * scale, height: points.height * scale }),
+    getViewport: ({ scale }: { scale: number }) => ({ width: paper.points.width * scale, height: paper.points.height * scale }),
     render: () => ({ promise: Promise.resolve() }),
   };
-  const pdf = { numPages: PAGES, getPage: async () => page, destroy() {} };
+  const pdf = { get numPages() { return paper.pages; }, getPage: async () => page, destroy() {} };
   const loadPdfJs = async (): Promise<PdfJsLib> => ({
     getDocument: () => ({ promise: Promise.resolve(pdf) }),
   });
   const container = new FakeElement("div", doc);
+  container.clientWidth = slotWidth;
   const life = new Life({ win: state(doc.defaultView as never), clock: { now: () => 0, after: () => () => {} }, report: error => { throw error; } });
   const pressed: [page: number, through: boolean][] = [];
   const preview = new PdfPreview(container as unknown as HTMLElement, life, loadPdfJs, (page, through) => { pressed.push([page, through]); });
   /** The view has come to these pages, or has left them. */
   const see = (pages: readonly number[], isIntersecting = true) => { for (const page of pages) observers[page]!.callback([{ target: observers[page]!.targets[0]!, isIntersecting }]); };
-  return { container, observers, preview, life, see, createdTags, pressed };
+  return { container, observers, preview, life, see, createdTags, pressed, paper };
 }
 
 const heldPixels = (container: FakeElement) =>
@@ -206,6 +217,26 @@ describe("the PDF preview", () => {
     assert.deepEqual([container.hasAttribute("data-some"), slot.hasAttribute("data-left-out"), number.attributes.get("aria-checked")], [true, true, "false"]);
     preview.choose(null);
     assert.deepEqual([container.hasAttribute("data-some"), slot.hasAttribute("data-left-out"), number.attributes.get("aria-checked")], [false, false, "true"]);
+  });
+
+  it("a change of paper on a narrow look keeps the pages left out and the place in the document, to a tall paper and back", { tags: ["export.pdf-paper"] }, async () => {
+    const { container, preview, paper } = previewEnvironment({ slotWidth: NARROW_PLACE_PX, pages: 3 });
+    const leftOut = () => container.querySelectorAll(".orbit-export-page").filter(slot => slot.hasAttribute("data-left-out")).map(slot => slot.dataset.page);
+    const share = () => container.hasAttribute("data-close") ? container.scrollTop / container.scrollHeight : container.scrollLeft / container.scrollWidth;
+    await preview.show(new Uint8Array(1));
+    preview.choose(page => page !== 2);
+    container.scrollLeft = container.scrollWidth / 2;
+    paper.points = NARROW_POINTS;
+    paper.pages = 5;
+    await preview.show(new Uint8Array(1));
+    assert.deepEqual([container.hasAttribute("data-tall"), container.hasAttribute("data-close"), container.hasAttribute("data-some"), leftOut()], [true, true, true, ["2"]]);
+    assert.ok(Math.abs(share() - 0.5) < 1e-6, `half way through 3 sheets, the reader is ${share()} of the way through 5, not 0.5`);
+    container.scrollTop = container.scrollHeight / 2;
+    paper.points = A4_POINTS;
+    paper.pages = 3;
+    await preview.show(new Uint8Array(1));
+    assert.deepEqual([container.hasAttribute("data-tall"), container.hasAttribute("data-close"), container.hasAttribute("data-some"), leftOut()], [false, false, true, ["2"]]);
+    assert.ok(Math.abs(share() - 0.5) < 1e-6, `half way through 5 sheets, the reader is ${share()} of the way through 3, not 0.5`);
   });
 
   it("draws with the window it stands in, numbers every page, and leaves no observer and no page behind", async () => {

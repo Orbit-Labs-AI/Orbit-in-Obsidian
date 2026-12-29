@@ -85,6 +85,7 @@ export const outcomes = collection({
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
   quiet: ["state", "destination", "left", "back", "routes", "returning"],
+  replaces: ["team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json", "personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json"],
 });
 
 const linked = shape({
@@ -111,6 +112,7 @@ export const impact = operation({
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
+  replaces: ["team/orbit-identity/operation/lifecycle.impact", "personal/orbit-personal/operation/lifecycle.impact"],
 });
 
 const confirmed = {
@@ -295,6 +297,7 @@ export interface NoteLinks {
   leads(link: string, from: string): string | null;
   follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
   write(path: string, from: string): string;
+  markdown?(path: string, from: string): string | null;
   watch(changed: () => void): Stop;
   remember?(paths: readonly string[]): Promise<unknown>;
   repair?(

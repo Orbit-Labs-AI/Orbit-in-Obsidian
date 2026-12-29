@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { assertLocalBudget } from "../../../kit/timing.ts";
+import { assertSteps, countSteps } from "../../../kit/count-steps.ts";
 import {
   DAY_MS,
   countDecision,
@@ -78,36 +78,14 @@ function buildWorkload(decisionCount: number, ballotsPerDecision: number) {
 }
 
 describe("scale benchmark without caches", () => {
-  it("counts 1,000 decisions with 10 ballots each in under 20 ms without caches", t => {
+  it("counts 1,000 decisions with 10 ballots each by looking at every ballot a few times only, without caches", t => {
     const { decisions, grouped } = buildWorkload(1000, 10);
     const opts = { now: BASE + 6 * HOUR };
 
-    for (let i = 0; i < decisions.length; i++) countDecision(decisions[i]!, grouped[i]!, opts);
-
-    const directWall: number[] = [];
-    const directCpu: number[] = [];
-    let totalVoters = 0;
-
-    for (let run = 0; run < 5; run++) {
-      const cpuD0 = process.cpuUsage();
-      const wallD0 = performance.now();
-      let voters = 0;
-      for (let i = 0; i < decisions.length; i++) {
-        voters += countDecision(decisions[i]!, grouped[i]!, opts).tally.voters;
-      }
-      directWall.push(performance.now() - wallD0);
-      const cpuD = process.cpuUsage(cpuD0);
-      directCpu.push((cpuD.user + cpuD.system) / 1000);
-      totalVoters = voters;
-    }
-
-    directWall.sort((a, b) => a - b);
-    directCpu.sort((a, b) => a - b);
-
-    assert.ok(totalVoters > 0);
-    t.diagnostic(
-      `1,000 decisions x 10 ballots (no cache, median of 5): direct wall=${directWall[2]!.toFixed(2)} ms / cpu=${directCpu[2]!.toFixed(2)} ms`,
-    );
-    assertLocalBudget(t, directCpu[2]!, 20, "1,000 decisions x 10 ballots CPU median");
+    const steps = countSteps();
+    let voters = 0;
+    for (let i = 0; i < decisions.length; i++) voters += countDecision(decisions[i]!, grouped[i]!, opts).tally.voters;
+    assertSteps(t, steps() / 10_000, 200, "counting, for each ballot");
+    assert.ok(voters > 0);
   });
 });

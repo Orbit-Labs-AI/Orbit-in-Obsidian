@@ -7,22 +7,54 @@ import {
 } from "../../../src/contracts/task.ts";
 import { createProject, deleteProject, projects } from "../../../src/contracts/project.ts";
 import { rankKey } from "../../../src/shared/rank.ts";
-import { helper, judged, only, people, two } from "./fixture.ts";
+import { createAnchor, passages as anchorPassages, type AnchorKey, type FileKey } from "../../../src/contracts/anchor.ts";
+import { undo, type Of } from "../../../src/kernel/index.ts";
+import { taskModule, type Origin } from "../../../src/contracts/task.ts";
+import { createTaskModule } from "../../../src/modules/task/index.ts";
+import { anchorStand, NOTE, read as standRead, SINCE } from "../comment/anchor-stand.ts";
+import { Device, detail, editor, helper, judged, only, people, project, taskModules, two } from "./fixture.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { World } from "../../kit/world/world.ts";
 
 const one = (key: TaskKey) => ({ tasks: [key] });
 const saw = (who: any, key: TaskKey) => ({ expect: who.get(key).$.revision });
-test("2a.8 2b.3: private requests never reach the common log, also in the middle of a split", async () => {
-  const { alice, bob, key, meet } = await two();
-  const secret = { title: "A private sentence", private: true };
-  for (const promise of [() => alice.me(createTask, secret), () => alice.me(createTask, { title: "Parent", subtasks: [secret] }),
-    () => alice.me(splitTask, { task: key, into: [{ title: "Other" }, secret] })]) {
-    await assert.rejects(promise(), (err: any) => err.code === "off" && err.message.includes("Nothing was written"));
+test("team: children, splits and undo keep a private root off shared storage, also after restart", { tags: ["task.create", "task.split"] }, async t => {
+  const world = new World(36), warnings: string[] = [];
+  const device = new Device(world, [...taskModules], "gh-alice", { privacy: { tell: words => warnings.push(words.en) } });
+  const orbit = await device.open(), { me } = orbit;
+  t.after(() => device.close());
+  const create = (input: Of<typeof createTask.input>) => world.finish(me.call(createTask, input));
+  const common = (await create({ title: "Shared" })).out.tasks[0]!;
+  const secret = { title: "Private appointment", private: true };
+  const made = await create({ ...secret, related: [common], subtasks: [{ title: "Private reminder" }] });
+  const [parent, first] = made.out.tasks;
+  const second = (await create({ title: "Private preparation", parent: parent!, private: false })).out.tasks[0]!;
+  const split = await world.finish(me.call(splitTask, { task: parent!, into: [{ title: "Private follow-up" }] }));
+  const child = split.out.tasks[0]!;
+  for (const key of [parent!, first!, second, child]) assert.equal(me.get(tasks, key)!.$.private, true);
+  assert.deepEqual([...me.all(tasks, "shared")].map(row => row.key), [common]);
+  const partner = orbit.as({ person: "gh-bob" }, "window");
+  await assert.rejects(world.finish(partner.call(getTask, { task: parent! })), { code: "missing" });
+  for (const field of ["related", "prerequisites"] as const) {
+    await assert.rejects(world.finish(me.call(updateTask, { tasks: [common], set: { [field]: { add: [parent!] } } })), { code: "missing" });
   }
-  await meet();
-  for (const who of [alice, bob]) {
-    assert.equal([...who.orbit.me.all(tasks)].length, 1);
-    assert.ok(who.device.disk.names().every((path: string) => !who.device.disk.peek(path).includes(secret.title)));
-  }
+  await assert.rejects(world.finish(me.call(moveTask, { tasks: [common], parent: parent! })), { code: "missing" });
+  await assert.rejects(create({ title: "Mixed", subtasks: [secret] }), { code: "private" });
+  await assert.rejects(world.finish(me.call(splitTask, { task: common, into: [{ title: "Other" }, secret] })), { code: "private" });
+  assert.equal([...me.all(tasks)].length, 5);
+  await world.finish(me.call(undo, { act: split.act! }));
+  assert.equal(me.get(tasks, child), undefined);
+  await world.finish(me.call(deleteTask, { tasks: [second] }, { expect: me.get(tasks, second)!.$.revision }));
+  await world.finish(me.call(restoreTask, { tasks: [second] }, { expect: orbit.store.table(tasks).revision(second) }));
+  assert.equal(warnings.length, 1);
+  await device.close();
+  const restarted = await device.open();
+  await world.finish(restarted.part("task").start());
+  for (const id of [parent!, first!, second]) assert.equal(restarted.me.get(tasks, id)!.$.private, true);
+  const shared = device.disk.names("log/").map(p => device.disk.peek(p)).join("");
+  assert.match(shared, /Shared/);
+  for (const term of ["Private", "Mixed", "Other", parent!, first!, second, child]) assert.ok(!shared.includes(term));
 });
 
 test("2a.6 2b.3: move and creation need edit at the destination, detach needs only this task; neither an accepted nor a locked parent takes children", async () => {
@@ -309,9 +341,109 @@ test("2a.7 2b.8: reopen clears a judgement; editing and ticking later does not r
   await alice.finish([key]); assert.equal(judged(alice, key), null);
 });
 
-test.todo("Creating from a proven passage credits the first writer, even with an unknown first origin");
-test.todo("An anchor can be created in the same act as a task");
-test.todo("Two devices converting one mention create one task and union their passages");
+async function passagePeople(asked: Map<string, string | null>, ...names: string[]) {
+  const world = new World(names.length * 13), hub = new Hub(world);
+  const access = modules.find(m => m.of.id === "access")!;
+  const taskMod = {
+    of: taskModule,
+    load: async () => ({
+      default: createTaskModule({
+        askers: () => ({ who: async (origin: Origin) => asked.get(typeof origin === "string" ? origin : origin.place) ?? null }),
+        fileKnown: (file: FileKey) => file === NOTE,
+      }),
+    }),
+  };
+  const devices: Device[] = [];
+  for (const name of names) {
+    const device = new Device(world, [project, detail, editor, access, anchorStand, taskMod], name);
+    await device.open();
+    await world.finish(device.orbit.part("anchor").start());
+    await world.finish(device.orbit.part("task").start());
+    devices.push(device);
+  }
+  const all = devices.map(device => ({
+    device,
+    orbit: device.orbit,
+    me: (operation: any, input: any, options: any = {}): Promise<any> => world.finish(device.orbit.me.call(operation, input, options)),
+    get: (key: TaskKey): any => device.orbit.me.get(tasks, key),
+  }));
+  const meet = async () => {
+    for (let round = 0; round < 2; round++) for (const device of devices) { await world.finish(hub.meet(device, "git")); await world.run(); }
+  };
+  return { world, all, meet };
+}
+
+test("Creating from a proven passage credits the first writer, even with an unknown first origin", async () => {
+  const asked = new Map<string, string | null>([["anchor:known", "gh-bob"]]);
+  const { all: [alice, bob], meet } = await passagePeople(asked, "gh-alice", "gh-bob");
+  const firstKnown = (await alice!.me(createAnchor, { file: NOTE, read: standRead("First proven") })).out.anchor;
+  const secondKnown = (await alice!.me(createAnchor, { file: NOTE, read: standRead("Second proven", 20) })).out.anchor;
+  asked.set(firstKnown, "gh-bob");
+  asked.set(secondKnown, "gh-chen");
+
+  const credited = await alice!.me(createTask, {
+    title: "Credited to first",
+    passages: [{ anchor: firstKnown, words: "First proven" }, { anchor: secondKnown, words: "Second proven" }],
+  });
+  await meet();
+  assert.equal(bob!.get(credited.out.tasks[0]).askedBy, "gh-bob");
+  assert.equal(alice!.get(credited.out.tasks[0]).acceptor, null);
+
+  const unknownFirst = await alice!.me(createTask, {
+    title: "Unknown first",
+    passages: [{ at: `${NOTE}/p/abc`, since: SINCE, span: { from: 0, to: 5 } }, { anchor: secondKnown, words: "Second proven" }],
+  });
+  await meet();
+  assert.equal(bob!.get(unknownFirst.out.tasks[0]).askedBy, null);
+  assert.equal(bob!.get(unknownFirst.out.tasks[0]).$.made.by.person, "gh-alice");
+});
+
+test("An anchor can be created in the same act as a task", async () => {
+  const { all: [alice, bob], meet } = await passagePeople(new Map(), "gh-alice", "gh-bob");
+  const input = { title: "Find the map", passages: [{ at: `${NOTE}/p/abc`, since: SINCE, span: { from: 0, to: 7 } }] };
+  const first = await alice!.me(createTask, input), second = await alice!.me(createTask, input);
+  await meet();
+  const taskKey = first.out.tasks[0] as TaskKey;
+  const firstAnchor = bob!.get(taskKey).passages[0].anchor as AnchorKey;
+  const secondAnchor = alice!.get(second.out.tasks[0]).passages[0].anchor as AnchorKey;
+  assert.notEqual(firstAnchor, secondAnchor);
+  assert.equal(bob!.orbit.me.get(anchorPassages, firstAnchor)?.$.made.act, first.act);
+
+  await alice!.me(undo, { act: first.act! }, { press: alice!.orbit.press() });
+  assert.equal(alice!.get(taskKey), undefined);
+  assert.equal(alice!.orbit.me.get(anchorPassages, firstAnchor), undefined);
+});
+
+test("Two devices converting one mention create one task and union their passages", async () => {
+  const { all: [mac, phone], meet } = await passagePeople(new Map(), "gh-alice", "gh-alice");
+  const mention = (await mac!.me(createAnchor, { file: NOTE, read: standRead("@AlphainO check this") })).out.anchor;
+  const extraMac = (await mac!.me(createAnchor, { file: NOTE, read: standRead("Context on mac", 30) })).out.anchor;
+  const extraPhone = (await phone!.me(createAnchor, { file: NOTE, read: standRead("Context on phone", 60) })).out.anchor;
+  await meet();
+
+  await Promise.all([
+    mac!.me(createTask, {
+      title: "Check this",
+      mention,
+      passages: [{ anchor: mention, words: "@AlphainO check this" }, { anchor: extraMac, words: "Context on mac" }],
+    }),
+    phone!.me(createTask, {
+      title: "Check this",
+      mention,
+      passages: [{ anchor: mention, words: "@AlphainO check this" }, { anchor: extraPhone, words: "Context on phone" }],
+    }),
+  ]);
+  await meet();
+
+  for (const one of [mac!, phone!]) {
+    const allTasks = [...one.orbit.me.all(tasks)];
+    assert.equal(allTasks.length, 1);
+    assert.deepEqual(
+      allTasks[0]!.passages.map(p => p.anchor).sort(),
+      [mention, extraMac, extraPhone].sort(),
+    );
+  }
+});
 
 test("a deleted open child waits for its parent to reopen before restoration", async () => {
   const { alice, key } = await two({ subtasks: [{ title: "Deleted" }] });

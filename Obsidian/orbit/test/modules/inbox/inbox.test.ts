@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { boardPanels, clock, countForBoard, countPanels, countWaiting, inboxModule, kinds, limits, listWaiting, marks, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting, type Found, type Listed } from "../../../src/contracts/inbox.ts";
+import { MentionProblems, mentionView, readOnOpen } from "../../../src/modules/inbox/mentions.ts";
 import { createLeavingFlush, markShownRead, readCachedSnapshot } from "../../../src/modules/inbox/entries.ts";
 import { createTask, finishSeen, finishTask, moveTask, setPermission, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, Refusal, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
@@ -130,6 +132,45 @@ const other = contract({ id: "other", name: { zh: "其他", en: "Other" }, gives
 const giving = (read: () => readonly Found[]): Module => ({ of: other, load: async () => ({ default: implement(other, () => ({ gives: { "other.waiting": { read: () => ({ entries: read() }) } } })) }) });
 const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null, private: false });
 
+test("opening a mention cannot count as a successful conversion and only teams see the broadcast switch", { tags: ["inbox.mention-read-when-done", "inbox.include-all"] }, () => {
+  assert.equal(readOnOpen({ kind: "mention", read: false }), false);
+  assert.equal(readOnOpen({ kind: "review", read: false }), true);
+  const view = mentionView(false, new MentionProblems());
+  view.mentions.value = true;
+  assert.deepEqual(view.filter.value, { mentions: true, includeAll: true });
+  assert.deepEqual(view.lines().map(row => row.id), ["inbox.mentions"]);
+});
+
+test("the failure stays with the failed round until that entry is dismissed", { tags: ["inbox.mention-dismiss"] }, () => {
+  const issues = new MentionProblems(), row = found(12), text = { zh: "任务已更改", en: "Task changed" };
+  issues.note(row, text);
+  issues.note(found(13), text);
+  assert.deepEqual(issues.for(row), [text.zh, text.en]);
+  assert.equal(issues.for({ ...row, round: "2" }), undefined);
+  issues.dismiss(found(13));
+  assert.deepEqual(issues.for(row), [text.zh, text.en]);
+  issues.dismiss(row);
+  assert.equal(issues.for(row), undefined);
+});
+
+test("the mentions list groups by note before pagination and searches the entire passage, excluding broadcasts on request", { tags: ["inbox.mentions-view", "inbox.include-all"] }, async () => {
+  const source = giving(() => [
+    { ...found(1), kind: "mention", where: "Z.md", passage: "Costs in January" },
+    { ...found(2), kind: "mention", where: "A.md", broadcast: true },
+    { ...found(3), kind: "decide", where: "B.md" },
+    found(4),
+  ]);
+  const { me, device } = await alone([source]);
+  try {
+    const view = await me(listWaiting, { mentions: true, limit: 2 });
+    assert.deepEqual(view.entries.map(row => row.where), ["A.md", "B.md"]);
+    assert.equal(view.all, 3);
+    assert.deepEqual((await me(listWaiting, { mentions: true, includeAll: false })).entries.map(row => row.where), ["B.md", "Z.md"]);
+    assert.deepEqual((await me(listWaiting, { mentions: true, search: "January" })).entries.map(row => row.where), ["Z.md"]);
+    assert.equal((await me(listWaiting, {})).all, 4);
+  } finally { await device.close(); }
+});
+
 test("a source that fails is named and hides nothing of the others", async () => {
   const { agent, me } = await alone([giving(() => { throw new Refusal("off", { zh: "审阅读不到", en: "Reviews are away" }); })]);
   await agent(createComment, { on: { item: note }, text: "Still here" });
@@ -137,15 +178,14 @@ test("a source that fails is named and hides nothing of the others", async () =>
   assert.deepEqual([titles(entries), missing], [["answer Still here"], [{ source: "other.waiting", why: "审阅读不到" }]]);
 });
 
-test("ten thousand entries are listed, searched and counted well within a frame or two, and only the asked number leaves", async () => {
+test("ten thousand entries are listed in one walk, searched and counted, and only the asked number leaves", async t => {
   const many = Array.from({ length: 10_000 }, (_, n) => found(n)), { me } = await alone([giving(() => many)]);
   await me(listWaiting, {});
-  const begin = performance.now(), { entries, all } = await me(listWaiting, {}), took = performance.now() - begin;
+  const steps = countSteps(), { entries, all } = await me(listWaiting, {});
+  assertSteps(t, steps() / many.length, 90, "listing 10,000 entries, for each entry");
   assert.deepEqual([entries.length, all, entries[0]!.title], [limits.page, 10_000, "Page 0"]);
   assert.equal((await me(countWaiting, {})).count, 10_000);
   assert.deepEqual([(await me(listWaiting, { search: "page 77" })).all], [111]);
-  console.log("10,000 entries: " + took.toFixed(1) + " ms");
-  assert.ok(took < 250, took + " ms");
 });
 
 test("marks follow a person across two solo devices with different person IDs and name no person", { tags: ["inbox.account-marks", "store.account-state"] }, async () => {

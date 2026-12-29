@@ -3,6 +3,8 @@ import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
+import { recordHealth } from "../../contracts/system.ts";
+import { deviceCare } from "../services/system-care.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
 import { guardGit, installPreflightHost, teamOrigin } from "../../contracts/guard-team.ts";
@@ -73,6 +75,7 @@ export interface PendingIdentity {
 }
 
 interface Options {
+  readonly version: string;
   readonly language: () => "en" | "zh";
   readonly clock: Clock;
   readonly device: HostDevice;
@@ -556,11 +559,23 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const supplied = hasCustomPrivateFiles
       ? configured
       : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
+    let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
+    const health = offerService(recordHealth, { version: options.version, watch(show) {
+      changedAside = show;
+      show(aside, update);
+      return () => { changedAside = undefined; };
+    } });
     const opened = orbit = await open(host, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form, ...(method && { carrier: method }) },
-      services: [...supplied, ...services,
+      services: [...supplied, ...services, health, deviceCare(() => orbit),
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
+      onAside(count, newer) {
+        aside = count;
+        update = newer;
+        changedAside?.(count, newer);
+        setup.onAside?.(count, newer);
+      },
     });
     const stopIdentityReads = opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
     if (lifetime.signal.aborted) stopIdentityReads();

@@ -1,4 +1,4 @@
-import type { ItemLook, ItemRule, ItemTalk } from "../../contracts/comment.ts";
+import type { ItemLook, ItemRule, ItemTalk } from "../../contracts/comment-items.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { messages, type MessageKey } from "../../contracts/message.ts";
 import type { Context, Key } from "../../kernel/index.ts";

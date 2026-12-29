@@ -67,9 +67,10 @@ export class Side extends Screen implements Seat {
   }
   #draw(): Child {
     const leaves = this.#leaves.value, top = leaves.at(-1), below = leaves.at(-2);
-    const actions: readonly ToolbarAction[] = [
+    const actions: readonly Tool[] = [
       ...below ? [{ id: "back", icon: "arrow-left", label: fill(words.back, { title: asWritten(below.shown.title) }), onPress: () => { this.back(); } }] : [],
-      ...top?.view.tools() ?? [], { id: "release", icon: "picture-in-picture-2", label: words.release, onPress: () => this.#release() },
+      ...(top?.view.tools() ?? []).map(one => ({ id: one.id, icon: one.icon ?? "circle", label: one.label, blocked: one.blocked, onPress: one.onPress })),
+      { id: "release", icon: "picture-in-picture-2", label: words.release, onPress: () => this.#release() },
     ];
     const tools: readonly Tool[] = actions.map(one => ({ id: one.id, icon: one.icon ?? "ellipsis", label: one.label, ...(one.blocked && { blocked: one.blocked }), onPress: one.onPress }));
     return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), tools },

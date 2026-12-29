@@ -1,6 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { accounts, deleteAccount, listWays, updateAccount } from "../../../src/contracts/auth.ts";
+import { accounts, deleteAccount, listAccounts, listWays, updateAccount } from "../../../src/contracts/auth.ts";
 import { checkServer, choose, chooseAccount, createServer, deleteConsent, deleteServer, listModels, listUsage, recordServerCheck, reserveRequest, servers, updateServer } from "../../../src/contracts/model.ts";
 import { placeOf } from "../../../src/modules/model/address.ts";
 import { runsElsewhere, workOf } from "../../../src/shared/model/server.ts";
@@ -25,6 +25,78 @@ test("what a model is for is read from its name, and one that its server passes 
   deepStrictEqual(["BAAI/bge-reranker-v2-m3", "qwen3-reranker-0.6b", "jev-latest", "typesafe/jev-1.16.0"].map(workOf), ["ranking", "ranking", "ranking", "ranking"]);
   deepStrictEqual(["qwen3:8b", LLAMA, "gemma3n:e4b"].map(workOf), ["answers", "answers", "answers"]);
   deepStrictEqual(["gpt-oss:120b-cloud", "kimi-k2:cloud", "cloudy:8b"].map(runsElsewhere), [true, true, false]);
+});
+
+test("changing members on a shared device hides the previous member's server, payer, choice, usage and consent", { tags: ["model.own-server", "model.account-in-use", "model.choose", "model.disclosure", "model.usage"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(undefined, { keyed: true });
+  const model = `${server}/${LLAMA}`, vectors = `${server}/embeddinggemma-2:270m`;
+  const terms = await it.use(model);
+  await it.use(vectors, "vectors");
+  const talk = await it.question("Private question", terms);
+  await it.until(() => it.server.chats.length === 1, "chat started");
+  it.server.chats[0]!.say("Answer");
+  it.server.chats[0]!.end({ read: 100, written: 10 });
+  await it.until(() => !!talk.ended(), "chat settled");
+  await it.settle();
+  const setup = it.here.setup.bind(it.here), host = it.here.host.bind(it.here);
+  await it.here.close();
+  it.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup(), person: "another" });
+  await it.begin();
+  ok(!(await it.world.finish(it.here.orbit.me.call(listWays, {}))).out.ways.some(way => way.provider === server));
+  await rejects(it.press(checkServer, { server }), code("gone"));
+  await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
+  await rejects(it.remove(server), code("gone"));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listModels, {}))).out.models.some(model => model.provider === server));
+  strictEqual((await it.ask()).choice, null);
+  strictEqual((await it.ask({ work: "vectors" })).choice, null);
+  deepStrictEqual((await it.press(listModels, { work: "vectors" })).out.models, []);
+  deepStrictEqual((await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out.lines, []);
+  await it.press(deleteConsent, { account: terms.account });
+  await it.press(choose, { model: null });
+  await it.press(choose, { work: "vectors", model: null });
+  const bobServer = await it.add();
+  const bobModel = `${bobServer.server}/${LLAMA}`;
+  await it.use(bobModel);
+  strictEqual((await it.ask()).choice?.model, bobModel);
+  const bobVectors = `${bobServer.server}/embeddinggemma-2:270m`;
+  await it.use(bobVectors, "vectors");
+  strictEqual((await it.ask({ work: "vectors" })).blocked, null);
+  await it.press(choose, { work: "vectors", model: null });
+  await it.press(choose, { work: "vectors", model: bobVectors });
+  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent");
+  await it.here.close();
+  it.here.setup = setup;
+  it.here.host = host;
+  await it.begin();
+  strictEqual((await it.ask()).choice?.model, model);
+  strictEqual((await it.ask({ work: "vectors" })).choice?.model, vectors);
+  strictEqual((await it.ask({ model })).blocked, null);
+  strictEqual((await it.ask({ work: "vectors", model: vectors })).blocked, null);
+});
+
+test("claiming a team identity on the same device keeps solo API keys, servers, choices and consents while excluding other members", { tags: ["model.own-server", "auth.api-key", "model.choose", "model.disclosure"] }, async t => {
+  const it = await openOwn(t);
+  await it.here.close();
+  const setup0 = it.here.setup.bind(it.here), host0 = it.here.host.bind(it.here);
+  it.here.setup = () => ({ ...setup0(), person: "me", workspace: { kind: "solo" as const, name: "" } });
+  it.here.host = () => ({ ...host0() });
+  await it.begin();
+  const { server } = await it.add(undefined, { keyed: true }), model = `${server}/${LLAMA}`;
+  await it.use(model);
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 1);
+  await it.here.close();
+  it.here.setup = () => ({ ...setup0(), person: "ann", workspace: { kind: "team" as const, name: "team" } });
+  await it.begin();
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 1);
+  strictEqual((await it.ask()).choice?.model, model);
+  strictEqual((await it.ask({ model })).blocked, null);
+  await it.here.close();
+  it.here.host = () => ({ ...host0(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup0(), person: "bob", workspace: { kind: "team" as const, name: "team" } });
+  await it.begin();
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 0);
+  strictEqual((await it.ask()).choice, null);
 });
 
 test("AlphainO answers with a model on this computer: no account, no key, no catalogue, and the words come as they are written", { tags: ["model.own-server", "model.disclosure", "model.usage"] }, async t => {
@@ -148,9 +220,9 @@ test("a check says what is wrong, keeps what the person entered, and never sends
   ok(it.server.asked.every(({ path, body }) => path === "/models" && body === undefined));
 });
 
-async function hostGrant(t: TestContext, keyed = false) {
+async function hostGrant(t: TestContext, keyed = false, purpose: "answers" | "vectors" = "answers") {
   const it = await openOwn(t), { server } = await it.add(undefined, { keyed });
-  const terms = await it.use(`${server}/${LLAMA}`), { account, work, model, notice } = terms;
+  const terms = await it.use(`${server}/${purpose === "vectors" ? "embeddinggemma-2:270m" : LLAMA}`, purpose), { account, work, model, notice } = terms;
   const signal = new AbortController().signal;
   const client = it.access.net(it.web.service).for({ module: "model", by: it.here.orbit.me.by, signal });
   const streams: AbortSignal[] = [];
@@ -184,6 +256,17 @@ for (const change of ["address", "key requirement", "key"] as const) test(`the h
   await rejects(open(), code("off"));
   strictEqual(it.web.requests.length, before);
   strictEqual(streams.length, 0);
+});
+
+test("a keyed search server needs new consent after its original address is restored", { tags: ["model.search-models", "model.disclosure", "host.offline-default"] }, async t => {
+  const { it, server, streams, open } = await hostGrant(t, true, "vectors");
+  await open();
+  await it.press(updateServer, { server, address: "http://nas:11434" });
+  strictEqual(streams[0]?.aborted, true);
+  await it.press(updateServer, { server, address: it.server.origin });
+  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent");
+  await rejects(open(), code("off"));
+  strictEqual(streams.length, 1);
 });
 
 for (const change of ["withdrawal", "address change", "account rotation"] as const) test(`host streams close on ${change} even without the model worker`, { tags: ["model.own-server", "host.offline-default"] }, async t => {

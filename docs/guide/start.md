@@ -2,7 +2,7 @@
 
 English | [简体中文](start.zh-CN.md)
 
-Orbit runs inside Obsidian and brings tasks, comments, decisions, export and settings into one plugin. Install it in a new, empty test vault on a computer, read the opening window, and pick one of the five starting pages below.
+Orbit runs inside Obsidian and brings tasks, comments, decisions, export and settings into one plugin. Install it in a new, empty test vault on a computer, and pick one of the five starting pages below.
 
 ## Before you begin
 
@@ -19,13 +19,21 @@ Orbit is installed on a computer.
 3. Copy the `orbit` folder into `.obsidian/plugins/` so `main.js`, `manifest.json` and `styles.css` sit directly inside `.obsidian/plugins/orbit/`. (On macOS, press Cmd+Shift+. in Finder to show hidden folders; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H.)
 4. Reopen the test vault, open Community plugins, exit Restricted mode if prompted, press the reload icon beside Installed plugins, and turn Orbit in Obsidian on.
 
-When you close the settings, **Orbit is ready** appears.
+When you close the settings, Orbit starts right away without changing your theme.
 
 ## The first window
 
-**Orbit is ready** shows two small window previews so you can choose between Orbit's appearance (pre-marked when no custom theme is active) and your own Obsidian theme, followed by buttons that open Orbit's main places (also available in the command palette under Orbit). Press either preview to try it at once; whatever you pick can be changed later in Obsidian's settings under Orbit in Obsidian.
+On install or update, Orbit starts at once and leaves your Obsidian theme alone. After a first start in a new vault (when you are not already using Orbit's look), one quiet notice appears in the corner offering Orbit's own look with **Try it** (followed by **Undo** if you try it), goes away by itself, and never comes back. You can also switch looks any time in Obsidian's settings under Orbit in Obsidian or from the command palette (see [Language, look and text width](settings.md#language-look-and-text-width)).
 
-Press **Start**, close the window, or press one of those buttons to keep the marked choice and close it. It appears once; if Obsidian closes before you dismiss it, it appears once more on the next start. When a later update adds new first-start choices or settings, **Orbit was updated** opens in the same way to show only what is new.
+Only when a setting has no good default and needs your choice does **Orbit is ready** (or **Orbit was updated** after an update) open to show only what is new. Press **Start** or close the window to finish; if Obsidian closes before you dismiss it, it appears once more on the next start.
+
+To begin with a few guided steps, press **Take the first steps**: the guide opens instead of the board.
+
+## First steps and the tour
+
+Above the first page of the guide stands a short list: write down a task, comment on a note, find a setting, look around. The next step says what it is good for and has a button that takes you there; **Read how** beside it opens the page that explains it. A step is marked as done once you have really done it. When you have written a task and a comment, the list folds into one line; press the line to open it again.
+
+**Look around** starts the tour. It points at the board, the inbox, comments and decisions, one after another. You can try each place while its card stays open. Close the card whenever you like: the guide goes on from there, even after a restart. The tour leaves out whatever is switched off.
 
 ## Five things to try
 

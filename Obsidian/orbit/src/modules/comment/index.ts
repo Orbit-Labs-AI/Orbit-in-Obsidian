@@ -1,26 +1,31 @@
 import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
+import { threadMoves } from "./follow-move.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import { readableTasks } from "./readable.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Item, type Key, type Look, type Of, type Point, type Tx, type Words } from "../../kernel/index.ts";
+import { changesToComments, checkedWording, onComment, settleOwnWords } from "./change.ts";
 import { commentRules } from "./access.ts";
 import { oldComments, oldThreads } from "./old.ts";
 import { countedComments } from "./counted.ts";
-import { chosenIn, draftSelections } from "./passages.ts";
+import { filesOf, type Selections } from "./selections.ts";
 import { readOneThread } from "./read/get.ts";
 import { readThreadList } from "./read/list.ts";
 import { formerPaths, type ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
-import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
+import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
+import { commentDraftPlace } from "./draft-place.ts";
 import { commentReferences } from "./reference.ts";
 import { commentVersionMarks } from "./versions.ts";
 
@@ -32,6 +37,9 @@ export type OpenThreadOutput = Of<typeof openThread.output>;
 export interface CommentWindow {
   openNew(input: OpenNewInput, eye: Eye): OpenNewOutput | Promise<OpenNewOutput>;
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
+  toggleMargin(): Promise<Of<typeof toggleMargin.output>>;
+  openList(input: Of<typeof openList.input>, eye: Eye): Of<typeof openList.output> | Promise<Of<typeof openList.output>>;
+  openOnBlock(input: Of<typeof openOnBlock.input>, eye: Eye): Of<typeof openOnBlock.output> | Promise<Of<typeof openOnBlock.output>>;
 }
 
 export type { PrivacyCheck };
@@ -39,17 +47,19 @@ export type { PrivacyCheck };
 export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
+  readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
   readonly registerReady?: Promise<void>;
   readonly currentPrivacy?: CurrentPrivacy;
-  readonly checkTask?: TaskCheck;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
   readonly identity?: IdentitySource | undefined;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
+  readonly chosen?: Selections["get"];
   readonly marks?: NoteMarksCode;
   readonly nameOf?: NameOfTarget;
   readonly register?: () => FileRegister | undefined | Promise<FileRegister | undefined>;
+  readonly registerNow?: () => FileRegister | undefined;
 }
 
 interface About extends Destination { readonly reads: readonly Evidence[] }
@@ -58,11 +68,6 @@ type Chosen = Of<typeof addPassage.input>["on"];
 const invalidTarget: Words = {
   zh: "评论目标必须是稳定的笔记或条目编号，不能使用路径",
   en: "Comment target must be a durable note or item key, not a path",
-};
-
-const invalidNames: Words = {
-  zh: "引用的位置超出了评论内容范围",
-  en: "Mention offsets do not fit the comment text",
 };
 
 const windowUnavailable: Words = {
@@ -87,28 +92,36 @@ export function createCommentModule(options: CommentOptions = {}) {
   };
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, resolveIdentity(options.identity), localRights(context, by).maintains);
-    const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy, "content", options.checkTask);
-    const visibility = destinations(options.privacy, options.currentPrivacy, "visibility", options.checkTask);
+    const items = discussions(context);
+    const content = destinations(items, options.privacy, options.currentPrivacy);
+    const { check, checkUndo, onThread, verify } = content;
+    const visibility = destinations(items, options.privacy, options.currentPrivacy, "visibility");
     const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
       let current: readonly Item<Data, Code>[] = [];
       context.defer(context.items(point, items => { current = items; }));
-      return async (matches?: (data: Data) => boolean): Promise<Code | undefined> => {
+      const peek = (matches?: (data: Data) => boolean): Code | undefined => {
+        const item = matches ? current.find(one => matches(one.data)) : current[0];
+        return item?.code;
+      };
+      const load = async (matches?: (data: Data) => boolean): Promise<Code | undefined> => {
         const item = matches ? current.find(one => matches(one.data)) : current[0];
         return item?.code ?? item?.load();
       };
+      return { peek, load };
     };
-    const itemRule = watchPoint(itemRules);
+    const fileRegisterPoint = watchPoint(fileRegister);
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
       privacy: options.privacy,
       same,
       get identityOption() { return resolveIdentity(options.identity); },
-      identity: watchPoint(identityReads),
-      register: options.register ?? watchPoint(fileRegister),
-      anchors: options.anchors ?? watchPoint(anchorsPoint),
-      itemRule: kind => itemRule(data => data.kind === kind),
+      identity: watchPoint(identityReads).load,
+      register: options.register ?? fileRegisterPoint.load,
+      anchors: options.anchors ?? watchPoint(anchorsPoint).load,
+      item: items.ask,
     };
+    const moving = threadMoves(readEnv.anchors, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -118,14 +131,11 @@ export function createCommentModule(options: CommentOptions = {}) {
       return first;
     };
 
-    const filesOf = (file: FileKey, reads: readonly Evidence[]) =>
-      [file, ...reads.flatMap(read => read.around ? [fileOfPlace(read.place), fileOfPlace(read.around)] : [fileOfPlace(read.place)])];
-
     const readChosen = async (chosen: Chosen, eye: Eye, row?: Thread): Promise<About> => {
       const anchors = await options.anchors?.();
       if (!anchors) throw new Refusal("off", anchorsOff);
       if ("selection" in chosen) {
-        const found = chosenIn(eye.get(selections, chosen.selection), eye.by);
+        const found = !eye.by.agent && eye.by.person === context.me && options.chosen?.(chosen.selection);
         if (!found) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         const place = await checkPassages(filesOf(found.file, found.reads), eye, row);
         return { ...place, reads: found.reads };
@@ -168,6 +178,8 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      followThread: moving.write,
+      ...changesToComments(content, creditOf, readEnv),
       importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
       importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
       createComment: {
@@ -179,8 +191,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         },
         do(tx, { text: body, names = [], comment: wanted }, about: About) {
           const scope = { private: verify(about, about.on, tx.visible).private };
-          const saidValue: Said = { text: body, names };
-          if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
+          const saidValue = checkedWording(body, names);
 
           if (wanted) {
             const thread = threadOf(wanted);
@@ -221,16 +232,27 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { thread, comment: first };
         },
       },
-      openThread(input, eye) {
+      async openThread(input, eye) {
         const existingThread = visibleThread(eye, input.thread);
         if (!existingThread) {
           throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
+        }
+        if (input.fromLink) {
+          if (existingThread.$.private || unsettled(existingThread, ["on"])) throw new Refusal("private", commentRefusals.private);
+          const place = await check(existingThread.on, eye, existingThread);
+          const current = visibleThread(eye, input.thread);
+          if (!current || current.$.revision !== existingThread.$.revision) throw new Refusal("changed", commentRefusals.stale);
+          verify(place, current.on, eye, current);
+        } else if (isItem(existingThread.on)) {
+          const talk = await items.ask(existingThread.on, eye);
+          if (talk.is === "missing" || "private" in talk && talk.private !== existingThread.$.private) throw new Refusal("missing", itemRefusals.missing);
         }
         if (input.comment !== undefined && input.comment !== null) {
           const existingComment = eye.get(comments, input.comment);
           if (!existingComment) {
             throw new Refusal("missing", { zh: "找不到这条评论", en: "Comment not found" }, { in: comments.id, id: input.comment });
           }
+          if (existingComment.$.private !== existingThread.$.private || unsettled(existingComment, ["thread"])) throw new Refusal("private", commentRefusals.private);
           if (existingComment.thread !== input.thread) {
             throw new Refusal("other-thread", commentRefusals["other-thread"]);
           }
@@ -239,23 +261,44 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openThread(input, eye);
       },
+      toggleMargin() {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.toggleMargin();
+      },
+      openList(input, eye) {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.openList(input, eye);
+      },
+      openOnBlock(input, eye) {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.openOnBlock(input, eye);
+      },
       async openNew(input, eye) {
         if (input.on !== undefined && input.on !== null && !isDurableKey(input.on)) {
           throw new Refusal("invalid", invalidTarget);
         }
+        if (input.selection !== undefined && input.selection !== null) {
+          if (eye.by.agent) throw new Refusal("person-only", { zh: "只有本人可以打开所选原文的草稿。", en: "Only the person can open a draft for a saved selection." });
+          const choice = eye.by.person === context.me && options.chosen?.(input.selection);
+          if (!choice || choice.file !== input.on) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        }
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
-        if (eye.by.agent && input.on) await check(input.on, eye);
+        if (input.on && (eye.by.agent || isItem(input.on))) await check(input.on, eye);
         return ui.openNew(input, eye);
       },
+      reactTo: onComment<Of<typeof reactTo.input>>(content, (tx, { comment, reaction }) => {
+        tx.change(comments, comment, { reactions: reaction });
+      }),
       reopenThread: onThread<Of<typeof reopenThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: null });
       }),
       replyTo: onThread<Of<typeof replyTo.input>, Of<typeof replyTo.output>>(
         (tx, { thread, after = null, about = null, text: body, names = [], comment: wanted }, current) => {
-          if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
-          const saidValue: Said = { text: body, names };
-          if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
+          const saidValue = checkedWording(body, names);
 
           if (wanted) {
             const there = tx.get(comments, wanted);
@@ -280,8 +323,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { comment: made };
         },
         (tx, { text: body, names = [], comment: wanted }) => {
-          if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
-          if (!namesFit({ text: body, names })) throw new Refusal("invalid", invalidNames);
+          checkedWording(body, names);
           if (wanted && (tx.get(comments, wanted) !== undefined || tx.fate(comments, wanted) !== "unknown")) {
             throw new Refusal("taken", commentRefusals.taken);
           }
@@ -303,30 +345,19 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { anchors };
         },
       },
-      setSelection: {
-        look({ file, reads }: Of<typeof setSelection.input>, eye: Eye) {
-          if (eye.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
-          return checkPassages(filesOf(file, reads), eye);
-        },
-        do(tx, { selection, file, reads }, place: Destination) {
-          verify(place, file, tx.visible);
-          const row = selection ? tx.get(selections, selection) : undefined;
-          const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
-          if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
-          if (row?.file && !same(row.file, file, tx.visible)) throw new Refusal("other-note", commentRefusals["other-note"]);
-          if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
-          tx.change(selections, row.selection, { reads });
-          return { selection: row.selection };
-        },
-      },
-      forgetSelection(tx, { selection }) {
-        if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
-        const row = tx.get(selections, selection);
-        if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
-      },
       getThread: (input, eye) => readOneThread(input, eye, readEnv),
       listThreads: (input, eye) => readThreadList(input, eye, readEnv),
-      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
+      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread, also }, row, place) => {
+        if (also?.length) {
+          if (!isItem(row.on) || !mayResolveAll(context, tx.by, place.resolveAll)) throw new Refusal("not-allowed", resolveThread.refuses["not-allowed"]);
+          for (const key of new Set(also)) {
+            if (key === thread) continue;
+            const other = visibleThread(tx.visible, key);
+            if (!other) throw new Refusal("missing", itemRefusals.missing);
+            if (other.on !== row.on || other.$.private !== row.$.private || unsettled(other, ["on"])) throw new Refusal("other-item", resolveThread.refuses["other-item"]);
+            tx.change(threads, key, { resolved: true });
+          }
+        }
         tx.change(threads, thread, { resolved: true });
       }),
       deleteComment: changeComment(false),
@@ -343,17 +374,35 @@ export function createCommentModule(options: CommentOptions = {}) {
         tx.change(threads, thread, { covered: Object.fromEntries(devices.map(id => [id, null])) });
       }, undefined, true),
     },
+    follows: {
+      sameAuthor: (event, caller) => settleOwnWords(context, caller, event.record, creditOf(caller.by)),
+    },
     gives: {
       "comment.found": foundComments(context, options.privacy, options.registerReady),
-      ...commentRules(context, creditOf, options.currentPrivacy),
+      "comment.follow-move": moving.follow,
+      ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
+      "comment.draft-place": commentDraftPlace({
+        context,
+        currentPrivacy: options.currentPrivacy,
+        privacy: options.privacy,
+        register: readEnv.register,
+        registerNow: () => options.registerNow?.() ?? fileRegisterPoint.peek(),
+        items, chosen: options.chosen,
+      }),
       "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
       "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
-      "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
+      "comment.task-copy": readableTasks(context, options.privacy),
+      "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
+        isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown"),
+      "comment.side"(screen, stay) {
+        if (!options.side) throw new Refusal("off", windowUnavailable);
+        return options.side(screen, stay);
+      },
       "comment.window": draw,
       comments: {
         counts(stay, show) {

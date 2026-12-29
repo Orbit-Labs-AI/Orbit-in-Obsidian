@@ -3,6 +3,7 @@ import { detailModule } from "../../../../src/contracts/detail.ts";
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { graphModule } from "../../../../src/contracts/graph.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
+import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import {
   cancelTask, createTask, finishTask, submitTask, taskModule, tasks, updateTask,
   type Task, type TaskKey,
@@ -45,7 +46,7 @@ const AT_ONCE = 200;
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
   { of: boardModule, load: () => import("../../../../src/modules/board/index.ts") },

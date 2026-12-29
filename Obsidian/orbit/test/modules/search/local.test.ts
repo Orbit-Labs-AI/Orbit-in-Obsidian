@@ -331,6 +331,33 @@ test("the existing index uses only local, public, in-scope passages and makes no
   equal((await s.look("whale")).found[0]?.file, "Note.md");
 });
 
+test("a second member using local search cannot change the first member's server choice or ranking approval", tags, async t => {
+  const { local, state } = fixture();
+  state.installed = hash;
+  const s = await openSenses(t, { local }), key = await s.add();
+  await s.use("vectors", key);
+  await s.use("ranking", key);
+  const current = async (work: "vectors" | "ranking") => (await s.soon(s.me().call(status, { work }))).out;
+  const first = await current("vectors"), rank = await current("ranking");
+  ok(first.terms && rank.terms && !rank.blocked);
+  const setup = s.here.setup.bind(s.here), host = s.here.host.bind(s.here);
+  await s.close();
+  s.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  s.here.setup = () => ({ ...setup(), person: "another" });
+  await s.begin();
+  equal((await current("vectors")).terms, null);
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await current("vectors")).terms?.provider, "local");
+  equal((await current("ranking")).blocked?.why, "local-only");
+  await s.close();
+  s.here.setup = setup;
+  s.here.host = host;
+  await s.begin();
+  equal((await current("vectors")).terms?.seal, first.terms.seal);
+  equal((await current("ranking")).terms?.seal, rank.terms.seal);
+  equal((await current("ranking")).blocked, null);
+});
+
 test("switching to local discards the old question vector and suspends even a previously approved server ranker", tags, async t => {
   const { local, state } = fixture();
   const s = await openSenses(t, { local, notes: { ...notes, "Second.md": "whale at sea" } });

@@ -147,11 +147,12 @@ export function createDesktopProcesses(options: {
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
   readonly vault?: string;
+  readonly home?: string;
 }): ProcessesController {
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault, mode);
+      const start = await entry(command, options.vault, mode, options.home);
       at = start.at;
       start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));

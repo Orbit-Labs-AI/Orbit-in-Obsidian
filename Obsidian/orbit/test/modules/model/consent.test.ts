@@ -134,9 +134,17 @@ test("the words name recipient, address, payer and the highest price in both lan
   for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
   match(disclosure.en, /Each token is a small piece of text\..*\$/);
   match(disclosure.zh, /每个 Token 是一小段文字。.*美元/);
+});
+
+test("unpriced hosted models do not add to the estimate but still stop at the monthly limit", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
   const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
-  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
-  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);
+  const at = (used: number) => terms(google, { model: "google/gemma-4-31b-it", level: "high" }, { limit: 3, used });
+  const full = at(3_000_000);
+  match(full.disclosure.en, /improve its products/);
+  match(full.disclosure.en, /not included in the monthly estimate.*reaches your limit.*stops sending/);
+  match(full.disclosure.zh, /不计入每月估算.*达到每月限额后.*停止.*发送/);
+  strictEqual(withheld(at(2_999_999), yes(full)), null);
+  strictEqual(withheld(full, yes(full))?.why, "month-limit");
 });
 
 test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {

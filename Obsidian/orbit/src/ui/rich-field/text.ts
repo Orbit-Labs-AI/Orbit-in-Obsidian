@@ -66,6 +66,7 @@ export class OrbitText extends Writer implements Text {
   readonly el: HTMLElement;
   field: OrbitField | null = null;
   readonly #rest: HTMLElement;
+  readonly #strip: HTMLElement | undefined;
   readonly #show: BarRenderer;
   readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
   #base: Base;
@@ -94,6 +95,7 @@ export class OrbitText extends Writer implements Text {
     this.#rest.className = "orbit-shown markdown-rendered";
     this.#rest.setAttribute("data-shape", shape);
     this.el.appendChild(this.#rest);
+    if (options.askAbout) this.#strip = this.el.createDiv("orbit-composer-strip");
     this.#show = this.bar(this.el);
 
     lively(
@@ -327,6 +329,7 @@ export class OrbitText extends Writer implements Text {
     this.#stopFocusOut = undefined;
     const had = this.el.contains(this.el.ownerDocument.activeElement);
     this.shut(field);
+    this.#strip?.empty();
     this.field = null;
     this.#rest.style.display = "";
     this.el.classList.remove("is-edited");
@@ -405,6 +408,7 @@ export class OrbitText extends Writer implements Text {
     }
     const away = Boolean(writing.away);
     if (field && field.locked !== away) field.locked = away;
+    if (field && this.#strip) this.drawStrip(field, this.#strip);
     const lang = this.language;
     if (field && writing.restored && !writing.theirs) {
       const when = new Date(writing.restored).toLocaleString(lang === "zh" ? "zh-CN" : "en-US");
