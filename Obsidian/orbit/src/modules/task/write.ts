@@ -270,7 +270,10 @@ export function writes(work: Work): Writes {
         if (links?.length) added.set(key, links);
         if (mergedSet.related?.add?.includes(key)) refuse("circle");
         named(tx, [...links ?? [], ...mergedSet.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
-        tx.change(tasks, key, { ...mergedSet, ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        const filesChange = mergedSet.files && ensuredFiles.length && !mergedSet.files.order
+          ? { ...mergedSet.files, order: [...row.files.filter(k => !mergedSet.files!.remove?.includes(k)), ...ensuredFiles.filter(k => !row.files.includes(k))] }
+          : mergedSet.files;
+        tx.change(tasks, key, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
         if (!tx.by.agent) for (const end of holding(tx, key, mergedSet)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }

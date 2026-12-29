@@ -9,6 +9,7 @@ import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revis
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
+import { clipboard } from "./services.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
@@ -794,7 +795,7 @@ export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule], collections: [tasks], reads: [projects, registeredFiles], settings: [defaultDue],
+  needs: [detailModule], uses: [clipboard], collections: [tasks], reads: [projects, registeredFiles], settings: [defaultDue],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,

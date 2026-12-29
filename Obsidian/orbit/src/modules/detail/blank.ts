@@ -152,7 +152,7 @@ export class Blank {
     if (!home || !titleField || !title) return null;
     const blankRow = this.#ports.stay.get(blanks, this.key), since = blankRow?.$.made.at;
     let best: { readonly key: Key; readonly at: string } | null = null;
-    for (const row of this.#ports.stay.list(home.of, {})) {
+    for (const row of this.#ports.stay.all(home.of)) {
       if (!samePerson(row.$.made, this.stay.me)) continue;
       if (since && row.$.made.at && row.$.made.at < since) continue;
       if (String((row as Readonly<Record<string, unknown>>)[titleField] ?? "").trim() !== title) continue;

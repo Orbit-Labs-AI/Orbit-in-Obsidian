@@ -1182,8 +1182,11 @@ export class BlankView extends View {
       }),
     ];
   }
+  get #hasDraftContent(): boolean {
+    return this.blank.touched || this.drafts.entries.value.size > 0 || Object.values(this.asked).some(q => q.value.trim().length > 0) || Object.values(this.blank.values.value).some(hasValue);
+  }
   heading(): Child {
-    if (this.otherAccount && (this.blank.touched || this.drafts.entries.value.size > 0)) return pair(this.blank.data.creates!.name);
+    if (this.otherAccount && this.#hasDraftContent) return sentence(pair(this.blank.data.creates!.name), {});
     const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!;
     return this.typing(name, "line", this.source.data.fields[name]!.name);
   }
@@ -1253,7 +1256,7 @@ export class BlankView extends View {
   }
 
   body(): Child {
-    if (this.otherAccount && (this.blank.touched || this.drafts.entries.value.size > 0)) {
+    if (this.otherAccount && this.#hasDraftContent) {
       return h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched });
     }
     const { blank, screen } = this, { creates, fields, parts, kind } = blank.data, values = blank.values.value, workspace = this.workspace, states = creates!.states;
