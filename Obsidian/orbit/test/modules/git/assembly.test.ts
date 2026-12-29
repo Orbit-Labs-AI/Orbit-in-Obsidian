@@ -16,8 +16,10 @@ import {
   type Recording,
 } from "../../../src/contracts/git-backup.ts";
 import { gitModule } from "../../../src/contracts/git.ts";
+import { obsidianSync, type ObsidianSyncAdapter } from "../../../src/contracts/obsidian-sync.ts";
+import { gitCarries } from "../../../src/contracts/sync.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
-import { offer, updateSettings } from "../../../src/kernel/index.ts";
+import { offer, settingsParts, updateSettings, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -82,13 +84,17 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     here: { toast(spec: unknown) { toasts.push(spec); } },
     async open(view: { id: string }) { opened.push(view.id); },
   };
-  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "guard", "identity", "config", "docmodel"].includes(of.id)));
+  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "obsidian-sync", "guard", "identity", "config", "docmodel"].includes(of.id)));
   device.setup = () => ({
     person: "me",
     workspace: { kind: "solo", name: "Vault" },
     environment: { device: "computer" },
     services: [
       offer(gitDesk, desk),
+      offer<ObsidianSyncAdapter>(obsidianSync, {
+        inspect: () => ({ phase: "not-set-up", summary: { en: "No native sync.", zh: "未设置原生同步。" }, canOpenSettings: false, otherTypesOff: false, canEnableOtherTypes: false }),
+        openSettings: () => false, enableOtherTypes: () => false, watch: () => () => {},
+      }),
       offer(screens, fakeScreens as never),
       offer(surroundings, {
         form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
@@ -116,6 +122,23 @@ test("assembled git module wires live backup, setup review, saved states, worktr
   const okConfirm = (await world.finish(orbit.me.call(confirmBackup, { version: "rev-1" }, { press: orbit.press() }))).out;
   assert.equal(okConfirm.accepted, true);
   assert.equal(confirmedVersion, "rev-1");
+  assert.equal(orbit.me.setting(gitCarries), false);
+  let parts: readonly Item<PageData, Lines>[] = [];
+  orbit.me.items(settingsParts, all => { parts = all; })();
+  const line = async (id: string) => {
+    const part = parts.find(one => one.id === id);
+    assert.ok(part);
+    let rows: readonly Line[] = [];
+    const stop = (await part.load())(orbit.me, next => { rows = next; });
+    await world.finish(orbit.still());
+    stop?.();
+    return rows[0];
+  };
+  const backup = await line("git.summary"), native = await line("obsidian-sync.state");
+  assert.ok(backup?.kind === "says");
+  assert.match(backup.says.en, /orbit\/device-a/);
+  assert.ok(native?.kind === "state");
+  assert.doesNotMatch(native.says?.en ?? "", /Git/);
 
   const saves = (await world.finish(orbit.me.call(listSavedStates, {}))).out;
   assert.equal(saves.entries.length, 1);

@@ -131,7 +131,7 @@ test("a quiet line for no Sync and for ordinary activity; only a repairable prob
   }
 });
 
-test("obsidian-sync settings line keeps quiet while Git carries the vault", { tags: ["obsidian-sync.settings-status"] }, async () => {
+test("native Sync reports only its own state, even with Git transport off and a separate backup", { tags: ["obsidian-sync.settings-status"] }, async () => {
   const clock = createFakeClock();
   const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null });
   const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
@@ -152,11 +152,18 @@ test("obsidian-sync settings line keeps quiet while Git carries the vault", { ta
     orbit.me.items(settingsParts, items => { entry = items.find(item => item.id === "obsidian-sync.state"); })();
     assert.ok(entry);
     const stop = (await entry.load())(orbit.me, next => { partLines = next; });
-    assert.equal(partLines.length, 1);
-    await orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" });
-    assert.equal(partLines.length, 0);
-    await orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" });
-    assert.equal(partLines.length, 1);
+    const nativeState = () => {
+      const line = partLines[0];
+      assert.ok(line?.kind === "state");
+      assert.equal(line.name.en, "Obsidian Sync is not set up");
+      assert.doesNotMatch(line.says?.en ?? "", /Git|only on this device/);
+      assert.doesNotMatch(line.says?.zh ?? "", /Git|只保存在/);
+    };
+    nativeState();
+    for (const enabled of [true, false]) {
+      await orbit.me.call(updateSettings, { set: { "sync.git": enabled }, for: "device" });
+      nativeState();
+    }
     stop?.();
   } finally {
     await orbit.close();

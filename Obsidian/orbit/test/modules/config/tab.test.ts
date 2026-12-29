@@ -101,8 +101,6 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.deepEqual(shortValueOf(lang!, "obsidian"), ["与 Obsidian 相同", "Same as Obsidian"]);
   assert.deepEqual(shortValueOf(fetchOnline!, true), ["开", "On"]);
   assert.deepEqual(shortValueOf(fetchOnline!, false), ["关", "Off"]);
-  assert.deepEqual(shortValueOf(gitCarries, false), ["Obsidian Sync", "Obsidian Sync"]);
-  assert.deepEqual(shortValueOf(gitCarries, true), ["Git", "Git"]);
   assert.equal(optionsOf(lang!).find(o => o.id === "obsidian")?.isDefault, true);
   assert.equal(optionsOf(fetchOnline!).length, 2);
 
@@ -482,6 +480,12 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   } finally {
     stop();
   }
+});
+
+test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
+  assert.deepEqual(shortValueOf(gitCarries, false), ["关", "Off"]);
+  assert.deepEqual(shortValueOf(gitCarries, true), ["开", "On"]);
+  assert.match(gitCarries.name.en, /Git sync/);
 });
 
 test("canLockValue and lockWords respect Setting.locks, device scope, and maintainer role", { tags: ["config.team-policy"] }, () => {
