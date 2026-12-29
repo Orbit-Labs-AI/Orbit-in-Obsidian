@@ -54,6 +54,8 @@ const open = async (path: string) => {
 const saved = async (path: string, expected: string) => {
   await hand.until(path + " agrees in the editor and on disk", async (path, expected) => {
     const { workspace, vault } = (window as any).app, view = workspace.activeLeaf?.view;
+    const refusal = document.querySelector(".orbit-toast-card:is([data-tone=warn],[data-tone=crit]) .orbit-toast-text");
+    if (refusal) throw new Error(refusal.textContent!);
     return view?.file?.path === path && view.editor.getValue() === expected && await vault.adapter.read(path) === expected;
   }, path, expected);
   assert.equal(await readFile(join(session.vault, path), "utf8"), expected);
@@ -98,6 +100,10 @@ await walk(session, hand, "cite", ready, [
     assert.ok(unset, "empty reference facts show Not set, not broken controls");
   }],
   ["tidying updates an older entry without dropping the reader's own words", async () => {
+    assert.equal(await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("cite.get-reference"), { label: "estuary" })).out.entry;
+    }), corrected + ".", "the corrected reference retains the original citation label");
     await open("Crossing.md");
     await command("tidy");
     await saved("Crossing.md", earlier.replace(original, corrected));
@@ -121,14 +127,9 @@ await walk(session, hand, "cite", ready, [
     await hand.picture("shared-picker");
   }],
   ["one selection writes the marker and bibliography; one Undo restores every byte", async () => {
-    const before = session.host.consoleErrors.length;
     await hand.reach("cite the selected work", row, ".orbit-dialog", corrected);
-    await hand.until("the citation dialog closed", () => !document.querySelector(".orbit-dialog")).catch(error => {
-      const reason = session.host.consoleErrors.slice(before).join("\n");
-      if (reason) throw new Error(reason, { cause: error });
-      throw error;
-    });
     await saved("Ferry.md", cited);
+    await closed();
     await hand.picture("footnote");
     await hand.run(() => (window as any).app.workspace.activeLeaf.view.editor.focus());
     await hand.key("z", "KeyZ", 90, 4);
