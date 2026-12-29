@@ -1,7 +1,7 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, each, either, flag, give, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, named, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import type { Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
@@ -43,6 +43,13 @@ export const draftOf = (
   return ["comment", person, kind, id];
 };
 
+export const deleteSays: Name = {
+  zh: "所有设备上都会隐藏，文字仍保留在记录中。",
+  en: "Hidden on all devices. The words stay in the log.",
+};
+
+const coverage = named(list(key("comment"), Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
+
 export const threads = collection({
   id: "comment.threads",
   feature: "comment.write",
@@ -53,9 +60,10 @@ export const threads = collection({
     anchors: each(key("anchor"), mostPassages),
     resolved: maybe(flag()),
     last: maybe(key("comment")),
+    covered: coverage,
   },
-  countsFor: { resolved: ["last"] },
-  quiet: ["last"],
+  countsFor: { resolved: ["last"], covered: [] },
+  quiet: ["last", "covered"],
   replaces: [
     "team/orbit-identity/record/Collaboration/log/events/<uuid>.json",
     "personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json",
@@ -87,6 +95,56 @@ export const selections = collection({
 
 export type Thread = Rec<typeof threads>;
 export type Comment = Rec<typeof comments>;
+
+const compareStamp = (a: Stamp, b: Stamp): number =>
+  a.n - b.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
+
+export const orderByMade = (a: Comment, b: Comment): number =>
+  compareStamp(a.$.made, b.$.made) || (a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0);
+
+export type CommentRead = Pick<Look, "get" | "all" | "deletedOf" | "wrote">;
+
+export function readThread(look: CommentRead, threadId: ThreadKey) {
+  const row = look.get(threads, threadId);
+  const here = (one: Comment) => one.thread === threadId;
+  return projectThread(look, row, [...look.all(comments)].filter(here), [...look.deletedOf(comments)].filter(here));
+}
+
+function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
+  const covered = new Set(Object.values(row.covered).flat());
+  if (!covered.size) return false;
+  for (const one of live) if (one.thread === row.thread && !covered.has(one.comment)) return false;
+  return true;
+}
+
+export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined, visible: Comment[], deleted: Comment[] = []) {
+  visible.sort(orderByMade);
+  deleted.sort(orderByMade);
+  const hidden = row && hiddenBy(row, visible);
+  const last = visible.at(-1)?.comment ?? null;
+  const deletion = row && !hidden
+    ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
+      .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
+    : null;
+  return {
+    thread: row && !hidden ? { ...row, last } : undefined,
+    deletedThread: hidden ? row : undefined,
+    deletedBeforeReply: deletion ?? null,
+    visible, deleted, last,
+  };
+}
+
+type CommentLookup = Pick<Look, "get" | "all">;
+
+export function visibleThread(look: CommentLookup, id: ThreadKey): Thread | undefined {
+  const row = look.get(threads, id);
+  return row && Object.keys(row.covered).length && hiddenBy(row, look.all(comments)) ? undefined : row;
+}
+
+export function visibleComment(look: CommentLookup, id: CommentKey): Comment | undefined {
+  const row = look.get(comments, id);
+  return row?.thread && !visibleThread(look, row.thread) ? undefined : row;
+}
 export type SelectionRow = Rec<typeof selections>;
 
 const threadKey = key("thread", { zh: "哪段讨论", en: "Which thread" });
@@ -113,7 +171,19 @@ export const commentRefusals = {
   private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
   privatePassage: { zh: "私密笔记暂不支持标注原文。可以改为评论整篇笔记。", en: "Passages are not available on private notes yet. You can comment on the whole note." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
+  "not-yours": { zh: "只有写评论的人或其 Agent 的主人可以删除或恢复", en: "Only the author or the owner of the agent that wrote it can delete or restore this" },
+  "old-record": { zh: "旧版本的评论记录目前还不能删除或恢复", en: "Comments from older Orbit versions cannot be deleted or restored yet" },
+  "unknown-author": { zh: "作者不明的评论目前还不能删除或恢复", en: "Comments without a known author cannot be deleted or restored yet" },
+  "not-deleted": { zh: "这条评论没有被删除", en: "This comment is not deleted" },
+  "thread-not-deleted": { zh: "这段讨论没有被删除", en: "This thread is not deleted" },
 } as const satisfies Record<string, Name>;
+
+const deleteRefuses = {
+  private: commentRefusals.private,
+  "not-yours": commentRefusals["not-yours"],
+  "old-record": commentRefusals["old-record"],
+  "unknown-author": commentRefusals["unknown-author"],
+} as const;
 
 const chosen = [
   shape(
@@ -257,6 +327,78 @@ export const reopenThread = operation({
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
+export const deleteComment = operation({
+  id: "comment.delete",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "删除评论", en: "Delete a comment" },
+  what: deleteSays,
+  input: shape({ comment: commentKey }),
+  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last", "covered"] })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "删除这条评论" : "Delete this comment",
+  example: { input: { comment: "comment:k7m2q9xd4p" } },
+});
+
+export const restoreComment = operation({
+  id: "comment.restore",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "恢复评论", en: "Restore a comment" },
+  what: { zh: "让删除的评论回到原来的位置。", en: "Brings a deleted comment back to where it stood." },
+  input: shape({ comment: commentKey }),
+  writes: [writes(comments, { delete: true })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "恢复这条评论" : "Restore this comment",
+  example: { input: { comment: "comment:k7m2q9xd4p" } },
+});
+
+export const deleteThread = operation({
+  id: "comment.delete-thread",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "删除整段讨论", en: "Delete a whole thread" },
+  what: deleteSays,
+  input: shape({ thread: threadKey }),
+  writes: [writes(threads, { delete: true, fields: ["covered", "last"] })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "删除整段讨论" : "Delete the whole thread",
+  example: { input: { thread: "thread:k7m2q9xd4p" } },
+});
+
+export const restoreThread = operation({
+  id: "comment.restore-thread",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "恢复整段讨论", en: "Restore a whole thread" },
+  what: { zh: "让删除的讨论和其中的回复回来。", en: "Brings a deleted thread back with its replies." },
+  input: shape({ thread: threadKey }),
+  writes: [writes(threads, { fields: ["covered"] })],
+  refuses: { private: commentRefusals.private },
+  says: (_, language) => language === "zh" ? "恢复整段讨论" : "Restore the whole thread",
+  example: { input: { thread: "thread:k7m2q9xd4p" } },
+});
+
+export const deleted = event({
+  id: "comment.deleted",
+  of: comments,
+  feature: "comment.agent-read",
+  name: { zh: "评论已删除", en: "A comment was deleted" },
+  is: "deleted",
+});
+
+export const restored = event({
+  id: "comment.restored",
+  of: comments,
+  feature: "comment.agent-read",
+  name: { zh: "评论已恢复", en: "A comment was restored" },
+  is: "restored",
+});
+
 export const openNew = operation({
   id: "comment.open-new",
   feature: "comment.write",
@@ -327,8 +469,9 @@ export const commentModule = contract({
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
   reads: [passages, registeredFiles],
-  operations: { addPassage, createComment, forgetSelection, openThread, openNew, reopenThread, replyTo, resolveThread, setSelection },
+  operations: { addPassage, createComment, deleteComment, deleteThread, forgetSelection, openThread, openNew, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, setSelection },
   points: [commentPassages],
+  events: [deleted, restored],
   gives: [
     command(openNew, {
       icon: "message-square-plus",
@@ -370,7 +513,8 @@ export const commentModule = contract({
     "came-meanwhile": { zh: "你写的时候来了 {n} 条回复", en: "{n|reply|replies} came while you were writing" },
     "two-wordings": { zh: "这条评论在两台设备上写成了不同的内容", en: "This comment was written differently on two devices" },
     keep: { zh: "用这一版", en: "Keep this one" },
-    "delete-says": { zh: "所有设备上都会隐藏；文字仍留在记录文件和 Git 历史中。", en: "It is hidden on all devices; its words stay in the files of the log and in Git’s history." },
+    "delete-says": deleteSays,
+    "deleted-before-reply": { zh: "{person}曾删除这个讨论。之后有新评论，所以重新显示。", en: "{person} deleted this thread. A comment has come since, so it is shown again." },
     deleted: { zh: "已删除", en: "Deleted" },
     more: { zh: "展开全文", en: "Show all of it" },
     less: { zh: "收起", en: "Show less" },

@@ -1,4 +1,4 @@
-import { commentRefusals, threads, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { commentRefusals, comments, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import { Refusal, type Act, type Eye, type Key, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 
@@ -32,15 +32,20 @@ export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => Targ
   };
 
   const checkUndo = async (act: Act, eye: Eye) => {
-    const change = act.do.find(c => c.in === threads.id);
-    const row = change && eye.get(threads, change.id as ThreadKey);
-    if (!row) refused();
-    await check(destinationOf(row), eye, row);
+    const target = act.do.find(c => c.in === threads.id)?.id as ThreadKey | undefined;
+    const id = act.do.find(c => c.in === comments.id)?.id as CommentKey | undefined;
+    const comment = id && (eye.get(comments, id) ?? eye.deleted(comments, id));
+    const thread = target ?? comment?.thread;
+    const row = thread && (eye.get(threads, thread) ?? eye.deleted(threads, thread));
+    if (!row || id && (!comment || comment.thread !== row.thread || comment.$.private !== row.$.private)) refused();
+    const on = destinationOf(row);
+    verify(await check(on, eye, row), on, row);
   };
 
   const onThread = <I extends { readonly thread: ThreadKey }, O = void>(
     work: (tx: Tx, input: I, row: Thread) => O,
     onMissing?: (tx: Tx, input: I) => void,
+    includeHidden = false,
   ) => ({
     checkUndo,
     async look(input: I, eye: Eye): Promise<Destination | null> {
@@ -48,9 +53,11 @@ export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => Targ
       return row ? check(destinationOf(row), eye, row) : null;
     },
     do(tx: Tx, input: I, plan: Destination | null): O {
-      const row = tx.get(threads, input.thread);
-      if (!row) onMissing?.(tx, input);
-      const live = row ?? tx.need(threads, input.thread);
+      const live = includeHidden ? tx.get(threads, input.thread) : visibleThread(tx, input.thread);
+      if (!live) {
+        onMissing?.(tx, input);
+        throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
+      }
       verify(plan, destinationOf(live), live);
       return work(tx, input, live);
     },
