@@ -1,7 +1,9 @@
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
+import { readLine } from "../../../kernel/store/act.ts";
 import { commitTitle, Conversions, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged, type SourceFiles } from "../git-carrier/outgoing.ts";
 import { Trouble } from "../git-carrier/trouble.ts";
+import { most } from "../git-carrier/left-out.ts";
 
 interface Source extends SourceFiles {
   readonly guard: Guard;
@@ -33,6 +35,20 @@ async function baseline({ repo }: Source, { parent, policy }: Plan, signal: Abor
   }
   if (!rules.length) rules.push(new Map());
   return { tracked, links, rules, attributes };
+}
+
+function otherChanges(bytes: Uint8Array) {
+  const changes: string[] = [];
+  let receipts = 0;
+  for (const raw of Buffer.from(bytes).toString("utf8").split("\n")) {
+    if (!raw) continue;
+    const row = readLine(raw);
+    if (typeof row === "string") return null;
+    if ("seal" in row) continue;
+    if (row.op === "git.record-receipt" && row.do.length && row.do.every(change => change.in === "git.receipts")) receipts++;
+    else changes.push(raw);
+  }
+  return { changes, receipts };
 }
 
 function behindLink(path: string, links: ReadonlySet<string>) {
@@ -81,7 +97,20 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
       if (issue && !held.has(file.path)) held.set(file.path, issue);
     }
     const allowed = paths.filter(path => !held.has(path)).sort();
-    const { pages, offset } = await freezeBatch(source, conversions, allowed, 0, held, path => tracked.has(path), signal);
+    const receiptsOnly = async (path: string, bytes: Uint8Array) => {
+      if (!path.startsWith("Orbit/log/") || !path.endsWith(".jsonl")) return false;
+      const next = otherChanges(bytes);
+      if (!next?.receipts) return false;
+      const oid = tracked.get(path);
+      if (!oid) return next.changes.length === 0;
+      for await (const blob of repo.objects([{ oid }], { signal, maxBytes: most })) {
+        const old = blob && !blob.truncated && otherChanges(blob.bytes);
+        return !!old && next.receipts > old.receipts && old.changes.length === next.changes.length &&
+          old.changes.every((line, i) => line === next.changes[i]);
+      }
+      return false;
+    };
+    const { pages, offset } = await freezeBatch(source, conversions, allowed, 0, held, path => tracked.has(path), signal, receiptsOnly);
     const names = pages.map(page => page.path);
     const approve = async () => {
       if (!current() || await unchanged(folder, names, signal)) return false;
