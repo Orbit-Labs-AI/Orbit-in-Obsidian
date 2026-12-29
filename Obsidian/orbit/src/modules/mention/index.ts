@@ -34,7 +34,7 @@ const NOBODY: Requests = {
   offer: async () => ({ cannot: "unavailable" }),
   create: async () => "unavailable",
   known: () => "unsure",
-  stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
+  stop: async () => { throw new Refusal("off", { zh: "Agent 模块尚未启用", en: "The agent module is disabled" }); },
 };
 
 export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly places: Places | undefined; readonly front?: Front } {

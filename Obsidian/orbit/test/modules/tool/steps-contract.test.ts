@@ -208,7 +208,7 @@ test("a press covers only its own plan and rights, and what fails under it ends 
 
 for (const how of ["power", "killed"] as const) test(`a ${how} cut after the press makes nothing twice, asks nothing again and answers the repeated call`, { tags: ["tool.changes", "agent.approval"] }, async () => {
   const seen = new Set<string>();
-  for (let left = 0; left < 90; left++) {
+  for (let left = 0; left < 140; left++) {
     const at = await table(), id = await at.make("first"), more = { origin: "link" as const };
     const changes: Change[] = [{ operation: add.id, input: { title: "one", count: 3 } }, { operation: stamp.id, input: { id } }, { operation: add.id, input: { count: 4, title: "two" } }];
     const work = at.propose(changes, more);

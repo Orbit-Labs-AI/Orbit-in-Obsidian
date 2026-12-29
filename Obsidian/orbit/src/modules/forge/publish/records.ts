@@ -1,4 +1,4 @@
-import { fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
+import { fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { listPublished, publications, recordPublication, type PublicationKey, type Ticked } from "../../../contracts/forge-publish.ts";
 import { projects } from "../../../contracts/project.ts";
 import { digest, files, type Context, type Eye, type Look, type Of, type Rec, type Write } from "../../../kernel/index.ts";
@@ -49,11 +49,20 @@ export function noteDigest(raw: string, ticked?: Ticked, extra?: { readonly alon
   return digest(cleaned.text);
 }
 
-export function findPrior(eye: Look, file: FileKey | undefined, path: string, fileReg: FileRegister | undefined, ctx: Context) {
+export function findPrior(
+  eye: Look,
+  file: FileKey | undefined,
+  path: string,
+  fileReg: FileRegister | undefined,
+  ctx: Context,
+  host?: string | null,
+) {
   let prior: PublicationRow | undefined;
   let sameAs: { readonly publication: PublicationKey; readonly as: "pull" | "issue"; readonly number: number } | null = null;
+  const wantHost = host?.trim().toLowerCase() ?? "";
   const all = [...eye.all(publications)].sort((a, b) => Date.parse(String(b.$.last.at)) - Date.parse(String(a.$.last.at)));
   for (const row of all) {
+    if (host !== undefined && (!wantHost || row.host.toLowerCase() !== wantHost)) continue;
     if (file && row.file && (row.file === file || (fileReg && fileReg.same(row.file, file, eye)))) {
       prior ??= row;
       continue;
@@ -107,10 +116,15 @@ export async function listPublishedNotes(ctx: Context, input: Of<typeof listPubl
   for (const row of rows) {
     const currentPath = resolvePath(row, fileReg, eye, ctx);
     let changed: "no" | "yes" | "unknown" = "unknown";
-    if (row.sum && currentPath && store && (!fileReg || fileReg.privacy(currentPath, eye) !== "private")) {
+    const hidden = (p: string) => {
+      if (/^Orbit-Ob\//i.test(p.replace(/\\/g, "/").replace(/^\/+/, ""))) return true;
+      const priv = fileReg ? fileReg.privacy(p, eye) : pagePrivacy(ctx.workspace, p);
+      return priv === "private" || priv === "unknown";
+    };
+    if (row.sum && currentPath && store && !hidden(currentPath)) {
       try {
         const raw = await store.read(currentPath);
-        changed = noteDigest(raw, row.ticked ?? undefined) === row.sum ? "no" : "yes";
+        changed = hidden(currentPath) ? "unknown" : noteDigest(raw, row.ticked ?? undefined) === row.sum ? "no" : "yes";
       } catch {
         changed = "unknown";
       }

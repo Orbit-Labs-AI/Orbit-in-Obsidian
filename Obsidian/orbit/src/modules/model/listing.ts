@@ -25,7 +25,7 @@ export function lister(context: Context, fits: (snapshot: Catalogue) => boolean)
       context.work.forget(timer);
       done.abort();
     }
-    throw new Refusal("failed", { zh: "读不到模型目录。", en: "The list of models could not be read." });
+    throw new Refusal("failed", { zh: "无法读取模型目录。", en: "The list of models could not be read." });
   });
   return () => listed ??= ask().catch(error => { listed = undefined; throw error; });
 }

@@ -619,6 +619,10 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await screen.type("ship")
     await screen.run(() => { (document.activeElement as HTMLElement).blur() })
     deepStrictEqual(await look(), { ...rest, wide: 208, says: "ship" }, "words in the field keep it open after focus leaves")
+    ok(await screen.run(() => {
+      const frame = document.querySelector(".orbit-page-find .orbit-field-frame-control")!, style = getComputedStyle(frame)
+      return style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.borderBottomColor === "rgba(0, 0, 0, 0)"
+    }), "an active search without focus has a filled ground rather than an underline")
     await page.search()
     await screen.key("Escape")
     await screen.key("Escape")

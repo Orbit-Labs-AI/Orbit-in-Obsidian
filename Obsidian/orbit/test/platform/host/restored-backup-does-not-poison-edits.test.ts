@@ -93,7 +93,7 @@ async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; r
   await second.orbit.close();
 
   if (inPlace) {
-    await rm(join(vault, "Orbit"), { recursive: true, force: true });
+    await rm(join(vault, "Orbit-Ob"), { recursive: true, force: true });
   } else {
     await rename(vault, join(root, "Replaced"));
   }

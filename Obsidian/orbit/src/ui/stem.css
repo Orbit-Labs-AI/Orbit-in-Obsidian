@@ -93,12 +93,8 @@
 
   /* The sign to collapse hangs in the margin, as in a list of Obsidian: headings and signs begin at one edge, and each level goes in by the same step. */
   .orbit-stem {
-    --orbit-from: calc(var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in));
+    --orbit-from: calc(var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in));
     position: relative;
-  }
-
-  .orbit-stems[data-slim] {
-    --orbit-deepest: 3;
   }
 
   .orbit-stem::before {
@@ -106,7 +102,7 @@
     position: absolute;
     inset-block: 0;
     inset-inline-start: calc(var(--orbit-gutter, 0px) + var(--orbit-pick) + 8px);
-    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in));
+    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in));
     background: repeating-linear-gradient(to right, var(--indentation-guide-color, var(--orbit-line)) 0 var(--indentation-guide-width, 1px), transparent var(--indentation-guide-width, 1px) var(--orbit-in));
   }
 
@@ -123,7 +119,7 @@
 
   .orbit-stem-fold {
     inline-size: 16px;
-    inset-inline-start: calc(var(--orbit-gutter, 0px) + min(var(--orbit-level), 1) * var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in) - 18px);
+    inset-inline-start: calc(var(--orbit-gutter, 0px) + min(var(--orbit-level), 1) * var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in) - 18px);
     color: var(--orbit-soft);
     cursor: pointer;
   }

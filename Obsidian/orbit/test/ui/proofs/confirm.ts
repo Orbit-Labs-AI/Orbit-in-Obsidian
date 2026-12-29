@@ -51,7 +51,7 @@ export const confirms: readonly Proof[] = [
     await screen.click(await screen.at(yes));
     await screen.run(() => { (window as unknown as Acts).acts.fail!(); });
     await screen.rest(60);
-    assert.deepEqual([await screen.run(() => document.querySelector(".orbit-confirm .orbit-alert-bar")?.textContent), await screen.run(() => orbit.errors.splice(0))], ["没有完成：offline。", ["offline"]]);
+    assert.deepEqual([await screen.run(() => document.querySelector(".orbit-confirm .orbit-alert-bar")?.textContent), await screen.run(() => orbit.errors.splice(0))], ["操作未完成：offline。", ["offline"]]);
     await screen.click(await screen.at(yes));
     await screen.run(() => { (window as unknown as Acts).acts.end!(); });
     await screen.rest(60);
