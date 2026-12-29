@@ -2797,6 +2797,7 @@
           ],
           "owns": [
             "notify.kind-settings",
+            "notify.news",
             "notify.banner-preview"
           ],
           "says": "What it shows on a locked screen."
@@ -3577,7 +3578,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-guard",
+            "forge.publish-guard",
             "export.redact"
           ],
           "says": "The list of what is taken out; read the preview.",
@@ -3595,7 +3596,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-pr"
+            "forge.publish-pr"
           ]
         },
         {
@@ -3607,7 +3608,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-issue"
+            "forge.publish-issue"
           ]
         },
         {
@@ -3619,8 +3620,8 @@
             "forge"
           ],
           "owns": [
-            "export.published-list",
-            "export.publish-resume"
+            "forge.published-list",
+            "forge.publish-resume"
           ]
         }
       ]
@@ -4646,7 +4647,7 @@
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
-        "export.publish-record",
+        "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",
         "forge.snapshots",

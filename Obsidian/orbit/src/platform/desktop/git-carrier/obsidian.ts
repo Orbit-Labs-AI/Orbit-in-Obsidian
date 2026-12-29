@@ -4,6 +4,8 @@ import type { App, FileSystemAdapter } from "obsidian";
 import type { Clock } from "../../../kernel/index.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
+import { fileIssue } from "./folder.ts";
+import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
@@ -12,7 +14,7 @@ interface Place {
   readonly clock: Clock;
   readonly obsidianSync: () => boolean;
   readonly signal: AbortSignal;
-  readonly pages: Pick<PagesRuntime, "note"> | undefined;
+  readonly pages: Pick<PagesRuntime, "note" | "carriedMoves"> | undefined;
 }
 
 async function deviceDir(): Promise<string> {
@@ -23,16 +25,41 @@ async function deviceDir(): Promise<string> {
   return folder;
 }
 
-export function incomingNotes(pages: Place["pages"], blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
+export function importGitTimers(root: string, configDir: string, signal: AbortSignal) {
+  return bringTimers({ root, configDir, deviceDir }, signal);
+}
+
+const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
+  seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
+
+export function incomingNotes(pages: Pick<PagesRuntime, "note"> | undefined, blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
   return {
     waits: path => !pages && isNote(path) ? "later" : blocked(path) ? "open" : null,
     async note(path, seen, bytes, install, guard) {
       if (!pages || blocked(path)) return false;
-      const isSeen = (now: Uint8Array | null) => now === null ? seen === null :
-        seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
-      return pages.note(path, isSeen, bytes, { guard, install: ready => install(() => !blocked(path) && ready()) });
+      return pages.note(path, sameVersion(seen), bytes, { guard, install: ready => install(() => !blocked(path) && ready()) });
     },
   };
+}
+
+interface OpenView {
+  readonly file?: { readonly path?: string } | null;
+  readonly getViewType?: () => string;
+  readonly save?: unknown;
+  readonly setViewData?: unknown;
+  readonly requestSave?: unknown;
+}
+
+export function isBlockingView(view: unknown, path: string): boolean {
+  const candidate = view as OpenView | null | undefined;
+  if (candidate?.file?.path !== path) return false;
+  const type = candidate.getViewType?.();
+  const editable = typeof candidate.save === "function"
+    || typeof candidate.setViewData === "function"
+    || typeof candidate.requestSave === "function"
+    || type === "canvas";
+  if (!editable) return false;
+  return !/\.md$/i.test(path) || type !== "markdown";
 }
 
 export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
@@ -40,14 +67,30 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   function blocked(path: string): boolean {
     let found = false;
     workspace.iterateAllLeaves(({ view }) => {
-      if ((view as { file?: { path?: string } | null }).file?.path !== path) return;
-      found ||= !/\.md$/i.test(path) || view.getViewType() !== "markdown";
+      found ||= isBlockingView(view, path);
     });
     return found;
   }
+  const plugins = (app as App & {
+    plugins?: {
+      plugins?: Record<string, import("../git-backup/automation.ts").RunningGit>;
+      disablePlugin?(id: string): Promise<void>;
+      enablePlugin?(id: string): Promise<void>;
+    };
+  }).plugins;
   const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    runningGit: () => plugins?.plugins?.["obsidian-git"] ?? null,
+    ...((plugins?.disablePlugin && plugins.enablePlugin) && {
+      async reloadGit() {
+        await plugins.disablePlugin!("obsidian-git");
+        await plugins.enablePlugin!("obsidian-git");
+      },
+    }),
     ...incomingNotes(pages, blocked),
+    ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
+      pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,
+    ) }),
   };
   const carrier = new GitCarrier(options);
   const attend = (win: Window) => {

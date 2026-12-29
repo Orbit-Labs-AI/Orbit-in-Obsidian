@@ -99,6 +99,9 @@ export interface WaitingSource {
 }
 export const waiting = point<Record<never, never>, WaitingSource>({ id: "inbox.waiting", feature: "inbox.open", name: { zh: "等人处理的事", en: "What waits for a person" } });
 
+export const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): Key<"mark"> =>
+  `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
+
 const readMark = shape({ round: text(limits.round), on: flag() });
 const awayMark = shape({ round: text(limits.round), away: flag(), until: orNull(moment()) });
 export const marks = collection({
