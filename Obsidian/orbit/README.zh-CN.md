@@ -6,7 +6,7 @@
 
 `orbit` 插件可在 Obsidian `1.15.0` 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。npm 仓库没有 `1.15` 版的类型声明，因此类型检查使用此前发布的 `1.14.4` 版，防止误用新版接口。
 
-启用旧版 Orbit 插件时，统一插件只显示状态栏提示和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。旧版开关在“设置 → 第三方插件”中。如果已手动关闭 Orbit，请在那里重新启用 Orbit，再选择“切回旧版插件”。
+本机已安装的旧版 Orbit 插件处于启用状态时，统一插件保持暂停，只显示状态栏提示（手机端显示持续短提示）和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。切换后旧插件保留安装并保持关闭，位于设置 → 第三方插件中；重新启用任一旧插件时新版会自动暂停。
 
 [Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示这台设备的状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
@@ -82,6 +82,10 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 
 点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
 
+## 从电脑发送请求
+
+在源码中的本包目录下运行 `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`。使用与构建时相同的 Node 版本，并启用 Obsidian 命令行。[宿主](src/platform/host/README.zh-CN.md#外部请求)会核对注册的仓库和已打开的仓库的实际路径。如果 Orbit 请你决定，在该仓库中回答。超时不代表修改失败。把返回的凭据交给 `--became` 查询，不要重复发送。
+
 ## 构建与测试
 
 [在 Obsidian 中检查触摸操作](test/e2e/README.zh-CN.md)介绍如何运行手机或平板检查，以及如何为模块添加步骤。
@@ -106,7 +110,7 @@ npm run test:apps
 
 `npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。`npm run check:craft -- --renew` 会写入变短后的清单；合入时会自动执行，因此不要把这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
 
-`npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,000,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
+`npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,960,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`。每个文件在独立的进程中运行，全部跑完后统一报告，并列出每个失败用例所在的文件和行号。每个用例限时 60 秒（可用 `--limit` 调整）。仅因超时而失败的用例会单独重跑一次：这次通过，就只列为“慢”，不算失败。再次卡住或阻塞进程的用例会按名称报告为失败，同一文件中的其他用例则会跳过它重新运行。始终不退出的文件会说明还有哪些资源没有关闭。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
 

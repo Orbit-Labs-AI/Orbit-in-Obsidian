@@ -36,7 +36,7 @@ function wording(item: Side, side: "first" | "second"): Words {
 
 export function versions(
   shown: Comparison, me: string, saving: boolean,
-  choose: (take: Take) => Promise<void>, open: (path: string) => Promise<void>,
+  choose: (take: Take) => Promise<void>, open: (path: string) => Promise<void>, beside?: () => Promise<void>,
 ) {
   const { issue, entry, allowed, current, picks, review } = shown;
   const { first, second, anchor } = issue;
@@ -70,6 +70,7 @@ export function versions(
   const details = (side: Side, name: Words) => {
     if (side.copy) {
       const copy = side.copy.path;
+      if (beside) return sentence(["{version}：{path}", "{version}: {path}"], { version: name, path: asWritten(copy) });
       return h(Button, { label: fill(["打开{version}：{path}", "Open {version}: {path}"], { version: name, path: copy }), blocked, onPress: () => open(copy) });
     }
     return sentence(["{version}：{words}", "{version}: {words}"], {
@@ -86,7 +87,8 @@ export function versions(
     folds.length > 0 && h(Disclosure, { label: ["核对详情", "Review details"], place: "sync.conflict", folds }),
     h(ActionRow, {
       label: ["保留哪个版本", "Which version to keep"],
-      end: h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", toward: "start", blocked, onPress: () => open(entry.path) }),
+      end: beside ? h(Button, { label: ["并排打开两版", "Open side by side"], blocked, onPress: beside })
+        : h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", toward: "start", blocked, onPress: () => open(entry.path) }),
     }, !!review && allowed.filter(take => take !== "current" || onlyCurrent).map(action)),
   ];
 }
