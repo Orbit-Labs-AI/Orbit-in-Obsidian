@@ -1,7 +1,7 @@
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
-import { defaultPaperForLanguage } from "../word/themes.ts";
+import { defaultPaperForLanguage } from "../../../shared/word-themes.ts";
 import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
 
 export interface ExportFileResult {

@@ -1,4 +1,5 @@
 import type { WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
+import { renderStillToWordBytes } from "../../../../src/workers/word/render.ts";
 
 export function tinyPng(): Uint8Array {
   return new Uint8Array([
@@ -19,6 +20,7 @@ export function createMockWordAdapter(options?: {
   const vaultWritten = new Map<string, Uint8Array>();
   const adapter: WordHostAdapter = {
     isMobile: Boolean(options?.isMobile),
+    renderWord: (doc, availableFonts, paperSize) => renderStillToWordBytes(doc, availableFonts, paperSize),
     async readBinaryAsset(assetPath) {
       return options?.assets?.[assetPath] ?? null;
     },

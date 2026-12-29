@@ -1,5 +1,5 @@
 import type * as DocxModule from "docx";
-import type { Still, StillStateTone } from "../../../shared/still.ts";
+import type { Still, StillStateTone } from "../../shared/still.ts";
 import type { BuildContext } from "./context.ts";
 import { CODE_TOKEN_COLORS, highlightCodeLine } from "./highlight.ts";
 import { bookmarked } from "./bookmarks.ts";
