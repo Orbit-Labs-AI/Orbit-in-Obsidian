@@ -267,7 +267,7 @@ if (scenario === "first") {
     if (zh) await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     if (await hand.run(stands, zh ? "开始使用" : "Start")) { await hand.press("go", zh ? "开始使用" : "Start"); await hand.until("start is closed", gone); }
     await open("writing");
-    await hand.until("Writing is open", said, zh ? "联网加载链接卡片" : "Fetch link cards online");
+    await hand.until("Writing is open", said, zh ? "链接卡片的联网加载" : "Fetch link cards online");
     await new Promise(done => setTimeout(done, 600));
     await hand.picture("writing");
     await hand.clickOn(".modal-setting-back-button");

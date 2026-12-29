@@ -211,8 +211,8 @@ async function launch(firstBoot: boolean): Promise<void> {
   });
   await pastFirstPage(hand);
   await callOp("config.update", { set: { "ui.language": "en" }, for: "device" }, true);
-  if (firstBoot) {
-    await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: order.role === "alice" });
+  if (firstBoot && order.role === "alice") {
+    await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: true });
   }
   await openAndPlaceCursor(host, NOTE, NOTE_QUOTE);
 }
@@ -220,6 +220,7 @@ async function launch(firstBoot: boolean): Promise<void> {
 async function setupIdentityAndPair(): Promise<{ myKey: string; myPerson: string; myDevice: string; otherKey: string; otherPerson: string }> {
   await mustOp("identity.update-agent", { agent: "alphaino", name: agentName, answers: true }, true);
   await mustOp("identity.update", { called: roleName, device: deviceName }, true);
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
   const mine = await mustOp<{ key: string; person: string; device: string; agents: { name: string; answers: boolean }[] }>("identity.get", {});
   if (!mine.agents.some(a => a.name === agentName && a.answers)) throw new Error(`${agentName} is not accepting requests`);
   await mustOp("config.update", { set: { "sync.git": true }, for: "device" }, true);
@@ -1068,6 +1069,10 @@ try {
   await hand.until("settings closed", () => !document.querySelector(".modal-container .vertical-tab-content"));
   const pairing = await setupIdentityAndPair();
   report.pairing = pairing;
+  if (order.role === "bob") {
+    await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: false });
+    await syncSettled(12);
+  }
   const storyOut: Record<string, unknown> = {};
   report.stories = storyOut;
   for (const story of order.stories) {

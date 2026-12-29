@@ -4,6 +4,16 @@
     background: none;
   }
 
+  .orbit-embed-card .external-link,
+  .cm-link:has(> .orbit-embed-link) ~ .external-link:has(~ .orbit-note-mark-badge) {
+    padding-inline-end: 0 !important;
+    background-image: none !important;
+  }
+
+  :is(.orbit-embed-link, .orbit-embed-card, .cm-line:has(.orbit-embed-link)) .orbit-note-mark-badge {
+    color: var(--orbit-soft);
+  }
+
   .orbit-embed-card {
     border: solid transparent;
     border-width: 8px 12px;

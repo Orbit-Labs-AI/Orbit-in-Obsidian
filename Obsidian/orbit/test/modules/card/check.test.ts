@@ -259,7 +259,7 @@ test("team archived-note fix follows real maintainer rights, and solo executes t
   const expectedFix = {
     operation: updateSettings.id,
     input: { set: { [showInArchive.id]: true }, for: "team" },
-    name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" },
+    name: { zh: "归档笔记中的卡片", en: "Show cards in archived notes" },
   };
   const maintainer = await findingFor();
   assert.deepEqual(maintainer.fix, expectedFix);

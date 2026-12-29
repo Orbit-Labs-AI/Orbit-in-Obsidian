@@ -135,7 +135,7 @@ export const tryAgain = setting({
   order: 30,
   type: flag(),
   normal: false,
-  name: { zh: "中断后自动再试", en: "Try again after an interruption" },
+  name: { zh: "中断后的自动重试", en: "Try again after an interruption" },
   short: { zh: "中断后自动再试", en: "Try again after a break" },
   what: { zh: "运行中断后自动重试。重试可能产生额外的模型请求，因此默认关闭。", en: "Tries again by itself after an interruption. This may cost another request to the model, so it is off by default." },
   says: {

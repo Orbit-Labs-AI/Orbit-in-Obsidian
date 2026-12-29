@@ -80,7 +80,7 @@ before(async () => {
 after(async () => { await screen?.close().catch(() => {}); await chrome?.close().catch(() => {}); files?.close(); });
 
 describe("the list of notes under review in a pane", () => {
-  test("the day ends the line at 1100 and stands under the name at 360, and only what waits for me is said", { tags: ["review.explorer-list"] }, async () => {
+  test("the day ends the line at 1100 and stands first under the name at 360, and only what waits for me is said", { tags: ["review.explorer-list"] }, async () => {
     const team = { solo: false, rows: [row(1, ["u:alice"]), row(2, ["u:carol"])], prs: [] };
     await screen.size(1100, 800);
     const wide = await screen.run(draw, { ...team, width: 592 });
@@ -97,13 +97,13 @@ describe("the list of notes under review in a pane", () => {
     const narrow = await screen.run(draw, { ...team, width: null });
     const [mine, other] = narrow.lines;
     assert.equal(mine!.cells.length, 0);
-    assert.deepEqual(mine!.under.map(part => part.end), [false, true], mine!.text);
-    assert.match(mine!.under[0]!.text, /等你审阅/);
-    assert.ok(mine!.under[1]!.text.endsWith(narrow.day), mine!.under[1]!.text);
-    assert.deepEqual(other!.under.map(part => part.end), [false, true], other!.text);
-    assert.match(other!.under[0]!.text, /Docs/);
-    assert.ok(other!.under[1]!.text.endsWith(narrow.day), other!.under[1]!.text);
-    assert.equal(new Set(narrow.lines.map(line => line.under.at(-1)!.right.toFixed(1))).size, 1, "one right edge for the days");
+    assert.deepEqual(mine!.under.map(part => part.end), [true, false], mine!.text);
+    assert.match(mine!.under[1]!.text, /等你审阅/);
+    assert.ok(mine!.under[0]!.text.endsWith(narrow.day), mine!.under[0]!.text);
+    assert.deepEqual(other!.under.map(part => part.end), [true, false], other!.text);
+    assert.match(other!.under[1]!.text, /Docs/);
+    assert.ok(other!.under[0]!.text.endsWith(narrow.day), other!.under[0]!.text);
+    assert.equal(new Set(narrow.lines.map(line => line.under[0]!.right.toFixed(1))).size, 1, "the days stand first, one below the other");
     assert.ok([...wide.lines, ...narrow.lines].every(line => !line.parts.some(part => part.includes(narrow.waiting))), "the state is said by its sign alone");
   });
 
