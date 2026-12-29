@@ -1,14 +1,15 @@
-// The look of the window in the real Obsidian, with the package as it is built: node test/modules/ui/look.app.check.ts [first|start|own|refused|looks-en|looks-zh] [folder for pictures]
+// The look of the window in the real Obsidian, with the package as it is built: node test/modules/ui/look.app.check.ts [one of appParts] [folder for pictures]
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { carried } from "../../../src/modules/ui/files.ts";
 import { samples } from "../../../src/modules/ui/theme.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand } from "../../e2e/hand.ts";
+import { Hand, otherWindow } from "../../e2e/hand.ts";
 
-const [scenario = "first", shots = process.env.ORBIT_GATE_OUT] = process.argv.slice(2), zh = scenario === "start" || scenario === "looks-zh";
+export const appParts = ["first", "start", "own", "updated", "refused", "looks-en", "looks-zh"] as const;
+const [scenario = appParts[0], shots] = process.argv.slice(2), zh = scenario === "start" || scenario === "looks-zh";
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const paper = { "theme.css": "body { --background-primary: #fbf3e4; --background-secondary: #efe3cc; }\n.theme-dark { --background-primary: #2b2418; --background-secondary: #221c12; }\n", "manifest.json": JSON.stringify({ name: "Paper", version: "1.0.0", minAppVersion: "1.0.0", author: "Ada" }) };
 const seedFiles: Record<string, string> = {
@@ -31,7 +32,7 @@ const quiet = async () => { await hand.run(async () => { await (window as any).a
 const command = (id: string) => hand.run(id => { (window as any).app.commands.executeCommandById("orbit:" + id); }, id);
 const theme = () => hand.run(() => (window as any).app.vault.getConfig("cssTheme") ?? "");
 const colorOf = (name: string) => hand.run(name => getComputedStyle(document.body).getPropertyValue(name).trim(), name);
-const wears = (color: string) => hand.until("the window wears " + color, color => getComputedStyle(document.body).getPropertyValue("--background-primary").trim() === color, color);
+const wears = (color: string, at = hand) => at.until("the window wears " + color, color => getComputedStyle(document.body).getPropertyValue("--background-primary").trim() === color, color);
 const names = Object.keys((JSON.parse(readFileSync(new URL("../../../scripts/look/obsidian.json", import.meta.url), "utf8")) as { places: object }).places);
 /** Every variable that the look sets, as the window has it now. */
 const everything = () => hand.run(names => { const seen = getComputedStyle(document.body); return Object.fromEntries(names.map(name => [name, seen.getPropertyValue(name)])); }, names);
@@ -39,11 +40,16 @@ const marked = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-
 const pageStands = () => hand.until("the first page stands with both pictures", () => document.querySelectorAll(".orbit-setting-sheet .orbit-window-sample").length === 2);
 const pageGone = () => hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 const tile = (label: string) => hand.reach(label, label => [...document.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.innerText.trim() === label)?.querySelector(".orbit-window-sample"), label);
+/** What has the focus, and where a key of the keyboard goes. */
+const focused = () => hand.run(() => { const one = document.activeElement as HTMLElement; return one.innerText.trim(); });
+const enter = () => hand.key("Enter", "Enter", 13);
+const openGeneral = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "general" }); });
 const general = async () => {
   await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
-  await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "general" }); });
+  await openGeneral();
 };
-const says = (sentence: string) => hand.until("it says: " + sentence, sentence => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").trim().includes(sentence)), sentence);
+const rest = () => new Promise(done => setTimeout(done, 700));
+const says = (sentence: string, at = hand) => at.until("it says: " + sentence, sentence => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").trim().includes(sentence)), sentence);
 const closeSettings = () => hand.run(() => { (window as any).app.setting.close(); });
 const file = async (name: string) => (await session.readVaultFile(".obsidian/themes/Orbit/" + name)).text;
 /** Obsidian writes its configuration a second after a change; whoever reloads it before gets the old one. */
@@ -65,6 +71,20 @@ if (scenario === "first") {
     assert.deepEqual([await theme(), await file("theme.css")], ["", null]);
     await hand.picture("offered");
   });
+  step("the first focus is on the button; with the keyboard one goes to the pictures, and Enter puts on also what is only marked", async () => {
+    assert.equal(await focused(), words.go);
+    for (let at = 0; at < 6 && await focused() !== words.orbit; at++) await hand.key("Tab", "Tab", 9, 8);
+    assert.deepEqual([await focused(), await theme()], [words.orbit, ""]);
+    await enter();
+    await wears(samples.light["--background-primary"]);
+    await hand.key("ArrowLeft", "ArrowLeft", 37);
+    assert.deepEqual([await focused(), await marked(), await theme()], [words.own, words.orbit, "Orbit"]);
+    await rest();
+    await hand.picture("keyboard");
+    await enter();
+    await wears(before["--background-primary"]!);
+    assert.deepEqual([await marked(), await everything()], [words.own, before]);
+  });
   step("a press puts a look on the window at once, and the picture of the other one stays", async () => {
     await tile(words.orbit);
     await wears(samples.light["--background-primary"]);
@@ -85,14 +105,15 @@ if (scenario === "first") {
     assert.ok(await hand.run(() => !document.querySelector(".orbit-setting-sheet")));
     assert.equal(await theme(), "");
   });
-  step("the page General says what the window wears, and its word changes it", async () => {
-    await general();
-    await says(words.wears.own);
-    await hand.press("the word", words.own);
-    await hand.press("the other look", words.orbit);
-    await wears(samples.light["--background-primary"]);
-    await says(words.wears.orbit);
-    await hand.picture("general");
+  step("the page General says what the window wears, and its word changes it, in the window of their own that Obsidian gives its settings", async () => {
+    const pane = await otherWindow(session, openGeneral, shots && join(shots, scenario + "-"));
+    await says(words.wears.own, pane);
+    await pane.press("the word", words.own);
+    await pane.press("the other look", words.orbit);
+    for (const at of [hand, pane]) await wears(samples.light["--background-primary"], at);
+    await says(words.wears.orbit, pane);
+    await rest();
+    await pane.picture("general");
     await closeSettings();
   });
   step("the look is there from the first moment after a restart, and stays when Orbit is switched off", async () => {
@@ -111,14 +132,13 @@ if (scenario === "first") {
     assert.deepEqual(await everything(), before);
   });
 } else if (scenario === "start") {
-  step("Start puts on what is marked", async () => {
+  step("the first Enter is the button's, and puts on what is marked", async () => {
     await hand.run(() => { localStorage.setItem("language", "zh"); });
     await session.relaunch();
     await ready();
     await pageStands();
-    assert.equal(await marked(), words.orbit);
-    assert.equal(await theme(), "");
-    await hand.press("the button", words.go);
+    assert.deepEqual([await focused(), await marked(), await theme()], [words.go, words.orbit, ""]);
+    await enter();
     await pageGone();
     await wears(samples.light["--background-primary"]);
   });
@@ -185,12 +205,34 @@ if (scenario === "first") {
     assert.equal(await theme(), "Paper");
     assert.deepEqual(await everything(), before);
   });
+} else if (scenario === "updated") {
+  const main = join(session.pluginDir, "main.js"), now = await readFile(main, "utf8"), earlier = now.replace(/(at:"general\/basics",order:20),first:20/, "$1");
+  assert.notEqual(earlier, now, "an Orbit whose first page doesn't have the choice");
+  await writeFile(main, earlier);
+  step("somebody has used Orbit since before the choice came", async () => {
+    await hand.press("the button", words.go);
+    await pageGone();
+  });
+  step("the update offers him the look by itself, and speaks of nothing that isn't there", async () => {
+    await session.quit();
+    await writeFile(main, now);
+    await session.launch();
+    await ready();
+    await pageStands();
+    await rest();
+    await hand.picture("page");
+    const page = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
+    assert.match(page, /Orbit was updated[^]*The update brings this choice\./);
+    assert.doesNotMatch(page, /underlined/);
+    assert.deepEqual([await marked(), await theme()], [words.orbit, ""]);
+  });
 } else if (scenario === "refused") {
   step("where the files can't be written, nothing changes and the person reads why", async () => {
     await pageStands();
     const before = await everything();
     await tile(words.orbit);
     await hand.until("the reason stands there", () => document.body.innerText.includes("so nothing has changed"));
+    await rest();
     await hand.picture("reason");
     assert.equal(await marked(), words.own);
     assert.deepEqual([await theme(), await everything()], ["", before]);
@@ -199,7 +241,6 @@ if (scenario === "first") {
 } else {
   const shape = (width: number, height: number, mobile = false) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
   const dark = (on: boolean) => hand.run(on => { (window as any).app.changeTheme(on ? "obsidian" : "moonstone"); }, on);
-  const rest = () => new Promise(done => setTimeout(done, 700));
   /** Nothing of the page leaves it, and what is pressed is large enough. */
   const holds = async (target: number) => assert.deepEqual(await hand.run(target => {
     const sheet = document.querySelector(".orbit-dialog")!, { left, right } = sheet.getBoundingClientRect(), wrong: string[] = [];
