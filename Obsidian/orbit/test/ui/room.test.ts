@@ -21,6 +21,10 @@ function setupDom() {
   const dom = createDom({ language: "en" });
   const win = dom.window as unknown as Win;
   const mutable = win as unknown as Record<string, unknown>;
+  if (!mutable["customElements"]) {
+    const registry = new Map<string, unknown>();
+    mutable["customElements"] = { get: (name: string) => registry.get(name), define: (name: string, ctor: unknown) => { registry.set(name, ctor); } };
+  }
   if (!mutable["matchMedia"]) {
     mutable["matchMedia"] = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   }
@@ -354,6 +358,108 @@ test("layer keeps focused field in sight as keyboard opens and changes height, a
 
     dlg.close("closed");
   } finally {
+    env.dispose();
+  }
+});
+
+test("Host.mod supplies the platform key sign from one source to obsidianHost, KeyHint, PlainField copyFallback, and config settings tab", async () => {
+  const { KeyHint } = await import("../../src/ui/parts/key-hint/key-hint.ts");
+  const { PlainField } = await import("../../src/ui/parts/plain-field/plain-field.ts");
+  const { mount } = await import("../../src/ui/mount.ts");
+  const { buildTabGroups } = await import("../../src/modules/config/tab.ts");
+  const { h } = await import("../../src/ui/component.ts");
+
+  const prevMac = Platform.isMacOS;
+  const prevIos = (Platform as { isIosApp?: boolean }).isIosApp;
+  const env = setupDom();
+  try {
+    const containerEl = env.dom.document.createElement("div");
+    env.dom.document.body.append(containerEl);
+    const fakeApp = {
+      workspace: { containerEl, on: () => ({}), offref: () => {} },
+      scope: {},
+      keymap: { pushScope() {}, popScope() {} },
+      loadLocalStorage: () => null,
+      saveLocalStorage() {},
+    } as unknown as App;
+
+    (Platform as { isMacOS: boolean }).isMacOS = false;
+    (Platform as { isIosApp?: boolean }).isIosApp = false;
+    const ctrlWin = new AbortController();
+    const winHost = obsidianHost(fakeApp, { language: signal("en"), clock: env.clock, leaving: ctrlWin.signal, report: () => {} });
+    assert.equal(winHost.mod, "Ctrl");
+
+    (Platform as { isMacOS: boolean }).isMacOS = true;
+    const ctrlMac = new AbortController();
+    const macHost = obsidianHost(fakeApp, { language: signal("en"), clock: env.clock, leaving: ctrlMac.signal, report: () => {} });
+    assert.equal(macHost.mod, "⌘");
+
+    // KeyHint follows host.mod even without body.mod-macos
+    const slotWin = env.dom.document.createElement("div");
+    const slotMac = env.dom.document.createElement("div");
+    env.dom.document.body.append(slotWin, slotMac);
+    const mWin = mount(winHost, slotWin, () => h(KeyHint, { keys: "Mod+Enter" }));
+    const mMac = mount(macHost, slotMac, () => h(KeyHint, { keys: "Mod+Enter" }));
+    assert.equal(slotWin.textContent, "Ctrl+Enter");
+    assert.equal(slotMac.textContent, "⌘↵");
+    mWin.end();
+    mMac.end();
+
+    // PlainField copyFallback follows host.mod (no hardcoded Cmd/Ctrl)
+    const pfSlot = env.dom.document.createElement("div");
+    env.dom.document.body.append(pfSlot);
+    const prevClip = env.win.navigator.clipboard;
+    Object.defineProperty(env.win.navigator, "clipboard", { configurable: true, value: undefined });
+    const mPf = mount(winHost, pfSlot, () => h(PlainField, { label: ["代码", "Code"], kind: "code", value: signal("abc") }));
+    const copyBtn = [...pfSlot.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === "Copy" || b.textContent?.includes("Copy")) as HTMLButtonElement | undefined;
+    assert.ok(copyBtn, "copy button rendered");
+    copyBtn.click();
+    const toastText = env.dom.document.body.querySelector(".orbit-toast-text")?.textContent ?? "";
+    assert.match(toastText, /Ctrl\+C/);
+    assert.doesNotMatch(toastText, /Cmd\/Ctrl/);
+    mPf.end();
+    Object.defineProperty(env.win.navigator, "clipboard", { configurable: true, value: prevClip });
+
+    // Settings tab uses host.mod when caller does not pass mod explicitly
+    const setting = {
+      id: "demo.send",
+      feature: "demo",
+      for: "device",
+      level: "main",
+      at: "general/basics",
+      order: 1,
+      normal: true,
+      type: { kind: "flag", json: { type: "boolean" } },
+      name: { zh: "发送快捷键", en: "Send shortcut" },
+      short: { zh: "发送", en: "Send" },
+      what: { zh: "说明", en: "Desc" },
+      says: { on: { zh: "按 <mod>+Enter {发送}。", en: "Press <mod>+Enter to {send}." }, off: { zh: "关", en: "Off" } },
+    };
+    const { createStandinStay } = await import("../modules/config/standin.ts");
+    const modState = { id: "demo", name: { zh: "演示", en: "Demo" }, what: { zh: "演示", en: "Demo" }, state: "running" as const, takes: [], settings: [setting as never] };
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [modState] });
+    const fakeStay = stand.stay;
+    const groups = buildTabGroups({
+      host: winHost,
+      stay: fakeStay as never,
+      modules: [modState],
+      language: "en",
+    });
+    const allRows = (gs: readonly { readonly rows: readonly unknown[] }[]): Array<{ id: string; draw?: (el: Element) => () => void }> => gs.flatMap(g => g.rows.flatMap(r => { const item = r as { id: string; draw?: (el: Element) => () => void; groups?: readonly { readonly rows: readonly unknown[] }[] }; return [item, ...(item.groups ? allRows(item.groups) : [])]; }));
+    const row = allRows(groups).find(r => r.id === "demo.send");
+    assert.ok(row, "setting row exists");
+    const settingSlot = env.dom.document.createElement("div");
+    env.dom.document.body.append(settingSlot);
+    const stopRow = row.draw!(settingSlot);
+    assert.match(settingSlot.textContent ?? "", /Ctrl\+Enter/);
+    assert.doesNotMatch(settingSlot.textContent ?? "", /⌘/);
+    stopRow();
+
+    ctrlWin.abort();
+    ctrlMac.abort();
+  } finally {
+    (Platform as { isMacOS: boolean }).isMacOS = prevMac;
+    (Platform as { isIosApp: boolean }).isIosApp = prevIos ?? false;
     env.dispose();
   }
 });

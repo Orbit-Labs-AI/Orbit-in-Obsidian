@@ -25,6 +25,7 @@ import {
   UnfoldingAction,
   component,
   h,
+  modOf,
   mount,
   s,
   sentence,
@@ -160,7 +161,7 @@ export const SettingRowView = component({
     setting: s.own<Setting>(),
     as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
-    mod: s.preset(s.text(), "⌘"),
+    mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
@@ -273,7 +274,8 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+    const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
@@ -571,7 +573,7 @@ export function drawSettingRow(
   setting: Setting,
   as: As,
   feature: Name,
-  mod = "⌘",
+  mod: string = modOf(host),
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {

@@ -18,8 +18,13 @@ export type Front = {
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
+export type ModKey = "⌘" | "Ctrl";
+
+export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
+
 export interface Host {
   readonly language: ReadonlySignal<Language>;
+  readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
