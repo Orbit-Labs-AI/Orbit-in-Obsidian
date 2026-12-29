@@ -5,7 +5,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
+  ActionRow, Button, Disclosure, Native, StateMark, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
 import { checkNote, isNote } from "./note.ts";
 import { compare, drawPieces, type Compared, type Piece } from "./compare.ts";
@@ -104,7 +104,7 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
-  const { on, done, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const { on, done, beside, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const became = live<KeptAnswer>(answers, () => {
     const mine = new Map(found.value.map(({ request, state }) => [request, state]));
@@ -149,6 +149,19 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
       if (looks.peek().has(request)) await look(request);
     }
     if (!life.ended) life.frame(keepFocus);
+  };
+  const retire = (request: RequestKey) => (): void => {
+    const remaining = new Set(undos.peek());
+    remaining.delete(request);
+    undos.value = remaining;
+  };
+  /** At the end of a question there is no room for a reason: it is told like every other act that is done or not done at once. */
+  const takeBack = (request: RequestKey) => async ({ event }: From): Promise<void> => {
+    try { await undoAt(answering, request, stay, retire(request))(screen.pressed(event)); } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return void toast(ground, { key: `undo ${request}`, text: [error.says.zh, error.says.en], tone: "warn" });
+    }
+    toast(ground, { key: `undo ${request}`, text: words.undone });
   };
   const markdown = (key: string, text: string): Child => h(Native, { key, mount: (element: HTMLElement, own: Life) => { fields(own).show(element, { text, shape: "short" }); } });
   const growing = (request: RequestKey): Child => h(Native, { key: `growing ${request}`, mount: (element: HTMLElement, own: Life) => {
@@ -200,7 +213,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         }) }),
         note && h(Button, { key: "there", label: words.found, onPress: confirm(true) }),
         note && h(Button, { key: "absent", label: words.absent, onPress: confirm(false) }),
-        press && h(Button, { key: press.does, label: press.label, onPress: act(request, async by => {
+        press && h(Button, { key: press.does, label: press.label, tone: "main", onPress: act(request, async by => {
           if (press.does === "place") return stay.call(placeAnswer, { request, seen: press.seen }, { press: by });
           reviewed.set(request, press.seen);
           return look(request);
@@ -219,28 +232,24 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const one = (row: RequestSeen): Child[] => {
     const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
-    if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
+    if (!done && !missed && is === "answered" && ["placed", "undone"].includes(answer?.state ?? "placed")) return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     const canAgain = Boolean(again && is === "failed" && !answer && why !== "unclear" && (!again.ready || again.ready()));
     return [
-      h(ActionRow, { key: request, label: words.about },
+      h(ActionRow, { key: request, label: words.about, end: end && h(UnfoldingAction, { icon: "x", words: "icon", label: both(end.name), onPress: () => { end.run(); } }) },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
         is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
-        undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
-          const remaining = new Set(undos.peek());
-          remaining.delete(request);
-          undos.value = remaining;
-        })) }),
-        canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
-        end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
+        undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, retire(request))) }),
+        canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } })),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer) : [],
     ];
   };
-  return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);
+  const sign = ({ request }: RequestSeen): Child => undos.value.has(request) && became.value.some(row => row.request === request && row.state === "placed") && h(UnfoldingAction, { key: request, icon: "undo-2", label: words.undo, onPress: takeBack(request) });
+  return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(beside ? sign : one);
 }
 
 /** In a thread the answer has a name of its own, and Undo stands beside it. */

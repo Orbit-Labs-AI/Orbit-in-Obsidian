@@ -17,6 +17,7 @@ import {
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
@@ -204,7 +205,7 @@ function windowOf(
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      ? { kind: "agent", name, ...(named.model ? { model: modelTitle(named.model) } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
@@ -279,7 +280,7 @@ function windowOf(
     own.on(element, "click", keep, { capture: true });
     own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
     const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
