@@ -15,7 +15,7 @@ Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and 
 
 ### Scale diagrams to fit width (`diagram.fit-width`)
 
-The full-size button shows the details of a diagram that was shrunk.
+Automatically scales oversized diagrams down to fit the note text width. You can still inspect full details using the full-size view button.
 
 | Property | Value |
 | --- | --- |
@@ -31,7 +31,7 @@ The full-size button shows the details of a diagram that was shrunk.
 
 ### Diagram full-size button (`diagram.full-size-button`)
 
-In full size you can zoom and move the diagram.
+Displays a full-size button in the top-right corner of each diagram to open an interactive zoom-and-pan dialog. Disabling hides the button only.
 
 | Property | Value |
 | --- | --- |
@@ -47,7 +47,7 @@ In full size you can zoom and move the diagram.
 
 ### Use Orbit theme for diagrams (`diagram.orbit-theme`)
 
-This goes for Mermaid and Orbit diagrams in notes.
+Applies Orbit's theme-matched color palette to Mermaid and Orbit diagrams in notes. Disable to keep each diagram's default colors.
 
 | Property | Value |
 | --- | --- |
@@ -133,4 +133,4 @@ Redraw every open diagram using the active theme and settings.
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
-| `diagram.fit` | Fit diagrams to the note column width | `diagram.fit-width` | The full-size button shows the details of a diagram that was shrunk. |
+| `diagram.fit` | Fit diagrams to the note column width | `diagram.fit-width` | Automatically scales oversized diagrams down to fit the note text width. You can still inspect full details using the full-size view button. |

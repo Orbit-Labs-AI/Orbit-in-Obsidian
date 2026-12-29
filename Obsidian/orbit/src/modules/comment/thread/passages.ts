@@ -23,6 +23,8 @@ export interface PassageSet {
   readonly quotes: Live<ReadonlyMap<string, string>>;
   jump(anchor: AnchorKey): () => void;
   forThread(row: Thread, canPoint: boolean): readonly ThreadPassage[];
+  /** Folds every open story when the thread is left or another one is shown. */
+  close(): void;
   offer(
     thread: ThreadKey,
     offered: { value: SelectionKey | null; peek(): SelectionKey | null },
@@ -173,5 +175,5 @@ export function createPassages(
     ];
   };
 
-  return { places, located, quotes, jump, forThread, offer, drawDraft };
+  return { places, located, quotes, jump, forThread, close: stories.close, offer, drawDraft };
 }

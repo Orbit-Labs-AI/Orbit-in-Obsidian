@@ -20,9 +20,9 @@ The agent that lives in Orbit: reads what the question is about and writes the a
 
 ## Settings
 
-### Length of answers (`alphaino.answer-length`)
+### Answer length (`alphaino.answer-length`)
 
-Guidance for AlphainO; what the question itself asks for comes first.
+Sets the default length for AlphainO's responses (As needed, Short, or Thorough). Explicit length instructions inside a question always take priority.
 
 | Property | Value |
 | --- | --- |
@@ -37,9 +37,9 @@ Guidance for AlphainO; what the question itself asks for comes first.
 | `short` (Short) | AlphainO answers briefly. |
 | `thorough` (Thorough) | AlphainO answers thoroughly. |
 
-### Enter sends (`alphaino.enter-sends`)
+### Enter key sends message (`alphaino.enter-sends`)
 
-In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with Enter sends. On a touch keyboard Enter always makes a line.
+When enabled, Enter sends and Shift with Enter starts a new line; otherwise use Mod with Enter to send, and on a touch keyboard Enter always starts a new line.
 
 | Property | Value |
 | --- | --- |
@@ -50,12 +50,12 @@ In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with 
 
 | Value | Sentence |
 | --- | --- |
-| `true` | In a chat Enter sends. |
-| `false` | In a chat Enter makes a line. |
+| `true` | On this device, Enter in a chat sends the message. |
+| `false` | On this device, Enter in a chat starts a new line. |
 
 ### Instructions for AlphainO (`alphaino.instructions`)
 
-Team chats omit these instructions. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history.
+Shared chats omit personal instructions; re-enter any earlier instructions, which are no longer used but may remain in shared history.
 
 | Property | Value |
 | --- | --- |
