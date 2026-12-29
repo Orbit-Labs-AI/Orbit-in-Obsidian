@@ -48,16 +48,16 @@ await walk(session, hand, "export-dialog", ready, [
   }],
   ["paper and pages are chosen by clicks, and the file has them", async () => {
     await answer(join(out, "Harbour.pdf"));
-    await hand.press("paper", "US Letter");
+    await hand.press("paper", "A4");
     await hand.press("A5", "A5");
     await says("148 × 210");
-    await hand.press("pages", "All pages");
-    await hand.press("some of them", "Some pages");
+    await hand.clickOn(".orbit-dialog .orbit-disclosure button, .orbit-dialog .orbit-disclosure [role=button]");
+    await hand.until("open-when-saved switch stands", () => Boolean(document.querySelector(".orbit-dialog [role=switch]")));
     await hand.clickOn(".orbit-dialog [role=switch]");
     await hand.until("nothing is opened on this computer", () => document.querySelector(".orbit-dialog [role=switch]")!.getAttribute("aria-checked") === "false");
     await hand.run(() => { document.querySelector('.orbit-dialog [data-page="2"]')!.scrollIntoView({ block: "center" }); });
     await hand.clickOn('.orbit-dialog [data-page="2"]');
-    await says("Exports 2-");
+    await says("pages 2-");
     await hand.picture("2-pages-en");
     await hand.press("export", "Export");
     await gone();
@@ -86,7 +86,8 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.press("the entry", "Export…");
     await drawn();
     await says("148 × 210");
-    await hand.press("one for each", "One file for each note");
+    await hand.press("multi mode", "one file");
+    await hand.press("one for each", "one file for each note");
     await hand.press("export", "Export");
     await gone();
     assert.deepEqual((await readdir(out)).sort(), ["Harbour.docx", "Harbour.pdf", "One.pdf", "Two.pdf"]);
