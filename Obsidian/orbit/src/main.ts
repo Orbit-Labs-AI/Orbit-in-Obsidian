@@ -114,10 +114,14 @@ export default class OrbitPlugin extends Plugin {
       this.#services = services;
       this.#watchSync(shell, services, language);
       this.#pages = pages;
-      const tab = createObsidianSettingsTab(this.app, this, { device: {
-        form: services.desktop ? "computer" : "phone",
-        get carrier() { return services.surroundings.service.carrier; },
-      } });
+      const tab = createObsidianSettingsTab(this.app, this, {
+        device: {
+          form: services.desktop ? "computer" : "phone",
+          get carrier() { return services.surroundings.service.carrier; },
+        },
+        guide: shell.host.guide,
+        language: () => shell.host.language.peek(),
+      });
       this.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(this, this.app, { desktop: services.desktop });
       this.register(() => layout.dispose());

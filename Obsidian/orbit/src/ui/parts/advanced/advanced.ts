@@ -1,7 +1,9 @@
 import { createElement } from "preact";
 import { component, type Child } from "../../component.ts";
 import { s } from "../../schema.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { counted } from "../../words.ts";
+import { Button } from "../button/button.ts";
 import { Disclosure } from "../disclosure/disclosure.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
@@ -24,7 +26,7 @@ export const Advanced = component({
     place: s.optional(s.text()),
     children: s.optional(s.slot()),
   },
-  words: { title: ["高级", "Advanced"], reset: ["全部恢复默认", "Reset all of these"] },
+  words: { title: ["高级", "Advanced"], reset: ["全部恢复默认", "Reset all of these"], how: ["怎么用", "How this works"] },
   role: "region",
   keys: [{ press: "Enter", does: ["打开或收起", "Opens or folds it"] }, { press: " ", does: ["打开或收起", "Opens or folds it"] }],
   states: {
@@ -36,4 +38,10 @@ export const Advanced = component({
   title: ui.words("title"), note: holds, open, place,
   summary: changed ? counted(changed, "项改过", "changed", "changed") : undefined,
   action: changed > 0 && onReset && createElement(UnfoldingAction, { icon: "undo-2", label: ui.words("reset"), toward: "start", onPress: onReset }),
-}, children));
+}, children, createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
+  const guide = ui.host.guide;
+  const link = surface?.kind === "dialog" && guide ? guide.find(surface.features) : null;
+  return link ? createElement("div", { class: "orbit orbit-advanced-help" }, createElement(Button, {
+    label: ui.words("how"), tone: "quiet", onPress: from => guide!.open({ page: link.page, section: link.section }, from.event),
+  })) : null;
+})));

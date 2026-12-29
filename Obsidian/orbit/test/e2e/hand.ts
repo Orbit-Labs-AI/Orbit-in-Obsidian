@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
 import { Cdp } from "../../../orbit-collab-core/e2e/host.mjs";
+import { packGuide } from "../../scripts/guide-pack.ts";
 import { hostPackages } from "../../scripts/policy.ts";
 import type { OrbitAppSession } from "./app.ts";
 
@@ -12,7 +13,7 @@ export async function installWith(folder: string, modules: string, name = "modul
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
-    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
+    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}", ORBIT_GUIDE: JSON.stringify(packGuide(resolve(dir, "../.."))) },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
       it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own, " : ""}...given]; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);

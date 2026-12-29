@@ -7,6 +7,7 @@ export type {
   GuideBody,
   GuideDeviceHotkeys,
   GuideGroup,
+  GuideHelp,
   GuideLanguage,
   GuideMeta,
   GuideOwnerLink,

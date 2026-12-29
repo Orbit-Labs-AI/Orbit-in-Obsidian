@@ -36,6 +36,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": [
+          "system.guide"
+        ],
+        "zh": "指南",
+        "en": "the guide"
       }
     ],
     "tells": "identity.workspace",
@@ -51,6 +58,10 @@ export const PAGES: readonly Page[] = [
           {
             "part": "identity.workspace",
             "after": "ui.look"
+          },
+          {
+            "part": "system.guide",
+            "after": "identity.workspace"
           }
         ]
       },

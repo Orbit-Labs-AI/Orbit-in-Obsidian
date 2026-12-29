@@ -3,6 +3,8 @@ import { service, type Draw, type Gesture, type Given, type Json, type Stay } fr
 import type { Clock, Keep } from "./draft.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { GuideDeviceHotkeys, GuidePlatform } from "../shared/guide/index.ts";
+import type { GuideHelp } from "./guide-help.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
@@ -40,6 +42,10 @@ export interface Host {
   readonly home: Ground;
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
   readonly life: Life;
+  readonly guide?: GuideHelp | undefined;
+  readonly platform?: GuidePlatform | undefined;
+  hotkeys?(): GuideDeviceHotkeys;
+  renderMarkdown?(markdown: string, container: HTMLElement, life: Life): Promise<void>;
 }
 
 /** What is open in the window of notes: a note, a canvas or a PDF. */

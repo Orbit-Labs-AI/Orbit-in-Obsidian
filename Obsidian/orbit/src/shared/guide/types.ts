@@ -98,3 +98,9 @@ export interface GuideReadablePage {
 export interface GuideDeviceHotkeys {
   forCommand(nameOrId: string): string | null | undefined;
 }
+
+export interface GuideHelp {
+  find(features: readonly string[]): GuideOwnerLink | null;
+  resolve(features: readonly string[]): Promise<GuideOwnerLink | null>;
+  open(target: GuideTarget, event?: unknown): Promise<void>;
+}

@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, confirm, fill, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, confirm, fill, menu, openDialog, toast, withSurfacePlace, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -81,7 +81,11 @@ export class Screen implements Stage {
     };
     return {
       key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown instanceof Blank || !hasBeside(shown) ? "medium" : "large",
-      heading: form => viewOf(form).heading(), path: form => viewOf(form).path(), tools: form => viewOf(form).tools(), draw: (form): Child => viewOf(form).body(),
+      heading: form => viewOf(form).heading(), path: form => viewOf(form).path(), tools: form => viewOf(form).tools(),
+      draw: (form): Child => withSurfacePlace(
+        { kind: "dialog", features: [`${shown.data.kind}.${shown instanceof Blank ? "create" : "edit"}`, "detail.item"] },
+        viewOf(form).body(),
+      ),
       ...(!(shown instanceof Blank) && { aside: (form: DetailForm) => viewOf(form).aside() }),
       holds: go => this.#holds(shown, go), onClose: () => { void this.desk.closed(shown); },
     };
