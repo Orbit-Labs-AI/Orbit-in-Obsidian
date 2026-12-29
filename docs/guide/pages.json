@@ -2056,6 +2056,7 @@
             "mention.recipients",
             "mention.question",
             "context.pack",
+            "context.freshness",
             "context.privacy"
           ]
         },
