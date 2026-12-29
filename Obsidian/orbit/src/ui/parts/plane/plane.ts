@@ -39,9 +39,9 @@ const WORDS = {
   fit: ["适应窗口", "Fit"],
   tidy: ["整理布局", "Tidy layout"],
   tidyConfirm: ["再按一次确认整理", "Press again to apply"],
-  tidyHint: ["预览中：4 秒内再按一次将为团队应用新布局", "Previewing: press again within 4s to apply"],
+  tidyHint: ["预览中：4 秒内再按一次应用新布局", "Previewing: press again within 4 s to apply the new layout"],
   port: ["拖动建立关联", "Drag to relate"],
-  plane: ["自由摆放画布", "Free arrangement plane"],
+  plane: ["自由摆放平面", "Free arrangement plane"],
 } as const satisfies Record<string, Words>;
 
 export const snapToGrid = (n: number): number => Math.round(n / PLANE_GRID_STEP) * PLANE_GRID_STEP;
@@ -112,7 +112,7 @@ export const Plane = component({
     { press: "Enter", does: ["打开选中卡片", "Open chosen card"] },
     { press: "W", does: ["选择前置任务", "Choose prerequisite"] },
   ],
-  states: { rest: ["自由摆放画布", "Free arrangement plane"] },
+  states: { rest: ["自由摆放平面", "Free arrangement plane"] },
 }, ui => {
   const { at, ground, life, props } = ui;
   const viewportRef = createRef<HTMLElement>();
@@ -268,7 +268,7 @@ export const Plane = component({
       };
     });
 
-    attachTies({ ground, life: own, root: el, getTies: () => props.peek().ties });
+    own.own(attachTies({ ground, life: own, root: el, getTies: () => props.peek().ties }));
   };
 
   ui.drawn(() => {
@@ -392,4 +392,26 @@ export const Plane = component({
   };
 });
 
-export const plane = <T>(props: PlaneProps<T>): Child => createElement(Plane, props as unknown as PlaneProps<Row>);
+export function plane<T>(props: PlaneProps<T>): Child {
+  const at = (row: Row): T => props.rows[typeof row === "number" ? row : 0]!;
+  const adapted: PlaneProps<Row> = {
+    label: props.label,
+    place: props.place,
+    rows: props.rows.map((_, idx) => idx),
+    id: row => props.id(at(row)),
+    name: row => props.name(at(row)),
+    ...(props.sign ? { sign: row => props.sign!(at(row)) } : {}),
+    facts: props.facts.map(fact => ({ ...fact, draw: row => fact.draw(at(row)) })),
+    ...(props.onOpen ? { onOpen: (row, beside) => props.onOpen!(at(row), beside) } : {}),
+    empty: props.empty,
+    positions: props.positions,
+    lines: props.lines,
+    chosen: props.chosen,
+    ties: props.ties,
+    notice: props.notice,
+    onMove: props.onMove,
+    onTidyPreview: props.onTidyPreview,
+    onTidyCommit: props.onTidyCommit,
+  };
+  return createElement(Plane, adapted);
+}

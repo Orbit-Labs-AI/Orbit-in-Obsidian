@@ -35,6 +35,7 @@ const vaultReaders: Readonly<Record<string, readonly string[]>> = {
 export function forbiddenRead(file: string, method: string, reader: string | undefined) {
   if (file === "src/modules/identity/team/folders/keep.ts" && reader === "fromBefore" && method === "vault.read") return false;
   if (file === "src/modules/lifecycle/index.ts" && reader === "proof" && method === "vault.read") return false;
+  if (file === "src/modules/lifecycle/lists.ts" && reader === "readSharedListFile" && method === "vault.read") return false;
   if (file === "src/platform/services/links.ts" && reader === "readFileText"
     && (method === "vault.read" || method === "vault.cachedRead")) return false;
   if (file === "src/platform/services/link-guard.ts" && reader === "references" && method === "vault.read") return false;

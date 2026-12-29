@@ -33,7 +33,7 @@ export type HighlightResult =
 
 const REASONS = {
   "deleted-in-version": [
-    "这处改动是删除内容，当前笔记中已没有对应原文，可以直接恢复被删段落。",
+    "这处修改是删除内容，当前笔记中已没有对应原文，可以直接恢复被删段落。",
     "This change deleted text, so there is no current passage to mark. You can bring back what was removed.",
   ],
   removed: [

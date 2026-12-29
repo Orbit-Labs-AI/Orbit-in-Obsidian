@@ -3,6 +3,7 @@ import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { Entries, inOrder, inProgressOrder, readSettledSnapshots, searched, theClock } from "./entries.ts";
 import { applyMarkUpdates } from "./marks.ts";
+import { takeOverMarks } from "./old.ts";
 import { page } from "./page.ts";
 import { createReport, waitingReports } from "./reports.ts";
 
@@ -57,6 +58,7 @@ export default implement(inboxModule, context => {
       reportWork(tx, input) {
         return createReport(tx, input, context.now());
       },
+      takeOver: takeOverMarks(context, entries),
       saveSnapshot(tx, { of, entries: rows, all, counts, settled: settledRows }) {
         const workspace = context.workspace.kind, person = workspace === "solo" ? "" : tx.by.person;
         const key = snapshotOf(workspace, tx.by.person, of);

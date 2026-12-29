@@ -17,7 +17,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
 | `names.ts` | Reads and writes names in a text |
 | `ask.ts`, `sendings.ts`, `intent.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
-| `waiting.ts` | An agent's name in the text of a note: it waits with Ask beside it, and what is below the paragraph |
+| `waiting.ts` | An agent's name in the text of a note: it waits, and what is below the paragraph, with Ask at the right end |
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
 | `question.ts` | The question before another person's agent gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
@@ -50,9 +50,9 @@ In a team, open a reminder and review the source and suggested title. Create a t
 
 ## In the text of a note
 
-A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. A name whose box doesn't show the terms yet asks nobody: the box draws them first. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide puts it away. If nobody could be asked, the reason stands there and the name waits again.
+Below the paragraph of a picked name stands one line that ends with Ask; nothing of it stands in the text. Nothing starts before a click on it or Mod+Enter in its paragraph. A name whose terms don't stand below it yet asks nobody: they are drawn first. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A line below the paragraph, which is drawn and never written, shows the model before the question, or what is still missing with a button that asks for it, where Ask leads as well; then how far the request came, and the answer as it grows. Once the answer stands, nothing is left between it and the question but Undo, a sign at the end of the question. After Undo, or a stop before the first word, the name waits as if it had never been asked. If nobody could be asked, the reason stands there and the name waits again.
 
-A request that was sent doesn't hang on its name. If the paragraph or the name is cut, one box stays in the note where the question stood. It repeats the question and says why the answer wasn't written, and the answer can be read and copied there; nothing is written at a guessed place. When the note is opened again, also after a restart, the box stands at its top. It stays until the answer is put in a place or thrown away, or until Hide, which holds on this device (`mention.put-away`). Hide while the agent works lasts only until the request ends without an answer in its place.
+A request that was sent doesn't hang on its name. If the paragraph or the name is cut, one panel stays in the note where the question stood. It repeats the question and says why the answer wasn't written, and the answer can be read and copied there; nothing is written at a guessed place. When the note is opened again, also after a restart, the panel stands at its top. It stays until the answer is put in a place or thrown away, or until Hide, which holds on this device (`mention.put-away`). Hide while the agent works lasts only until the request ends without an answer in its place.
 
 Hiding a finished request keeps its answer. Undo shows the request again without sending it again. An agent can keep or clear a pending sending on this device. Neither action asks anyone or starts work. Sending still requires the original press and the terms shown for it.
 
