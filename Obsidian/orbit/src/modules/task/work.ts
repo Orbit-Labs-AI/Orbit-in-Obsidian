@@ -1,6 +1,6 @@
 import { pagePrivacy } from "../../contracts/document.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Look } from "../../kernel/index.ts";
+import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
 
@@ -13,6 +13,8 @@ export class Work {
   readonly sources: TieSources;
   readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Beside[] = [];
+  #offered: readonly Item<{ readonly readable?: true }, Beside>[] = [];
+  readonly #listed = Promise.withResolvers<void>();
 
   onBeside?: () => void;
 
@@ -20,6 +22,8 @@ export class Work {
     this.context = context;
     this.sources = new TieSources(context);
     context.items(beside, items => {
+      this.#offered = items.filter(item => item.data.readable);
+      this.#listed.resolve();
       const sources = items.flatMap(item => item.code ?? []);
       if (sources.length === this.#beside.length && sources.every((code, n) => code === this.#beside[n])) return;
       this.#beside = sources;
@@ -28,6 +32,11 @@ export class Work {
   }
 
   get beside() { return this.#beside; }
+
+  async discussions() {
+    await this.#listed.promise;
+    return Promise.all(this.#offered.map(item => item.code ?? item.load()));
+  }
 
   other(key: string, look: Look) {
     return this.sources.read(key, look);

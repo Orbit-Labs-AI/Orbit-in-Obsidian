@@ -39,10 +39,10 @@ export function notes(work: Work) {
   });
   context.hear(registerChanged, () => { if (hasTasks) changed(); });
   context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
-  let expected: number | undefined;
+  const declared = Promise.withResolvers<number>();
   context.modules(parts => {
-    expected = parts.flatMap(({ of }) => of.gives ?? []).filter(gift =>
-      gift.to === beside && "data" in gift && typeof gift.data === "object" && gift.data !== null && "readable" in gift.data && gift.data.readable === true).length;
+    declared.resolve(parts.flatMap(({ of }) => of.gives ?? []).filter(gift =>
+      gift.to === beside && "data" in gift && typeof gift.data === "object" && gift.data !== null && "readable" in gift.data && gift.data.readable === true).length);
   });
   let stops: Stop[] = [];
   const stop = () => { for (const end of stops) end(); stops = []; };
@@ -56,13 +56,13 @@ export function notes(work: Work) {
     if (hasTasks) changed();
   };
   async function publish(turn: Turn, request: ManagedWork, review?: string) {
-    const notes = await open();
+    const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
+    if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
     const compose = () => readable({
       rows: work.rows(turn, "shared"), today: work.today, eye: turn, say: words => context.say(words),
       ...(context.workspace.kind === "solo" && { solo: context.me }),
       comments: async keys => {
-        const all = new Map<TaskKey, string>(), sources = work.beside.filter(one => one.readable);
-        if (expected === undefined || sources.length < expected) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
+        const all = new Map<TaskKey, string>();
         for (const source of sources) {
           for (const [key, value] of await source.readable?.(keys, turn) ?? []) all.set(key, value);
         }
