@@ -101,6 +101,13 @@ test("turning link previews off stops a live request and a held handle cannot by
   assert.ok(sent[0]?.aborted);
   await assert.rejects(card.fetch(page, signal), denied);
   assert.equal(sent.length, 1);
+  await choose(true);
+  await card.fetch(page, signal);
+  access.dispose();
+  assert.ok(sent[1]?.aborted);
+  await choose(false);
+  await choose(true);
+  await assert.rejects(card.fetch(page, signal), denied);
   await world.finish(orbit.close());
 });
 

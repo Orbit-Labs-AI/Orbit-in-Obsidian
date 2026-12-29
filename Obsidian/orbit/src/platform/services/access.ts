@@ -1,7 +1,7 @@
 import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
 import { probes } from "../../contracts/crew.ts";
-import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting } from "../../kernel/index.ts";
+import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
 type Bound<T> = { for(who: ServiceCall): T };
@@ -19,6 +19,7 @@ function take(who: ServiceCall, file = false) {
 }
 
 export class DeviceAccess {
+  readonly #stops: Stop[] = [];
   readonly #active = new Map<string, AbortController>();
   readonly #keys = new Set<string>();
   readonly #usage: Subscription | undefined;
@@ -35,18 +36,17 @@ export class DeviceAccess {
     }
   }
 
-  readonly #watches: (() => void)[] = [];
-
   dispose() {
-    for (const stop of this.#watches.splice(0)) stop();
+    for (const stop of this.#stops.splice(0)) stop();
     for (const key of this.#active.keys()) this.preference(key, false);
+    this.#keys.clear();
     this.#programs.clear();
   }
 
   attach(orbit: Orbit) {
     this.dispose();
     const me = orbit.me;
-    this.#watches.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" }, rows => {
+    this.#stops.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" }, rows => {
       for (const key of [deviceAccess.card.web, deviceAccess.cite.web, "cite.zotero"]) {
         this.preference(key, rows.find(row => row.id === key.split(".")[0])?.values[key] === true);
       }
@@ -57,12 +57,12 @@ export class DeviceAccess {
       const option = Array.isArray(settings) && settings.find((s: Setting) => s.id === usage.setting);
       if (option) {
         const refresh = () => this.preference(usage.setting, me.get(start, "here")?.told.includes(usage.setting) === true && me.setting(option) === true);
-        this.#watches.push(me.live(start, {}, refresh), me.settings([option], refresh));
+        this.#stops.push(me.live(start, {}, refresh), me.settings([option], refresh));
       }
     }
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
-    if (programs?.place === "device") this.#watches.push(me.live(programs, {}, rows => {
+    if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
       const next = new Set<string>();
       for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);

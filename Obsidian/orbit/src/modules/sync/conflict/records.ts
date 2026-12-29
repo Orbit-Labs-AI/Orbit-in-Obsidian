@@ -1,4 +1,4 @@
-import { recordRule, type Actor } from "../../../contracts/access.ts";
+import type { Actor, MayChange } from "../../../contracts/access.ts";
 import {
   conflictHelp, conflictLimits, conflictReceipts, conflicts, keepConflictReceipt, oldConflictWriter, recordConflict,
   type ConflictChoice, type ConflictEntry, type ConflictFiles, type ConflictIssue, type ConflictKey, type ConflictLedger, type ConflictUpdate,
@@ -37,12 +37,12 @@ class ChoiceApprovals {
 }
 
 const approvals = new ChoiceApprovals();
-export const conflictRule = recordRule(conflicts, (change, actor) => {
+export const conflictRule: MayChange<typeof conflicts> = (change, actor) => {
   if (change.is === "create" && !change.set.choice && change.set.path && change.set.issue) return { yes: true };
   if (change.is === "change" && change.field === "choice" && change.new &&
       approvals.allows(change.new, actor, change.before)) return { yes: true };
   return { yes: false, code: "denied", says: conflictHelp.denied };
-});
+};
 
 function evidence(issue: ConflictIssue) {
   const { first, second, anchor } = issue;
@@ -70,7 +70,7 @@ function round(row: Row, path: string) {
   return digest(canonical([row.$.revision, path]));
 }
 
-export function records(context: Context, source: Pick<ConflictFiles, "local">) {
+export function records(context: Context, source: Pick<ConflictFiles, "local"> | undefined) {
   const solo = context.workspace.kind === "solo";
   const vault = context.has(files) ? context.use(files) : undefined;
   let guard: Guard | undefined, register: FileRegister | undefined;
@@ -97,7 +97,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
 
   const localOwner = (by: By) => by.person === context.me && !by.agent;
   async function local({ by, signal }: Pick<Speaker, "by" | "signal">): Promise<Local[]> {
-    if (!localOwner(by)) return [];
+    if (!source || !localOwner(by)) return [];
     const entries: Local[] = [];
     for (const raw of await source.local(signal)) {
       signal.throwIfAborted();
@@ -138,7 +138,10 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
       if (entry && (path === undefined || path === entry.path)) entries.push(entry);
     }
     for (const row of eye.all(conflicts, localOwner(eye.by) ? undefined : "shared")) {
-      if (onlyMine && !solo && !row.$.private && ![row.issue.first, row.issue.second].some(side => side.by.person === eye.by.person)) continue;
+      if (onlyMine && !solo && !row.$.private) {
+        const people = [row.issue.first.by.person, row.issue.second.by.person].filter(Boolean);
+        if (people.length ? !people.includes(eye.by.person) : row.$.made.by?.person !== eye.by.person) continue;
+      }
       const found = visible(row, eye);
       if (found && (path === undefined || path === found.entry.path)) entries.push(found.entry);
     }

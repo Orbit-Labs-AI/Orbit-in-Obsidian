@@ -1,5 +1,5 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export const deviceAccess = {
   auth: { net: "key" },

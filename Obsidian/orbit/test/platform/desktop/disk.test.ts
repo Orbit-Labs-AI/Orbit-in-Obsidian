@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { computer } from "../../../src/platform/desktop/disk.ts";
+import { replaceFile } from "../../../src/platform/desktop/replace-file.ts";
 import { partial } from "../../../src/platform/host/disk.ts";
 
 async function vault(t: TestContext) {
@@ -64,6 +65,164 @@ test("a failed replacement leaves the old entry intact, cleans up and rejects", 
   assert.deepEqual(await readdir(join(root, "Orbit")), ["old"]);
 });
 
+const fault = (code: string) => Object.assign(new Error(code), { code });
+const sharing = ["EBUSY", "EPERM", "EACCES", "EBUSY"];
+const delays = [50, 150, 400, 900];
+
+function retries(during?: () => void | Promise<void>) {
+  const waits: number[] = [], stop = new AbortController();
+  return {
+    waits, stop, signal: stop.signal,
+    async wait(ms: number) { waits.push(ms); await during?.(); },
+  };
+}
+
+test("when Word releases an export only the rename is retried, not its staged write", { tags: ["host.atomic-write"] }, async t => {
+  const { root } = await vault(t), file = join(root, "中文.docx"), control = retries();
+  let opens = 0, attempts = 0;
+  const files = {
+    ...fs,
+    open: async (target: string, flags: string, mode: number) => { opens++; return fs.open(target, flags, mode); },
+    async rename(from: string, to: string) {
+      const code = sharing[attempts++];
+      if (code) throw fault(code);
+      await fs.rename(from, to);
+    },
+  };
+  await replaceFile(file, new TextEncoder().encode("新稿"), files, control);
+  assert.deepEqual(control.waits, delays);
+  assert.deepEqual([opens, attempts], [1, 5]);
+  assert.equal(await readFile(file, "utf8"), "新稿");
+});
+
+test("an edit in another program wins while the export is waiting", { tags: ["host.atomic-write"] }, async t => {
+  const { root } = await vault(t), file = join(root, "kept.pdf");
+  await writeFile(file, "previous");
+  const control = retries(() => writeFile(file, "external revision"));
+  let attempts = 0;
+  await assert.rejects(replaceFile(file, Uint8Array.of(42), {
+    ...fs, async rename(from, to) {
+      if (!attempts++) throw fault("EBUSY");
+      await fs.rename(from, to);
+    },
+  }, control));
+  assert.equal(attempts, 1);
+  assert.equal(await readFile(file, "utf8"), "external revision");
+  assert.deepEqual(await readdir(root), ["kept.pdf"]);
+});
+
+test("cancellation ends a sharing retry, while an unknown result never restarts the export", { tags: ["host.atomic-write"] }, async t => {
+  const { root } = await vault(t), file = join(root, "kept.docx");
+  await writeFile(file, "old");
+  for (const code of ["EACCES", "EIO"]) {
+    const control = retries(() => control.stop.abort());
+    let attempts = 0;
+    await assert.rejects(replaceFile(file, Uint8Array.of(42), {
+      ...fs, async rename() { attempts++; throw fault(code); },
+    }, control), code === "EIO" ? { code } : { name: "AbortError" });
+    assert.deepEqual(control.waits, code === "EIO" ? [] : [50]);
+    assert.equal(attempts, 1);
+    assert.equal(await readFile(file, "utf8"), "old");
+    assert.deepEqual(await readdir(root), ["kept.docx"]);
+  }
+});
+
+test("a refused rename is not replayed when the original was actually published", { tags: ["store.atomic-staging"] }, async t => {
+  const { root } = await vault(t), file = join(root, "complete"), control = retries();
+  let attempts = 0;
+  await replaceFile(file, Uint8Array.of(65), {
+    ...fs, async rename(from, to) { attempts++; await fs.rename(from, to); throw fault("EBUSY"); },
+  }, control);
+  assert.equal(await readFile(file, "utf8"), "A");
+  assert.equal(attempts, 1);
+  assert.deepEqual(control.waits, []);
+});
+
+function interfere(t: TestContext, fail: (step: "rename" | "unlink") => boolean) {
+  const { rename, unlink } = fs;
+  fs.rename = async (from, to) => {
+    if (fail("rename")) throw fault("EBUSY");
+    await rename(from, to);
+  };
+  fs.unlink = async file => {
+    if (fail("unlink")) throw fault("EPERM");
+    await unlink(file);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { Object.assign(fs, { rename, unlink }); syncBuiltinESMExports(); });
+}
+
+test("a record held through all rename and unlink attempts stays untouched", { tags: ["host.atomic-write", "store.atomic-staging"] }, async t => {
+  const { root, disk } = await vault(t);
+  await disk.write("one", "old");
+  let held = "rename";
+  interfere(t, step => step === held);
+  const control = retries(), store = computer(root, undefined, control);
+  await assert.rejects(store.write("one", "new"), { code: "EBUSY" });
+  assert.deepEqual(control.waits, delays);
+  held = "unlink";
+  control.waits.length = 0;
+  await assert.rejects(store.remove("one"), { code: "EPERM" });
+  assert.deepEqual(control.waits, delays);
+  assert.equal(await disk.read("one"), "old");
+  assert.deepEqual(await readdir(join(root, "Orbit")), ["one"]);
+});
+
+test("loss of ownership while waiting stops publication and removal", { tags: ["store.atomic-staging"] }, async t => {
+  const { root, disk } = await vault(t);
+  await disk.write("one", "old");
+  let owns = true;
+  const confirm = () => { if (!owns) throw new Error("no longer the owner"); };
+  interfere(t, () => owns);
+  const store = computer(root, undefined, retries(() => { owns = false; }));
+  await assert.rejects(store.write("one", "new", confirm), /no longer the owner/);
+  owns = true;
+  await assert.rejects(store.remove("one", confirm), /no longer the owner/);
+  assert.equal(await disk.read("one"), "old");
+  assert.deepEqual(await readdir(join(root, "Orbit")), ["one"]);
+});
+
+test("a different record at the same name cannot be removed on a retry", { tags: ["store.atomic-staging"] }, async t => {
+  const { root, disk } = await vault(t), file = join(root, "Orbit", "one");
+  await disk.write("one", "old");
+  let held = true;
+  interfere(t, step => step === "unlink" && held);
+  const store = computer(root, undefined, retries(async () => {
+    held = false;
+    await writeFile(file, "a later edit");
+  }));
+  await assert.rejects(store.remove("one"));
+  assert.equal(await disk.read("one"), "a later edit");
+});
+
+test("an export cannot publish or erase a staging file replaced by another writer", { tags: ["host.atomic-write"] }, async t => {
+  const { root } = await vault(t), target = join(root, "paper.pdf");
+  await writeFile(target, "original");
+  let stage = "";
+  const control = retries(async () => {
+    await fs.unlink(stage);
+    await writeFile(stage, "someone else's work");
+  });
+  await assert.rejects(replaceFile(target, Uint8Array.of(42), {
+    ...fs, async rename(from) { stage = from; throw fault("EBUSY"); },
+  }, control));
+  assert.equal(await readFile(target, "utf8"), "original");
+  assert.equal(await readFile(stage, "utf8"), "someone else's work");
+});
+
+test("an unlink that completed before the error is not repeated", { tags: ["store.atomic-staging"] }, async t => {
+  const { root, disk } = await vault(t), control = retries(), unlink = fs.unlink;
+  await disk.write("one", "old");
+  let calls = 0;
+  fs.unlink = async file => { calls++; await unlink(file); throw fault("EBUSY"); };
+  syncBuiltinESMExports();
+  t.after(() => { fs.unlink = unlink; syncBuiltinESMExports(); });
+  await computer(root, undefined, control).remove("one");
+  assert.equal(calls, 1);
+  assert.deepEqual(control.waits, []);
+  assert.equal(await disk.read("one"), undefined);
+});
+
 test("folder identity includes birthtimeNs when known and omits it when unavailable", async t => {
   const { root, disk } = await vault(t);
   const real = await stat(root, { bigint: true });
@@ -88,4 +247,29 @@ test("folder identity includes birthtimeNs when known and omits it when unavaila
   assert.equal(await disk.number(), "2049:77");
   injected = { dev: 0n, ino: 77n, birthtimeNs: 9001n };
   assert.equal(await disk.number(), "");
+});
+
+test("replaceFile retries transient access(W_OK) holds and preserves original abort/error during temp cleanup", { tags: ["host.atomic-write", "store.atomic-staging"] }, async t => {
+  const { root } = await vault(t), target = join(root, "note.md");
+  await writeFile(target, "before");
+
+  let accessCalls = 0;
+  await replaceFile(target, new TextEncoder().encode("after"), {
+    ...fs,
+    async access() {
+      accessCalls++;
+      if (accessCalls === 1) throw fault("EBUSY");
+    },
+  }, { wait: async () => {} });
+  assert.equal(accessCalls, 2);
+  assert.equal(await readFile(target, "utf8"), "after");
+
+  const ac = new AbortController();
+  let unlinkTries = 0;
+  await assert.rejects(replaceFile(target, new TextEncoder().encode("after2"), {
+    ...fs,
+    async rename() { ac.abort(); throw fault("EBUSY"); },
+    async unlink() { unlinkTries++; throw fault("EBUSY"); },
+  }, { signal: ac.signal, wait: async () => {} }), { name: "AbortError" });
+  assert.ok(unlinkTries <= 1);
 });

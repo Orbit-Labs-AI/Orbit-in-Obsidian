@@ -91,7 +91,7 @@ export interface Guard {
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
 export type Rule = (asked: Asked) => void;
-const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
+const no = (code: string, en: string, zh: string): Extract<May, { yes: false }> => ({ yes: false, code, says: { en, zh } });
 const isWords = (x: unknown): x is Words => typeof x === "object" && x !== null && typeof (x as Words).en === "string" && typeof (x as Words).zh === "string";
 function allow(answer: May): Words | undefined {
   if (!answer.yes) throw new Refusal(answer.code, answer.says, answer);
@@ -251,7 +251,10 @@ export class Gate {
     for (const collection of contract.collections ?? []) this.#owners.set(collection.id, home);
     for (const [id, setting] of options(contract)) {
       const full = "kind" in setting ? id : `${contract.id}.${id}`;
-      if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + full);
+      if ("for" in setting && setting.for === "device") {
+        this.#deviceOnly.add("values/" + full);
+        this.#deviceOnly.add("locks/" + full);
+      }
       if (setting.agent === "may") this.#maySetting.add(full);
     }
     if (PROTECTED_MODULES.has(contract.id) || contract.guards || contract.uses?.some(s => s.id === "agentEntry") || Object.values(contract.operations ?? {}).some(op => op.uses?.some(s => s.id === "agentEntry"))) this.#protectedModules.add(contract.id);
@@ -294,7 +297,8 @@ export class Gate {
     const { by, via, noteStep } = caller;
     if (!namedAuthor(by)) return no("invalid", "a named author is required", "需要有效的作者身份");
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
+    if (found?.operation !== operation) return no("unknown", `there is no operation "${operation.id}"`, "找不到该操作");
+    if (!found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), module: found.home.id };
     const missing = found.home.missing(operation);
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
@@ -760,6 +764,7 @@ export class Gate {
     if (caller.own) throw new Refusal("not-allowed", "a module cannot look up past calls");
     if (!namedAuthor(caller.by)) throw new Refusal("invalid", "a named author is required");
     if (caller.run) allow(this.may(caller, operation, undefined, undefined, "past"));
+    if (!this.#store.ready) await this.#store.look();
     await this.#store.indexAnswers();
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (caller.run?.signal.aborted) throw new Refusal("over", "the run is over");
@@ -1023,7 +1028,7 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
-      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined);
+      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined, via);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };

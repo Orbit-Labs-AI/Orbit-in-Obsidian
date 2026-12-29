@@ -18,7 +18,7 @@ export const getHelp = operation({
   id: "tool.get-help", feature: "tool.help", does: "read", agent: "may",
   name: { zh: "查询能做什么", en: "Find out what can be done" },
   what: {
-    zh: "不写 about：你在为谁做事、开启的模块和技能。写技能名得到这份技能；写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
+    zh: "不写 about：你在为谁做事、启用的模块和技能。写技能名得到这份技能；写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
     en: "Without `about`: whom you act for, the modules that are on, and the skills. With a skill: its text. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.",
   },
   input: shape({
@@ -34,7 +34,7 @@ export const getHelp = operation({
 export const change = shape({
   operation: text(200, { zh: "哪个操作，例如 task.create；名称和字段用 tool.get-help 查", en: "Which operation, such as task.create; tool.get-help tells names and fields" }),
   input: json(limits.input, { zh: "这个操作的输入", en: "The input of that operation" }),
-  expect: maybe(list(text(1_600), 50, { zh: "读到的版本号；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
+  expect: maybe(list(text(1_600), 50, { zh: "读取时的版本号；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
 });
 export type Change = Of<typeof change>;
 /** Stands in the input of a later change for something that an earlier one returns: `{ "$step": 1, "get": "task" }`. */
@@ -138,6 +138,8 @@ const refusals = {
   "not-a-change": { zh: "这个操作只能读取，或不能由 Agent 调用", en: "This operation only reads, or no agent may call it" },
 } as const satisfies Record<string, Name>;
 
+const stepReference = '{"$step": 1, "get": "task"}';
+
 export const runSteps = operation({
   id: "tool.run-steps", feature: "agent.approval", does: "reach", agent: "may",
   name: { zh: "修改仓库", en: "Change the vault" },
@@ -146,7 +148,7 @@ export const runSteps = operation({
     en: "Put the changes of one answer in one call. Reversible changes go ahead. Ask once for the decisions a person must make; only changes that need those decisions wait with them. For state waits, check tool.get-steps instead of calling again.",
   },
   input: shape({
-    steps: list(change, limits.steps, { zh: "要做的修改，按先后排列。要用前面某一步的结果时，在 input 里写 {\"$step\": 1, \"get\": \"task\"}", en: "The changes in their order. Where an input needs what an earlier one returns, write {\"$step\": 1, \"get\": \"task\"} there" }),
+    steps: list(change, limits.steps, { zh: `要做的修改，按先后排列。要用前面某一步的结果时，在 input 里写 ${stepReference}`, en: `The changes in their order. Where an input needs what an earlier one returns, write ${stepReference} there` }),
     why: maybe(text(500, { zh: "一句话说明为什么，会显示给本人", en: "Why, in one sentence that the person will read" })),
   }),
   output: became,

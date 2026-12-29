@@ -80,14 +80,20 @@ export default implement(modelModule, async context => {
     }
     return readAccounts(raw);
   };
+  const solo = context.workspace.kind === "solo";
+  const sharedRows = [personSettings("model", solo, context.me), ...(!solo && context.keptSoloSettings ? ["model@me"] : []), "model"];
   const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: Catalogue, work: Work): Facts => {
-    for (const row of ["model", personSettings("model", context.workspace.kind === "solo", context.me)]) if (row) look.get(settings, row);
+    for (const row of sharedRows) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
     return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, choiceFor(work))) ?? undefined, payers: [...look.all(payers)], servers: [...look.all(servers)], longest: context.setting(longestAnswer) };
   };
   const monthFrom = (look: Look, all: readonly LoadedSupply[]): { readonly limit: number; readonly used: number | null; readonly problem: "absent" | "failed" } => {
-    const here = look.get(deviceSettings, "model")?.values[monthLimit.id], said = context.setting(monthLimit), { normal } = monthLimit;
-    const limit = here !== undefined && here !== null ? said : said === 0 ? normal : Math.min(said, normal);
+    const here = look.get(deviceSettings, "model")?.values[monthLimit.id];
+    let limit = context.setting(monthLimit);
+    if (here == null) for (const row of sharedRows) {
+      const value = row && look.get(settings, row)?.values[monthLimit.id];
+      if (typeof value === "number" && Number.isInteger(value) && value > 0) limit = Math.min(value, limit);
+    }
     if (all.some(one => !one.ok && (one.role.used || undeclared(one.role)))) return { limit, used: null, problem: "failed" };
     if (all.some(one => one.ok && one.role.used && !one.value?.used)) return { limit, used: null, problem: "failed" };
     const known = all.filter(one => one.ok && one.value?.used);

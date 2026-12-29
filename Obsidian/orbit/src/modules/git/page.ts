@@ -235,7 +235,7 @@ export const page: Draw = (screen, stay) => {
                 : ["手机和平板无法运行 Git。在电脑上开启 Git 备份后，这里会显示核实后的备份时间。", "Phones and tablets cannot run Git. Enable Git backup on a computer to view verified backup receipts here."],
               {},
             ),
-            act: { label: ["同步设置", "Sync settings"], onPress: openSyncSettings },
+            act: { icon: "settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings },
           },
           failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
           receipt
@@ -354,10 +354,10 @@ export const page: Draw = (screen, stay) => {
                 { branch: asWritten(local.branch) },
               )
             : sentence(["只从本机保存修改到 Git 仓库，不写回别处的修改。", "Saves changes from this computer to Git without writing remote edits back."], {}),
-          act: { label: ["立即备份", "Back up now"], icon: "upload", tone: "main", onPress: doBackupNow },
-          more: [
-            { id: "git.review", label: ["核对 Git 设置", "Review Git setup"], icon: "shield-check", onPress: doReview },
-            { id: "git.settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings },
+          act: { label: ["立即备份", "Back up now"], icon: "upload", onPress: doBackupNow },
+          tools: [
+            { id: "review", label: ["核对 Git 设置", "Review Git setup"], icon: "shield-check", onPress: doReview },
+            { id: "settings", label: ["同步设置", "Sync settings"], icon: "settings", onPress: openSyncSettings },
           ],
         },
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),

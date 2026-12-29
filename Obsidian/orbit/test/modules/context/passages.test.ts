@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getPassage, moveAnchor, type AnchorKey } from "../../../src/contracts/anchor.ts";
+import { getPassage, moveAnchor, passages, type AnchorKey } from "../../../src/contracts/anchor.ts";
 import { deleteThread, replyTo, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
@@ -199,6 +199,29 @@ test("a private note gives its passage to the person's own agent alone, marked a
   const theirs = await env.pack(makeAsk(ASK, [item(comment)], { asker: "bob", toPerson: "me" }), 60_000);
   assert.deepEqual(theirs.sources, []);
   assert.doesNotMatch(JSON.stringify(theirs), NOTHING_OF_IT);
+});
+
+test("a private passage on a shared note is omitted for a colleague", { tags: ["context.pack", "anchor.agent-read", "context.privacy"] }, async t => {
+  const { env, file, thread, comment, read } = await asked(["The quay is long."]);
+  t.after(env.close);
+  const { me, store } = env.orbit, other = await env.commentOn(file, [WORDS], "Check the figures.");
+  const [shared] = me.get(threads, thread)!.anchors, [source] = me.get(threads, other.thread)!.anchors;
+  const original = me.get(passages, source!)!.read!, mine = "anchor:privatequote" as AnchorKey;
+  await env.world.finish(store.commit({ by: { person: "me" }, via: "window", op: "comment.add-passage", do: [
+    { in: threads.id, id: thread, seen: [], set: { [`anchors/${mine}`]: true, "$order/anchors": [shared!, mine] } },
+  ] }));
+  await env.world.finish(store.commit({ by: { person: "me" }, via: "window", op: "anchor.create", do: [
+    { in: passages.id, id: mine, made: true, seen: [], set: { file, read: original } },
+  ] }, undefined, undefined, true));
+  env.edit(NOTE, BODY.replace(WORDS, "all of them pay"));
+  const own = passagesIn(await read()).find(s => s.address === mine);
+  assert.equal(own?.private, true);
+  assert.match(own.text, /nine of them pay/);
+  const theirs = await env.pack(makeAsk(ASK, [item(comment)], { asker: "bob", toPerson: "me" }), 60_000);
+  assert.doesNotMatch(JSON.stringify(theirs), /nine of them pay/);
+  assert.equal(only(theirs).address, shared);
+  assert.equal(theirs.omitted.find(s => s.address === mine)?.why, "not-allowed");
+  assert.equal(theirs.hasPrivate, false);
 });
 
 test("a deleted thread gives no passage, and all of it is there again once it is restored", { tags: ["context.pack", "anchor.agent-read", "context.privacy"] }, async t => {

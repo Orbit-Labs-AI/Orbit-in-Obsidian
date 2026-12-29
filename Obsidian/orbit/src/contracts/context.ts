@@ -179,8 +179,8 @@ export const contextModule = contract({
   id: "context",
   name: { zh: "上下文", en: "Context" },
   what: {
-    zh: "为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。团队笔记的共享范围以文件登记的当前判断为准。",
-    en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. The file register determines whether a team note is currently shared.",
+    zh: "为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。",
+    en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.",
   },
   reads: [comments, passages, projects, registeredFiles, tasks, threads],
   operations: { checkSources, readDiscussion, recordPrivacy },

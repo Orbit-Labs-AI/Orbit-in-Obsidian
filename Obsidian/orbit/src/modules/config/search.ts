@@ -59,8 +59,7 @@ const Cause = component({
     else if ("setting" in by) {
       const setting = settings.find(({ id }) => id === by.setting)!;
       if (by.to === null) {
-        const { page, advanced } = levelOf(setting);
-        return tab.open(advanced ? [page.id, `${page.id}.advanced`] : [page.id], setting.id);
+        return tab.open([levelOf(setting).page.id], setting.id);
       }
       const target = targetScopeOf(setting, stay.workspace);
       if (!target.writable || readExplain(stay, setting).locked) return look();
@@ -105,7 +104,7 @@ const Results = component({
     shown = typed;
     ui.life.after(0, () => tab.settle());
   });
-  const go = (page: PageId, advanced = false, row?: string) => () => tab.open(advanced ? [page, `${page}.advanced`] : [page], row);
+  const go = (page: PageId, row?: string) => () => tab.open([page], row);
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
       case "part": {
@@ -139,7 +138,7 @@ const Results = component({
     for (const hit of hits) if (hit.kind === "setting") { const { page, advanced } = levelOf(hit.of), key = `${page.id}${advanced ? ".advanced" : ""}`; groups.set(key, [...groups.get(key) ?? [], hit.of]); }
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
-      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
+      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, all[0]!.id) },
         ...all.map((of): Child => {
           if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
           const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);
