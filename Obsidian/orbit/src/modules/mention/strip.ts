@@ -4,7 +4,7 @@ import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type
 import { parse } from "../../shared/markdown/parser.ts";
 import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, sentence, state, type Child, type Host, type Live, type Mounted, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
-import { read, type Look, type Names } from "./names.ts";
+import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import type { Offers } from "./offers.ts";
 import { words } from "./words.ts";
 
@@ -26,11 +26,10 @@ export interface Going {
   readonly choice: Choice;
   readonly picks: readonly PickedItem[];
 }
-const nowhere: Look = { place: () => null, is: () => "unknown" };
 
-export function goingOf({ text, picks, lapsed }: StripNow, names: Names): readonly Going[] {
+export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse): readonly Going[] {
   if (!picks.length && !lapsed.length && !/@|obsidian:\/\/orbit\?agent=/.test(text)) return [];
-  const tree = parse(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
+  const tree = syntax(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
   const all = new Map<string, Going>();
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
@@ -68,6 +67,7 @@ function wordFor(name: Words, now: string | null, value: Words, options: readonl
 }
 
 export function stripOf({ host, agents, models, payers, offers, names, setUp }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, label?: Words): Child; end(): void } {
+  const syntax = fieldTree();
   const shown = new Map<HTMLElement, { readonly mounted: Mounted; seen: boolean }>(), isOpen = state(false);
   const sweep = (parent: HTMLElement | null): void => {
     for (const [line, one] of shown) {
@@ -109,13 +109,13 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
   return {
     lines,
     going: now => {
-      const going = goingOf(now, names());
+      const going = goingOf(now, names(), syntax);
       return going.length ? JSON.stringify(going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])) : "";
     },
     strip(_picks, place, change, now) {
       sweep(place.parentElement);
       offers.renew();
-      const going = goingOf(now, names());
+      const going = goingOf(now, names(), syntax);
       for (const { how, choice: { wish }, picks } of going) if (how === "asked") for (const { id, value } of picks) {
         const had = choiceOf(value)!;
         if (canonical(had.wish) !== canonical(wish)) void Promise.resolve().then(() => place.parentElement && change(id, JSON.stringify({ ...had, wish })));

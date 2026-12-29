@@ -292,11 +292,10 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     ];
     const what = lineOf(page.what, here);
 
-    const leads = Boolean(page.leads && pageTopParts.length);
     const groups: TabGroup[] = [
-      ...leads ? [] : [{
+      {
         id: `${page.id}.intro`,
-        plain: true as const,
+        plain: true,
         rows: [
           {
             id: `${page.id}.what`,
@@ -308,8 +307,8 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             draw: drawn.draw(`${page.id}.what`, [what.zh], () => drawIntroRow(options.host, toWords(what))),
           },
         ],
-      }],
-      ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts, ...leads && { plain: true as const } }] : []),
+      },
+      ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
       ...mainGroups,
     ];
 

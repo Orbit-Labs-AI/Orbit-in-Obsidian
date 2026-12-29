@@ -64,22 +64,12 @@ const closed = () => pane.until("the dialog has closed", () => !document.querySe
 const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => !!document.querySelector(".orbit-dialog")); turn += 1) { await pane.key("Escape", "Escape", 27); await wait(250); } await closed(); };
 /** A dialog that follows another stands in its place, so its title says which one it is. */
 const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
-/** The accounts stand behind one line that says how many there are. */
-const unfold = async () => {
-  await pane.until("the line of the accounts", () => {
-    const line = document.querySelector<HTMLElement>('[data-fold="model.kept-accounts"]');
-    if (line?.getAttribute("aria-expanded") === "false") line.click();
-    return line?.getAttribute("aria-expanded") === "true";
-  });
-};
 const connect = async (typed: string) => {
-  if (await pane.run(() => !!document.querySelector('[data-fold="model.kept-accounts"]'))) await unfold();
   await press("connect", t("连接账号", "Connect an account"));
   await press("the provider", "Google");
   await into(secret, typed);
 };
 const act = async (row: string, name: string) => {
-  await unfold();
   await pane.run(row => {
     const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-item-name")!.innerText.trim() === row);
     if (!line) throw new Error("There is no " + row + ": " + [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].map(one => one.innerText).join("\n"));
@@ -174,7 +164,7 @@ const flow: [string, () => Promise<void>][] = [
     await ready();
     await pastFirstPage(hand);
     await open();
-    await says(t("Google，使用中", "Google, in use"));
+      await says(t("Google，使用中", "Google, in use"));
     await nowhere("Home");
   }],
   ["the last one goes, its key too, and the page asks for an account", async () => {
@@ -200,8 +190,7 @@ const trouble: [string, () => Promise<void>][] = [
     await agree();
   }],
   ["a pasted key shows whose it is, so that nobody has to say it", async () => {
-    await unfold();
-    await press("connect", "Connect an account");
+      await press("connect", "Connect an account");
     await into(secret, second);
     await pane.until("the provider is chosen", () => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")?.innerText.trim() === "Google");
     await leave();
@@ -297,8 +286,6 @@ const looks: [string, () => Promise<void>][] = [
     await press("agree", t("同意发送", "Agree"));
     await closed();
     await everywhere("done", page);
-    await unfold();
-    await everywhere("accounts", page);
   }],
   ["what the month has cost, by model and account, and a question that was turned away for want of credit", async () => {
     const ask = (name: string, used: object | null, refused?: string) => hand.run(async (name, used, refused) => {

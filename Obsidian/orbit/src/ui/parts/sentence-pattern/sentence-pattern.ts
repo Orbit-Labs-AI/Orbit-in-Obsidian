@@ -15,12 +15,12 @@ export const SentencePattern = component({
   props: {
     text: s.words(),
     places: s.own<Readonly<Record<string, Place>>>(),
-    size: s.preset(s.choice("text", "side", "lead"), "text"),
+    size: s.preset(s.choice("text", "side"), "text"),
   },
   words: {},
   role: "paragraph",
   keys: [],
-  states: { rest: ["句子里有几个可改词", "A sentence with editable words"], side: ["边上的小字", "Beside the text, smaller"], lead: ["一页的主句，字号更大", "The sentence of a page, larger"] },
+  states: { rest: ["句子里有几个可改词", "A sentence with editable words"], side: ["边上的小字", "Beside the text, smaller"] },
 }, ui => ({ text, places, size }) => createElement("p", ui.at(undefined, { size }), ui.say(text).split(/(\{\w+\})/).map((part, index, parts) => {
   const name = /^\{(\w+)\}$/.exec(part)?.[1];
   if (!name) return part;
@@ -33,5 +33,5 @@ type Places<T extends string> = T extends `${string}{${infer Name}}${infer Rest}
 type Alike<T extends Words> = [Places<T[0]>] extends [Places<T[1]>] ? [Places<T[1]>] extends [Places<T[0]>] ? unknown : "a place of the English sentence is missing in the Chinese one" : "a place of the Chinese sentence is missing in the English one";
 
 /** `sentence(["{who}负责。", "{who} is the assignee."], { who: … })`: a place without a value, or one that only one language has, does not compile. */
-export const sentence = <const T extends Words>(text: T & Alike<T>, places: { readonly [Name in Places<T[0]>]: Place }, size?: "text" | "side" | "lead"): VNode =>
+export const sentence = <const T extends Words>(text: T & Alike<T>, places: { readonly [Name in Places<T[0]>]: Place }, size?: "text" | "side"): VNode =>
   createElement(SentencePattern, { text, places: places as Readonly<Record<string, Place>>, size }) as VNode;

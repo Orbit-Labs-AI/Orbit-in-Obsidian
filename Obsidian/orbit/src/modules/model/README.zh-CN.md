@@ -40,7 +40,7 @@ await answer.close();
 
 ## “Agent”设置页
 
-设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少。由谁回答用大字显示，账号收在一行里，其中有账号需要处理时会自己打开。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
+设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少，再列出账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
 
 弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
 

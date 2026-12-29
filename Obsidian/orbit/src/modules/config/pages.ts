@@ -493,7 +493,6 @@ export const PAGES: readonly Page[] = [
     "parts": [
       "model.accounts"
     ],
-    "leads": true,
     "groups": [
       {
         "id": "answers",

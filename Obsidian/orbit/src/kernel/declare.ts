@@ -180,16 +180,12 @@ export type LineWord<P = Press> =
       readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: P; readonly sample?: Sample }[];
     };
 export type Line<P = Press> =
-  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord<P>>>;
-      /** The sentence that answers the question of the page: it stands large. */
-      readonly lead?: true }
+  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord<P>>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: P; readonly acts?: readonly P[] }
   | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: P; readonly or?: readonly P[];
       /** Nothing is wrong, here one begins: it stands large and without a warning. */
       readonly begins?: true }
-  | { readonly kind: "act"; readonly id: string; readonly act: P }
-  /** What isn't the centre of the page: one line says in words what is in it. */
-  | { readonly kind: "fold"; readonly id: string; readonly says: Words; readonly waits?: true; readonly lines: readonly Line<P>[] };
+  | { readonly kind: "act"; readonly id: string; readonly act: P };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }

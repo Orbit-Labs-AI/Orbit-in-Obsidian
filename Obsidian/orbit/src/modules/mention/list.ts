@@ -5,11 +5,13 @@ import { createMatchIndex } from "../../shared/match/index.ts";
 import { asWritten, fill, type Host, type Words } from "../../ui/index.ts";
 import { fold, written, type Names } from "./names.ts";
 import { goesOn, type HeadingRow, type NoteRow, type Notes } from "./notes.ts";
+import type { FileKey } from "../../contracts/document.ts";
+import { reference, type Passage } from "./places/sentences.ts";
 import { words } from "./words.ts";
 
 export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly owner?: string; readonly device?: string }
 export interface SaysRow { readonly is: "says"; readonly says: Words }
-export type Row = AgentRow | NoteRow | HeadingRow | SaysRow;
+export type Row = AgentRow | NoteRow | HeadingRow | Passage | SaysRow;
 
 export interface Known {
   readonly host: Host;
@@ -17,10 +19,11 @@ export interface Known {
   agents(): readonly AgentRow[];
   names(): Names;
   fileOf(path: string): Taken;
+  register?(path: string): Promise<FileKey>;
 }
 
 const CALLED = ["agent", "ai", "助手", "智能体"];
-const ICONS = { agent: "orbit", note: "file-text", heading: "heading", says: "info" } as const;
+const ICONS = { agent: "orbit", note: "file-text", heading: "heading", paragraph: "pilcrow", sentence: "text", says: "info" } as const;
 
 export function agentsFor(agents: readonly AgentRow[], query: string): readonly AgentRow[] {
   if (!query) return agents;
@@ -28,23 +31,40 @@ export function agentsFor(agents: readonly AgentRow[], query: string): readonly 
   return index.search(query).flatMap(({ entry }) => entry.data && goesOn(entry.name, query) ? [entry.data] : []);
 }
 
-export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value"> & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> } {
+export function listOf({ host, notes, agents, names, fileOf, register }: Known): Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value"> & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> } {
   const say = (text: Words): string => text[host.language.value === "zh" ? 0 : 1];
   const says = (text: Words): readonly SaysRow[] => [{ is: "says", says: text }];
-  const within = (note: NoteRow, query: string): readonly Row[] | Promise<readonly Row[]> => {
-    const told = (rows: readonly HeadingRow[]): readonly Row[] => rows.length || query ? rows : says(words.noHeadings);
-    const found = notes?.headings(note, query) ?? [];
-    return found instanceof Promise ? found.then(told, () => says(words.unread)) : told(found);
+  const within = async (note: NoteRow, query: string, inside: readonly Row[], signal: AbortSignal): Promise<readonly Row[]> => {
+    const last = inside.at(-1);
+    if (last?.is === "paragraph") return last.parts.filter(row => fold(row.title).includes(fold(query)));
+    if (!notes) return says(words.unread);
+    try {
+      if (last?.is === "note") {
+        const headings = await notes.headings(note, query);
+        if (headings.length || signal.aborted) return headings;
+      }
+      const target = fileOf(note.path);
+      const file = target.to === "file" && "file" in target ? target.file : await register?.(note.path);
+      if (signal.aborted) return [];
+      const found = file && notes.paragraphs(note, last?.is === "heading" ? last : undefined, file, query, host.language.value);
+      return found?.length ? found : query ? [] : says(words.noHeadings);
+    } catch {
+      return says(words.unread);
+    }
   };
   return {
     notAfter: new RegExp(`(?!${CJK})[\\p{L}\\p{N}_@/\\\\.+-]`, "u"),
-    find({ query, inside }) {
+    find({ query, inside, signal }) {
       const [note] = inside;
-      if (note?.is === "note") return within(note, query);
+      if (note?.is === "note") return within(note, query, inside, signal);
       const mine = agents();
       return [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent), ...notes?.find(query) ?? []];
     },
     show(row, line) {
+      if (line.classList.contains("orbit-suggest-way-step") && row.is !== "says") {
+        line.textContent = "title" in row ? row.title : row.name;
+        return;
+      }
       const view = line.ownerDocument, add = (parent: HTMLElement, name: string, text = ""): HTMLElement => {
         const made = view.createElement("div");
         made.className = name;
@@ -56,20 +76,21 @@ export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<Trig
       const sign = host.icon(ICONS[row.is]);
       if (sign) add(add(line, "suggestion-icon"), "suggestion-flair").append(sign);
       const content = add(line, "suggestion-content");
-      add(content, "suggestion-title", row.is === "says" ? say(row.says) : row.is === "heading" ? row.title : row.is === "agent" ? titleOf(row) : row.name);
-      const note = row.is === "agent" ? [detailOf(agents(), row), say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "note" ? row.folder : "";
+      add(content, "suggestion-title", row.is === "says" ? say(row.says) : "title" in row ? row.title : row.is === "agent" ? titleOf(row) : row.name);
+      const note = row.is === "agent" ? [detailOf(agents(), row), say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "paragraph" ? say(["段落", "Paragraph"]) : row.is === "sentence" ? say(["句子", "Sentence"]) : row.is === "note" ? row.folder : "";
       if (note) add(content, "suggestion-note", note);
     },
-    into: row => row.is === "note",
+    into: row => row.is === "note" || row.is === "heading" || row.is === "paragraph" && row.parts.length > 0,
     text(row, { query }: TriggerAsking<Row>) {
       if (row.is === "says") return `@${query}`;
       if (row.is === "agent") return `${written(row.agent, names())} `;
+      if ("place" in row) return reference(row, names().here?.vault);
       return row.is === "note" ? notes!.linkTo(row) : notes!.linkTo(row.note, row.way);
     },
     value(row) {
       if (row.is === "says") return undefined;
       const choice: Choice = row.is === "agent" ? { target: row.agent, wish: noWish, ask: row.can }
-        : { target: fileOf(row.is === "note" ? row.path : row.note.path), wish: noWish, ask: false };
+        : { target: "place" in row ? { to: "place", place: row.place } : fileOf(row.is === "note" ? row.path : row.note.path), wish: noWish, ask: false };
       return JSON.stringify(choice);
     },
   };

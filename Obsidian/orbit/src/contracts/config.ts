@@ -177,8 +177,6 @@ export interface Page {
   readonly module?: string;
   readonly tells?: string;
   readonly parts?: readonly string[];
-  /** The parts at the top answer the question of the page: they stand free on it, and the line of its topics is left out. */
-  readonly leads?: true;
   readonly advanced?: readonly Topic[];
   readonly groups: readonly Group[];
 }
