@@ -101,7 +101,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until((all: TaskKey[]) => all.every(key => detail.get(key)?.status === "done"), [book!, one!, two!]);
   }));
 
-  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", t => use(t, async ({ screen, open, press, until }) => {
+  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", { tags: ["detail.subtasks"] }, t => use(t, async ({ screen, open, press, until }) => {
     await screen.run(async () => { await detail.openNew(); });
     await until(() => document.activeElement?.closest(".orbit-dialog-title") !== null);
     await screen.type("Order the labels");
