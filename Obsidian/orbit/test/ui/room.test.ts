@@ -471,16 +471,16 @@ test("Host.mod supplies the platform key sign from one source to obsidianHost, K
       level: "main",
       at: "general/basics",
       order: 1,
-      normal: true,
-      type: { kind: "flag", json: { type: "boolean" } },
+      normal: "Enter",
+      type: { kind: "text", max: 32, json: { type: "string" } },
       name: { zh: "发送快捷键", en: "Send shortcut" },
       short: { zh: "发送", en: "Send" },
       what: { zh: "说明", en: "Desc" },
-      says: { on: { zh: "按 <mod>+Enter {发送}。", en: "Press <mod>+Enter to {send}." }, off: { zh: "关", en: "Off" } },
+      says: { some: { zh: "按 {<mod>+<text>} 发送。", en: "Press {<mod>+<text>} to send." } },
     };
     const { createStandinStay } = await import("../modules/config/standin.ts");
     const modState = { id: "demo", name: { zh: "演示", en: "Demo" }, what: { zh: "演示", en: "Demo" }, state: "running" as const, takes: [], settings: [setting as never] };
-    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [modState] });
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [modState], initial: { "demo.send": "Space" } });
     const fakeStay = stand.stay;
     const groups = buildTabGroups({
       host: winHost,
@@ -494,8 +494,9 @@ test("Host.mod supplies the platform key sign from one source to obsidianHost, K
     const settingSlot = env.dom.document.createElement("div");
     env.dom.document.body.append(settingSlot);
     const stopRow = row.draw!(settingSlot);
-    assert.match(settingSlot.textContent ?? "", /Ctrl\+Enter/);
-    assert.doesNotMatch(settingSlot.textContent ?? "", /⌘/);
+    const reset = settingSlot.querySelector(".orbit-setting-row-head button");
+    assert.match(reset?.textContent ?? "", /Ctrl\+Enter/);
+    assert.doesNotMatch(reset?.textContent ?? "", /⌘/);
     stopRow();
 
     ctrlWin.abort();

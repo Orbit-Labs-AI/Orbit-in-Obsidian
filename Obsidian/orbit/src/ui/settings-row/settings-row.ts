@@ -167,6 +167,7 @@ export const SettingListEditor = component({
           kind: "words",
           place: "settings",
           placeholder: ui.words("entry"),
+          first: true,
           clears: true,
           validate: check,
           ...full ? { locked: fill(ui.words("full"), { max }) } : {},
