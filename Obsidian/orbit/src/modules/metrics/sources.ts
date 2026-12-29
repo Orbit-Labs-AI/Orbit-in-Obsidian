@@ -48,6 +48,8 @@ export class Sources {
         return { counted: [], now: [] };
       }
     }));
-    return { counted: told.flatMap(one => one.counted), now: told.flatMap(one => one.now), missing, unavailable };
+    const facts: Counted[] = [];
+    for (const source of told) for (const fact of source.counted) facts.push(fact);
+    return { counted: facts, now: told.flatMap(one => one.now), missing, unavailable };
   }
 }
