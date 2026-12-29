@@ -40,14 +40,13 @@ async function open(t: TestContext, { team = false, disk = new Disk(), local = n
   return { orbit, me: orbit.me, disk, local, clock };
 }
 
-const tags = ["alphaino.chat", "alphaino.chat-list", "alphaino.follow-devices"];
 const turn = turnOf("the first press"), chat = chatOf(turn);
 const about = [{ on: { to: "item", item: "file:harbour" }, words: "One boat", seen: null, why: "chosen" }] as const;
 const files = [{ name: "keel", title: "Keel.jpg", type: "image/jpeg" }];
 const first = { turn, words: "\n## **一个** [[河.md|港口]] [Harbour](boat.md)\nSecond line", about, files, model: "test/boat", thinking: "low" };
 const read = { chat };
 
-test("a persisted Send survives a kill before its result; the retry cannot replace any part of the question", { tags }, async t => {
+test("a persisted Send survives a kill before its result; the retry cannot replace any part of the question", { tags: ["alphaino.chat", "alphaino.follow-devices"] }, async t => {
   const a = await open(t);
   const sent = await a.me.call(createQuestion, first, { key: "post" });
   assert.deepEqual(sent.out, { turn, chat });
@@ -66,7 +65,7 @@ test("a persisted Send survives a kill before its result; the retry cannot repla
   assert.equal([...me.all(requests)].length, 0);
 });
 
-test("a team chat, its long words, attachments, renamed title and receipts stay off the shared disk, even from a colleague who knows its key", { tags }, async t => {
+test("a team chat, its long words, attachments, renamed title and receipts stay off the shared disk, even from a colleague who knows its key", { tags: ["alphaino.attach", "alphaino.chat", "alphaino.follow-devices", "alphaino.model-choice"] }, async t => {
   const { me, orbit, disk, local } = await open(t, { team: true });
   const title = "Quiet estuary";
   await me.call(createQuestion, first, { key: "send" });
@@ -78,7 +77,7 @@ test("a team chat, its long words, attachments, renamed title and receipts stay 
   const ben = orbit.as({ person: "ben" }, "window");
   assert.deepEqual((await ben.call(listChats, {})).out.chats, []);
   for (const work of [
-    () => ben.call(getChat, read), () => ben.call(deleteChat, read, { expect: me.get(chats, chat)!.$.revision }), () => ben.call(updateChat, { chat, title: "Shared" }),
+    () => ben.call(getChat, read), () => ben.call(deleteChat, read), () => ben.call(updateChat, { chat, title: "Shared" }),
     () => ben.call(createQuestion, { chat, words: "Can I?" }), () => ben.call(setNext, { chat, about: [], files: [] }),
   ]) await assert.rejects(async () => work(), { code: "missing" });
   assert.deepEqual(me.get(nexts, nextOf(chat))?.files, files);
@@ -92,7 +91,7 @@ test("a team chat, its long words, attachments, renamed title and receipts stay 
   assert.ok(JSON.stringify([...local.data]).includes(title));
 });
 
-test("solo Sync takes a conversation but not the next question; delete follows it; restore and undo both return its words", { tags }, async t => {
+test("solo Sync takes a conversation but not the next question; delete follows it; restore and undo both return its words", { tags: ["alphaino.attach", "alphaino.chat-list", "alphaino.follow-devices"] }, async t => {
   const a = await open(t);
   await a.me.call(createQuestion, first);
   await a.me.call(setNext, { chat: NEW, about, files, model: "test/ship", thinking: "high" });
@@ -111,7 +110,7 @@ test("solo Sync takes a conversation but not the next question; delete follows i
   for (const { me } of [b, c]) assert.equal((await me.call(getChat, read)).out.turns[0]?.words, first.words);
 });
 
-test("a request owns its answer, not just its agent; active work blocks deletion, retries keep one answer", { tags }, async t => {
+test("a request owns its answer, not just its agent; active work blocks deletion, retries keep one answer", { tags: ["alphaino.answer-sources", "alphaino.chat", "alphaino.chat-list", "alphaino.live-answer"] }, async t => {
   const { orbit, me } = await open(t);
   await me.call(createQuestion, first);
   const request = "request:the-ship", run = "run:mine", input = { request, run, on: [turn] } as const;
@@ -139,7 +138,24 @@ test("a request owns its answer, not just its agent; active work blocks deletion
   await remove();
 });
 
-test("a stopped run does not regain permission by reusing its session, or by pointing a note request at a turn", { tags }, async t => {
+test("simultaneous copies of a sending have the same result and write only once", { tags: ["alphaino.chat"] }, async t => {
+  const { me } = await open(t);
+  const copies = await Promise.all([me.call(createQuestion, first), me.call(createQuestion, first)]);
+  assert.deepEqual(copies.map(c => c.out), [{ chat, turn }, { chat, turn }]);
+  assert.equal((await me.call(getChat, read)).out.turns.length, 1);
+});
+
+test("undoing a restore cannot hide a chat with an active request", { tags: ["alphaino.chat-list"] }, async t => {
+  const { me, orbit } = await open(t);
+  const sent = await me.call(createQuestion, first);
+  await me.call(deleteChat, read, { expect: me.get(chats, chat)!.$.revision });
+  const made = await me.call(restoreChat, read, { expect: orbit.store.lookUp.deleted(chats, chat)!.$.revision });
+  await me.call(stage, { request: "request:waiting", run: "run:here", on: [turn], state: "working" });
+  for (const act of [sent.act!, made.act!]) await assert.rejects(async () => me.call(undo, { act }), { code: "at-work" });
+  assert.equal((await me.call(getChat, read)).out.turns[0]?.words, first.words);
+});
+
+test("a stopped run does not regain permission by reusing its session, or by pointing a note request at a turn", { tags: ["alphaino.live-answer"] }, async t => {
   const { orbit, me } = await open(t);
   await me.call(createQuestion, first);
   const run = "run:ended", as = orbit.as({ person: "ann", agent: { id: BUILT_IN, session: run } }, "agent");
@@ -151,7 +167,7 @@ test("a stopped run does not regain permission by reusing its session, or by poi
   assert.equal((await me.call(getChat, read)).out.turns.length, 1);
 });
 
-test("the last exchange orders the list, a title filters it, and history pages never split a surrogate", { tags }, async t => {
+test("the last exchange orders the list, a title filters it, and history pages never split a surrogate", { tags: ["alphaino.chat", "alphaino.chat-list"] }, async t => {
   const { me, clock } = await open(t);
   await me.call(createQuestion, first);
   clock.advance(1_000);
@@ -171,7 +187,7 @@ test("the last exchange orders the list, a title filters it, and history pages n
   await assert.rejects(async () => me.call(getChat, { chat: other, before: latest }), { code: "missing" });
 });
 
-test("empty text cannot start a chat, clear its title or counterfeit its sources", { tags }, async t => {
+test("empty text cannot start a chat, clear its title or counterfeit its sources", { tags: ["alphaino.answer-sources", "alphaino.chat"] }, async t => {
   const { me } = await open(t);
   await assert.rejects(async () => me.call(createQuestion, { words: "  " }), { code: "empty" });
   const { out } = await me.call(createQuestion, { words: "🇨🇳".repeat(64) });

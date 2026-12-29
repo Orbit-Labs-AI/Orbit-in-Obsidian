@@ -287,7 +287,7 @@ export const alphainoModule = contract({
   },
   collections: [chats, nexts, readings, turns],
   reads: [requests, answers],
-  operations: { sendQuestion, addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, setNext, updateChat },
+  operations: { addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",

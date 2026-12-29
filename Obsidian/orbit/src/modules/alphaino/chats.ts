@@ -4,7 +4,7 @@ import {
   type alphainoModule, type Chat, type ChatKey, type getChat, type Turn, type TurnKey,
 } from "../../contracts/alphaino.ts";
 import { answers } from "../../contracts/answer.ts";
-import { Refusal, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+import { Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
 
 type Handlers = Pick<Implementation<typeof alphainoModule>["operations"],
   "addAnswer" | "createQuestion" | "deleteChat" | "getChat" | "keepReading" | "listChats" | "restoreChat" | "setNext" | "updateChat">;
@@ -44,6 +44,36 @@ function idle(look: Look, chat: ChatKey): void {
     const on = row.on[0];
     if (on?.startsWith("turn:") && look.get(turns, on as TurnKey)?.chat === chat) throw refuse("at-work");
   }
+}
+
+async function checkUndo(act: Act, eye: Eye): Promise<void> {
+  for (const change of act.do) {
+    const chat = change.in === chats.id ? change.id as ChatKey
+      : change.in === turns.id ? eye.get(turns, change.id as TurnKey)?.chat : null;
+    if (chat && eye.get(chats, chat)) idle(eye, chat);
+  }
+}
+
+function visibility(restore: boolean): Handlers["deleteChat"] {
+  const check = (look: Look, chat: ChatKey) => {
+    if (!restore) return current(look, chat);
+    if (look.get(chats, chat)?.$.private) throw refuse("not-deleted");
+    const row = look.deleted(chats, chat);
+    if (!row?.$.private) throw missing();
+    return row;
+  };
+  return {
+    checkUndo,
+    async look({ chat }, eye) { check(eye, chat); },
+    do(tx, { chat }) {
+      check(tx.visible, chat);
+      if (restore) tx.restore(chats, chat);
+      else {
+        idle(tx, chat);
+        tx.delete(chats, chat);
+      }
+    },
+  };
 }
 
 function chronological(a: Turn, b: Turn): number {
@@ -101,6 +131,7 @@ export async function keepSources(caller: Speaker, input: Reading): Promise<void
 export function chatHandlers(me: string): Handlers {
   return {
     createQuestion: {
+      checkUndo,
       async look({ turn }, eye) {
         if (!turn || !eye.get(turns, turn)?.$.private) return;
         return eye.text(turns, turn, "words");
@@ -140,7 +171,7 @@ export function chatHandlers(me: string): Handlers {
       if (had || tx.fate(turns, turn) === "deleted") throw cannot("over");
       if (!isActive(row.state)) {
         const kept = tx.get(answers, request);
-        if (row.state === "answered" || kept?.state !== "writing" || kept.agent.session !== row.run ||
+        if (row.state === "answered" || kept?.state !== "writing" || kept.agent.id !== by.id || kept.agent.session !== row.run ||
           kept.text !== words || kept.whole !== whole) throw cannot("over");
       }
       if (!words.trim()) throw refuse("empty");
@@ -152,16 +183,8 @@ export function chatHandlers(me: string): Handlers {
       if (title !== undefined && !title.trim()) throw new Refusal("empty", updateChat.refuses.empty);
       tx.change(chats, chat, { ...choice, ...(title !== undefined && { title: title.trim() }) });
     },
-    deleteChat(tx, { chat }) {
-      current(tx.visible, chat);
-      idle(tx, chat);
-      tx.delete(chats, chat);
-    },
-    restoreChat(tx, { chat }) {
-      if (tx.visible.get(chats, chat)?.$.private) throw refuse("not-deleted");
-      if (!tx.visible.deleted(chats, chat)?.$.private) throw missing();
-      tx.restore(chats, chat);
-    },
+    deleteChat: visibility(false),
+    restoreChat: visibility(true),
     listChats({ words, limit = 50, after }, eye) {
       const filter = words?.trim().toLowerCase();
       const found = new Map<ChatKey, { chat: ChatKey; title: string; last: string; turns: number }>();
