@@ -73,6 +73,11 @@ describe("heatmap parsing and headless SVG rendering", () => {
     assert.deepEqual([...names].filter(name => new RegExp(`\\.${name}(?![\\w-])`).test(css)), []);
   });
 
+  test("points at the number that is wrong, not at the beginning of its row", { tags: ["diagram.heatmap", "diagram.check"] }, () => {
+    const row = "  row X [1, 1, nope]";
+    assert.throws(() => parseHeatmap(`heatmap\n  columns [A, B, C]\n${row}`), (error: HeatmapParseError) => error.line === 3 && error.column === row.indexOf("nope") + 1);
+  });
+
   test("rejects malformed heatmaps with line, column, and reason", { tags: ["diagram.heatmap", "diagram.check"] }, () => {
     const cases: readonly [string, boolean, number, RegExp][] = [
       ["graph TD\n  A --> B", true, 1, /heatmap/i],

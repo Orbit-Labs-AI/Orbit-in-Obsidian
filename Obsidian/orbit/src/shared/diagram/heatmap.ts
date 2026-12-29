@@ -128,8 +128,14 @@ export function parseHeatmap(text: string, options: { readonly requireHeader?: b
     }
     const rm = /^row\s+(?:"([^"]*)"|([^"[\]]+?))\s*\[(.*)\]$/i.exec(line), label = rm ? (rm[1] ?? rm[2]!.trim()) : null;
     if (!rm || (rm[1] === undefined && !label)) throw new HeatmapParseError(n, col, `cannot read "${line}"`);
-    const bc = col + line.indexOf("[") + 1;
-    rows.push({ label: label ?? "", line: n, values: splitList(rm[3]!, n, bc).map(item => { if (!item || item === "-") return null; const num = Number(item); if (!Number.isFinite(num)) throw new HeatmapParseError(n, bc, `"${item}" is not a number`); return num; }) });
+    let next = line.indexOf("[") + 1;
+    rows.push({ label: label ?? "", line: n, values: splitList(rm[3]!, n, col + next).map(item => {
+      const at = line.indexOf(item, next), num = Number(item);
+      next = at + item.length;
+      if (!item || item === "-") return null;
+      if (!Number.isFinite(num)) throw new HeatmapParseError(n, col + at, `"${item}" is not a number`);
+      return num;
+    }) });
   }
 
   if (!columns?.length) throw new HeatmapParseError(lastLine, 1, "missing columns");

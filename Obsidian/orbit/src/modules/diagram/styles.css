@@ -41,11 +41,34 @@ body.orbit-diagrams:not(.orbit-diagrams-fit) .orbit-diagrams-frame {
 }
 
 .pele-error {
-  margin: 0;
-  font: .8em var(--font-monospace);
-  color: var(--text-error);
-  white-space: pre-wrap;
+  display: grid;
+  gap: 6px;
+  padding-block: 6px;
+  color: var(--text-normal);
 }
+
+.pele-error > p { margin: 0; }
+.orbit-diagrams-wrong { display: flex; align-items: baseline; gap: 8px; }
+.orbit-diagrams-sign { display: inline-flex; align-self: center; color: var(--orbit-crit); }
+.orbit-diagrams-sign svg { width: 1.1em; height: 1.1em; }
+
+.orbit-diagrams-wrong-line {
+  padding: 6px 12px;
+  border-radius: var(--radius-s);
+  background: var(--code-background);
+  font: var(--code-size) / 1.6 var(--font-monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orbit-diagrams-wrong-line > mark {
+  background: none;
+  color: inherit;
+  text-decoration: underline wavy 1px var(--orbit-crit);
+  text-underline-offset: 0.3em;
+}
+
+.orbit-diagrams-reason { color: var(--text-muted); font-size: var(--font-ui-small); }
 
 body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn) {
   display: inline-flex;
