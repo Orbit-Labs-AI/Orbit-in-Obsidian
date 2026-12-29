@@ -7,6 +7,12 @@
     gap: 4px 12px;
   }
 
+  /* A sentence gives way, so that what one can do about it stays at its end. */
+  .orbit-action-row > .orbit-sentence-pattern {
+    flex: 1 1 11em;
+    min-inline-size: 0;
+  }
+
   /* The row hangs, not its first button: so each line of it begins with a sign at the edge. */
   .orbit-action-row:has(> .orbit-button:first-child) {
     margin-inline-start: -10px;

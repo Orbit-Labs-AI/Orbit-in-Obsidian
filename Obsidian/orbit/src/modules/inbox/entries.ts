@@ -1,12 +1,12 @@
 import { watchItems } from "../../shared/points.ts";
 import {
-  clock, kinds, limits, progress, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
+  clock, kinds, limits, progress, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type SettledEntry, type Waiting, type WaitingSource,
 } from "../../contracts/inbox.ts";
 import { leaving, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { nextSettledEntries } from "./held.ts";
-import { readMarkState, type MarkChange } from "./marks.ts";
+import type { MarkChange } from "./marks.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 export type Answer = Of<typeof listWaiting.output>;
@@ -35,7 +35,7 @@ export function inProgressOrder(a: Listed, b: Listed): number {
 
 export function searched(entries: readonly Listed[], search: string): readonly Listed[] {
   const asked = foldText(search).trim();
-  return asked ? entries.filter(one => [one.title, one.line, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
+  return asked ? entries.filter(one => [one.title, one.line, one.passage, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
 }
 
 export function readCachedSnapshot(stay: Pick<Stay, "get" | "me" | "workspace">, of: InboxTab): Answer | null {

@@ -9,6 +9,7 @@ import {
   listDevices,
   removeDevice,
   renewDevice,
+  takeFolder,
   trustDevice,
   unlinkRecords,
   update,
@@ -24,6 +25,7 @@ import {
   Button,
   component,
   confirm,
+  counted,
   Disclosure,
   FailedState,
   fill,
@@ -34,6 +36,7 @@ import {
   PlainField,
   popover,
   s,
+  SettingGroup,
   SettingIntro,
   SettingItemRow,
   state,
@@ -45,15 +48,26 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
+import { joining } from "./team/join/view.ts";
+import { W as joinWords } from "./team/join/words.ts";
+import { comparison } from "./team/devices/view.ts";
+import { available, colleague } from "./team/devices/devices.ts";
+import type { Waiting } from "./team/folders/keep.ts";
+import { folderSays, W as folderWords } from "./team/folders/words.ts";
+import { groupPage } from "./team/groups/page.ts";
+import type { Directory } from "./team/members/list.ts";
+import { memberPage } from "./team/members/page.ts";
+import { W as memberWords } from "./team/members/words.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
 const NAME_LENGTH = 40;
+const MY_NAME_LENGTH = 80;
 const OLD_ME = "old:personal:me";
 
-const nameProblem = (raw: string): Words | undefined => {
+const nameProblem = (raw: string, max = NAME_LENGTH): Words | undefined => {
   const now = raw.trim().length;
-  return now === 0 ? W.nameEmpty : now > NAME_LENGTH ? fill(W.nameLong, { length: NAME_LENGTH, now }) : undefined;
+  return now === 0 ? W.nameEmpty : now > max ? fill(W.nameLong, { length: max, now }) : undefined;
 };
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
@@ -66,6 +80,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -84,21 +99,34 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
+    const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
+    const invited = team && focusSource && asked.invitedBy !== undefined ? focusSource : undefined;
+    const mode = state<"home" | "join" | "devices" | "invite" | "members" | "groups">(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
+    const back = () => { mode.value = "home"; };
+    const naming = team && joining(surface, team.members, team.suggestion, back);
+    const comparing = team && comparison(surface, team.members, back);
+    const myself = () => team?.members.list().find(member => member.me);
+    const listing = team && memberPage(surface, team.members, {
+      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : null,
+      renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
+    });
+    const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });
 
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
     const oldMe = state<"mine" | "open" | null>(null);
 
-    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, waits: true, draw }] });
+    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, draw }] });
     let refreshSerial = 0;
     const refresh = async () => {
       const at = ++refreshSerial;
       try {
         const [info, rows, places] = await Promise.all([stay.call(getIdentity, {}), stay.call(listDevices, {}), stay.call(listAgents, {})]);
         if (life.ended || at !== refreshSerial) return;
+        comparing?.prepare(rows.out);
         read.value = { info: info.out, rows: rows.out, places: places.out };
         error.value = null;
       } catch (err) {
@@ -146,14 +174,14 @@ const IdentityPage = component(
       }
     };
 
-    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>) =>
+    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>, options: { readonly label?: Words; readonly max?: number } = {}) =>
       h(UnfoldingAction, {
         icon: "pencil",
         label: W.rename,
         toward: "start",
         onPress: Object.assign(
           (from: From) => {
-            const label = fill(W.nameField, { name: current }), value = state(current);
+            const label = options.label ?? fill(W.nameField, { name: current }), max = options.max ?? NAME_LENGTH, value = state(current);
             return popover({
               title: label,
               head: "heard",
@@ -163,7 +191,7 @@ const IdentityPage = component(
                 kind: "words",
                 place: "slip",
                 first: true,
-                validate: nameProblem,
+                validate: raw => nameProblem(raw, max),
                 onCommit: (raw, event) => save(raw.trim(), pressed(event)),
                 onDone: () => close(),
               }),
@@ -204,7 +232,8 @@ const IdentityPage = component(
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
     const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
-      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      const claim = focusSource === row.source ? claimPerson(row.source) : null;
+      const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
         h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
@@ -228,11 +257,11 @@ const IdentityPage = component(
           return removal(row);
       }
     };
-    const lineOf = ({ row, beside, notes }: Line, info: Here, leads: string | null) => {
+    const lineOf = ({ row, beside, code, notes }: Line, info: Here, leads: string | null) => {
       const acts = actsOf(row, info, row.source === leads), name = deviceLabel(row.name, row.is === "this" ? W.thisDevice : W.someDevice);
       return h(
         SettingItemRow,
-        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name, beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
+        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name, beside, notes, ...code && { code }, waits: row.is === "waiting" || row.is === "stopped" },
         acts && h(ActionRow, { label: name }, acts),
       );
     };
@@ -258,6 +287,16 @@ const IdentityPage = component(
       });
     };
 
+    const folderBar = () => {
+      const waits = team?.folders();
+      if (!waits) return null;
+      const { which, path } = waits;
+      return h(AlertBar, { key: "folder", tone: "warn", text: folderSays(waits), exits: waits.is === "occupied" ? [{ label: folderWords.mine, onPress: async ({ event }: From) => {
+        await stay.call(takeFolder, { which, path }, pressed(event));
+        toast(ground, { text: fill(folderWords.used, { path }) });
+      } }] : [] });
+    };
+
     return () => {
       if (error.value) {
         return h(
@@ -273,36 +312,47 @@ const IdentityPage = component(
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const mine = myself();
+      if (mode.value === "join" && naming) return naming.draw(mine);
+      if (mode.value === "members" && listing) return listing.draw();
+      if (mode.value === "groups" && grouping) return grouping.draw();
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
       return h(Page, { title: W.title }, [
         h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
-        fold(
-          "agents",
-          W.localAgentsHead,
-          () => page.agents.map(({ id, name, beside, turn }) => h(
-            SettingItemRow,
-            { key: id, icon: "sparkles", name: asWritten(name), ...beside && { beside } },
-            h(
-              ActionRow,
-              { label: asWritten(name) },
-              turn && h(Button, {
-                label: turn === "on" ? W.turnOn : W.turnOff,
-                onPress: async ({ event }) => { await stay.call(updateAgent, { agent: id, answers: turn === "on" }, pressed(event)); },
-              }),
-              renaming(name, (next, by) => stay.call(updateAgent, { agent: id, name: next }, by)),
-            ),
-          )),
+        folderBar(),
+        !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
+          h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
+          rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
+        !!team && h(SettingItemRow, { key: "members", name: memberWords.title, beside: counted(team.members.list().filter(member => !member.left).length, "人", "person", "people") },
+          h(Button, { label: memberWords.show, onPress: () => { mode.value = "members"; } })),
+        !team && h(
+          SettingItemRow,
+          { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },
+          h(ActionRow, { label: W.myName }, renaming(info.called, (called, by) => stay.call(update, { called }, by), { label: W.myNameField, max: MY_NAME_LENGTH })),
         ),
-        page.elsewhere.length > 0 && fold(
-          "elsewhere",
-          W.remoteAgentsHead,
-          () => page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "sparkles", name: asWritten(place.name), beside })),
-        ),
-        fold("devices", W.myDevices, () => page.devices.map(line => lineOf(line, info, page.leads))),
-        rows.length === 1 && h(SettingIntro, { key: "hint", text: info.key ? W.oneDeviceHint : W.notYetHint }),
+        h(SettingGroup, { key: "devices", name: W.myDevices },
+          [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
+          page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
+          rows.length === 1 && h(SettingIntro, { text: info.key ? W.oneDeviceHint : W.notYetHint })),
+        h(SettingGroup, { key: "agents", name: W.localAgentsHead }, page.agents.map(({ id, name, beside, turn }) => h(
+          SettingItemRow,
+          { key: id, icon: "orbit", name: asWritten(name), ...beside && { beside } },
+          h(
+            ActionRow,
+            { label: asWritten(name) },
+            turn && h(Button, {
+              label: turn === "on" ? W.turnOn : W.turnOff,
+              onPress: async ({ event }) => { await stay.call(updateAgent, { agent: id, answers: turn === "on" }, pressed(event)); },
+            }),
+            renaming(name, (next, by) => stay.call(updateAgent, { agent: id, name: next }, by)),
+          ),
+        ))),
+        page.elsewhere.length > 0 && h(SettingGroup, { key: "elsewhere", name: W.remoteAgentsHead },
+          page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "orbit", name: asWritten(place.name), beside }))),
         page.removed.length > 0 && fold(
           "removed",
           W.removedDevices,
@@ -336,8 +386,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
   };
 }

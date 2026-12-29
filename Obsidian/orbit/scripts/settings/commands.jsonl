@@ -1,4 +1,6 @@
+{"id":"access.lock","name":{"zh":"锁定这篇笔记","en":"Lock this note"},"when":"a note is open"}
 {"id":"access.open","name":{"zh":"查看谁能修改这篇笔记","en":"Show who can edit this note"},"when":"a note is open; team","replaces":["team/orbit-identity/command/open-access","team/orbit-identity/command/set-document-policy"]}
+{"id":"access.unlock","name":{"zh":"解锁这篇笔记","en":"Unlock this note"},"when":"a note is open"}
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
 {"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
@@ -7,8 +9,9 @@
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
 {"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
-{"id":"comment.create-on-block","name":{"zh":"评论一个段落、表格或图片","en":"Comment on a paragraph, table or picture"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
-{"id":"comment.open","name":{"zh":"在侧边栏中打开评论","en":"Open comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
+{"id":"comment.open-on-block","name":{"zh":"选择一个块并评论","en":"Choose a block and comment on it"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
+{"id":"comment.open-all","name":{"zh":"在侧边栏显示全部评论","en":"Show all comments in the sidebar"}}
+{"id":"comment.open-list","name":{"zh":"在侧边栏显示评论","en":"Show comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
 {"id":"comment.toggle-margin","name":{"zh":"显示或收起正文旁边的评论","en":"Show or hide comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
 {"id":"config.open","name":{"zh":"在设置中查找","en":"Find in settings"}}
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
@@ -31,7 +34,8 @@
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}
 {"id":"lifecycle.archive","name":{"zh":"归档这篇笔记","en":"Archive this note"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
 {"id":"lifecycle.restore","name":{"zh":"恢复这篇归档的笔记","en":"Restore this archived note"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
-{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
+{"id":"message.create","name":{"zh":"写消息","en":"Write a message"},"when":"solo"}
+{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"solo"}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}
 {"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
@@ -78,7 +82,7 @@
 {"old":"personal/orbit-personal/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-sync/command/clean-up","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-projects/command/clear-cache","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
-{"old":"team/orbit-notify/command/resend-mentions","fate":"place","says":{"zh":"在笔记的菜单里：再通知一次被提到的人。","en":"In the menu of the note: Tell the people named here again."}}
+{"id":"mention.resend","name":{"zh":"重新发送本页提及","en":"Send mentions again"},"when":"a note is open; team","replaces":["team/orbit-notify/command/resend-mentions"]}
 {"old":"team/orbit-projects/command/connect","fate":"place","says":{"zh":"设置，GitHub。","en":"Settings, GitHub."}}
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"personal/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}

@@ -33,7 +33,9 @@ import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 class FakeDomElement {
   readonly tagName: string;
   readonly ownerDocument: {
-    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
+    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } }; matchMedia(query: string): { readonly matches: boolean } };
+    readonly body: object;
+    activeElement: object | null;
     createElement(tag: string): FakeDomElement;
   };
   readonly classes = new Set<string>();
@@ -59,7 +61,10 @@ class FakeDomElement {
         Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
+        matchMedia: () => ({ matches: false }),
       },
+      body: {},
+      activeElement: null,
       createElement: (tag: string) => new FakeDomElement(tag, lang),
     };
     this.classList = {
@@ -1442,6 +1447,31 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   assert.equal(dragSent[0]?.lapsed.length, 1);
   assert.equal(dragSent[0]?.lapsed[0]?.id, "p3");
   reopened.unload();
+});
+
+test("once it is sent one can write on at once, and after a finger the keyboard stays away", { tags: ["editor.composer"] }, async () => {
+  const focused = async (finger: boolean, elsewhere = false): Promise<number> => {
+    const clock = new FakeClock();
+    const composer = new HeadlessComposer(
+      makeHost(),
+      new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: ["atk", "write-on"], send: async () => ({ done: true }) },
+      { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock },
+    );
+    composer.load();
+    await composer.ready;
+    const { ownerDocument: doc } = composer.el as unknown as FakeDomElement;
+    let times = 0;
+    Object.assign(composer.field.view, { focus: () => { times += 1; } });
+    doc.defaultView.matchMedia = () => ({ matches: finger });
+    doc.activeElement = elsewhere ? {} : doc.body;
+    composer.headlessField.append("Fine, take number 21.");
+    await composer.send();
+    await clock.advance(1);
+    composer.unload();
+    return times;
+  };
+  assert.deepEqual([await focused(false), await focused(true), await focused(false, true)], [1, 0, 0]);
 });
 
 test("a key reads the whole text only for a trigger that looks at it, and then once", { tags: ["editor.composer"] }, async () => {

@@ -10,6 +10,7 @@ import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
+import { Disclosure } from "../disclosure/disclosure.ts";
 import { EmptyState } from "../empty-state/empty-state.ts";
 import type { Section } from "../menu/lines.ts";
 import { menu } from "../menu/menu.ts";
@@ -23,7 +24,10 @@ export type ThreadAuthor = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
+  /** Shows who that is. */
+  readonly onOpen?: (() => unknown) | undefined;
 };
 
 export type ThreadStepItem = {
@@ -95,6 +99,8 @@ export type ThreadPassage = {
   readonly onJump?: (() => unknown) | undefined;
   readonly onChoose?: (() => unknown) | undefined;
   readonly onRemove?: (() => unknown) | undefined;
+  /** What can be read about that; a press on what is said opens it below. */
+  readonly unfold?: { readonly open: boolean; readonly onToggle: () => unknown; readonly draw: () => Child } | undefined;
 };
 
 export type ThreadEmpty = {
@@ -135,6 +141,7 @@ export const Thread = component({
     at: s.optional(s.text()),
     /** What it is about, in the order in which it was pointed at; none for a whole note. */
     passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
+    passageSummary: s.optional(s.words()),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
@@ -144,6 +151,10 @@ export const Thread = component({
     announce: s.optional(s.words()),
     composer: s.optional(s.own<ThreadComposer>()),
     footer: s.optional(s.slot()),
+    /** What there is to know about the whole discussion, in the line that says what it is about. */
+    says: s.optional(s.slot()),
+    /** The way to what stands around this discussion, at the end of that line. */
+    aside: s.optional(s.slot()),
   },
   words: {
     resolve: ["解决", "Resolve"],
@@ -393,14 +404,17 @@ export const Thread = component({
     applyPendingFocus(status);
   };
 
+  const markOf = ({ name, kind, behalf, model, hue, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, hue, left, seal: true });
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
     if (!actions || actions.length === 0) return null;
     const first = actions[0]!;
-    const rest = actions.slice(1);
-    const words = ui.ground.win.value.matchMedia("(hover: none)").matches ? "icon" : "unfold";
+    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
+    const words = finger ? "icon" : "unfold";
     const quietFirst = first.id === "copy";
+    const gathered = finger && quietFirst && actions.length > 1;
+    const rest = gathered ? actions : actions.slice(1);
     return createElement("div", ui.at("entry-actions"),
-      createElement("span", ui.at("entry-action", { quiet: quietFirst }),
+      !gathered && createElement("span", ui.at("entry-action", { quiet: quietFirst }),
         createElement(UnfoldingAction, {
           key: first.id,
           icon: first.icon,
@@ -459,14 +473,9 @@ export const Thread = component({
     },
     author && createElement("header", ui.at("entry-head"),
       createElement("span", { ...ui.at("who"), id: ui.id(`by-${entry.id}`) },
-        createElement(PersonMark, {
-          name: author.name,
-          kind: author.kind,
-          behalf: author.behalf,
-          model: author.model,
-          left: author.left,
-          seal: true,
-        })),
+        author.onOpen
+          ? createElement("button", { ...ui.at("who-btn"), type: "button", "aria-haspopup": "dialog", onClick: () => { void (async () => author.onOpen!())().catch(error => ui.ground.report(error)); } }, markOf(author))
+          : markOf(author)),
       entry.streaming
         ? createElement("span", ui.at("writing"), ui.say("writing"))
         : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
@@ -517,7 +526,7 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+  const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
     const shown = expandable && expanded ? full! : text;
@@ -536,13 +545,16 @@ export const Thread = component({
           "aria-expanded": expanded,
           onClick: () => { openPassages.value = { ...openPassages.peek(), [key]: !expanded }; },
         }, ui.say(expanded ? "collapseQuote" : "expandQuote")),
-        note && (lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
-        note && lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
+        note && (unfold ? createElement("button", { ...ui.at("passage-unfold"), type: "button", "aria-expanded": unfold.open, onClick: () => unfold.onToggle() },
+          lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)), createElement(Icon, { name: unfold.open ? "chevron-down" : "chevron-right" }))
+          : lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
+        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })),
+      note && unfold?.open && createElement("div", ui.at("passage-more"), unfold.draw()));
   };
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer, says, aside }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
       const { above, below } = rows.span.value;
@@ -588,24 +600,28 @@ export const Thread = component({
       open && drawStream());
     }
 
-    const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
+    const shownPassages = () => passageSummary ? createElement(Disclosure, {
+      label: ui.words("passages"), place: "thread.passages",
+      folds: [{ id: "passages", says: passageSummary, draw: () => drawPassages(passages) }],
+    }) : drawPassages(passages);
+    const hasHeader = passages.length > 0 || Boolean(says) || Boolean(aside) || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = footer || composer || showLatest.value;
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", ui.at("head"),
-      passages.length > 0 && drawPassages(passages),
+    hasHeader && createElement("header", ui.at("head", { wide: passages.some(({ unfold }) => unfold?.open) }),
+      createElement("div", ui.at("about"), passages.length > 0 && shownPassages(), says),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),
         status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: () => { pendingFocus = "composer"; onStop(); } }),
-        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }))),
+        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }),
+        aside)),
     drawStream(),
     hasFoot && createElement("div", { ...ui.at("foot"), ref: setFoot },
       showLatest.value && createElement("div", ui.at("latest-wrap"),
         createElement(Button, { label: ui.words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
-      footer && createElement("div", ui.at("foot-extra"), footer),
       composer && createElement("div", ui.at("composer"), createElement(Native, {
         key: composerKey,
         mount(element, life) {
@@ -613,6 +629,7 @@ export const Thread = component({
           composerFocusHandle = composer.mount(element, life) ?? null;
           life.own(() => { composerFocusHandle = null; });
         },
-      }))));
+      })),
+      footer && createElement("div", ui.at("foot-extra", { inside: composer !== undefined }), footer)));
   };
 });

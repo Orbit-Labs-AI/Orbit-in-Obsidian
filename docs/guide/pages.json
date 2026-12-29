@@ -2284,6 +2284,7 @@
           "owns": [
             "message.board",
             "message.report",
+            "message.from-orbit",
             "message.waiting",
             "message.find",
             "message.archive"
@@ -3971,6 +3972,7 @@
           "owns": [
             "access.rules",
             "access.lock",
+            "access.protect",
             "access.explorer-hints",
             "card.respect-rules"
           ]
@@ -4700,6 +4702,8 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",

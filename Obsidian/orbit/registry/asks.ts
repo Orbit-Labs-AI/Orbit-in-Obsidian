@@ -63,6 +63,11 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
+  { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
+  { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },
+  { kind: "operation", id: "access.protect", gate: "never", zone: "talk", rule: "rights", why: "Only a person may unlock a note or folder or let agents edit again." },
+  { kind: "operation", id: "access.update", gate: "asks", zone: "talk", rule: "rights", why: "Changing owners or editors can grant access to a note or an entire folder." },
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
@@ -124,10 +129,15 @@ export const stays = [
   { kind: "operation", id: "lifecycle.delete", gate: "asks", zone: "core", rule: "irreversible", why: "Deletes vault files (to trash or permanently under Obsidian’s trash setting) together with linked records and exclusive attachments." },
   { kind: "operation", id: "lifecycle.restore", gate: "asks", zone: "core", rule: "only-person-knows", why: "Restores archived or deleted vault files and their former linked records; an agent asks the person which items should come back." },
   { kind: "operation", id: "lifecycle.settle", gate: "asks", zone: "core", rule: "only-person-knows", why: "Archives, deletes, keeps, or reattaches records whose note is missing; only the person knows how to settle orphaned items." },
+  { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
+  { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
   { kind: "operation", id: "logs.record-incident", gate: "never", zone: "agent", rule: "internal", why: "Keeps errors and refusals in this device's bounded log." },
   { kind: "operation", id: "logs.record-run", gate: "never", zone: "agent", rule: "internal", why: "Keeps the trace of an agent run in this device's bounded log." },
+  { kind: "operation", id: "mention.ask", gate: "asks", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
+  { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Only the sender can discard a pending request and remove the local record needed to retry it." },
+  { kind: "operation", id: "mention.resend", gate: "asks", zone: "talk", rule: "irreversible", why: "Resending posts a page comment and alerts the named people again; a delivered notification cannot be recalled." },
   { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },
   { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
   { kind: "operation", id: "notify.confirm-test", gate: "never", zone: "talk", rule: "only-person-knows", why: "Only the person at the screen can say whether the test banner appeared; the system doesn’t tell." },
@@ -169,9 +179,6 @@ export const stays = [
 
 export const goes = [
 
-  { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
-  { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
-  { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
   { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },

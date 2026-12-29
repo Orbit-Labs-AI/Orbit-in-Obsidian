@@ -27,7 +27,8 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 class ClockWorld extends World {
-  override run(until = this.now + 50): Promise<void> { return super.run(until); }
+  closing = false;
+  override run(until = this.now + (this.closing ? 5_000 : 50)): Promise<void> { return super.run(until); }
 }
 
 const bridgeContract = contract({
@@ -241,7 +242,7 @@ async function harness(t: TestContext, options: {
         }),
       }),
     };
-    const base = modules.filter(m => m.of.id !== "review");
+    const base = modules.filter(m => m.of.id !== "review" && m.of.id !== "message");
     const listMods: Module[] = [...base, teamReviewModule, bridge, ...(options.withMessage ? [messageModuleStand] : [])];
     const device = new Device(world, listMods, person), baseSetup = device.setup.bind(device);
     device.setup = () => ({
@@ -275,6 +276,7 @@ async function harness(t: TestContext, options: {
 
   t.after(async () => {
     for (const stop of stops) stop();
+    world.closing = true;
     for (const p of peers) await p.device.close();
   });
 

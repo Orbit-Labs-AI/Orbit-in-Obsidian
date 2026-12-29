@@ -140,6 +140,10 @@ test("a yes needs a press in the window: not an agent, command line, automatic s
   }
   await assert.rejects(Promise.resolve(mac.orbit.me.call(trustDevice, input)), refused("person-only"));
   assert.equal(await mac.is(pad), "waiting");
+  await yes(mac, pad);
+  const agent = mac.orbit.as({ person: mac.person, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(Promise.resolve(agent.call(unlinkRecords, { source: pad.host.key! })), refused("person-only"));
+  assert.equal(await mac.is(pad), "mine");
 });
 
 test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows removing a waiting device without trusting it, and reports elsewhere honestly", { tags: ["identity.remove-device", "identity.devices"] }, async t => {
@@ -1031,4 +1035,31 @@ test("a returning owner recognises the retired Mac by name and links its writing
   assert.equal(mac.identity.byline(wrote).you, true);
   assert.equal(mac.identity.author(wrote), null);
   assert.deepEqual(await mac.identity.verify("delivery", request), { ok: false, why: "waiting" });
+});
+
+test("automatic device name follows the window language until explicitly renamed, while supplied or legacy names stay fixed", { tags: ["identity.devices"] }, async t => {
+  const auto = await Seat.at("", { language: "en" });
+  const supplied = await Seat.at("This computer", { language: "en" });
+  t.after(async () => {
+    await auto.orbit.close();
+    await supplied.orbit.close();
+  });
+
+  assert.equal(auto.identity.here().name, "This computer");
+  await auto.orbit.close();
+  auto.language = "zh";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "generated default localizes after language change");
+
+  await auto.press(update, { device: "这台电脑" });
+  await auto.orbit.close();
+  auto.language = "en";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "explicit rename even matching a default stays fixed");
+
+  assert.equal(supplied.identity.here().name, "This computer");
+  await supplied.orbit.close();
+  supplied.language = "zh";
+  await supplied.open();
+  assert.equal(supplied.identity.here().name, "This computer", "supplied name stays fixed across language changes");
 });

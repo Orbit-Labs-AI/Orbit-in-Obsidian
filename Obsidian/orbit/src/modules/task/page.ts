@@ -22,6 +22,7 @@ import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
+import { report } from "./read.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -493,6 +494,7 @@ export function page(work: Work): ItemCode {
 
   return {
     now(item, stay) { const source = of(stay); return source.once(() => source.now(item as TaskKey, undefined)); },
+    report: (item, stay) => report(work, item, stay),
     watch(item, stay, show) {
       const key = item as TaskKey, source = of(stay);
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;

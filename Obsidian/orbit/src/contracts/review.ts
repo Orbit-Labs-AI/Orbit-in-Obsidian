@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
@@ -460,7 +461,7 @@ export const handIn = operation({
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
   refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("unknown-person") },
-  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review"],
+  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });
 
@@ -553,6 +554,7 @@ export const reviewModule = contract({
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),
+    give(itemRules, { id: "review.talk", feature: "comment.in-item", data: { kind: "review" } }),
     give(ties, { id: "review.ties", feature: "task.prerequisites", data: { kind: "review" } }),
     give(waitingPoint, { id: "review.waiting", feature: "inbox.review-actions", data: {} }),
   ],

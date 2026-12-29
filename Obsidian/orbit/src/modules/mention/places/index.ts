@@ -1,3 +1,4 @@
+import type { Anchors } from "../../../contracts/anchor.ts";
 import type { FileKey, FileRegister } from "../../../contracts/document.ts";
 import { listPlaces, mentionLinkKey, mentionLinks, sameAddress, type Address, type NamedPlace } from "../../../contracts/mention.ts";
 import { tasks } from "../../../contracts/task.ts";
@@ -11,6 +12,11 @@ import { scan, type Entry } from "./scan.ts";
 
 type Query = Of<typeof listPlaces.input>;
 interface Page { readonly changed: number; readonly roster: Names; readonly entries: readonly Entry[] }
+
+export function linkedTask(eye: Pick<EyeOf, "get">, source: string, person: string) {
+  const task = eye.get(mentionLinks, mentionLinkKey(source, person))?.task;
+  return task && eye.get(tasks, task) ? task : null;
+}
 
 export class Places {
   readonly #files: Files;
@@ -45,6 +51,19 @@ export class Places {
         return "unknown";
       },
     };
+  }
+
+  async evidence(file: FileKey, source: string, words: string, eye: Eye, anchors: Anchors) {
+    const register = this.#register(), info = register?.about(file, eye);
+    if (!register || info?.is !== "here" || register.privacy(info.path, eye) !== "shared") return null;
+    const current = () => register.privacy(info.path, eye) === "shared" && register.keyOf(info.path, eye) === info.key;
+    const text = await (this.#notes ? this.#notes.text(info.path) : this.#files.read(info.path));
+    if (!text || !current()) return null;
+    const snapshot = anchors.see(file, text);
+    const place = scan(snapshot.text, info.path, this.#names()).find(one => one.id === source);
+    if (!place || words !== place.words.slice(0, 2000)) return null;
+    const evidence = await anchors.read(file + place.at, snapshot.version);
+    return current() ? evidence : null;
   }
 
   async show(block: string, eye: Eye): Promise<boolean> {
@@ -103,8 +122,7 @@ export class Places {
       for (const row of page.entries) {
         const direct = row.names.some(({ target }) => !who || sameAddress(who, target as Address));
         if (!direct && !row.inherited.some(one => !who || sameAddress(who, one))) continue;
-        const link = eye.get(mentionLinks, mentionLinkKey(row.id, person));
-        const task = link?.task && eye.get(tasks, link.task) ? link.task : null;
+        const task = linkedTask(eye, row.id, person);
         if (unconverted && task) continue;
         places.push({ id: row.id, file: key, path, at: row.at, words: row.words, direct, names: row.names, by: null, since: null, task });
         if (places.length === limit) break;

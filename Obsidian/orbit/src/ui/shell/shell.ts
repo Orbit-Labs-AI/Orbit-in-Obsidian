@@ -87,7 +87,7 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,

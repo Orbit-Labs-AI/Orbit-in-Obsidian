@@ -38,6 +38,8 @@ export const Diff = component({
     before: s.text(), after: s.text(), names: s.optional(s.own<Names>()),
     decide: s.optional(s.own<(passage: Passage, choice: Decision["choice"]) => Promise<void>>()),
     decided: s.optional(s.own<Live<readonly Decision[]>>()),
+    /** A few sentences: without line numbers, and one version below the other. */
+    brief: s.preset(s.flag(), false),
   },
   words: {
     keep: ["保留{version}", "Keep {version}"], take: ["采用{version}", "Use {version}"],
@@ -49,8 +51,15 @@ export const Diff = component({
   },
   role: "region",
   keys: [{ press: "Enter", does: ["展开或收起未修改的行", "Show or hide unchanged lines"] }],
-  states: { same: ["文本相同", "Equal texts"], review: ["对比全文", "Compare notes"], choose: ["逐段选择", "Choose per passage"] },
+  states: { same: ["文本相同", "Equal texts"], review: ["对比全文", "Compare notes"], choose: ["逐段选择", "Choose per passage"], brief: ["几句话，上下对照", "A few sentences, one version below the other"] },
 }, ui => {
+  if (ui.props.peek().brief) return ({ before, after, names = versions }) => {
+    const { removed, added } = wordRanges(before, after);
+    const version = (side: keyof Names, text: string, ranges: readonly WordRange[]) => el("div", { ...ui.at("line", { side }), key: side },
+      el("div", ui.at("version", { side }), ui.say(names[side])), el("div", { ...ui.at("text"), dir: "auto" }, marked(text, ranges, ui.at("mark"))));
+    return el("section", { ...ui.at(undefined, { brief: true }), role: "region", "aria-labelledby": ui.id("heading") },
+      el("span", { ...ui.at("heading"), id: ui.id("heading"), "data-unseen": "" }, ui.say("region")), version("before", before, removed), version("after", after, added));
+  };
   const before = derived(() => ui.props.value.before), after = derived(() => ui.props.value.after);
   const diff = derived(() => computeDiff(before.value, after.value));
   const open = state(new Set<string>()), split = state(false), selecting = state<keyof Names | null>(null);

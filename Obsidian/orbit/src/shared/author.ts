@@ -47,6 +47,7 @@ export interface NamedAuthor {
   readonly model?: string | undefined;
   readonly you: boolean;
   readonly otherDevice: boolean;
+  readonly hue?: number | undefined;
 }
 
 export function authorOf(stamp: Stamped | null | undefined): Author | null {
@@ -88,7 +89,7 @@ export function isOpaqueId(
 }
 
 const ME_WORDS: AuthorWords = ["我", "Me"];
-const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
+export const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
 const UNKNOWN_TEAM_WORDS: AuthorWords = ["尚未识别的人", "Somebody not known yet"];
 const UNKNOWN_SOLO_WORDS: AuthorWords = ["作者未知", "Author unknown"];
 const AGENT_WORDS: AuthorWords = ["Agent", "Agent"];
@@ -133,6 +134,7 @@ const resolveAgentWords = (
   if (bylineName && !isOpaqueId(bylineName, isOld ? [person, stamp.device] : [...rawIds, agentId])) {
     return [bylineName, bylineName];
   }
+  if (isOld && !context.identity && !isOpaqueId(agentId, [person, stamp.device])) return [agentId, agentId];
   if (context.identity) {
     if ((person === context.me || mine) && context.identity.localAgents) {
       const local = context.identity.localAgents().find(one => one.id === agentId)?.name?.trim() ?? "";
@@ -209,7 +211,11 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   let otherDevice = false;
   let personName: AuthorWords;
 
-  if (line !== null) {
+  const personal = by.person === "me" && typeof old === "object" && old !== null && "from" in old &&
+    typeof old.from === "string" && old.from.split("/")[0] === "personal";
+  if (personal && context.workspace === "solo" && !line?.person) {
+    personName = ME_WORDS;
+  } else if (line !== null) {
     if (isOld) {
       mine = line.you || Boolean(line.agent?.mine) || line.person === context.me;
       if (mine) {
@@ -257,10 +263,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
       }
     }
   } else if (isOld) {
-    const from = typeof old === "object" && old !== null && "from" in old && typeof (old as { from?: unknown }).from === "string"
-      ? (old as { from: string }).from
-      : "";
-    if (by.person === "me" && from.split("/")[0] === "personal") {
+    if (personal) {
       personName = PERSONAL_OLD_WORDS;
     } else {
       const stripped = by.person.startsWith("gh-") ? by.person.slice(3) : by.person.startsWith("old:") ? by.person.slice(4) : "";
@@ -294,7 +297,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   }
 
   const kind = you || (context.workspace === "solo" && otherDevice) ? "me" : "person";
-  return { kind, name: personName, you, otherDevice };
+  return { kind, name: personName, you, otherDevice, ...(line?.hue !== undefined ? { hue: line.hue } : {}) };
 }
 
 export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {

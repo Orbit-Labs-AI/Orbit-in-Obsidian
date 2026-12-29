@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { comments, threads } from "../../../src/contracts/comment.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -82,7 +83,7 @@ for (const restarted of [false, true]) test(`a write needs no frame after ${rest
   assert.equal(row()?.title, "First");
 });
 
-test("a view opened before the first frame loads the other records its owner checks", async () => {
+test("a view opened before the first frame leaves a write-only dependency cold until a change", async () => {
   const { call, device, world, frame } = await library(() => yes, { noFrame: true });
   await frame();
   await call(create, { count: 1 });
@@ -90,6 +91,8 @@ test("a view opened before the first frame loads the other records its owner che
   const orbit = await device.open();
   const stop = orbit.me.live(books, {}, () => {});
   await world.run();
+  assert.equal(orbit.store.has(catalogs), false);
+  await world.finish(orbit.me.call(revise, { title: "Second" }));
   assert.equal(orbit.store.has(catalogs), true);
   stop();
   await device.close();
@@ -222,6 +225,26 @@ test("installing the guard alone starts neither the owners nor the file register
   await device.close();
 });
 
+test("a new comment with both lists open does not refresh rights for a write-only dependency", { tags: ["access.sight"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["access", "comment", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  orbit.me.live(comments, {}, rows => { counts.push(rows.length); });
+  orbit.me.live(threads, {}, () => {});
+  await world.finish(orbit.still());
+  let refreshes = 0;
+  orbit.me.rights(() => { refreshes++; });
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: "comment.create", do: [
+    { in: comments.id, id: "comment:replyocean1", made: true, seen: [], set: {
+      thread: "thread:report00001", after: null, about: null, said: { text: "Check the tide", names: [] },
+    } },
+  ] }, orbit.me.signal));
+  await world.finish(orbit.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(refreshes, 0);
+});
+
 test("one act of 10,000 changes asks exactly one question per record", async t => {
   const keys = new Set<string>();
   let count = 0;
@@ -249,11 +272,30 @@ test("only access guards, and each shared collection is accounted for by its own
   assert.deepEqual(unguarded.sort(), [
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
+    "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
+    "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "lifecycle.moves", "lifecycle.outcomes",
-    "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
+    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
+    "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
+});
+
+test("every operation that can write files names its targets or explains where their rights are checked", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const reads = "reads the text of a note and writes only records";
+  const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
+  const none: Record<string, string> = {
+    "forge.publish-note": "reads a note and publishes the approved plan without changing local files",
+    "review.hand-in": "submits notes through review.submit and only writes review and message records",
+    "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
+    "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
 });

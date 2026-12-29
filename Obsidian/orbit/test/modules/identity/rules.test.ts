@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { devices, identityModule, known } from "../../../src/contracts/identity.ts";
+import { devices, groups, identityModule, known, memberFolders, members, people } from "../../../src/contracts/identity.ts";
 import type { Card, Signed, ThisDevice } from "../../../src/contracts/identity.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -122,7 +122,7 @@ test("the comparison code is sixty bits of the key, readable aloud, and null for
   assert.equal(rules.isUnsigned(key!), false);
 });
 
-test("only operations that need a press write answer, whose, gone or kept; the vault never holds the list", { tags: ["identity.trust", "identity.remove-device"] }, () => {
+test("only a person can grant trust, remove a device or accept a security change; agents may change the name only", { tags: ["identity.trust", "identity.remove-device"] }, () => {
   assert.equal(known.place, "device");
   const all = Object.values(identityModule.operations);
   for (const field of ["answer", "whose", "gone", "kept"]) {
@@ -135,13 +135,19 @@ test("only operations that need a press write answer, whose, gone or kept; the v
         ),
     );
     assert.ok(writers.length, field);
-    assert.deepEqual(writers.filter(op => op.agent !== "never").map(op => op.id), [], field);
+    const agents = writers.filter(op => op.agent !== "never");
+    assert.deepEqual(agents.map(op => op.id), field === "answer" || field === "whose" ? ["identity.link-records", "identity.unlink-records"] : [], field);
+    for (const op of agents) {
+      assert.ok("writes" in op);
+      assert.deepEqual(op.writes.find(rule => rule.in === known.id)?.only?.answer, ["words", "no", null]);
+    }
   }
   assert.deepEqual(Object.keys(devices.fields), ["line", "signature"]);
 });
 
 test("alone no word about others stands in a command, tool, field or refusal", { tags: ["identity.me", "identity.overview"] }, () => {
-  const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || key === "member" || typeof value === "function" ? undefined : value));
+  const teamOnly = new Set<unknown>([people, groups, memberFolders, members]);
+  const words = JSON.stringify(identityModule, (key, value) => (teamOnly.has(value) || value?.when?.workspace === "team" || ["replaces", "feature", "member"].includes(key) || typeof value === "function" ? undefined : value));
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 

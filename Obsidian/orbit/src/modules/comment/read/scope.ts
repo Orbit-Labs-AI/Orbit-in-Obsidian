@@ -1,7 +1,8 @@
 import { normalizeVaultPath as normalizePath, noteTitle as noteNameOf } from "../../../shared/path.ts";
-import type { Comment, CommentRead, ItemRule } from "../../../contracts/comment.ts";
+import type { ItemRule } from "../../../contracts/comment-items.ts";
+import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
-import type { Context, Eye, Stamp } from "../../../kernel/index.ts";
+import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import { authorPerson, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
 
@@ -27,12 +28,12 @@ export interface AuthorEnv {
 }
 
 export class PrivateGate {
-  readonly #eye: Eye;
+  readonly #eye: Look;
   readonly #me: string;
   readonly listScope: "shared" | undefined;
   #allowed: boolean | undefined;
 
-  constructor(eye: Eye, me: string, forceSharedList = false) {
+  constructor(eye: Look, me: string, forceSharedList = false) {
     this.#eye = eye;
     this.#me = me;
     this.listScope = forceSharedList || eye.by.person !== me ? "shared" : undefined;

@@ -4,6 +4,7 @@ import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
+import { deliver } from "./deliver.ts";
 
 const [language = "en", shots] = process.argv.slice(2), zh = language === "zh";
 const L = zh
@@ -11,7 +12,7 @@ const L = zh
       asks: "“iPad”是你的吗？", step: "还差一步，在“iPad”上", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "可以从这里请它做事",
       still: "“iPhone”还接受“iPad”", isNew: "当作新设备", statusNew: "这台设备算作新设备", earlier: "重新算作新设备之前", failed: "未能保存", name: "书桌", first: "白", rest: "鹭" }
   : { mine: "It’s mine", allow: "Allow requests", rename: "Rename", remove: "Remove", removing: "Remove device", wrote: "I wrote that", takeBack: "Take it back", advanced: "Advanced", agents: "Agents here", devices: "My devices",
-      asks: "Is iPad yours?", step: "One step left, on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "Can be asked from here",
+      asks: "Is iPad yours?", step: "One step left, on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "you can ask it from here",
       still: "iPhone still lets iPad in", isNew: "counts this device as a new one", statusNew: "This device counts as new", earlier: "before this device counted as a new one", failed: "Could not save", name: "Study", first: "Har", rest: "bour" };
 
 const session = await openOrbitApp({ name: "identity-two-" + language, deadlineMs: 170_000, seedFiles: { "Notes/Welcome.md": "# Welcome\n" } });
@@ -42,19 +43,7 @@ const look = async (name: string) => {
   await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
 };
 
-const give = async (seat: Seat) => {
-  await hand.run(async files => {
-    const { vault } = (window as any).app;
-    for (const [rel, body] of files) {
-      const path = "Orbit/" + rel, parts = path.split("/");
-      for (let at = 1; at < parts.length; at += 1) { const folder = parts.slice(0, at).join("/"); if (!(await vault.adapter.exists(folder))) await vault.createFolder(folder).catch(() => {}); }
-      const there = vault.getAbstractFileByPath(path);
-      if (!there) await vault.create(path, body).catch(() => vault.adapter.write(path, body));
-      else if ((await vault.read(there)).length < body.length) await vault.modify(there, body);
-    }
-    await (window as any).app.plugins.plugins.orbit.running.orbit.still();
-  }, [...seat.disk.data.entries()]);
-};
+const give = (seat: Seat) => deliver(hand, seat);
 const feed = async (seat: Seat) => {
   const files = await hand.run(async () => {
     const { adapter } = (window as any).app.vault, found: [string, string][] = [];

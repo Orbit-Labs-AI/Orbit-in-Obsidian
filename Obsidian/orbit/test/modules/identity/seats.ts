@@ -1,7 +1,7 @@
 import { identityModule, identityReads, listDevices } from "../../../src/contracts/identity.ts";
 import type { Card, DeviceRow, IdentityReads, Signed, ThisDevice } from "../../../src/contracts/identity.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
-import type { Operation } from "../../../src/kernel/index.ts";
+import type { offer, Operation } from "../../../src/kernel/index.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -10,18 +10,22 @@ import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 let seats = 0;
 
 export interface SeatOptions {
+  readonly team?: boolean;
   readonly form?: Card["form"];
   readonly unsigned?: boolean;
   readonly language?: "zh" | "en";
   readonly called?: string;
+  readonly services?: readonly ReturnType<typeof offer>[];
 }
 
 export class Seat {
+  readonly team: boolean;
   readonly name: string;
   readonly form: Card["form"];
   readonly unsigned: boolean;
-  readonly language: "zh" | "en";
+  language: "zh" | "en";
   readonly called: string;
+  readonly services: readonly ReturnType<typeof offer>[];
   readonly #random = random(++seats * 7919);
   disk = new Disk();
   local = new Disk();
@@ -34,11 +38,13 @@ export class Seat {
   renewCalls: ("team" | "removed" | "copied" | "person")[] = [];
 
   private constructor(name: string, options: SeatOptions) {
+    this.team = !!options.team;
     this.name = name;
     this.form = options.form ?? "computer";
     this.unsigned = !!options.unsigned;
     this.language = options.language ?? "en";
     this.called = options.called ?? "";
+    this.services = options.services ?? [];
   }
 
   static async at(name: string, options: Card["form"] | SeatOptions = {}): Promise<Seat> {
@@ -89,10 +95,10 @@ export class Seat {
       },
       [module],
       {
-        workspace: { kind: "solo", name: "Vault" },
+        workspace: { kind: this.team ? "team" : "solo", name: "Vault" },
         language: this.language,
         person: this.person,
-        services: deviceServices(host, { name: this.name, form: this.form, called: this.called }),
+        services: [...deviceServices(host, { name: this.name, form: this.form, called: this.called }), ...this.services],
       },
     );
     await this.orbit.caughtUp();

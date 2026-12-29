@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { history, noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -26,6 +26,10 @@ export const pair = ({ zh, en }: Name): Words => [zh, en];
 /** One of several choices, or a day such as Today, as it stands in the middle of a sentence. */
 const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
+export const momentOf = (at: string): Words => {
+  const time = new Date(at);
+  return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+};
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
 
@@ -641,6 +645,7 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
 
 export class PageView extends View {
   readonly page: Page;
+  readonly historyAt = state<{ act: string } | null>(null);
   /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
   readonly #begun = state<ReadonlySet<string>>(new Set());
   /** What a link leads to stands open, whatever this person has folded. */
@@ -771,6 +776,8 @@ export class PageView extends View {
     } });
   }
 
+  authorName(input: AuthorInput): Words { return authorLabel(this.#author(input)); }
+
   #author(input: AuthorInput) {
     void this.#identityTick.value;
     const { stay } = this.page;
@@ -784,17 +791,14 @@ export class PageView extends View {
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
-    const when = at ? (() => {
-      const time = new Date(at);
-      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    })() : null;
+    const when = at ? momentOf(at) : null;
     if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
     const named = this.#author(stamp);
     if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
     const who = authorLabel(named);
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
-  version({ path, field }: Rival, { value }: Version): Words {
+  version({ path, field }: Pick<Rival, "path" | "field">, { value }: Version): Words {
     const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
     if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
@@ -826,9 +830,13 @@ export class PageView extends View {
   }
 
   lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "at" in one ? momentOf(one.at) : "day" in one ? inside(both(language => formatDay(one.day, language)))! : this.authorName(one)]])));
   }
   line(line: Line, at: number): Child {
+    const read = line.read;
+    if (read && this.page.parts.some(part => part.name === history.id)) return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line), exits: [{
+      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; this.#unfolded.value = history.id; },
+    }] });
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
   }
@@ -1064,7 +1072,7 @@ export class PageView extends View {
           key: here ? `${name}:${here}:${turn}` : name,
           of: { module: part.module ?? page.data.kind, load },
           ui: screen.ui,
-          input: { item: page.key, at: here },
+          input: name === history.id ? this : { item: page.key, at: here },
           cause: words.failed,
           density: "inline",
           onClose: () => { screen.close(); },
@@ -1118,6 +1126,7 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
+      page.report.value && this.line(page.report.value, -1),
       page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
     ];

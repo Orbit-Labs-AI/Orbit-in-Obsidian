@@ -1,6 +1,4 @@
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import type { Task, TaskKey } from "../../contracts/task.ts";
-import { classifyTarget, type TargetWorkspace } from "../../shared/privacy.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { closing } from "../../shared/markdown/close.ts";
@@ -10,15 +8,6 @@ export { projectThread, readThread, type CommentRead } from "../../contracts/com
 export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
-
-export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task | undefined) {
-  if (workspace.kind === "team" || classifyTarget(workspace, undefined, key, () => row) !== "shared") {
-    return workspace.kind === "team"
-      ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
-      : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the thread." };
-  }
-  return row?.$.made.old ? { zh: "旧版任务只能查看已有讨论", en: "Threads on tasks from earlier versions are read-only" } : null;
-}
 
 export function isDurableKey(value: string): value is Key {
   if (!DURABLE_KEY.test(value) || value.length > 400) return false;
@@ -135,6 +124,15 @@ export function checkAuthorRight(record: { readonly $: { readonly made: MadeStam
   const person = authorPerson(made, credit);
   if (!person || !myIdsFor(by, credit?.mine).has(person)) return "not-yours";
   if (by.agent && raw.agent?.id !== by.agent.id) return "not-yours";
+  return null;
+}
+
+export function checkEditRight(row: Comment, latest: Stamp | null, by: By, credit: AuthorCredit): DeleteRefusal | "changed-by-person" | null {
+  const problem = checkAuthorRight(row, by, credit);
+  if (problem) return problem;
+  if (!credit.author && row.$.made.device !== credit.device) return "not-yours";
+  if (by.agent && (!latest || checkAuthorRight({ $: { made: latest } }, by, credit) ||
+    row.$.open.some(issue => issue.is === "other-value" && issue.field === "said" && checkAuthorRight({ $: { made: issue.wrote } }, by, credit)))) return "changed-by-person";
   return null;
 }
 

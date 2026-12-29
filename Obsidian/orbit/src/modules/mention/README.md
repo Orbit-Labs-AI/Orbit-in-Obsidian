@@ -28,17 +28,33 @@ Select an underlined name while editing or reading a note, or in a finished fiel
 
 Use `mention.reads` to read text. For a task, keep the additions from `writeInto` in `task.names` and use `readWith` when reading it. If two offline edits assign the same spelling to different people, both choices survive and neither is selected.
 
+## When a teammate is notified
+
+The team inbox keeps a reminder for each passage that names you, one of your groups or everyone. Moving the passage or making a small correction keeps its read state. A rewrite can notify you again. Set `orbit_notify_rewrites: false` to notify only when a name is added or appears more often. Quoted passages, code, your own edits and agents are excluded. Callouts count.
+
+**Send mentions again** is available from the command palette and the note’s file menu. It posts one whole-note comment naming each current recipient once, without the sender. It neither changes note properties nor starts an agent. You need permission to edit the current shared note and must be its owner, a contributor, a maintainer or allowed by `orbit_notify_senders`. The value `all` allows any teammate who can edit. Earlier round numbers are ignored.
+
+Use `mention.reads.called` to compare two texts. Call `mention.resend` with the note’s `file` key or `path`; include `seenVersion` to refuse a changed note. The operation returns the recipients and the comment key. The Inbox uses `mention.note-calls` on this device, with the same passage identifiers as `mention.list`.
+
 ## Finding a passage
 
 Use the right arrow in the @ list to open a note, a heading and a paragraph. Choose a sentence to insert a link that selects its words when opened. Orbit may register the note in its store but never edits it to make the link.
 
 `mention.list` reads shared notes on demand. It skips private or inaccessible notes, distinguishes inherited names on nested work from direct ones and reports linked tasks. A note not yet registered has a path and a null file key.
 
+## From a mention to a task
+
+In a team, open a reminder and review the source and suggested title. Create a task or select an existing one to attach. An existing task must still have the revision you chose. The note stays unchanged: Orbit keeps the passage with the link. Detach it from the task details to see the reminder again.
+
+`mention.convert` uses the same task for the same source and recipient, even offline. A deleted task stays deleted. Only the recipient or their agent can change the link. The task, passage, link, and reminder’s read mark commit together.
+
 ## In the text of a note
 
 Below the paragraph of a picked name stands one line that ends with Ask; nothing of it stands in the text. Nothing starts before a click on it or Mod+Enter in its paragraph. A name whose terms don't stand below it yet asks nobody: they are drawn first. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A line below the paragraph, which is drawn and never written, shows the model before the question, or what is still missing with a button that asks for it, where Ask leads as well; then how far the request came, and the answer as it grows. Once the answer stands, nothing is left between it and the question but Undo, a sign at the end of the question. After Undo, or a stop before the first word, the name waits as if it had never been asked. If nobody could be asked, the reason stands there and the name waits again.
 
 A request that was sent doesn't hang on its name. If the paragraph or the name is cut, one panel stays in the note where the question stood. It repeats the question and says why the answer wasn't written, and the answer can be read and copied there; nothing is written at a guessed place. When the note is opened again, also after a restart, the panel stands at its top. It stays until the answer is put in a place or thrown away, or until Hide, which holds on this device (`mention.put-away`). Hide while the agent works lasts only until the request ends without an answer in its place.
+
+Hiding a finished request keeps its answer. Undo shows the request again without sending it again. An agent can keep or clear a pending sending on this device. Neither action asks anyone or starts work. Sending still requires the original press and the terms shown for it.
 
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
 

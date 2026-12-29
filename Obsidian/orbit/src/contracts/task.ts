@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -5,7 +6,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, digest, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Tx, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
@@ -259,6 +260,25 @@ export const createTask = operation({
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
 });
+
+const sourceKey = new WeakMap<Tx, TaskKey>();
+
+export const taskKeyForCreation = (tx: Tx) => sourceKey.get(tx);
+
+export function taskFromMention(tx: Tx, source: string, input: Of<typeof createTask.input>) {
+  let generation = 0;
+  for (;;) {
+    const task: TaskKey = `task:mention-${digest(JSON.stringify([source, tx.by.person, generation++]))}`;
+    if (tx.visible.get(tasks, task)) return { task, reused: true };
+    if (tx.visible.fate(tasks, task) === "deleted") continue;
+    sourceKey.set(tx, task);
+    try {
+      return { task: tx.do(createTask, input).tasks[0]!, reused: false };
+    } finally {
+      sourceKey.delete(tx);
+    }
+  }
+}
 
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",
@@ -518,6 +538,8 @@ export const getTask = operation({
       status: one(statuses), priority,
       start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000, tasks.fields.estimate.says)), repeat: orNull(repeat), archived: flag(), created: orNull(moment()), private: flag(),
     })),
+    said: orNull(shape({ did: text(200), by: orNull(shape({ person, agent: orNull(agent) })), at: moment(), words: text(limits.words) },
+      { zh: "当前状态附带的提交说明或原因。个人空间只标明 Agent。", en: "The report or reason for the current status. In a personal workspace only agents are named." })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
     facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),
@@ -814,6 +836,7 @@ export const taskModule = contract({
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
+    give(itemRules, { id: "task.talk", feature: "comment.in-item", data: { kind: "task" } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {

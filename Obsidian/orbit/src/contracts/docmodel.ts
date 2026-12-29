@@ -1,6 +1,8 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, signal, text, whole, writes } from "../kernel/index.ts";
 import type { Caller, Of, Operation, Origin, Words } from "../kernel/index.ts";
 
+import { touching } from "./access-touches.ts";
+
 const PLACE = 2_000;
 const TEXT = 1_000_000;
 export const absentNote: Words = { en: "There is no such note.", zh: "没有这篇笔记。" };
@@ -9,6 +11,12 @@ const noteAt = text(1_100, {
   en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
   zh: "哪篇笔记：在仓库中的路径，如 Projects/Delta.md，或持久编号（file:…）",
 });
+/** The path that a name of a note stands for: without the brackets of a link, and with its ending. A lasting key stays as it is. */
+export function notePath(asked: string): string {
+  if (asked.startsWith("file:")) return asked;
+  const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC");
+  return /\.md$/i.test(path) ? path : path + ".md";
+}
 const place = (says: Words) => text(PLACE, says);
 const version = (says: Words = { en: "Which text of the note this answer was made from; pass it on as `since`", zh: "这次回答依据的笔记版本，写入时作为 since 传回" }) => text(40, says);
 
@@ -433,6 +441,10 @@ export const docmodelModule = contract({
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
     give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
+    touching(patchNote, ({ file, edits }) => {
+      const puts = edits?.flatMap(edit => edit.do === "insert" ? [edit.text ?? ""] : []);
+      return [{ does: "edit", path: notePath(file), ...(puts?.length && puts.length === edits.length && { puts }) }];
+    }),
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",

@@ -1,4 +1,5 @@
-import { happened } from "./activity.ts";
+import { itemRules } from "./comment-items.ts";
+import { happened } from "./happened.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
@@ -685,6 +686,7 @@ export const decisionModule = contract({
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(itemRules, { id: "decision.talk", feature: "comment.in-item", data: { kind: "decision" } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
   ],

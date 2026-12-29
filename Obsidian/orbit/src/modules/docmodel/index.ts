@@ -1,3 +1,4 @@
+import { accessReads } from "../../contracts/access.ts"
 import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
@@ -38,7 +39,7 @@ export default implement(docmodelModule, context => {
     context.defer(context.items(point, now => { items = now; resolve() }))
     return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))) }
   }
-  const registers = listed(fileRegister), regions = listed(noteRegions)
+  const registers = listed(fileRegister), regions = listed(noteRegions), rights = listed(accessReads)
   const due = new Set<string>(), arrived = new Set<Pane>(), moments = new WeakMap<object, string>()
   let moment = 0
   const vault = context.has(files) ? context.use(files) : undefined
@@ -161,9 +162,12 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const note = await writable(file, caller, lasting(caller))
+          const note = await writable(file, caller, lasting(caller)), [access] = await rights()
+          const ask = (path = note.path) => { const may = access?.code.may({ does: "edit", path }, caller.by); if (may?.yes === false) throw new Refusal(may.code, may.says, may) }
+          ask()
           if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
-          const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          const check = Object.assign((path?: string) => { ask(path); return note.mayWrite(path) }, { requested: note.mayWrite.requested })
+          const begun = await notes.begin({ path: note.path, check, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },

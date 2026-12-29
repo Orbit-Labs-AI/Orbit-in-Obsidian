@@ -1,4 +1,5 @@
 import { accessModule, recordRule } from "../contracts/access.ts";
+import { activityModule } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule } from "../contracts/alphaino.ts";
@@ -23,12 +24,13 @@ import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
-import { identityModule } from "../contracts/identity.ts";
+import { identityModule, known, memberFolders, people } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { logsModule } from "../contracts/logs.ts";
-import { mentionModule } from "../contracts/mention.ts";
+import { mentionLinks, mentionModule } from "../contracts/mention.ts";
+import { messageModule } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
@@ -42,6 +44,7 @@ import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
@@ -50,6 +53,7 @@ const guarded = (of: Contract, ...rules: Given[]): Contract => ({
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
+  { of: activityModule, load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: alphainoModule, load: () => import("./alphaino/index.ts") },
@@ -74,13 +78,14 @@ export const modules: readonly Module[] = [
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
-  { of: identityModule, load: () => import("./identity/index.ts") },
+  { of: guarded(identityModule, recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
-  { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
+  { of: messageModule, load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
