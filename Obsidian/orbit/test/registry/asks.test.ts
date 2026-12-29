@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
 import { dialogs, ways, type DialogData, type Way } from "../../src/kernel/index.ts";
 import { modules } from "../../src/modules/index.ts";
-import { Device, World } from "../kit/world/world.ts";
+import { ActiveWorld, Device } from "../kit/world/world.ts";
 import { API } from "typescript/sync";
 import {
   ASK_RULES, ASK_ZONES, countByZone, goes, goesByZone, stays, staysByZone,
@@ -538,10 +538,7 @@ test("a request is bound to Send, and internal device bookkeeping is never offer
   const rows: readonly StaysAsk[] = stays;
   assert.equal(rows.find(row => row.id === "agent.create-request")?.rule, "rights");
   const internal = new Set(rows.filter(row => row.rule === "internal").map(row => row.id));
-  const world = new class extends World {
-    override run(until = this.now + 1_000) { return super.run(until); }
-  }();
-  const device = new Device(world, modules);
+  const device = new Device(new ActiveWorld(), modules);
   const orbit = await device.open();
   try {
     const offered = orbit.offered({ person: device.person, agent: { id: "alphaino" } }, "agent");

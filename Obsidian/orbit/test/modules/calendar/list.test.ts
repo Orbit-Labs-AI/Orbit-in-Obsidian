@@ -15,12 +15,8 @@ import { beginningOf } from "../../../src/shared/due.ts";
 import { message } from "../../../src/modules/calendar/reminders.ts";
 import { screens } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { Device, World as Clock } from "../../kit/world/world.ts";
+import { ActiveWorld as World, Device } from "../../kit/world/world.ts";
 import { Device as Member, taskModules, only } from "../task/fixture.ts";
-
-class World extends Clock {
-  override run(until = this.now + 1_000) { return super.run(until); }
-}
 
 const calendar = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
 const decision = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
