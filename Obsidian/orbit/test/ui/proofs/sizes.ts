@@ -32,7 +32,6 @@ const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
   { finding: "ui-136", code: "root-horizontal-spill", target: "div", widths: [760, 1100, 1440], group: "lists", language: "en" },
   { finding: "ui-136", code: "truncated-without-reveal", target: "span.orbit-columns-name", widths: [760, 1100, 1440], group: "lists" },
   { finding: "ui-136", code: "control-overlap", target: "span.orbit-property-list-part>span.orbit-item-link", widths: [360], group: "lists" },
-
 ];
 function isKnownGeometry(
   finding: { readonly code: Finding["code"]; readonly target: string },
