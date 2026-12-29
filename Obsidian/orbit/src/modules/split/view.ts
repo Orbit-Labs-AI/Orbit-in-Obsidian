@@ -5,7 +5,7 @@ import {
 import { moves, undoLast, undoMove } from "../../contracts/split-moves.ts";
 import type { Line, Lines, Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, component, confirm, EditableWord, EmptyState, h, list, mount, Picker, PlainField, state,
+  ActionRow, AlertBar, Button, Chip, component, confirm, EditableWord, EmptyState, h, list, mount, Picker, PlainField, s, state,
   UnfoldingAction, type Cell, type Child, type Fact, type From, type Moves, type PickerOption, type Spot, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
@@ -76,6 +76,22 @@ function iconOptions(current: string): readonly PickerOption[] {
   return base;
 }
 
+const FolderIcon = component({
+  id: "split-folder-icon", name: W.folderIcon, purpose: W.folderIcon,
+  props: { path: s.text(), current: s.text(), pick: s.act<[icon: string]>() },
+  words: {}, role: "none", keys: [], states: { rest: ["图标选择", "Icon choice"] },
+}, ui => {
+  const chosen = state(ui.props.peek().current);
+  ui.life.effect(() => { chosen.value = ui.props.value.current; });
+  return () => h(Picker, {
+    label: [`${ui.props.value.path} 图标`, `${ui.props.value.path} icon`],
+    value: chosen,
+    searchable: true,
+    options: () => iconOptions(chosen.value),
+    onPick: option => ui.props.peek().pick(option.id),
+  });
+});
+
 export function reorderPaneIds<T extends string>(ids: readonly T[], movingId: T, to: Spot): T[] | null {
   if (to.at !== "between") return null;
   const without = ids.filter(id => id !== movingId);
@@ -131,20 +147,12 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
         });
         editing.value = null;
       };
-      const iconPickers = pane?.section === "agent" ? [] : folders.value.map(folderPath => {
-        const current = folderIcons.value[folderPath] || pane?.folders.find(f => f.path === folderPath)?.icon || "folder";
-        const chosen = state(current);
-        return h(Picker, {
-          key: `icon:${folderPath}`,
-          label: [`${folderPath} 图标`, `${folderPath} icon`],
-          value: chosen,
-          searchable: true,
-          options: () => iconOptions(current),
-          onPick: option => {
-            folderIcons.value = { ...folderIcons.peek(), [folderPath]: option.id };
-          },
-        });
-      });
+      const iconPickers = pane?.section === "agent" ? [] : folders.value.map(folderPath => h(FolderIcon, {
+        key: `icon:${folderPath}`,
+        path: folderPath,
+        current: folderIcons.value[folderPath] || pane?.folders.find(f => f.path === folderPath)?.icon || "folder",
+        pick: icon => { folderIcons.value = { ...folderIcons.peek(), [folderPath]: icon }; },
+      }));
       return [
         h(PlainField, { label: W.paneName, value: name, kind: "words" }),
         pane?.section !== "agent" && h(Picker, {
