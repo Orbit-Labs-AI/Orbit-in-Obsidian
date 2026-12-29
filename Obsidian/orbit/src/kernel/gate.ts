@@ -188,7 +188,7 @@ export class Gate {
   readonly #host: Host;
   readonly #session: string;
   readonly #work: Work;
-  readonly #find: (name: string) => Collection<any> | undefined;
+  readonly #find: (name: string) => Collection | undefined;
   readonly #speak: Speak;
   readonly #enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>;
   readonly #aliases = new Map<string, Operation>();
@@ -202,7 +202,7 @@ export class Gate {
   readonly #lentRuns = new Set<AgentRun>();
   readonly #sharedCreations = new Map<string, number[]>();
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
     this.#speak = speak;
     this.#enter = enter;
     this.#find = find;
@@ -214,7 +214,7 @@ export class Gate {
     this.#team = team;
   }
 
-  #isLent(of: Collection<any> | undefined, row: Rec<any> | undefined): boolean {
+  #isLent(of: Collection | undefined, row: Rec<AnyCollection> | undefined): boolean {
     if (!of?.lends || !row?.$.private) return false;
     return !this.#team() || row[of.lends] === true;
   }
@@ -540,7 +540,7 @@ export class Gate {
     if (readers === "private") this.#inPrivate.add(caller);
   }
 
-  #sharedCreateCollection(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): Collection<any> | undefined {
+  #sharedCreateCollection(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): Collection | undefined {
     const { run } = caller;
     if (!run?.shared || run.reads.signal.aborted || operation.does !== "write" || changes.length !== 1) return undefined;
     const change = changes[0]!;

@@ -14,7 +14,6 @@ import { VaultDevice } from "../../document/harness.ts";
 
 const encode = (s: string) => new TextEncoder().encode(s);
 const sum = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const signal = new AbortController().signal;
 function side(text: string | null | Uint8Array, device: string): ConflictVersion {
   const by = { device, person: null, at: null };
   const bytes = typeof text === "string" ? encode(text) : text;
@@ -29,6 +28,8 @@ function read(result: Landing) {
 }
 
 function bench(deviceTag = "") {
+  const life = new AbortController(), { signal } = life;
+  const subscriptions = new Set<unknown>();
   const saves = new Map<string, ConflictUpdate>(), disk = new Map<string, ConflictVersion>();
   const history = new Map<string, { id: string; path: string; text: string }[]>();
   const keys = new Map<string, string>([["Trip.md", "file:trip"]]);
@@ -76,9 +77,12 @@ function bench(deviceTag = "") {
   const ctx = {
     signal, me: "ada", workspace: { kind: "solo" }, has: (service: unknown) => service === vaultFiles, isOn: () => true,
     use: () => ({ get: (path: string) => disk.has(path) ? { path, folder: false } : undefined }),
+    defer(stop: () => void) { signal.addEventListener("abort", stop, { once: true }); },
     items(point: unknown, give: (items: unknown[]) => void) {
+      subscriptions.add(point);
       if (point === transferGuard) give([{ module: "guard", code: permissions }]);
       if (point === fileRegister) give([{ module: "document", code: register }]);
+      return () => subscriptions.delete(point);
     },
     hear(point: unknown, fn: (data: unknown, caller: Speaker) => Promise<void>) { handlers.set(point, fn); },
     work: {
@@ -119,7 +123,7 @@ function bench(deviceTag = "") {
     switches.saves++;
     saves.set(update.conflict, update);
   } }, files);
-  return { saves, switches, keys, disk, history, checked, writes,
+  return { saves, switches, keys, disk, history, checked, writes, subscriptions, close: () => life.abort(),
     async merge(input: Divergence) { return (await run([input], signal))[0]!; },
     async move(from: string, to: string, key = keys.get(from)!) {
       keys.delete(from);
@@ -135,6 +139,15 @@ function bench(deviceTag = "") {
     },
   };
 }
+
+test("closing a join releases the guard and document subscriptions of that device only", { tags: ["sync.merge-text"] }, () => {
+  const a = bench(), b = bench();
+  a.close();
+  assert.equal(a.subscriptions.size, 0);
+  assert.ok(b.subscriptions.has(transferGuard) && b.subscriptions.has(fileRegister));
+  b.close();
+  assert.equal(b.subscriptions.size, 0);
+});
 
 test("both devices see the same wording, authors, occurrence and ID; a failed save keeps the path held", { tags: ["sync.merge-text"] }, async () => {
   const a = bench(), b = bench(), entry = row("Meet Monday.\n", "Meet Wednesday.\n", "Meet Tuesday.\n");
