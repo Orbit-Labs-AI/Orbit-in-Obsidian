@@ -7,7 +7,9 @@ export interface Inset { readonly start: number; readonly end: number; readonly 
 
 export type Piece = Area & Inset & { readonly key: string; readonly within: string | null; readonly depth: number } & (
   | { readonly is: "fault"; readonly fault: MapFault }
-  | { readonly is: "project"; readonly project: string | null; readonly count: number; readonly closed: readonly string[] }
+  | { readonly is: "project"; readonly project: string | null; readonly count: number }
+  /** What has ended, in front of the first step: of a project, or below a parent. */
+  | { readonly is: "ended"; readonly of: string | null; readonly count: number }
   | { readonly is: "band"; readonly count: number }
   | { readonly is: "frame"; readonly task: string; readonly collapsed: boolean; readonly closed: readonly string[] }
   | { readonly is: "bundle" }
@@ -29,6 +31,8 @@ export interface Sheet {
   readonly places: ReadonlyMap<string, Piece>;
   /** Where a task stands, also as one mark among others. */
   readonly tasks: ReadonlyMap<string, Piece>;
+  /** The parents whose ended parts are told in front of the first step. */
+  readonly told: ReadonlySet<string>;
   /** How many tasks each step holds; step 1 is what can be done now. */
   readonly counts: readonly number[];
 }
@@ -40,7 +44,7 @@ const sum = (list: readonly number[]) => list.reduce((all, one) => all + one, 0)
 const leaves = (branch: MapBranch): readonly string[] => branch.parts.length ? branch.parts.flatMap(leaves) : [branch.task];
 
 export function sheetOf(map: CausesMap, open: ReadonlySet<number>): Sheet {
-  const steps = Math.max(1, map.steps), rows: string[] = [], pieces: Piece[] = [], places = new Map<string, Piece>(), tasks = new Map<string, Piece>(), counts = Array.from({ length: steps + 2 }, () => 0);
+  const steps = Math.max(1, map.steps), rows: string[] = [], pieces: Piece[] = [], places = new Map<string, Piece>(), tasks = new Map<string, Piece>(), told = new Set<string>(), counts = Array.from({ length: steps + 2 }, () => 0);
   const columns = [...open].sort((a, b) => a - b), cells = (from: number, to: number) => columns.filter(step => step >= from && step <= to);
 
   const put = (piece: Bare, around: readonly Frame[], box?: Area) => {
@@ -116,6 +120,7 @@ export function sheetOf(map: CausesMap, open: ReadonlySet<number>): Sheet {
         item.tasks.forEach((task, at) => { const cell = inside[at % inside.length]!, here = row + Math.floor(at / inside.length); put({ is: "card", key: task, task, box: key, row: here, last: here, from: cell, to: cell }, around, box); });
       } else {
         const frame = put({ is: "frame", ...area, task: item.task, collapsed: item.collapsed, closed: item.closed }, around) as Frame, inner = insideOf(item), own = [row];
+        if (!around.length && item.closed.length && !ended.has(row)) { ended.add(row); told.add(item.task); put({ is: "ended", key: `ended ${key}`, of: item.task, count: item.closed.length, row, last: row, from: 0, to: 0 }, []); }
         for (const [at, count] of inner.entries()) own.push(inner.length === item.rows ? starts[item.row + at + 1]! : own.at(-1)! + count);
         placeFlow(item.flow, own.slice(1, item.flow.rows + 2), [...around, frame]);
         band(key, item.flow.anyTime, own[item.flow.rows + 1]!, last, from, to, item.flow.rows > 0, [...around, frame]);
@@ -123,6 +128,7 @@ export function sheetOf(map: CausesMap, open: ReadonlySet<number>): Sheet {
     }
   };
 
+  const ended = new Set<number>();
   let next = 0;
   const line = (count = 1) => { const row = next; next += count; return row; }, across = { from: 1, to: steps };
   map.faults.forEach((fault, at) => { const row = line(); put({ is: "fault", key: `fault ${fault.is === "loop" ? fault.path.join(" ") : `${fault.is} ${fault.task}`} ${at}`, fault, row, last: row, ...across }, []); });
@@ -142,11 +148,20 @@ export function sheetOf(map: CausesMap, open: ReadonlySet<number>): Sheet {
     band(key, anyTime, next, next + high - 1, 1, steps, true, []);
     next += high;
     const inside = pieces.slice(at), count = inside.reduce((all, piece) => all + (piece.is === "card" ? 1 : piece.is === "marks" ? piece.tasks.length : 0), 0);
-    put({ is: "project", key, project, count, closed, row, last: row, ...across }, []);
+    put({ is: "project", key, project, count, row, last: row, ...across }, []);
+    if (closed.length) put({ is: "ended", key: `ended ${key}`, of: project, count: closed.length, row, last: row, from: 0, to: 0 }, []);
   }
 
   const begins = new Map<number, string>();
   for (const { row, key } of pieces) if (!begins.has(row)) begins.set(row, key);
   for (let row = 0; row < next; row += 1) rows.push(begins.get(row) ?? `${rows[row - 1] ?? ""}+`);
-  return { steps, rows, pieces, places, tasks, counts };
+  return { steps, rows, pieces, places, tasks, told, counts };
+}
+
+/** The steps in which something has a name of its own: only those are worth to stand open. What can be done now always is. */
+export function namedSteps(map: CausesMap): readonly number[] {
+  const found = new Set([1]);
+  const look = (flow: MapFlow) => { for (const item of flow.items) if (item.is === "frame") { if (item.flow.anyTime.length) found.add(item.from); look(item.flow); } else if (item.is !== "marks") found.add(item.from); };
+  for (const { groups } of map.projects) for (const { flow } of groups) look(flow);
+  return [...found].sort((a, b) => a - b);
 }

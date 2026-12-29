@@ -19,6 +19,8 @@ import { DateField } from "../../src/ui/parts/date-field/date-field.ts";
 import { examples as dateField } from "./parts/date-field/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
+import { DependencyGraph } from "../../src/ui/parts/dependency-graph/dependency-graph.ts";
+import { examples as dependencyGraph } from "./parts/dependency-graph/examples.ts";
 import { Diff } from "../../src/ui/parts/diff/diff.ts";
 import { examples as diff } from "./parts/diff/examples.ts";
 import { Disclosure } from "../../src/ui/parts/disclosure/disclosure.ts";
@@ -133,6 +135,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
+  { group: "lists", declaration: DependencyGraph.declaration, examples: dependencyGraph },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "patterns", declaration: Places.declaration, examples: places },

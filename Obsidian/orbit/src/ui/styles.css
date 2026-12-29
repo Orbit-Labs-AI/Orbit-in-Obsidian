@@ -39,6 +39,7 @@
 @import "./parts/list/list.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
+@import "./parts/dependency-graph/dependency-graph.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
