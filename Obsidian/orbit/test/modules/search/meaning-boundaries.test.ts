@@ -77,6 +77,8 @@ test("closing a folder while its fresh passage waits for a key keeps it out of t
   await s.look("whale");
   await s.use("vectors", await s.add({ keyed: true }));
   await s.made();
+  await s.pass(31_000);
+  const before = await usage(s);
   const keychain = holdKey(s);
   s.write("Diary/Today.md", "whale diarymarker");
   try {
@@ -87,6 +89,7 @@ test("closing a folder while its fresh passage waits for a key keeps it out of t
   }
   await s.pass(3000);
   doesNotMatch(s.sent().join(" "), /diarymarker/);
+  deepEqual(await usage(s), before);
   const answer = await s.look("cetacean");
   ok(files(answer).includes("Beacon.md"));
   doesNotMatch(JSON.stringify(answer), /diarymarker|Diary\/Today/);
@@ -134,6 +137,7 @@ test("word hits appear while a model is silent and remain usable after cancellat
   await s.look("whale");
   await s.use("vectors", await s.add());
   await s.made();
+  const before = s.sent().length;
   s.server.mood = "silent";
   const call = s.me().call(find, { words: "whale", meaning: true });
   const visible: Answer[] = [];
@@ -144,11 +148,12 @@ test("word hits appear while a model is silent and remain usable after cancellat
     equal((error as { code: string }).code, "cancelled");
     return undefined;
   });
-  await s.pass(300);
+  await s.pass(800);
   const seen = visible.some(step => files(step).includes("Beacon.md"));
+  const sent = s.sent().slice(before).some(text => text.includes("whale"));
   call.cancel();
   await s.soon(showing);
-  ok(seen, "words are visible while the model has not replied");
+  ok(sent && seen, "words are visible before a response to the dispatched query");
   const count = s.sent().length;
   ok(files(await s.look({ words: "harbour", meaning: false })).includes("Beacon.md"));
   equal(s.sent().length, count);
