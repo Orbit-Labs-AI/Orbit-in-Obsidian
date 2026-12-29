@@ -9,6 +9,7 @@ import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, 
 import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "./comment.ts";
+import { messages } from "./message-records.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
@@ -682,7 +683,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [answers, askBacks, swarmParts, programs, proposals, requests],
-  reads: [comments, threads, tasks],
+  reads: [comments, messages, threads, tasks],
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
@@ -701,6 +702,7 @@ export const agentModule = contract({
     }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
+    give(parts, { id: "agent.on-message", feature: "agent.progress", data: { on: ["message"], name: { zh: "Agent", en: "Agent" }, place: "centre", order: 140, as: "own" } }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),
     give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),

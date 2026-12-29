@@ -17,11 +17,17 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 - **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
 
+### Changed
+
+- **Search by meaning and ranking**: A ranking model you chose keeps working beside the local EmbeddingGemma 2. Switching the local model on binds the ranking terms to that choice: an agreement from before the switch does not count, and the text of a new agreement says that the finds come from the local model and where they go. Removing or turning off the local model does not bring an older agreement back.
+- **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
+
 See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Added
 
 - **Swarm parts in the connected programs**: Claude Code, Codex, Antigravity and Pi take parts of a request beside AlphainO, each with its brief alone and through the same process handling, Stop and cost. At most four parts run at once on the device for all requests together, a part that fails keeps its reason, and after a restart a waiting part of a program goes on while one at work is closed as interrupted.
+- **Message board agent wake and replies**: Messages can explicitly call a picked local or colleague agent (via **To** or `@` outside quotes and code) with selectable model and thinking level before sending, first-time confirmation for a colleague’s agent, live local and remote status under the message, replies displayed below the message strictly within its circle of readers, single-wake enforcement across restarts and duplicate deliveries, and automatic cancellation of queued or running requests when the message is withdrawn. The `agents-of` wildcard is retired from recipient pickers (API callers expand to today’s concrete agents while legacy records remain readable and never wake remote agents).
 - **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 
 ## [0.1.0-dev.24] — 2026-12-30

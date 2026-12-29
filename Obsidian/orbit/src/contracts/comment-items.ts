@@ -1,16 +1,31 @@
-import { point, type AnyCollection, type Key, type KeyOf, type Look, type Name, type Rec, type Stay, type Stop } from "../kernel/index.ts";
+import { digest, json, list, point, shape, text, whole, type AnyCollection, type Key, type KeyOf, type Look, type Name, type Of, type Rec, type Stay, type Stop } from "../kernel/index.ts";
 
-/** What the owner of an item says about talking on it, to this reader and at this moment. Comment knows none of these rules. */
+export const longest = 20_000;
+
+export const names = list(
+  shape({ from: whole(0, longest), to: whole(0, longest), target: json(2_000) }),
+  100,
+  { zh: "文字中点到的人、Agent、笔记和条目；粘贴的名字不算", en: "Who and what the words name, as it was picked; a pasted name is only text" },
+);
+
+export const wording = text(longest, { zh: "评论的内容，Markdown", en: "The words, in Markdown" });
+
+export const said = shape({ text: wording, names });
+export type Said = Of<typeof said>;
+
+const splits = (value: string, at: number) => /[\uD800-\uDBFF]/.test(value[at - 1] ?? "") && /[\uDC00-\uDFFF]/.test(value[at] ?? "");
+export const namesFit = ({ text: value, names: picked }: Said): boolean => picked.every(({ from, to }) =>
+  Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= value.length && !splits(value, from) && !splits(value, to));
+
+export const sourceOf = <K extends string>(kind: K, sending: string): Key<K> =>
+  `${kind}:${digest(JSON.stringify([sending, kind]))}` as Key<K>;
+
 export type ItemTalk =
   | { readonly is: "open"; readonly private: boolean; readonly resolveAll?: boolean }
-  /** It can be read; the words say why nothing can be added. */
   | { readonly is: "closed"; readonly private: boolean; readonly says: Name }
-  /** `missing` also where the item isn't meant for this reader: he doesn't learn that it exists. */
   | { readonly is: "missing" | "deleted" };
-/** The records as this reader may see them: `eye` in a read, `tx.visible` inside a write. `tx` itself also sees what isn't meant for him, therefore it doesn't fit here. */
 export type ItemLook = Pick<Look, "by" | "get" | "all" | "fate" | "wrote"> & { readonly visible?: never };
 export interface ItemRule {
-  /** Answers at once and from records alone, because it is asked again inside the act that writes. */
   of(item: Key, look: ItemLook): ItemTalk;
   watch?(item: Key, stay: Stay, changed: () => void): Stop;
 }
@@ -26,7 +41,6 @@ export function talkAbout<C extends AnyCollection>(records: C, rule: (row: Rec<C
     watch: (item, stay, changed) => stay.live(records, { where: row => row[key] === item }, changed),
   };
 }
-/** Nobody starts because of this point. `load()` starts the owner, whose records are open only while it runs, so whoever asks awaits it first. Inside a write `code` answers; without it the item is missing. */
 export const itemRules = point<{ readonly kind: string }, ItemRule>({
   id: "comment.items",
   feature: "comment.in-item",
