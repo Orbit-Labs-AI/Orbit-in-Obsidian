@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { inboxModule, listWaiting, marks, takeOver, updateEntries, type Listed } from "../../../src/contracts/inbox.ts";
 import { createTask, submitTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
-import { oldDevice, oldVersion } from "../../../src/contracts/transfer.ts";
-import { digest, offer, type Module, type Operation, type Options, type Setup } from "../../../src/kernel/index.ts";
+import { deviceTakers, transferModule, type DeviceTaker } from "../../../src/contracts/transfer.ts";
+import { legacyVault } from "../../../src/platform/services/transfer.ts";
+import { digest, type Module, type Operation, type Options, type Setup } from "../../../src/kernel/index.ts";
 import { oldSetFor, type OldRow } from "../../../src/modules/inbox/old.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
@@ -18,29 +19,19 @@ const delivery = (login: string, rows: readonly OldRow[]) =>
   JSON.stringify({ format: 1, seq: 1, moved: "", actors: { [login]: { receipts: {}, folds: {}, inbox: rows, recent: [] } }, coverage: {}, cursors: {} });
 const unreadable = { zh: "无法读取这个旧文件，原文件保持原样。", en: "This old file could not be read and stays as it is." };
 
-/** A device of Personal 0.0.12: its marks under Orbit/data/state, what it announced in the plugin folder. The files are only read. */
-function old(files: Record<string, string>, ids: readonly string[]) {
-  const device = {
-    edition: "personal" as const, login: null, ids,
-    async file(plugin: string, path: string) { return files[`.obsidian/plugins/${plugin}/${path}`] ?? null; },
-    async list() { return []; },
-    entries() { return {}; },
-  };
-  const version = {
-    async records() { return null; },
-    async read(path: string) { return files[path] ?? null; },
-    async devices() { return ids.map(id => ({ device: id, login: null, build: "0.1.0-dev.23", seen: null })); },
-    watch() { return () => {}; },
-    async yes() { return null; },
-    async keep() {},
-  };
-  return [offer(oldVersion, version), offer(oldDevice, device)];
-}
-
-async function alone(files: Record<string, string>, ids: readonly string[] = [DEVICE]) {
-  const world = new World(5), device = new Alone(world, [...taskModules, inbox]), base = device.setup();
-  device.setup = (): Setup => ({ ...base, services: [...(base.services ?? []), ...old(files, ids)] });
+async function alone(t: TestContext, files: Record<string, string>, second = false) {
+  files["Orbit/store.json"] = JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" });
+  const keys: Record<string, string> = { "orbit-personal-device": DEVICE, ...second && { "orbit-notify-device-id": OTHER } };
+  const app = { loadLocalStorage: (key: string) => keys[key], vault: { configDir: ".obsidian", getFiles: () => Object.keys(files).map(path => ({ path })), adapter: {
+    stat: async (path: string) => path in files ? { type: "file", size: files[path]!.length } : null,
+    read: async (path: string) => files[path], exists: async (path: string) => path in files,
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const services = legacyVault(app, () => ({ me: "me", team: false }));
+  const transfer: Module = { of: transferModule, load: () => import("../../../src/modules/transfer/index.ts") };
+  const world = new World(5), device = new Alone(world, [...taskModules, inbox, transfer]), base = device.setup();
+  device.setup = (): Setup => ({ ...base, services: [...(base.services ?? []), ...services] });
   await device.open();
+  t.after(() => device.close());
   const { orbit } = device, agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
   const run = (who: typeof orbit.me | typeof agent) => async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
     (await world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
@@ -49,18 +40,29 @@ async function alone(files: Record<string, string>, ids: readonly string[] = [DE
   const still = async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
     (await during(orbit.me.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
   const me = run(orbit.me);
+  await assert.rejects(world.finish(orbit.me.call(takeOver, {})), { code: "person-only" });
+  let available: DeviceTaker[] = [];
+  const stop = orbit.me.items(deviceTakers, items => {
+    available = items.map(item => item.data).filter(item => orbit.me.may(item.take, {}).yes);
+  });
+  t.after(stop);
   return {
     orbit, world, me, agent: run(agent),
     list: async (of: "waiting" | "away" = "waiting") => (await still(listWaiting, { of })).entries,
     set: (one: Listed, set: { read: boolean } | { away: boolean }) => still(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set }),
-    take: () => still(takeOver, {}),
+    async take() {
+      const offer = available.find(one => one.take.id === takeOver.id);
+      assert.ok(offer);
+      assert.equal(agent.may(offer.take, {}).yes, false);
+      return still(offer.take, {});
+    },
     marks: () => [...orbit.me.all(marks)].map(one => JSON.stringify([one.mark, one.$])).sort(),
   };
 }
 
-test("the marks of dev.23 come over once: read, put away and put off, the old files stay, and what can't be read is named", { tags: ["inbox.reminder-import", "inbox.todo-archive"] }, async () => {
+test("the marks of dev.23 come over once: read, put away and put off, the old files stay, and what can't be read is named", { tags: ["inbox.reminder-import", "inbox.todo-archive"] }, async t => {
   const files: Record<string, string> = {};
-  const { me, agent, orbit, world, list, set, take, marks } = await alone(files, [DEVICE, OTHER]);
+  const { me, agent, orbit, world, list, set, take, marks } = await alone(t, files, true);
   const { tasks: [accepted] } = await me(createTask, { title: "Order the labels", due: null });
   await agent(submitTask, { tasks: [accepted!], report: "Ordered" }, { expect: orbit.me.get(tasks, accepted!)!.$.revision });
   const due = async (title: string) => (await me(createTask, { title, due: SOON })).tasks[0]!;
@@ -96,9 +98,9 @@ test("the marks of dev.23 come over once: read, put away and put off, the old fi
   assert.deepEqual((await list()).filter(one => one.title === "Water the plants").map(one => [one.until, one.read]), [[null, false]]);
 });
 
-test("a mark made in Orbit since the switch wins over the old one", { tags: ["inbox.reminder-import"] }, async () => {
+test("a mark made in Orbit since the switch wins over the old one", { tags: ["inbox.reminder-import"] }, async t => {
   const files: Record<string, string> = {};
-  const { me, agent, orbit, list, set, take } = await alone(files);
+  const { me, agent, orbit, list, set, take } = await alone(t, files);
   const { tasks: [task] } = await me(createTask, { title: "Order the labels", due: null });
   await agent(submitTask, { tasks: [task!], report: "Ordered" }, { expect: orbit.me.get(tasks, task!)!.$.revision });
   const [one] = await list();
@@ -110,6 +112,23 @@ test("a mark made in Orbit since the switch wins over the old one", { tags: ["in
   });
   assert.deepEqual(await take(), { taken: 0, left: [] });
   assert.deepEqual((await list()).map(row => row.read), [false]);
+});
+
+test("another actor's delivery and a state labelled with a different device cannot mark a personal task", { tags: ["inbox.reminder-import"] }, async t => {
+  const files: Record<string, string> = {};
+  const { me, list, take } = await alone(t, files);
+  const { tasks: [task] } = await me(createTask, { title: "Review the draft", due: SOON });
+  const targetId = task!.slice("task:".length), id = oldId("me", [targetId, DEADLINE, SOON]);
+  const path = `Orbit/data/state/notify--${DEVICE}.json`, notice = `.obsidian/plugins/orbit-notify/delivery/${DEVICE}/state.json`;
+  const rows = [{ id, targetId, kind: "task", category: "deadline" }];
+  const marks: Record<string, [unknown, number]> = { [`t:${id}`]: [1, Date.parse(SOON)] };
+  files[path] = account(DEVICE, marks);
+  files[notice] = delivery("a-colleague", rows);
+  assert.deepEqual(await take(), { taken: 0, left: [] });
+  files[path] = account(OTHER, marks);
+  files[notice] = delivery("me", rows);
+  assert.deepEqual(await take(), { taken: 0, left: [{ what: path, why: unreadable }] });
+  assert.equal((await list())[0]?.read, false);
 });
 
 test("an old row of the comment that waits now is found by its round, and a read mark older than the entry is stale", { tags: ["inbox.reminder-import"] }, () => {
