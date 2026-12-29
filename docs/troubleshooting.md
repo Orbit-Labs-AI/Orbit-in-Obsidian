@@ -8,7 +8,7 @@ For a problem you cannot resolve here, jump to [Reporting a problem](#reporting-
 
 ## Orbit does not appear under Community plugins, or enabling it fails
 
-1. Check the folder layout. Files `main.js`, `manifest.json`, and `styles.css` must sit directly in `<vault>/.obsidian/plugins/orbit/`. If your archive extracted an extra top folder so you have `orbit/orbit/main.js`, move the inner folder's contents so only one `orbit` level remains under `plugins/`.
+1. Check the folder layout. Files `main.js`, `manifest.json`, and `styles.css` must sit directly in `<vault>/.obsidian/plugins/orbit/`. If the archive was extracted with an extra top folder, `main.js` lies in a second `orbit` folder inside the first: move the contents of the inner folder up, so that only one `orbit` level remains under `plugins/`.
 2. Check Obsidian's version. Orbit requires `1.15.0` or newer (`Obsidian/orbit/manifest.json`). Open Obsidian's **About** settings to read your version, and update Obsidian first if it is older.
 3. Fully quit Obsidian after copying plugin files and reopen the vault. In **Settings** → Community plugins, leave Restricted mode off and press the reload icon beside installed plugins.
 4. On macOS press `Cmd+Shift+.` in Finder (or enable hidden items on Windows and press `Ctrl+H` on Linux) so the dot-folder `.obsidian` is visible. If you used the installer, confirm you pointed it at the vault root that contains `.obsidian/`, not a parent folder.
