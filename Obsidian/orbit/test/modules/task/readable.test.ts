@@ -1,13 +1,54 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { generatedTasks } from "../../../src/contracts/store-pages.ts";
 import { createTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts";
+import { writePage } from "../../../src/contracts/task-notes.ts";
+import { files, offer, Refusal, type Files } from "../../../src/kernel/index.ts";
+import { firstPage, marked, pageChange, path, readable } from "../../../src/modules/task/readable.ts";
+import { fileAccess } from "../../../src/platform/services/files.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
+import { legacyOrbitFolder, taskPage } from "../../../src/shared/orbit-root.ts";
+import { World } from "../../kit/world/world.ts";
+import { Desk, desk, onEngine } from "../docmodel/desk.ts";
 import { taskModules, two } from "./fixture.ts";
-import { desk } from "../docmodel/desk.ts";
-import { writePage } from "../../../src/contracts/task-notes.ts";
-import { path } from "../../../src/modules/task/readable.ts";
+
+async function guardedDesk(t: TestContext, initial: ReadonlyMap<string, string> = new Map()) {
+  const one = new Desk(new World(), undefined, true, taskModules);
+  const { host } = onEngine(one);
+  t.after(() => host.dispose());
+  for (const [name, raw] of initial) host.seed(name, raw);
+  const base = one.setup();
+  const disk = base.services!.find(([service]) => service === files)![1] as { for(): Files };
+  const { provider } = fileAccess({ signal: t.signal }, {
+    ...disk.for(), get notes() { return host.files.size; },
+    move: async () => assert.fail("Task pages never move files"),
+    trash: async () => assert.fail("Task pages never delete files"),
+  });
+  one.setup = () => ({ ...base, services: [...base.services!.filter(([service]) => service !== files), offer(files, provider)] });
+  await one.open();
+  t.after(() => one.close());
+  return one;
+}
+
+test("task.write-page creates the canonical task page through the guarded file service", { tags: ["task.readable-copy"] }, async t => {
+  const one = await guardedDesk(t);
+  await one.finish(one.orbit.me.call(createTask, { title: "Read this outside Orbit" }));
+  await one.finish(one.orbit.me.call(writePage, {}));
+  assert.deepEqual([...one.pages.files.keys()], [taskPage]);
+  const page = one.pages.files.get(taskPage)!;
+  assert.match(page, /Read this outside Orbit/);
+  assert.ok(generatedTasks(page));
+});
+
+test("an unrelated legacy note and an occupied task page stay byte-identical on marker refusal", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async t => {
+  const old = legacyOrbitFolder + "Tasks.md";
+  const original = new Map([[old, "\ufeff# My tasks\r\n- [ ] 旧笔记\r\n"], [taskPage, "# Notes\r\n\r\n[[Keep this]] ^mine\r\n"]]);
+  const one = await guardedDesk(t, original);
+  await assert.rejects(one.finish(one.orbit.me.call(writePage, {})), (e: unknown) =>
+    e instanceof Refusal && e.code === "edited" && e.says.en.includes(taskPage) && e.says.zh.includes(taskPage));
+  assert.deepEqual(one.pages.files, original);
+});
 
 test("the readable page waits for a quiet minute, follows the editor, and saves manual changes below the refreshed section", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async () => {
   const one = await desk({}, true, taskModules);
