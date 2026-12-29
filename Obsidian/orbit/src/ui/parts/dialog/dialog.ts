@@ -37,8 +37,6 @@ export type News = {
 export type Page = {
   readonly key: string;
   readonly body: Child;
-  /** The facts and the talk: beside the text where there is room, and scrolled by themselves; else below it. */
-  readonly aside?: Child;
   /** What had the focus when the next page came. */
   readonly returns: HTMLElement | null;
 };
@@ -100,7 +98,6 @@ export const Dialog = component({
     trouble: ["没有保存成功", "Could not be saved"],
     restored: ["找回了上次没有保存的内容", "Brought back what was not saved"],
     both: ["别人也改了同一处", "Somebody else has changed the same"],
-    wide: ["事实和讨论在正文旁边，窄的时候在下面", "Facts and talk beside the text, below it where it is narrow"],
     followed: ["从一项到另一项，窗口不变，可以返回", "From one matter to the next in the same window, with a way back"],
     pair: ["两个窗口在一起，后用的先关", "Two windows that belong together; the one used last closes first"],
   },
@@ -273,9 +270,7 @@ export const Dialog = component({
               quotes.map(({ by, text }, index) => createElement("div", { ...ui.at("version"), key: index, id: `${said}-${index}` }, by && createElement("p", ui.at("by"), ui.say(by)), createElement("blockquote", ui.at("quote"), ui.say(text)))),
               one.actions && createElement("div", { ...ui.at("choice"), role: "group", "aria-labelledby": said, "aria-describedby": quotes.map((_, index) => `${said}-${index}`).join(" ") || undefined }, one.actions));
           }),
-          createElement("div", { ...ui.at("pages"), ref: matters }, pages.map(({ key, body, aside }, index) => createElement("div", { ...ui.at("body", { beside: Boolean(aside) }), key, inert: index < pages.length - 1 },
-            createElement("div", ui.at("text"), body),
-            aside && createElement("aside", ui.at("aside"), aside))))),
+          createElement("div", { ...ui.at("pages"), ref: matters }, pages.map(({ key, body }, index) => createElement("div", { ...ui.at("body"), key, inert: index < pages.length - 1 }, createElement("div", ui.at("text"), body))))),
         actions && createElement("footer", { ...ui.at("foot"), ref: foot }, actions),
         !page.value && edges.map(({ edge, ref }) => createElement("i", { ...ui.at("edge", { edge }), key: edge, ref }))),
     ];

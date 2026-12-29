@@ -141,11 +141,20 @@ export interface Step {
   readonly item: Seen;
   readonly rare?: true;
   readonly destroys?: true;
+  /** What else came of it, for the line that says it is done: what stayed, and why. */
   readonly says?: readonly Told[];
+  /** Words that go with it. Needed, they are the act itself and are asked for; else they can be given with it. */
   readonly words?: { readonly name: Name; readonly needed?: true };
-  readonly along?: { readonly name: Name; readonly items: readonly Seen[]; readonly whole?: true };
+  /** What goes along, always all of it, and its words behind what came of it: "with 12 subtasks". */
+  readonly along?: { readonly name: Name; readonly items: readonly Seen[] };
   readonly act: (answer: Answer) => Act;
 }
+const told = ({ words, with: values = {} }: Told, language: "zh" | "en") => words[language].replace(/\{(\w+)\}/g, (place, name: string) => String(values[name] ?? place));
+/** The one line that says a step is done, with everything that went along and what stayed. Nothing is asked before what this line can undo. */
+export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along" | "says">): Name => ({
+  zh: [[after.zh, ...along ? [along.name.zh] : []].join("，"), ...says.map(one => told(one, "zh"))].join("；"),
+  en: [[after.en, ...along ? [along.name.en] : []].join(", "), ...says.map(one => told(one, "en"))].join("; "),
+});
 
 export interface Text { readonly text: string; readonly revision: Revision }
 interface Shown {
