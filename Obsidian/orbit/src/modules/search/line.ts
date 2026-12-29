@@ -57,6 +57,7 @@ export class SearchLine {
   readonly #hooks: Hooks;
   readonly #readers = new Map<number, Reader>();
   #next = 0;
+  #reading = false;
   #active: { channel: WorkerChannel; stop: AbortController } | undefined;
 
   constructor(pool: Workers, life: Lifetime, hooks: Hooks) {
@@ -67,6 +68,7 @@ export class SearchLine {
   }
 
   rest(reason: unknown = stopped()) {
+    this.#reading = false;
     this.#life.work.forget(timer);
     for (const reader of this.#readers.values()) reader.fail(reason);
     this.#readers.clear();
@@ -93,8 +95,13 @@ export class SearchLine {
     return channel;
   }
 
+  hostReading(active: boolean) {
+    this.#reading = active;
+    this.#watch();
+  }
+
   #watch() {
-    if (!this.#readers.size) return this.#life.work.forget(timer);
+    if (this.#reading || !this.#readers.size) return this.#life.work.forget(timer);
     this.#life.work.after(2_000, timer, () => {
       this.rest(new Refusal("too-slow", find.refuses["too-slow"]));
       this.#worker();
