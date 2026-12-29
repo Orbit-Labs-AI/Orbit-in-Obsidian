@@ -505,6 +505,20 @@ test("disconnect while Maintenance starts is quiet; a real loading fault still r
   }
 });
 
+test("whoever is led to a setting finds the advanced part of its page open, and only then", { tags: ["config.unified-settings"] }, () => {
+  const settings = loadRegisterSettings(["document.excluded-folders", "layout.text-width-default"]);
+  const modules: ModuleState[] = [{ id: "document", name: { zh: "文档", en: "Documents" }, what: { zh: "文档", en: "Documents" }, state: "running", takes: [], settings }];
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules }), folds: Folds = new Map();
+  const tab = connectSettingsTab({ host: fakeHost("en"), stay, folds, tab: {
+    device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+  } });
+  tab.leadTo("layout.text-width-default");
+  assert.equal(folds.get("general")?.peek() ?? false, false);
+  tab.leadTo("document.excluded-folders");
+  assert.equal(folds.get("files")?.peek(), true);
+  tab();
+});
+
 test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
   let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
   const part: SettingsPartItem = {
@@ -522,7 +536,7 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.ok(page);
   assert.equal(page.warns(), false);
   const before = refreshes;
-  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  notify([{ kind: "state", id: "problem", tone: "warn", name: { zh: "有些记录暂时读不了", en: "Unreadable records" } }]);
   assert.equal(page.warns(), true);
   assert.equal(page.value(), "Unreadable records");
   notify([]);
@@ -533,14 +547,14 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.equal(stopped, 1);
 });
 
-test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {
+test("General tells which kind of workspace the vault is, at its top and above every setting", { tags: ["identity.overview"] }, () => {
   const modules: ModuleState[] = [{ id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: loadRegisterSettings(["ui.language"]) }];
   const parts = [workspacePart, lookPart].map(({ id, data }): SettingsPartItem => ({ id, module: id.split(".")[0]!, data: data as never, code: () => {}, load: async () => () => {} }));
   for (const [workspace, words] of [[{ kind: "solo" }, "个人空间"], [{ kind: "team", name: "海岸鸟类", role: "member" }, "团队空间"]] as const) {
     const { stay } = createStandinStay({ workspace, modules });
     const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
     assert.equal(general.value(), words);
-    assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+    assert.deepEqual(general.groups.slice(1).map(({ rows }) => rows.map(({ id }) => id)), [["part:identity.workspace"], ["ui.language", "part:ui.look"]]);
   }
 });
 
@@ -675,6 +689,179 @@ test("a maintainer cannot offer a private AlphainO instruction as a team lock", 
     assert.equal(box.querySelector(".orbit-setting-row-name")?.textContent, instructions.name.en);
   } finally { stop(); env.dispose(); }
 });
+
+test("an unset personal row shows a maintainer no team line and one act beside the name", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); env.flushFrames(); };
+  const box = env.dom.document.body;
+  const texts = (all: NodeListOf<Element>) => [...all].map(one => one.textContent ?? "");
+  const headActs = () => texts(box.querySelectorAll(".orbit-setting-row-head button"));
+  const noteActs = () => texts(box.querySelectorAll(".orbit-setting-row-note .orbit-unfolding-action"));
+  const said = () => box.querySelector(".orbit-setting-row-note .orbit-setting-row-said")?.textContent ?? "";
+  const press = async (one: Element | null) => { assert.ok(one, "the act stands there"); (one as HTMLElement).click(); await settle(); };
+  const head = () => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].find(one => one.textContent?.includes("Set for the team") || one.textContent?.includes("Lock for team")) ?? null;
+  const line = (name: string) => env.dom.document.querySelector(`[data-line="${limit.id}.${name}"]`);
+  const team = { kind: "team", name: "Team", role: "maintainer" } as const;
+
+  const maintainer = createStandinStay({ workspace: team });
+  const stop = drawSettingRow(env.host, maintainer.stay, limit, limit.name)(box);
+  await settle();
+  assert.equal(said(), "");
+  assert.deepEqual(noteActs(), []);
+  assert.deepEqual(headActs(), ["Set for the team"]);
+  await press(head());
+  assert.deepEqual([line("suggest")?.textContent, line("lock")?.textContent], ["Suggest for team", "Lock for team"]);
+  await press(line("suggest"));
+  assert.deepEqual(maintainer.stats.updateCalls, [{ id: limit.id, value: 100, scope: "team" }]);
+  assert.match(said(), /^Set for the team to /);
+  assert.deepEqual(noteActs(), ["Withdraw team suggestion"]);
+  assert.deepEqual(headActs(), ["Lock for team"]);
+  await press(head());
+  assert.deepEqual(maintainer.stats.updateCalls.at(-1), { id: limit.id, value: 100, scope: "team", lock: true });
+  assert.deepEqual(noteActs(), ["Unlock"]);
+  await press(box.querySelector(".orbit-setting-row-note .orbit-unfolding-action"));
+  assert.deepEqual(maintainer.stats.updateCalls.at(-1), { id: limit.id, value: 100, scope: "team", lock: false });
+  stop();
+
+  const member = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "member" },
+    initial: { [limit.id]: 50 },
+    teamSuggested: { [limit.id]: 20 },
+  });
+  const stopMember = drawSettingRow(env.host, member.stay, limit, limit.name)(box);
+  await settle();
+  assert.match(said(), /^The team suggests: /);
+  assert.deepEqual(noteActs(), []);
+  assert.equal(headActs().some(text => text.includes("Lock") || text.includes("Set for the team")), false);
+  stopMember();
+  env.dispose();
+});
+
+test("what a maintainer typed reaches the team, and a second press writes nothing", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async (ms = 0) => { await new Promise(resolve => setTimeout(resolve, ms)); env.flushFrames(); };
+  const box = env.dom.document.body;
+  const press = async (one: Element | null) => { assert.ok(one, "the act stands there"); (one as HTMLElement).click(); await settle(); };
+  const head = () => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].find(one => one.textContent?.includes("Set for the team") || one.textContent?.includes("Lock for team")) ?? null;
+  const line = (name: string) => env.dom.document.querySelector(`[data-line="${limit.id}.${name}"]`);
+  const publish = async () => { const item = line("suggest") ?? line("lock"); if (item) await press(item); else await press(head()); };
+  const team = { kind: "team", name: "Team", role: "maintainer" } as const;
+
+  const slow = createStandinStay({ workspace: team });
+  const stay = {
+    ...slow.stay,
+    async update(...args: Parameters<typeof slow.stay.update>) {
+      await new Promise(done => setTimeout(done, 40));
+      return slow.stay.update(...args);
+    },
+  };
+  const stop = drawSettingRow(env.host, stay, limit, limit.name)(box);
+  await settle();
+  const input = box.querySelector<HTMLInputElement>(".orbit-plain-field-input");
+  assert.ok(input, "the field of the number stands there");
+  input.focus();
+  input.value = "20";
+  input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+  await press(head());
+  await publish();
+  await settle(120);
+  assert.deepEqual(slow.stats.updateCalls, [{ id: limit.id, value: 20, scope: "person" }, { id: limit.id, value: 20, scope: "team" }]);
+  stop();
+
+  const twice = createStandinStay({ workspace: team, initial: { [limit.id]: 50 }, teamSuggested: { [limit.id]: 20 } });
+  const stopTwice = drawSettingRow(env.host, twice.stay, limit, limit.name)(box);
+  await settle();
+  const withdraw = box.querySelector<HTMLButtonElement>(".orbit-setting-row-note .orbit-unfolding-action");
+  assert.ok(withdraw, "the way back stands on the row");
+  withdraw.click();
+  withdraw.click();
+  await settle(60);
+  assert.deepEqual(twice.stats.updateCalls, [{ id: limit.id, value: null, scope: "team" }]);
+  stopTwice();
+  env.dispose();
+});
+
+test("a maintainer replaces the team's value in one write and keeps his own when he withdraws it", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); env.flushFrames(); };
+  const box = env.dom.document.body;
+  const press = async (one: Element | null) => { assert.ok(one, "the act stands there"); (one as HTMLElement).click(); await settle(); };
+  const head = () => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].find(one => one.textContent?.includes("Set for the team") || one.textContent?.includes("Lock for team")) ?? null;
+  const line = (name: string) => env.dom.document.querySelector(`[data-line="${limit.id}.${name}"]`);
+  const said = () => box.querySelector(".orbit-setting-row-note .orbit-setting-row-said")?.textContent ?? "";
+
+  const own = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "maintainer" },
+    initial: { [limit.id]: 50 },
+    teamSuggested: { [limit.id]: 20 },
+  });
+  const stop = drawSettingRow(env.host, own.stay, limit, limit.name)(box);
+  await settle();
+  assert.match(said(), /^The team suggests: /);
+  await press(head());
+  await press(line("suggest"));
+  assert.deepEqual(own.stats.updateCalls, [{ id: limit.id, value: 50, scope: "team" }]);
+  assert.match(said(), /^Set for the team to /);
+  await press(box.querySelector(".orbit-setting-row-note .orbit-unfolding-action"));
+  assert.deepEqual(own.stats.updateCalls.at(-1), { id: limit.id, value: null, scope: "team" });
+  const kept = own.stay.explain(limit);
+  assert.equal(kept.value, 50);
+  assert.equal(kept.from, "person");
+  assert.equal(kept.team, undefined);
+  assert.equal(said(), "");
+  stop();
+  env.dispose();
+});
+
+test("a team act writes nothing while the field holds words the setting does not have", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async (ms = 0) => { await new Promise(resolve => setTimeout(resolve, ms)); env.flushFrames(); };
+  const box = env.dom.document.body;
+  const press = async (one: Element | null) => { assert.ok(one, "the act stands there"); (one as HTMLElement).click(); await settle(); };
+  const head = () => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].find(one => one.textContent?.includes("Set for the team")) ?? null;
+  const line = (name: string) => env.dom.document.querySelector(`[data-line="${limit.id}.${name}"]`);
+  const team = { kind: "team", name: "Team", role: "maintainer" } as const;
+  const type = (input: HTMLInputElement, raw: string) => { input.focus(); input.value = raw; input.dispatchEvent(new env.win.Event("input", { bubbles: true })); };
+  const refused = (id: string, value: unknown) => id === limit.id && value === 20
+    ? Object.assign(new Error("refused"), { says: { zh: "个人写入被拒绝。", en: "Personal write refused." } })
+    : null;
+
+  const run = async (act: "suggest" | "lock", prepare: (input: HTMLInputElement, standin: ReturnType<typeof createStandinStay>) => void, refuse?: (id: string, value: unknown) => Error | null) => {
+    const standin = createStandinStay({ workspace: team, ...(refuse ? { refuse } : {}) });
+    const stop = drawSettingRow(env.host, standin.stay, limit, limit.name)(box);
+    await settle();
+    const input = box.querySelector<HTMLInputElement>(".orbit-plain-field-input");
+    assert.ok(input, "the field of the number stands there");
+    prepare(input, standin);
+    await press(head());
+    await press(line(act));
+    await settle(60);
+    const out = { calls: [...standin.stats.updateCalls], shown: input.value };
+    stop();
+    return out;
+  };
+
+  for (const act of ["suggest", "lock"] as const) {
+    const invalid = await run(act, input => type(input, "999"));
+    assert.deepEqual(invalid.calls, [], `${act} with a value that is no number from 0 to 100`);
+    assert.equal(invalid.shown, "999");
+
+    const personal = await run(act, input => type(input, "20"), refused);
+    assert.equal(personal.calls.some(one => one.scope === "team"), false, `${act} after the personal write was refused`);
+    assert.equal(personal.shown, "20");
+
+    const overtaken = await run(act, (input, standin) => { type(input, "20"); standin.setRemote(limit.id, 60, "person"); });
+    assert.deepEqual(overtaken.calls, [], `${act} after another device wrote`);
+    assert.equal(overtaken.shown, "20");
+  }
+  env.dispose();
+});
+
+
 
 test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
   assert.deepEqual(shortValueOf(gitCarries, false), ["关", "Off"]);

@@ -6,16 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { verifyInstallSource } from "../../scripts/release-draft.mjs";
-import { BUILD_FILES, enabledConflict } from "../installer/editions.mjs";
+import { BUILD_FILES } from "../installer/editions.mjs";
 import { applyInstallPlan, planInstallPlugins } from "../orbit-core/build/install-lib.mjs";
 
 const orbitDir = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ID = "orbit";
 const USAGE = "Usage: node install.mjs <vault> [--from <dir>] [--config <name>] [--replace] [--enable] [--dry-run]";
-const LEGACY_REFUSAL = {
-  match: id => Boolean(enabledConflict("orbit", [id])),
-  message: id => `This vault has legacy Orbit plugin ${id} enabled: this version is for a new vault and the old plugins keep working. Nothing was installed.`,
-};
+const NEXT_STEP = "Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar.";
 
 function fail(message) {
   console.error(`Orbit in Obsidian installer: ${message}`);
@@ -83,7 +80,8 @@ try {
     replace,
     files: BUILD_FILES,
     enable,
-    refuseEnabled: LEGACY_REFUSAL,
+    refuseV001: true,
+    sharedListGuard: true,
   });
 
   const [result] = plan.results;
@@ -92,13 +90,21 @@ try {
   if (dryRun) {
     console.log(`Orbit in Obsidian (${result.version}) into ${path.resolve(vaultPath)}:`);
     for (const name of result.files) console.log(`  file    ${result.id}/${name}`);
-    console.log(`  community-plugins.json: ${plan.enableAdded.length ? `enable ${plan.enableAdded.join(" ")}` : "no change"}`);
+    const list = plan.sharedList ? "no change (this team shares its plugin list through Orbit Sync)"
+      : plan.enableAdded.length ? `enable ${plan.enableAdded.join(" ")}` : "no change";
+    console.log(`  community-plugins.json: ${list}`);
     console.log("Dry run: nothing was changed.");
     process.exit(0);
   }
 
   const installed = await applyInstallPlan(plan, { signal: cancellation.signal });
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
+  if (plan.sharedList) {
+    console.log("community-plugins.json was left unchanged because this team shares its plugin list through Orbit Sync.");
+    console.log("Next: stop sharing the active plugin list (or let a maintainer roll Orbit out), then enable Orbit in Settings > Community plugins.");
+  } else {
+    console.log(NEXT_STEP);
+  }
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }

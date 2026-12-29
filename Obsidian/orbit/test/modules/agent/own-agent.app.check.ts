@@ -222,7 +222,7 @@ const MARKED = "nine of them pay", passage: Steps = [
       await hand.key("Escape", "Escape", 27);
       await hand.until("closed", () => !document.querySelector(".orbit-dialog"));
     } else {
-      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .markdown-source-view .cm-sizer .cm-content');
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
     const marginPath = await hand.run(() => Boolean(document.querySelector(".orbit-margin")) && !document.querySelector('.workspace-leaf-content[data-type="orbit-comment.side"]'));

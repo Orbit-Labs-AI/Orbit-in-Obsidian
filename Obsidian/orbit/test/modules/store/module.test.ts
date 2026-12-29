@@ -338,13 +338,14 @@ test("store.state settings part emits item when healthy and todo when store issu
     const stopHealthy = draw(orbit.me, next => { lines = next; });
     await new Promise(resolve => setTimeout(resolve, 0));
     stopHealthy?.();
-    assert.equal(lines[0]?.kind, "item");
+    const toneOf = () => { const [line] = lines; return line?.kind === "state" ? line.tone : undefined; };
+    assert.equal(toneOf(), "good");
 
     healthy = false;
     const stopBroken = draw(orbit.me, next => { lines = next; });
     await new Promise(resolve => setTimeout(resolve, 0));
     stopBroken?.();
-    assert.equal(lines[0]?.kind, "todo");
+    assert.equal(toneOf(), "warn");
   } finally {
     await orbit.close();
   }

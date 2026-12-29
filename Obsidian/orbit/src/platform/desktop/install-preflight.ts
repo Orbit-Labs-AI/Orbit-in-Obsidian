@@ -34,7 +34,8 @@ async function entryKind(filePath: string): Promise<EntryKind> {
     if (stat.isFile()) return "file";
     return "other";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -44,7 +45,8 @@ async function readTextIfFile(filePath: string, kind: EntryKind): Promise<string
   try {
     return await readFile(filePath, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -71,6 +73,11 @@ export async function runInstallPreflight(
   }
 
   const topLevelNames = vaultKind === "folder" ? await readdir(vaultPath) : [];
+  const collaborationName = topLevelNames.find(name => name.toLowerCase() === "collaboration");
+  const collaborationDirKind = collaborationName ? await entryKind(path.join(vaultPath, collaborationName)) : null;
+  const collaborationStorePath = collaborationName && collaborationDirKind === "folder" ? path.join(vaultPath, collaborationName, "store.json") : null;
+  const collaborationStoreKind = collaborationStorePath ? await entryKind(collaborationStorePath) : null;
+  const collaborationStoreText = collaborationStorePath ? await readTextIfFile(collaborationStorePath, collaborationStoreKind) : null;
   const orbitPath = path.join(vaultPath, "Orbit");
   const orbitDirKind = vaultKind === "folder" ? await entryKind(orbitPath) : null;
   const orbitLogKind = orbitDirKind === "folder" ? await entryKind(path.join(orbitPath, "log")) : null;
@@ -97,6 +104,8 @@ export async function runInstallPreflight(
   const pluginIds = new Set<string>([
     "orbit",
     ...LEGACY_SUITE_IDS,
+    "orbit-service",
+    "orbit-core-service",
     ...(options.pluginIds ?? []),
     ...(options.expectedPluginIds ?? []),
   ]);
@@ -157,6 +166,7 @@ export async function runInstallPreflight(
     scopeFileText,
     plugins,
     ...(buildSources ? { buildSources } : {}),
+    ...(collaborationStorePath ? { collaborationStoreKind, collaborationStoreText } : {}),
   };
 
   return evaluateInstallPreflight(snapshot, options, PRODUCT_NAME);

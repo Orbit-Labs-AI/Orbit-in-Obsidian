@@ -49,19 +49,23 @@
   }
 
   .orbit-guide-help {
-    font-size: var(--orbit-side);
-    color: var(--orbit-soft);
-    min-block-size: 28px;
-    padding-inline: 6px;
-  }
-
-  .orbit-guide-help:hover {
-    color: var(--text-normal);
+    display: grid;
+    place-items: center;
+    inline-size: 24px;
+    block-size: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--orbit-soft, var(--text-muted));
+    --icon-size: 16px;
   }
 
   @media (hover: none) {
     .orbit-guide-help {
-      min-block-size: var(--orbit-target, 44px);
+      inline-size: 44px;
+      block-size: 44px;
+      margin: -10px;
     }
   }
 }
