@@ -106,6 +106,24 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.equal(await screen.run(() => document.querySelectorAll(".orbit-metric").length), 1);
   }));
 
+  for (const span of [1, 365]) test(`the other widgets share the period and offer their tables, including long folder names (${span})`, { timeout: 40_000, tags: ["metrics.hours", "metrics.folder-links", "metrics.score"] }, () => stand({
+    size: span === 1 ? [360, 780, true] : [1440, 900], input: { days: span },
+  }, async page => {
+    await page.press("自定义", ".orbit-page-tools");
+    for (const title of ["活跃时段", "关联文件夹", "活跃度"]) await page.press(title, ".orbit-chart-grid-offers");
+    await page.press("完成", ".orbit-page-tools");
+    const ids = ["sources", "folders", "keywords", "hours", "related", "score"];
+    await page.until("every widget", (ids: string[]) => ids.every(id => !!document.querySelector(`[data-tile="${id}"] :is(.orbit-bar-chart, .orbit-heatmap, .orbit-metric)`)), ids);
+    assert.deepEqual(await page.screen.run((ids: string[]) => ids.filter(id => {
+      const tile = document.querySelector<HTMLElement>(`[data-tile="${id}"]`)!;
+      return tile.scrollWidth > tile.clientWidth + 1;
+    }), ids), []);
+    assert.match((await page.tile("score"))!, /不代表工作质量/);
+    assert.match((await page.tile("hours"))!, /17:00/);
+    await page.screen.run(() => statistics.vault("empty"));
+    await page.until("the empty answer", () => !document.querySelector(".orbit-loading-state"));
+  }));
+
   test("the sentence names the time and what it is compared with; another time asks anew, and nothing is compared with days that weren't counted", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
     assert.equal(await page.says(), "最近30天，与之前的30天对比。");
     assert.deepEqual(await page.asked(), ["30 to today", "371 to today"]);
@@ -188,7 +206,9 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
 
   for (const lang of [undefined, "en"] as const) test(`alone no word speaks of others, with everything added (${lang ?? "zh"})`, { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({ ...lang && { lang } }, async page => {
     await page.press(lang ? "Customize" : "自定义", ".orbit-page-tools");
-    for (let left = 4; left > 0; left--) { await page.screen.click(await page.screen.at("[data-offer] button")); await page.until("one offer fewer", (left: number) => document.querySelectorAll("[data-offer]").length < left, left); }
+    const offers = await page.screen.run(() => document.querySelectorAll("[data-offer]").length);
+    assert.ok(offers >= 7);
+    for (let left = offers; left > 0; left--) { await page.screen.click(await page.screen.at("[data-offer] button")); await page.until("one offer fewer", (left: number) => document.querySelectorAll("[data-offer]").length < left, left); }
     assert.doesNotMatch(await page.screen.run(() => document.body.innerText), /成员|团队|同事|队友|分配|投票|\b(members?|teams?|colleagues?|assign(ed|ments?)|votes?)\b/i);
   }));
 

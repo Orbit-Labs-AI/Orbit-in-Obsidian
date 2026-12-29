@@ -71,6 +71,8 @@ Submit a note with `review.submit` (by an agent or via command/menu). A single h
 
 Open **Statistics** and choose a number below the chart to follow it over the last 7, 30, 90 or 365 days. Use the info button to see what counts. Select a day to see its figures; select it again or press Escape to return to the period. Open the summary below the chart for daily details. Under **More**, choose **Copy as CSV** or “All numbers”. The latter opens the full grid, where “Customize” lets you rearrange or hide items.
 
+“All numbers” includes writing sources, active folders and keywords. Select a folder bar to show it in the file list. Under “Customize”, add active hours, related folders or the activity score. Hours and keywords cover this device only. The score shows participation, with the daily limits and points beside it.
+
 The page and agents use [`metrics.list`](src/contracts/metrics.ts). For a weekly comparison, ask for `days: 7` and the metrics `metrics.words` and `task.done`. The preceding week appears only when it is covered. A blank cell or `null` means no measurement. Pass on `coverage.says` with the result. A note edited on several days counts once for the period. The team total excludes private records.
 
 ## Getting around

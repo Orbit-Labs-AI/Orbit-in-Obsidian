@@ -15,6 +15,7 @@ export interface Seen {
   define(metric: MetricId): Metric | undefined;
   /** Chooses a day for the whole page; the one that is chosen, or null, takes the choice back. */
   choose(day: Day | null): void;
+  openFolder(path: string): void;
   /** The metric that somebody chose for this widget, or its first one, and the word with which he changes it. */
   readonly metric: Metric;
   readonly choice: Child;

@@ -131,7 +131,7 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
     ...want.includes("score") && { score: scored(team, rows, previous, all) },
     ...folders && related && { folders: related.rankedFolders() },
     ...pairs && related && { pairs: related.rankedPairs() },
-    ...personal && want.includes("hours") && { hours: hours(list, personal) },
-    ...personal && want.includes("keywords") && { keywords: keywords(list.map(day => personal.terms.get(day) ?? []), { most: limits.keywords }) },
+    ...own && want.includes("hours") && { hours: personal ? hours(list, personal) : [] },
+    ...own && want.includes("keywords") && { keywords: personal ? keywords(list.map(day => personal.terms.get(day) ?? []), { most: limits.keywords, titled: !team }) : [] },
   };
 }

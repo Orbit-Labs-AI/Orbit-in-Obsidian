@@ -1,3 +1,5 @@
+import { scores } from "../../../../src/contracts/metrics.ts";
+import { scoreOf, scoreSeries, type Amounts } from "../../../../src/modules/metrics/score.ts";
 import type { Answer, Asked, History, MetricId } from "../../../../src/contracts/metrics.ts";
 import type { Day } from "../../../../src/kernel/index.ts";
 import { addDays, daysBetween } from "../../../../src/shared/day.ts";
@@ -34,6 +36,8 @@ const sum = (values: readonly (number | null)[]) => { const known = values.filte
 export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }: Asked, today: Day, vault: Vault): Answer {
   const last = to ?? today, from = addDays(last, 1 - days) as Day, list = Array.from({ length: days }, (_, at) => addDays(from, at) as Day), beforeFrom = addDays(from, -days) as Day;
   const covered = beforeFrom >= vault.since && !vault.missing?.some(day => day >= beforeFrom && day < from), missing = list.filter(day => day < vault.since || vault.missing?.includes(day)), estimated = list.filter(day => vault.estimated?.includes(day));
+  const headline = "f".repeat(60);
+  const work = list.map(day => Object.fromEntries(metrics.filter(id => !id.startsWith("metrics.vault")).map(id => [id, on(id, day, vault) ?? 0])) as Amounts);
   const standing: Readonly<Record<string, { n: number; parts?: readonly (readonly [string, string, string, number])[] }>> = vault.empty
     ? { "metrics.vault-notes": { n: 0 }, "metrics.vault-words": { n: 0 }, "task.open": { n: 0 }, "task.overdue": { n: 0 }, "review.waiting": { n: 0 }, "decision.open": { n: 0 } }
     : { "metrics.vault-notes": { n: 1_204 }, "metrics.vault-words": { n: 482_113 }, "task.open": { n: 34, parts: [["backlog", "待整理", "Backlog", 9], ["todo", "待办", "To do", 14], ["in-progress", "进行中", "In progress", 8], ["in-review", "待验收", "In review", 3], ["done", "已完成", "Done", 141], ["canceled", "已取消", "Canceled", 6]] }, "task.overdue": { n: 3 }, "review.waiting": { n: 2 }, "decision.open": { n: 1 } };
@@ -44,6 +48,11 @@ export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }:
       return { metric, value: sum(each), before: covered ? sum(list.map(day => on(metric, addDays(day, -days) as Day, vault))) : null, agents: metric.startsWith("metrics.") ? null : Math.floor((sum(each) ?? 0) / 5), ...also.includes("days") && { days: each } };
     }),
     ...also.includes("days") && { days: list },
+    ...also.includes("folders") && { folders: vault.empty ? [] : [{ folder: headline, notes: 3, own: days * 3, agent: 5, bulk: 0, outside: 1 }] },
+    ...also.includes("keywords") && { keywords: vault.empty ? [] : [{ word: "harbour", notes: 3 }, { word: "sailing", notes: 8 }] },
+    ...also.includes("pairs") && { pairs: vault.empty ? [] : [{ a: headline, b: "Notes", weight: days, by: { together: days } }] },
+    ...also.includes("hours") && { hours: vault.empty ? [] : Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => d === 2 && h === 17 ? 7 : 0)) },
+    ...also.includes("score") && { score: { ...scoreOf(work, scores.solo), ...scoreSeries(work, scores.solo, 0), before: covered ? 25 : null } },
     ...also.includes("now") && { now: metrics.filter(metric => metric in standing).map(metric => ({ metric, n: standing[metric]!.n, parts: (standing[metric]!.parts ?? []).map(([id, zh, en, n]) => ({ id, name: { zh, en }, n })) })) },
     coverage: {
       from: vault.since, missing, estimated, history: vault.history ?? "none", here: [], people: null,

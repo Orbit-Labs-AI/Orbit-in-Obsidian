@@ -24,6 +24,7 @@ export interface Subject {
   readonly who?: string;
   /** The definitions speak to the one person whose numbers these are. */
   readonly own: boolean;
+  readonly openFolder: (path: string) => void;
 }
 
 interface Look { readonly centre: string; readonly all: boolean; readonly days: number; readonly day: Day | null; readonly metrics: Readonly<Record<string, string>>; readonly from: string }
@@ -37,7 +38,7 @@ function lookOf(kept: unknown, input: Of<typeof openStatistics.input> | undefine
   };
 }
 
-export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, stay) => {
+export const page = ({ place, widgets, who, own, openFolder }: Subject): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(words.title);
     const { life, ground } = surface, { language } = ground.host, look = lookOf(screen.look, screen.input as Of<typeof openStatistics.input> | undefined), now = today(ground, life);
@@ -54,10 +55,10 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
     const some371 = needed(one => grid.value ? one.needs.year ? known(one.needs.metrics) : []
       : days.value === "365" && isFigure(one) ? known([...one.of, "metrics.notes", "metrics.active-days"]) : []);
     const listOf = <T extends string>(text: string) => text ? text.split(" ") as T[] : [];
-    const ask = (span: number, to: Day, metrics: string, also: string): Asked | null => { again.value; return metrics ? { ...who && { who }, days: span, to, metrics: listOf<MetricId>(metrics), also: listOf<Part>(also) } : null; };
+    const ask = (span: number, to: Day, metrics: string, also: string): Asked | null => { again.value; return metrics || also ? { ...who && { who }, days: span, to, metrics: listOf<MetricId>(metrics), also: listOf<Part>(also) } : null; };
     const period = surface.answer<Answer, Asked>(listMetrics, () => ask(Number(days.value), now.value as Day, some.value, also.value));
     const single = surface.answer<Answer, Asked>(listMetrics, () => day.value && ask(1, day.value, some.value, also.value));
-    const year = surface.answer<Answer, Asked>(listMetrics, () => ask(YEAR, now.value as Day, some371.value, "days"));
+    const year = surface.answer<Answer, Asked>(listMetrics, () => some371.value ? ask(YEAR, now.value as Day, some371.value, "days") : null);
     stay.on(recounted, () => { again.value += 1; });
     /** The day and its numbers change together: until they are there, everything stays as it was. */
     let last: { readonly day: Day | null; readonly answer: Answer | undefined } = { day: null, answer: undefined };
@@ -81,7 +82,7 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
       if (arranging.peek()) arranging.value = false; else if (day.peek()) day.value = null; else grid.value = false;
     });
 
-    const metricOf = (widget: Widget): Metric => { const ids = widget.choice ? known(widget.choice) : known(widget.needs.metrics); return metrics.value.get(widget.choice && ids.includes(pickOf(widget).value as MetricId) ? pickOf(widget).value : ids[0]!)!; };
+    const metricOf = (widget: Widget): Metric => { const ids = widget.choice ? known(widget.choice) : known(widget.needs.metrics); return metrics.value.get(widget.choice && ids.includes(pickOf(widget).value as MetricId) ? pickOf(widget).value : ids[0] ?? "metrics.words")!; };
     /** What was asked before a widget was added doesn't hold its numbers yet. */
     const holds = ({ needs }: Widget, answer: Answer) => known(needs.metrics).every(id => metrics.value.get(id)!.now || answer.figures.some(one => one.metric === id)) && needs.also.every(part => part === "people" || answer[part] !== undefined);
     const seenBy = (widget: Widget): Seen | null => {
@@ -89,7 +90,7 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
       if (!all || !answer || !holds(widget, all) || !holds(widget, answer)) return null;
       const metric = metricOf(widget), options = known(widget.choice ?? []).map(id => ({ id, label: nameOf(metrics.value.get(id)!) }));
       return {
-        period: all, shown: answer, year: year.value.value ?? null, day, choose, metric, define: id => metrics.value.get(id),
+        period: all, shown: answer, year: year.value.value ?? null, day, choose, openFolder, metric, define: id => metrics.value.get(id),
         choice: options.length > 0 && h(EditableWord, { name: words.metric, value: nameOf(metric), change: { options, value: pickOf(widget) } }),
       };
     };

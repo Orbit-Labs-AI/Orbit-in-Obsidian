@@ -23,7 +23,13 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
         return { shown: "offered" };
       },
     },
-    gives: { "metrics.main": page({ place: "metrics", widgets: alone(version), own: true, ...context.workspace.kind === "team" && { who: "me" } }) },
+    gives: { "metrics.main": page({
+      place: "metrics", widgets: alone(version, context.workspace.kind === "team"), own: true, ...context.workspace.kind === "team" && { who: "me" },
+      async openFolder(path) {
+        const ui = context.use(screens);
+        if (!await ui.openFolder?.(path)) toast(ui.here, { key: "metrics.folder", text: ["无法在文件列表中打开这个文件夹。", "This folder can’t be shown in the file list."] });
+      },
+    }) },
   };
 });
 

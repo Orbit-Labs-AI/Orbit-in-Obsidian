@@ -135,6 +135,7 @@ export interface Screens {
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
   readonly notes: Notes;
+  openFolder?(path: string): Promise<boolean>;
   /** Lets a module that could not start try it again, together with what it stands on: the act behind "Try again" beside such a failure. */
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */

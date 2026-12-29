@@ -103,6 +103,21 @@ export class Shell extends Component {
       get here() { return shell.here; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      async openFolder(path) {
+        const { vault, workspace } = shell.#plugin.app;
+        const folder = path ? vault.getFolderByPath(path) : vault.getRoot();
+        const leaf = workspace.getLeavesOfType("file-explorer")[0];
+        if (!folder || !leaf) return false;
+        await workspace.revealLeaf(leaf);
+        const view = leaf.view as typeof leaf.view & {
+          revealInFolder?(target: TAbstractFile): void;
+          fileItems?: Record<string, { setCollapsed?(closed: boolean): Promise<void> | void }>;
+        };
+        if (!view.revealInFolder) return false;
+        view.revealInFolder(folder);
+        await view.fileItems?.[folder.path]?.setCollapsed?.(false);
+        return true;
+      },
       stay: until => {
         if (!shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
