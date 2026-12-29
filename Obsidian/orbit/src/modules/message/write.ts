@@ -3,8 +3,8 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { ensureFile, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import {
-  concernOf, createFromOrbit, createMessage, drafts, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, setDraft, withdrawMessage,
-  type Message, type MessageKey, type Recipient,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, confirmCoSender, createFromOrbit, createMessage, drafts, endWaiting, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, messageWithdrawn, replyWaits, setDraft, waitOf, withdrawMessage,
+  type CoSender, type Message, type MessageKey, type Recipient,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx } from "../../kernel/index.ts";
@@ -26,12 +26,55 @@ const fieldLabels: Readonly<Record<string, Name>> = {
   names: messageFields.said,
   about: messageFields.about,
   days: messageFields.days,
+  coSenders: messageFields.from,
+  askReply: messageFields.to,
 };
 
 
 
 function canonicalRecipients(list: readonly Recipient[], alone: boolean): string {
   return JSON.stringify(list.map(one => recipientKey(one, alone)).sort());
+}
+
+function validateCoSenders(
+  raw: readonly CoSender[] | undefined,
+  by: By,
+  alone: boolean,
+): CoSender[] | undefined {
+  if (raw === undefined || raw.length === 0) return undefined;
+  if (alone) throw new Refusal("team-only", messageRefusals["team-only"]);
+  if (raw.length > limits.coSenders) throw new Refusal("too-many-senders", messageRefusals["too-many-senders"]);
+  const posterKey = by.agent ? `agent:${by.person}:${by.agent.id}` : `person:${by.person}`;
+  const seen = new Set<string>([posterKey]);
+  const out: CoSender[] = [];
+  for (const one of raw) {
+    if (!one.person.trim()) throw new Refusal("not-here", messageRefusals["not-here"]);
+    if (one.to === "agent" && !one.agent.trim()) throw new Refusal("not-here", messageRefusals["not-here"]);
+    const k = coSenderKey(one);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(one);
+  }
+  if (out.length > limits.coSenders) throw new Refusal("too-many-senders", messageRefusals["too-many-senders"]);
+  return out.length ? out : undefined;
+}
+
+function validateAskReply(
+  raw: readonly By["person"][] | undefined,
+  alone: boolean,
+): By["person"][] | undefined {
+  if (raw === undefined || raw.length === 0) return undefined;
+  if (alone) throw new Refusal("team-only", messageRefusals["team-only"]);
+  const seen = new Set<By["person"]>();
+  const out: By["person"][] = [];
+  for (const one of raw) {
+    if (!one.trim()) throw new Refusal("not-here", messageRefusals["not-here"]);
+    if (seen.has(one)) continue;
+    seen.add(one);
+    out.push(one);
+  }
+  if (out.length > limits.to) throw new Refusal("too-many", messageRefusals["too-many"]);
+  return out.length ? out : undefined;
 }
 
 function validateRecipients(
@@ -160,6 +203,8 @@ function firstDifference(
     readonly names: Message["said"]["names"];
     readonly about: readonly Key[];
     readonly days: number | undefined;
+    readonly coSenders: readonly CoSender[] | undefined;
+    readonly askReply: readonly By["person"][] | undefined;
   },
   alone: boolean,
 ): string | null {
@@ -173,6 +218,12 @@ function firstDifference(
   if (JSON.stringify(existing.said.names) !== JSON.stringify(next.names)) return "names";
   if (JSON.stringify([...existing.about].sort()) !== JSON.stringify([...next.about].sort())) return "about";
   if ((existing.days ?? null) !== (next.days ?? null)) return "days";
+  const oldCo = JSON.stringify((existing.coSenders ?? []).map(coSenderKey).sort());
+  const nextCo = JSON.stringify((next.coSenders ?? []).map(coSenderKey).sort());
+  if (oldCo !== nextCo) return "coSenders";
+  const oldAsk = JSON.stringify([...(existing.askReply ?? [])].sort());
+  const nextAsk = JSON.stringify([...(next.askReply ?? [])].sort());
+  if (oldAsk !== nextAsk) return "askReply";
   return null;
 }
 
@@ -198,28 +249,49 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         throw new Refusal("not-here", messageRefusals["not-here"]);
       }
       const to = validateRecipients(input.to, tx.by, alone, idReads, tx.by.agent !== undefined);
+      const coSenders = validateCoSenders(input.with, tx.by, alone);
+      const askReply = validateAskReply(input.askReply, alone);
       const title = deriveTitle(input.title, input.text);
       const about = resolveAbout(tx, context, register(), input.about, input.notes, names, input.text);
       const days = input.days;
+      const payload = {
+        to, title, said: { text: input.text, names }, about,
+        ...(days !== undefined && { days }),
+        ...(coSenders !== undefined && { coSenders }),
+        ...(askReply !== undefined && { askReply }),
+        automatic: false,
+      };
+      const seedReplyWaits = (messageKey: MessageKey) => {
+        if (!askReply?.length) return;
+        const at = new Date(context.now()).toISOString();
+        for (const target of askReply) {
+          const waitKey = waitOf(messageKey, target);
+          if (!tx.get(replyWaits, waitKey)) {
+            tx.create(replyWaits, { message: messageKey, person: target, status: "waiting", at }, { key: waitKey });
+          }
+        }
+      };
       if (input.sending) {
         const key = messageOf(input.sending, tx.by, alone);
         const existing = tx.get(messages, key);
         if (existing) {
-          const diff = firstDifference(existing, { by: tx.by, to, title, text: input.text, names, about, days }, alone);
+          const diff = firstDifference(existing, { by: tx.by, to, title, text: input.text, names, about, days, coSenders, askReply }, alone);
           if (diff) throw takenRefusal(diff);
           return { message: key, was: "already" as const };
         }
-        tx.create(messages, { to, title, said: { text: input.text, names }, about, ...(days !== undefined && { days }), automatic: false }, { key });
+        tx.create(messages, payload, { key });
+        seedReplyWaits(key);
         return { message: key, was: "posted" as const };
       }
-      const candidate = { by: tx.by, to, title, text: input.text, names, about, days };
+      const candidate = { by: tx.by, to, title, text: input.text, names, about, days, coSenders, askReply };
       for (const existing of tx.all(messages)) {
         if (existing.$.made.old) continue;
         if (firstDifference(existing, candidate, alone) === null) {
           return { message: existing.message, was: "already" as const };
         }
       }
-      const key = tx.create(messages, { to, title, said: { text: input.text, names }, about, ...(days !== undefined && { days }), automatic: false });
+      const key = tx.create(messages, payload);
+      seedReplyWaits(key);
       return { message: key, was: "posted" as const };
     },
 
@@ -249,6 +321,102 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         throw new Refusal("not-yours", messageRefusals["not-yours"]);
       }
       tx.delete(messages, message);
+      queueMicrotask(() => {
+        if (!context.signal.aborted) {
+          try { context.emit(messageWithdrawn, { message }); } catch {}
+        }
+      });
+    },
+
+    confirmCoSender(tx: Tx, input: Of<typeof confirmCoSender.input>) {
+      if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
+      const row = tx.get(messages, input.message);
+      if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
+      const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      const invited = (row.coSenders ?? []).find(one => {
+        if (tx.by.agent) return one.to === "agent" && mine(one.person, row.$.made) && one.agent === tx.by.agent.id;
+        return one.to === "person" && mine(one.person, row.$.made);
+      });
+      if (!invited) throw new Refusal("not-invited", messageRefusals["not-invited"]);
+      const sender = coSenderKey(invited);
+      const confirmKey = coSenderConfirmOf(row.message, sender);
+      const confirmed = input.confirm !== false;
+      const at = new Date(context.now()).toISOString();
+      if (tx.get(coSenderConfirms, confirmKey)) {
+        tx.change(coSenderConfirms, confirmKey, { confirmed, at });
+      } else {
+        tx.create(coSenderConfirms, { message: row.message, sender: invited, confirmed, at }, { key: confirmKey });
+      }
+      return { message: row.message, sender, confirmed };
+    },
+
+    acknowledgeMessage(tx: Tx, input: Of<typeof acknowledgeMessage.input>) {
+      if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
+      const row = tx.get(messages, input.message);
+      const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      if (!row || concernOf(row, tx.by, mine) === null) throw new Refusal("missing", messageRefusals.missing);
+      const ackKey = ackOf(row.message, tx.by.person);
+      if (tx.get(acknowledgements, ackKey)) return { message: row.message, was: "already" as const };
+      tx.create(acknowledgements, { message: row.message, person: tx.by.person, at: new Date(context.now()).toISOString() }, { key: ackKey });
+      return { message: row.message, was: "noted" as const };
+    },
+
+    askPeople(tx: Tx, input: Of<typeof askPeople.input>) {
+      if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
+      const row = tx.get(messages, input.message);
+      if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
+      const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      if (!mayWithdraw(row, tx.by, mine)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
+      const people = validateAskReply(input.people, false);
+      if (!people?.length) throw new Refusal("nobody", messageRefusals.nobody);
+      const at = new Date(context.now()).toISOString();
+      for (const target of people) {
+        const waitKey = waitOf(row.message, target);
+        const existing = tx.get(replyWaits, waitKey);
+        if (existing) {
+          tx.change(replyWaits, waitKey, { status: "waiting", endedBy: null, at });
+        } else {
+          tx.create(replyWaits, { message: row.message, person: target, status: "waiting", at }, { key: waitKey });
+        }
+      }
+      const waitingNow: By["person"][] = [];
+      for (const w of tx.all(replyWaits)) {
+        if (w.message === row.message && w.status === "waiting") waitingNow.push(w.person);
+      }
+      return { message: row.message, waiting: waitingNow.sort() };
+    },
+
+    endWaiting(tx: Tx, input: Of<typeof endWaiting.input>) {
+      if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
+      const row = tx.get(messages, input.message);
+      if (!row) throw new Refusal("missing", messageRefusals.missing);
+      const mine = mineOf(context.workspace.kind, tx.by.person, identity());
+      const isAuthor = mayWithdraw(row, tx.by, mine);
+      const at = new Date(context.now()).toISOString();
+      const targets: By["person"][] = [];
+      if (input.person !== undefined) {
+        if (!isAuthor && !mine(input.person, row.$.made)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
+        const waitKey = waitOf(row.message, input.person);
+        const existing = tx.get(replyWaits, waitKey);
+        if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+        targets.push(input.person);
+      } else if (isAuthor) {
+        for (const w of tx.all(replyWaits)) {
+          if (w.message === row.message && w.status === "waiting") targets.push(w.person);
+        }
+        if (!targets.length) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+      } else {
+        const selfKey = waitOf(row.message, tx.by.person);
+        const existing = tx.get(replyWaits, selfKey);
+        if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+        targets.push(tx.by.person);
+      }
+      const nextStatus = input.as ?? (isAuthor && !(targets.length === 1 && mine(targets[0]!, row.$.made)) ? "ended" : "replied");
+      for (const target of targets) {
+        const waitKey = waitOf(row.message, target);
+        tx.change(replyWaits, waitKey, { status: nextStatus, endedBy: tx.by.person, at });
+      }
+      return { message: row.message, ended: targets.sort() };
     },
 
     setDraft(tx: Tx, input: Of<typeof setDraft.input>) {

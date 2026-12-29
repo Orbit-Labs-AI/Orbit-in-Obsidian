@@ -6,14 +6,15 @@ The message board keeps what a person and their agents write to each other outsi
 
 | File | What it does |
 | --- | --- |
-| `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.get`, `message.list`, `message.withdraw`, `message.open`, `message.set-draft`), the board (`message.board`), the writing dialog (`message.new`), the detail item (`message.item`) and the inbox gift (`message.waiting`) |
-| `read.ts` | Scoped reading and paging (`message.list`, `message.get`) enforced strictly by `concernOf`, with live reference resolution and refusal on stale cursors |
-| `waiting.ts` | Gives unread messages addressed to the person to `inbox.waiting` so they stand in the Inbox until read and leave once marked read |
-| `write.ts` | Checks recipients, privacy and links, saves draft choices on this device, and handles withdrawal. One `sending` key or Orbit `matter` makes one message, even on retry. |
+| `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.get`, `message.list`, `message.withdraw`, `message.open`, `message.set-draft`, `message.confirm-co-sender`, `message.got-it`, `message.ask-people`, `message.end-waiting`), the board (`message.board`), the writing dialog (`message.new`), the note block (`message.block`), the detail item (`message.item`) and the inbox gift (`message.waiting`) |
+| `blocks.ts` | Registers the `messages` note block (`message.block`) so each reader sees only their own matching messages and opens one in the detail dialog |
+| `read.ts` | Scoped reading and paging (`message.list`, `message.get`) enforced strictly by `concernOf`, with live reference resolution, waiting filters, co-senders, Got it, and refusal on stale cursors |
+| `waiting.ts` | Gives unread messages, reply requests and pending co-sender invitations to `inbox.waiting` so they stand in the Inbox until handled |
+| `write.ts` | Checks recipients, co-senders, reply requests, privacy and links, saves draft choices on this device, records Got it acknowledgements, and handles withdrawal. One `sending` key or Orbit `matter` makes one message, even on retry. |
 | `compose.ts` | Opens the shared Markdown editor with `draftOf`, restores the recipients, title and days, and reports what is known about delivery without claiming anyone read the message |
-| `recipients.ts` | Combines agents on your devices with those seen in messages. You can also choose yourself. If only one agent is known, it is selected for you. |
-| `board.ts` | The message board view: day groups, folded *Written by me* and *Put away* groups, filter popover, search (including expired messages), and keyboard actions |
-| `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, and actions |
+| `recipients.ts` | Discovers solo recipients (your agents and yourself) and team recipients (everyone without agents, members, agents and `agents-of` patterns). |
+| `board.ts` | The message board view: Orbit release updates sharing Inbox read marks, day groups, folded *Written by me* and *Put away* groups, waiting and unread filters, search (including expired messages), and keyboard actions |
+| `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, confirmed co-senders, Got it, waiting status and actions |
 | `words.ts` | Bilingual labels, day grouping, Orbit device attribution, and verbatim `asWritten` formatting for legacy notices |
 
 Use “Write a message” on the board or in the command palette (`orbit:message.create`). The first words become the title unless you add one. “Advanced” lets you change how long the message stays on the board (1 to 90 days, default 30). After that you can still find it by search or a link.

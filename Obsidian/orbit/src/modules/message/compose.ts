@@ -11,7 +11,7 @@ import {
   type Life, type Words,
 } from "../../ui/index.ts";
 import {
-  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, recipientKey,
+  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey,
   type RecipientChoice,
 } from "./recipients.ts";
 import { nameOfWords, pair, words, type NamingContext } from "./words.ts";
@@ -154,7 +154,8 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       rememberRecipients(initialSeed);
 
       const computeChoices = (idReads: IdentityReads | undefined, rows: readonly Message[]): readonly RecipientChoice[] => {
-        const choices = discoverSoloRecipients({
+        const discover = alone ? discoverSoloRecipients : discoverTeamRecipients;
+        const choices = discover({
           me: stay.me,
           identity: idReads,
           history: rows,
@@ -166,10 +167,11 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       };
 
       const startChoices = computeChoices(identityNow.peek(), liveMessages.peek());
+      const normalizeForSpace = (r: Recipient) => alone ? normalizeSoloRecipient(r, stay.me) : r;
       const startTo = savedDraft
-        ? dedupeRecipients(savedDraft.to.map(r => normalizeSoloRecipient(r, stay.me)), alone)
+        ? dedupeRecipients(savedDraft.to.map(normalizeForSpace), alone)
         : inputTo?.length
-          ? dedupeRecipients(inputTo.map(r => normalizeSoloRecipient(r, stay.me)), alone)
+          ? dedupeRecipients(inputTo.map(normalizeForSpace), alone)
           : defaultRecipients(startChoices);
 
       const selectedIds = state<string[]>(startTo.map(r => recipientKey(r, alone)));

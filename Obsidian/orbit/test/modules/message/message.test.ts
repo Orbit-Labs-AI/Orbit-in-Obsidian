@@ -247,7 +247,7 @@ test("same sending from two solo devices with two person IDs makes one message, 
   assert.equal(toAgent2.out.message, toAgent1.out.message);
 });
 
-test("createFromOrbit deduplicates one matter across two devices regardless of wording and refuses agents", async () => {
+test("createFromOrbit deduplicates one matter across two devices regardless of wording and refuses agents", { tags: ["message.from-orbit"] }, async () => {
   const world = new World(14);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");
@@ -420,7 +420,7 @@ test("messageItemCode watches live and withdrawn messages, hides redundant text,
   stop2();
 });
 
-test("said.names referencing a private note is refused, and offline concurrent createFromOrbit converges to one message", async () => {
+test("said.names referencing a private note is refused, and offline concurrent createFromOrbit converges to one message", { tags: ["message.from-orbit"] }, async () => {
   const world = new World(18);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");

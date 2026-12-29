@@ -6,14 +6,15 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.get`、`message.list`、`message.withdraw`、`message.open`、`message.set-draft`）、消息板（`message.board`）、写消息弹窗（`message.new`）、详情条目（`message.item`）和收件箱供给（`message.waiting`） |
-| `read.ts` | 按 `concernOf` 严格过滤的分页列表与详情读取（`message.list`、`message.get`），实时解析关联项并拒绝失效游标 |
-| `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息，读过即从收件箱移出 |
-| `write.ts` | 校验收件人、私密范围与链接，在本机保存草稿选项，并处理撤回。同一个 `sending` 键或 Orbit 事件（`matter`）即使重试也只生成一条消息。 |
+| `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.get`、`message.list`、`message.withdraw`、`message.open`、`message.set-draft`、`message.confirm-co-sender`、`message.got-it`、`message.ask-people`、`message.end-waiting`）、消息板（`message.board`）、写消息弹窗（`message.new`）、笔记块（`message.block`）、详情条目（`message.item`）和收件箱供给（`message.waiting`） |
+| `blocks.ts` | 注册 `messages` 笔记块（`message.block`），每位读者仅看到自己的匹配消息，点击后在详情弹窗打开 |
+| `read.ts` | 按 `concernOf` 严格过滤的分页列表与详情读取（`message.list`、`message.get`），实时解析关联项、等待筛选、共同发送者与“知道了”，并拒绝失效游标 |
+| `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息、待回复邀请与待确认共同发送者，处理后即移出收件箱 |
+| `write.ts` | 校验收件人、共同发送者、请人回复、私密范围与链接，在本机保存草稿选项，记录“知道了”确认并处理撤回。同一个 `sending` 键或 Orbit 事件（`matter`）即使重试也只生成一条消息。 |
 | `compose.ts` | 使用 `draftOf` 打开通用 Markdown 编辑器，恢复收件人、标题和显示天数；只报告已知的送达情况，不声称对方已读 |
-| `recipients.ts` | 汇集你各台设备上的 Agent 和消息里出现过的 Agent。你也可以选自己。如果只知道一个 Agent，弹窗会自动选中它。 |
-| `board.ts` | 消息板视图：按天分组、默认折叠的“我写的”和“已收起”分组、筛选弹层、搜索（含已不在消息板上显示的历史消息）及键盘操作 |
-| `item.ts` | 对接 `detail.items`，在通用详情弹窗中打开消息，展示完整 Markdown 正文、关联的笔记/任务/决策以及快捷操作 |
+| `recipients.ts` | 汇集个人收件人（你的 Agent 和自己）以及团队收件人（不含 Agent 的所有成员、成员、Agent 与 `agents-of` 范围）。 |
+| `board.ts` | 消息板视图：与收件箱共用已读标记的 Orbit 版本更新、按天分组、默认折叠的“我写的”和“已收起”分组、等待与未读筛选、搜索（含已不在消息板上显示的历史消息）及键盘操作 |
+| `item.ts` | 对接 `detail.items`，在通用详情弹窗中打开消息，展示完整 Markdown 正文、关联的笔记/任务/决策、已确认的共同发送者、“知道了”、等待状态以及快捷操作 |
 | `words.ts` | 双语文本、按天分组、Orbit 设备署名以及旧版记录 `asWritten` 的原样展示 |
 
 在消息板或命令面板中选择“写消息”（`orbit:message.create`）。不另加标题时，正文开头就是标题。在“高级”里可以调整消息在消息板上的显示天数（1 到 90 天，默认 30 天）。到期后仍可通过搜索或链接找到消息。

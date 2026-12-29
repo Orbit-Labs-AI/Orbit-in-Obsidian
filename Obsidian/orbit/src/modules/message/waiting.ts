@@ -3,7 +3,7 @@ import { act, openItem } from "../../contracts/detail.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { limits as inboxLimits, readMarkState, type Found, type WaitingSource } from "../../contracts/inbox.ts";
-import { concernOf, itemsOf, markedAs, messages } from "../../contracts/message.ts";
+import { coSenderConfirmOf, coSenderConfirms, coSenderKey, concernOf, itemsOf, markedAs, messages, replyWaits, waitOf } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
@@ -58,7 +58,16 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
         if (row.asWritten && !row.asWritten.sure) continue;
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
-        if (state.read) continue;
+        const waitingReply = !alone && !look.by.agent && look.get(replyWaits, waitOf(row.message, look.by.person))?.status === "waiting";
+        const pendingCoSender = !alone && (row.coSenders ?? []).some(one => {
+          const matches = look.by.agent
+            ? one.to === "agent" && mine(one.person, row.$.made) && one.agent === look.by.agent.id
+            : one.to === "person" && mine(one.person, row.$.made);
+          if (!matches) return false;
+          return look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed !== true;
+        });
+        if (state.away) continue;
+        if (state.read && !waitingReply && !pendingCoSender) continue;
         const author = authorOf(row.$.made);
         const snippet = bodyStart(row);
         entries.push({

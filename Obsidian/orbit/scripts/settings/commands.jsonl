@@ -30,8 +30,8 @@
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}
 {"id":"lifecycle.archive","name":{"zh":"归档这篇笔记","en":"Archive this note"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
 {"id":"lifecycle.restore","name":{"zh":"恢复这篇归档的笔记","en":"Restore this archived note"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
-{"id":"message.create","name":{"zh":"写消息","en":"Write a message"},"when":"solo"}
-{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"solo"}
+{"id":"message.create","name":{"zh":"写消息","en":"Write a message"}}
+{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
