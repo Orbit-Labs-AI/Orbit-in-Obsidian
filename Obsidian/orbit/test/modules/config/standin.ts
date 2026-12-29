@@ -106,7 +106,7 @@ export function createStandinStay(options: StandinOptions = {}): {
     const lockStamp = locked.get(of.id);
     const teamVal = teamSuggested.get(of.id);
     if (lockStamp && workspace.kind === "team") {
-      const value = (stored.get(of.id)?.value ?? teamVal ?? of.normal) as T;
+      const value = (teamVal ?? stored.get(of.id)?.value ?? of.normal) as T;
       return { value, from: "team", locked: true, wrote: lockStamp };
     }
     const entry = stored.get(of.id);
@@ -187,12 +187,14 @@ export function createStandinStay(options: StandinOptions = {}): {
       const refused = options.refuse?.(id, value);
       if (refused) throw refused;
       const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
-      if (scope === "team" && lock === true) {
-        locked.set(id, stamp);
-        stored.set(id, { value, from: "team", wrote: stamp });
-      } else if (scope === "team" && lock === false) {
-        locked.delete(id);
-        stored.set(id, { value, from: "team", wrote: stamp });
+      if (scope === "team") {
+        if (value === null) {
+          teamSuggested.delete(id);
+          locked.delete(id);
+        } else {
+          teamSuggested.set(id, value);
+          if (lock === true) locked.set(id, stamp); else locked.delete(id);
+        }
       } else if (value === null) {
         stored.delete(id);
       } else {
@@ -210,7 +212,10 @@ export function createStandinStay(options: StandinOptions = {}): {
     stay,
     stats,
     setRemote(id, value, scope = "team", lockStamp) {
-      if (lockStamp) locked.set(id, lockStamp);
+      if (lockStamp) {
+        locked.set(id, lockStamp);
+        teamSuggested.set(id, value);
+      }
       stored.set(id, { value, from: scope, wrote: lockStamp ?? null });
       persist();
       notifySetting(id);

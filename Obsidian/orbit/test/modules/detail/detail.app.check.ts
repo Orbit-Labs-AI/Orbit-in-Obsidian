@@ -212,19 +212,19 @@ const judged: typeof steps = [
     const [task] = (await call("task.create", { title: "Plan", description: "Original" }) as any).tasks;
     await apart(task, [["Plan for the printer", "Written on the Mac: the plates go first."], ["Plan for the harbour", "Written on the tablet: the maps go first."]]);
     await call("detail.open", { item: task });
-    await says("Title has two versions");
-    await says("Description has two versions");
+    await says("Two versions of the title");
+    await says("Two versions of the description");
     await hand.until("both texts stand there", () => ["on the Mac", "on the tablet"].every(words => document.querySelector(".orbit-dialog")!.textContent!.includes(words)));
     await hand.picture("versions");
-    const shown = await field(task, "title"), choose = async (bar: string, words: string) => {
-      await hand.reach(`the way out of "${bar}"`, (bar: string, words: string) => {
+    const shown = await field(task, "title"), choose = async (bar: string, which: number) => {
+      await hand.reach(`the way to keep one version of "${bar}"`, (bar: string, which: number) => {
         const at = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-alert-bar")].find(one => one.textContent!.includes(bar));
-        return [...at?.querySelectorAll<HTMLElement>("button") ?? []].find(one => one.innerText.trim() === words);
-      }, bar, words);
+        return [...at?.querySelectorAll<HTMLElement>("button") ?? []].filter(one => one.innerText.trim() === "Keep this one")[which];
+      }, bar, which);
       await hand.until("it is chosen", (bar: string) => !document.querySelector(".orbit-dialog")!.textContent!.includes(bar), bar);
     };
-    await choose("Title has two versions", "Take the other one");
-    await choose("Description has two versions", "Keep the one here");
+    await choose("Two versions of the title", 1);
+    await choose("Two versions of the description", 0);
     assert.notEqual(await field(task, "title"), shown);
     await hand.picture("chosen");
     await hand.press("done", "Done");
@@ -293,14 +293,15 @@ const checkTwoVersions = async (lang: "zh" | "en", pic: string) => {
     : [["Chapter 3: 28 wader captions and three plates", "Written on desk: plates first."], ["Chapter 3: 28 wader captions, plates and Latin names", "Written on tablet: map first."]]);
   await call("detail.open", { item: task });
   await hand.until("task dialog stands without welcome", (s: string) => !document.querySelector(".orbit-setting-sheet") && !!document.querySelector(s), TASK_DIALOG);
-  await says(zh ? "标题有两个版本" : "Title has two versions");
+  const heading = zh ? "标题有两个版本" : "Two versions of the title";
+  await says(heading);
   const pair = zh ? ["在电脑上", "在平板上"] : ["Written on desk", "Written on tablet"];
   await hand.until("both texts stand there", (s: string, pair: readonly string[]) => pair.every(w => document.querySelector(s)!.textContent!.includes(w)), TASK_DIALOG, pair);
   await hand.picture(pic);
   assert.deepEqual(await overflow(), []);
-  const take = zh ? "换成另一个" : "Take the other one";
-  await hand.press("take the other", take);
-  await hand.until("one version question is left", (s: string, take: string) => document.querySelector<HTMLElement>(s)!.innerText.split(take).length === 2, TASK_DIALOG, take);
+  const keep = zh ? "保留这个" : "Keep this one";
+  await hand.press("keep one version", keep);
+  await hand.until("one version question is left", (s: string, heading: string) => [...document.querySelectorAll<HTMLElement>(s + " .orbit-alert-bar")].filter(one => one.textContent!.includes(heading)).length === 1, TASK_DIALOG, heading);
   await closeTask();
 };
 const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonly title: number; readonly desc: number; readonly estimate: number; readonly step: number; readonly blank: number; readonly subtask: number }): typeof steps => {
