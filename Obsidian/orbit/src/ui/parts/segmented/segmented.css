@@ -65,6 +65,7 @@
 
   .orbit-segmented[data-along="row"] .orbit-segmented-name {
     display: inline-block;
+    vertical-align: top;
   }
 
   .orbit-segmented[data-along="row"] .orbit-segmented-name::before,
