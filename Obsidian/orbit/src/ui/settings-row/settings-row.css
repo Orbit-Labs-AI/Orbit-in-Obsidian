@@ -40,17 +40,6 @@
     font-size: var(--orbit-text);
   }
 
-  .orbit-setting-intro[data-lead] {
-    color: var(--orbit-ink);
-    font-weight: 600;
-  }
-
-  @supports (text-wrap: pretty) {
-    .orbit-setting-intro[data-lead] {
-      text-wrap: pretty;
-    }
-  }
-
   .orbit-settings-row .orbit-root {
     block-size: auto;
   }
@@ -131,10 +120,6 @@
   .orbit-setting-find-results {
     gap: 16px;
     margin-block-start: 10px;
-  }
-
-  .orbit-setting-find-results:empty {
-    display: none;
   }
 
   .orbit-setting-found-where,
@@ -264,10 +249,6 @@
     font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-setting-item-beside[data-waits] {
-    color: var(--orbit-warn);
   }
 
   .orbit-setting-item-acts {

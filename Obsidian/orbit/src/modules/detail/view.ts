@@ -149,6 +149,7 @@ export class PageView extends View {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
     const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
+    if (!base.text && field.in === "text" && (this.otherAccount || !field.write || !page.may(name))) return undefined;
     if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {

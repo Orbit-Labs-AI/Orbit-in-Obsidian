@@ -1,5 +1,6 @@
 @layer orbit.base, orbit.parts, orbit.user;
 @import "./base.css";
+@import "./defaults.css";
 @import "./stem.css";
 @import "./parts/editable-word/editable-word.css";
 @import "./parts/sentence-pattern/sentence-pattern.css";
@@ -64,6 +65,7 @@
 @import "./parts/thread/thread.css";
 @import "./parts/margin/margin.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./shared.css";
 @import "./contrast.css";
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
@@ -77,5 +79,4 @@
 @import "../modules/mention/buttons.css";
 @import "../modules/lint/styles.css";
 @import "../modules/embed/link.css";
-@import "../modules/template/styles.css";
 @import "../modules/component/styles.css";

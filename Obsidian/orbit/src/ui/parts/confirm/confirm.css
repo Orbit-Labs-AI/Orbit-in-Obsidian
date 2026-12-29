@@ -1,10 +1,4 @@
 @layer orbit.parts {
-  .orbit-confirm-cover {
-    position: absolute;
-    inset: 0;
-    background: var(--orbit-cover);
-  }
-
   .orbit-confirm {
     position: absolute;
     inset: var(--orbit-room-top, 0px) var(--orbit-room-right, 0px) var(--orbit-room-bottom, 0px) var(--orbit-room-left, 0px);
@@ -34,10 +28,6 @@
     font-size: var(--orbit-part);
     font-weight: 600;
     line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-confirm-says {
     overflow-wrap: anywhere;
   }
 

@@ -677,6 +677,7 @@ test("a read-only text part without an empty hint appears only while it has word
   await change(key!, { description: "" });
   await world.run();
   deepStrictEqual(view.arranged.value.centre, []);
+  strictEqual(view.part(page.parts.find(one => one.name === "description")!), undefined);
   await world.finish(page.leave());
 });
 
