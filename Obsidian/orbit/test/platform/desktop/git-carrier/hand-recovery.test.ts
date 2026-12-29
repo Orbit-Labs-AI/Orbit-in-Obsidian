@@ -100,7 +100,7 @@ test("a restart at each hand-commit boundary retains staged bytes and publishes 
 });
 
 test("a running operation, a staged edit, another checkout or a linked worktree keeps ownership of the branch and index", { tags }, async t => {
-  const { add, home, open } = await shared(t);
+  const { add, home, open, at } = await shared(t);
   const a = await add("Anne");
   await a.now();
   await a.stop();
@@ -136,6 +136,8 @@ test("a running operation, a staged edit, another checkout or a linked worktree 
     const active = await open("Anne");
     const state = await active.now();
     await active.stop();
+    if (kind === "linked" && await at(join(home, "same branch"), "rev-parse", "HEAD") !== head)
+      problems.push("linked: the other checkout now has a different HEAD");
     if (await tip(a) !== head) problems.push(kind + ": moved HEAD");
     if (await index(a) !== staged) problems.push(kind + ": changed the index");
     if (await a.git("branch", "--show-current") !== branch) problems.push(kind + ": changed checkout");
