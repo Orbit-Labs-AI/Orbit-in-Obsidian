@@ -1,6 +1,7 @@
 import { anchorModule, anchors, createAnchor, passages as anchorPassages, selection as anchorSelection, type AnchorKey, type Evidence, type FileKey, type PersonId } from "./anchor.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileRegister } from "./document.ts";
 import { managedNotes, noteRegions } from "./docmodel.ts";
+import { itemRules } from "./comment-items.ts";
 import { itemSources } from "./search.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { followers, followWords } from "./compose-follow.ts";
@@ -13,7 +14,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, dialog, digest, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Tx, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, parts as itemParts, unitOf } from "./detail.ts";
 import { clipboard } from "./services.ts";
@@ -335,6 +336,24 @@ export const taskPassagesDialog = dialog({
     title: maybe(text(limits.title)),
   }),
 });
+const sourceKey = new WeakMap<Tx, TaskKey>();
+
+export const taskKeyForCreation = (tx: Tx) => sourceKey.get(tx);
+
+export function taskFromMention(tx: Tx, source: string, input: Of<typeof createTask.input>) {
+  let generation = 0;
+  for (;;) {
+    const task: TaskKey = `task:mention-${digest(JSON.stringify([source, tx.by.person, generation++]))}`;
+    if (tx.visible.get(tasks, task)) return { task, reused: true };
+    if (tx.visible.fate(tasks, task) === "deleted") continue;
+    sourceKey.set(tx, task);
+    try {
+      return { task: tx.do(createTask, input).tasks[0]!, reused: false };
+    } finally {
+      sourceKey.delete(tx);
+    }
+  }
+}
 
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",
@@ -823,7 +842,7 @@ const f = tasks.fields, givenTo = each(assignee, limits.members, one => one.pers
 export const taskItem = on.item({
   name: { zh: "任务", en: "Task" }, icon: "circle-check",
   fields: {
-    title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "" } }, [revision]) }),
+    title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision, names }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "", ...names && { names } } }, [revision]) }),
     project: on.field(f.project, { name: taskFields.project, icon: "folder", in: "path", make: { act: name => act(createProject, { name }, []), made: ({ project }: Of<typeof createProject.output>) => project }, write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
     parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
     assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, fits: (all, workspace) => workspace === "team" || all.every(one => one.to === "agent"), write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
@@ -837,7 +856,7 @@ export const taskItem = on.item({
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
-    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision, was }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") }, ...(was !== undefined && { descriptionDigest: digest(was) }) }, [revision]) }),
+    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision, was, names }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? ""), ...names && { names } }, ...(was !== undefined && { descriptionDigest: digest(was) }) }, [revision]) }),
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
     related: on.field(f.related, { name: taskFields.related, in: "rows" }),
     files: on.field(f.files, { name: taskFields.files, in: "rows" }),
@@ -995,6 +1014,7 @@ export const taskModule = contract({
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
     give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
+    give(itemRules, { id: "task.talk", feature: "comment.in-item", data: { kind: "task" } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {

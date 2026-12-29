@@ -1,6 +1,6 @@
 import { createAnchor, passages as anchorPassages, quoteOf, type AnchorKey, type Evidence, type FileKey, type PersonId } from "../../contracts/anchor.ts";
 import {
-  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, taskKeyForCreation, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister } from "../../contracts/document.ts";
@@ -173,7 +173,7 @@ export function writes(work: Work): Writes {
     });
   }
 
-  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, attached?: { readonly passages: readonly Passage[]; readonly askedBy: PersonId | null; readonly key?: TaskKey }) {
+  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, attached?: { readonly passages: readonly Passage[]; readonly askedBy: PersonId | null; readonly key?: TaskKey }, fixed?: TaskKey) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     const mine = !!personal || !!parent && (parent.$?.private ?? tx.private);
@@ -191,7 +191,7 @@ export function writes(work: Work): Writes {
       ...(attached && { passages: attached.passages }),
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    }, { private: mine, ...(attached?.key && { key: attached.key }) });
+    }, { private: mine, ...attached?.key ? { key: attached.key } : fixed ? { key: fixed } : {} });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }
@@ -307,7 +307,7 @@ export function writes(work: Work): Writes {
           return { tasks: keys, due: made.due };
         }
         const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
-        const key = make(tx, draft, targetParent, undefined, resolvedPassages ? { passages: resolvedPassages, askedBy: plan?.askedBy ?? null } : undefined);
+        const key = make(tx, draft, targetParent, undefined, resolvedPassages ? { passages: resolvedPassages, askedBy: plan?.askedBy ?? null } : undefined, taskKeyForCreation(tx));
         const made = need(tx, key);
         const next = append(tx, made);
         const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];

@@ -212,7 +212,7 @@ export class VaultDevice extends Device {
   readonly vault: VaultFiles;
   #bridgeContext: Context | undefined;
 
-  constructor(world: World, extraModules: readonly Module[] = [], person = "ada") {
+  constructor(world: World, extraModules: readonly Module[] = [], person = "ada", register = documentEntry) {
     let bridgeModule: Module | undefined;
     const setBridge = (ctx: Context | undefined) => {
       this.#bridgeContext = ctx;
@@ -229,7 +229,7 @@ export class VaultDevice extends Device {
         }),
       }),
     };
-    super(world, [bridgeModule, documentEntry, ...extraModules], person);
+    super(world, [bridgeModule, register, ...extraModules], person);
     this.vault = new VaultFiles(
       () => this.clock.now(),
       change => {

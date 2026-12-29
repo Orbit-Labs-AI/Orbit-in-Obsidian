@@ -100,7 +100,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     this.#standIns = new StandInRegistry(error => this.#pluginHost.report(error));
     this.#pasting = new PastingRegistry(error => this.#pluginHost.report(error));

@@ -267,7 +267,7 @@ export class Orbit {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
       } else {
         this.#answers.refresh(act, local);
-        if (rights.size && act.do.some(c => rights.has(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
+        if (act.do.some(c => rights.has(c.in) || this.#gate.changesSight(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
       }
       if (!local && act.erase) {
         const notice = { act: act.act, scope: (this.store.privateAct(act.act) ? "private" : "shared") as "private" | "shared", targets: act.erase, at: act.at as Moment };
@@ -285,7 +285,8 @@ export class Orbit {
     this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#voices.bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     this.#voices = new Voices(person, this.work, act => this.store.origin(act), caller => this.#speaker(caller));
-    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller), (owner, act) => (owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act));
+    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller),
+      (owner, act) => !!(owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
@@ -838,7 +839,6 @@ export class Orbit {
     };
     return this.#voices.give(Object.freeze(stay), cause);
   }
-
 
 
 

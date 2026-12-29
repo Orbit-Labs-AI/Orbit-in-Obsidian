@@ -457,7 +457,7 @@ export function others(context: Context, session: Session) {
         if (ask.before && (at > ask.before.at || (at === ask.before.at && row.news >= ask.before.line))) continue;
         lines.push({
           line: row.news, at, by: null, from: "outside", event: `forge.${row.kind}`, says: newsKinds[row.kind],
-          item, path: null, title: titleOf(row, 300),
+          item, part: null, place: null, path: null, title: titleOf(row, 300),
           under: row.repository, times: 1, first: null, concerns: true,
           fresh: Boolean(ask.visit && at > ask.visit.at), private: true,
         });

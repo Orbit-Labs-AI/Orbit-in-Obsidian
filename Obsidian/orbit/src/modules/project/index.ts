@@ -1,3 +1,4 @@
+import { talk } from "./talk.ts";
 import { foundProjects } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
 import { connectProject, createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
@@ -76,6 +77,7 @@ export default implement(projectModule, context => {
         ...(row.formerNames.length ? { also: row.formerNames } : {}),
       })));
     }),
+    "project.talk": talk,
     "project.found": foundProjects(context),
     "project.item": page(context, asked), "project.menu": menu.fits,
     "project.old": oldProjects(context), "project.reference": projectReferences(context),

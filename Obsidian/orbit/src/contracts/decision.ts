@@ -1,4 +1,5 @@
-import { happened } from "./activity.ts";
+import { itemRules } from "./comment-items.ts";
+import { happened } from "./happened.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { itemSources } from "./search.ts";
@@ -657,6 +658,7 @@ export const decisionModule = contract({
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     way("menu", requestDecision, { at: "editor", group: "open", icon: "scale" }),
     give(triggers, { id: "decision.slash", feature: "decision.quick", data: { opens: "/", where: ["note"], order: 160 } }),
+    give(itemRules, { id: "decision.talk", feature: "comment.in-item", data: { kind: "decision" } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     { ...way("menu", quickDecision, { id: "decision.turn-into", at: "editor", group: "change", icon: "vote", when: { workspace: "team" }, name: { zh: "把列表变成投票", en: "Turn into a vote" } }), feature: "decision.start-end" },
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),

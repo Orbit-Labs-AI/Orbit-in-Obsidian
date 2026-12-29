@@ -199,6 +199,7 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
   const fakeEye = {
     nameOf: (id: string) => me.nameOf(id),
     all: () => [sharedRow, privateRow],
+    may: (_: unknown, input: { folder: string }) => input.folder === "Members" ? { yes: true } : { yes: false, code: "locked", says: { en: "Locked", zh: "已锁定" } },
   } as unknown as typeof me
 
   const { vault, store } = fakeVault({ "Members/ada board.md": "existing content" })
@@ -216,6 +217,8 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
     (error: unknown) => error instanceof Refusal && error.code === "team-only",
   )
 
+  await rejects(runCreateMemberNote(teamCtx, { person: "person:ada", folder: "Locked" }, fakeEye), { code: "locked" })
+  strictEqual(store.size, 1)
   const created = await runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada", folder: "Members" }, fakeEye)
   strictEqual(created.path, "Members/Ada Board 2.md")
   strictEqual(store.get("Members/ada board.md"), "existing content")

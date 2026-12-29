@@ -4,7 +4,9 @@ import * as obsidian from "obsidian";
 import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { noteLock } from "../../contracts/access.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
+import { createNoteLock } from "./note-lock.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
 import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
 import { bundledSkillTexts } from "../skills.ts";
@@ -176,6 +178,7 @@ interface HostServicesOptions {
   readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
+  readonly watchEditors: (refresh: () => void) => () => void;
   readonly app: App;
   readonly language: () => "zh" | "en";
   readonly person?: string;
@@ -353,6 +356,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
     offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
     offer<NoteLinks>(noteLinks, linksWithRepair),
     offer<Copies>(copies, copiesSvc),

@@ -13,7 +13,7 @@ type Ask = (operation: Operation, input: unknown, caller: Caller) => PromiseLike
 class Answer {
   readonly #work: Work;
   readonly #ask: (caller: Pick<Caller, "hops" | "signal" | "observe">) => PromiseLike<Done<unknown>>;
-  readonly #hidden: ((act: Act) => boolean) | undefined;
+  readonly #hidden: (act: Act) => boolean;
   readonly #readers = new Set<Reader>();
   readonly #end = new AbortController();
   #reads = new Set<string>();
@@ -21,7 +21,11 @@ class Answer {
   #queued: Act | undefined;
   #current: Parameters<Reader> | undefined;
 
-  constructor(work: Work, ask: (caller: Pick<Caller, "hops" | "signal" | "observe">) => PromiseLike<Done<unknown>>, hidden?: (act: Act) => boolean) { this.#work = work; this.#ask = ask; this.#hidden = hidden; }
+  constructor(work: Work, ask: (caller: Pick<Caller, "hops" | "signal" | "observe">) => PromiseLike<Done<unknown>>, hidden: (act: Act) => boolean) {
+    this.#work = work;
+    this.#ask = ask;
+    this.#hidden = hidden;
+  }
 
   add(reader: Reader): void {
     this.#readers.add(reader);
@@ -37,8 +41,11 @@ class Answer {
   }
 
   refresh(act?: Act, local = false, force = false): void {
-    if (!force && act && this.#used("*") && this.#hidden?.(act)) return;
-    if (!force && act && !this.#used("*") && !act.do.some(c => this.#used(c.in) || this.#used(c.in + "/" + c.id))) return;
+    if (!force && act) {
+      const log = this.#used("*");
+      if (log && this.#hidden(act)) return;
+      if ((local || !log) && !act.do.some(c => this.#used(c.in) || this.#used(c.in + "/" + c.id))) return;
+    }
     if (local) this.#queued = pendingReceipt(this.#queued, act);
     this.#work.frame(this, () => {
       if (this.#readers.size) this.#run(this.#queued ?? act, !!this.#queued || local);
@@ -65,18 +72,21 @@ class Answer {
 export class Answers {
   readonly #work: Work;
   readonly #ask: Ask;
-  readonly #hidden: ((owner: Caller, act: Act) => boolean) | undefined;
+  readonly #hidden: (owner: Caller, act: Act) => boolean;
   readonly #all = new Map<string, Answer>();
 
-  constructor(work: Work, ask: Ask, hidden?: (owner: Caller, act: Act) => boolean) { this.#work = work; this.#ask = ask; this.#hidden = hidden; }
+  constructor(work: Work, ask: Ask, hidden: (owner: Caller, act: Act) => boolean) {
+    this.#work = work;
+    this.#ask = ask;
+    this.#hidden = hidden;
+  }
 
   refresh(act?: Act, local = false, force = false): void { for (const answer of this.#all.values()) answer.refresh(act, local, force); }
 
   watch(owner: Caller, operation: Operation, input: unknown, reader: Reader, signal: AbortSignal): void {
     if (operation.does !== "read") throw new Refusal("invalid", "only reads can be watched");
     const key = canonical([owner.by, owner.via, owner.run?.id ?? null, operation.id, input]);
-    const hidden = this.#hidden ? (act: Act) => this.#hidden!(owner, act) : undefined;
-    const answer = slot(this.#all, key, () => new Answer(this.#work, turn => this.#ask(operation, input, { ...owner, hops: owner.hops ?? 0, ...turn }), hidden));
+    const answer = slot(this.#all, key, () => new Answer(this.#work, turn => this.#ask(operation, input, { ...owner, hops: owner.hops ?? 0, ...turn }), act => this.#hidden(owner, act)));
     answer.add(reader);
     signal.addEventListener("abort", () => { if (answer.drop(reader)) this.#all.delete(key); }, { once: true });
   }

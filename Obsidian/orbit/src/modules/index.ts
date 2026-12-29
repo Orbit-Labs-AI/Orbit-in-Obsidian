@@ -1,4 +1,5 @@
 import { accessModule, recordRule } from "../contracts/access.ts";
+import { activityModule } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
@@ -36,7 +37,7 @@ import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
-import { mentionModule } from "../contracts/mention.ts";
+import { mentionLinks, mentionModule } from "../contracts/mention.ts";
 import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
 import { countKey, days, metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
@@ -55,6 +56,7 @@ import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeProject } from "./project/rights.ts";
@@ -91,6 +93,7 @@ const forgottenRule = recordRule(forgotten, (change, by) => {
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
+  { of: activityModule, load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },
@@ -129,7 +132,7 @@ export const modules: readonly Module[] = [
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
-  { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
   { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
   { of: guarded(metricsModule, daysRule), load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },

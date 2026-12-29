@@ -35,7 +35,7 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
         back();
       };
       return h(Page, { title: W.compare }, [
-        h(SettingIntro, { text: shown.length ? W.compareWith : W.missing }),
+        h(SettingIntro, { key: "how", text: shown.length ? W.compareWith : W.missing }),
         ...shown.map(row => {
           const who = row.elsewhere.filter(one => one.state === "lets").map(one => one.device).join(", ");
           return h(Checkbox, { key: row.source, label: deviceLabel(row.name), checked: mark(row.source),

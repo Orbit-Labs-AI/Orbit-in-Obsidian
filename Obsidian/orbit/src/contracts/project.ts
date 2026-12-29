@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { itemSources } from "./search.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, point, shape, text, way, writes } from "../kernel/index.ts";
 import { nameSources as componentNames } from "./component.ts";
@@ -324,6 +325,7 @@ export const projectModule = contract({
     give(parts, { id: "project.suggestions", feature: "project.suggest", data: {
       on: ["project"], name: { zh: "推荐文件夹", en: "Suggested folders" }, place: "centre", order: 120, as: "own",
     } }),
+    give(itemRules, { id: "project.talk", feature: "comment.in-item", data: { kind: "project" } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

@@ -116,7 +116,7 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
     const source = program.getSourceFile(resolve(dir, file));
     if (!source) throw new Error(`Missing boundary input: ${file}`);
     if (/\b(?:live|on)\b/.test(source.text)) discardedStops(program.getProject().checker, file, source, errors);
-    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/")) && source.text.includes("vault"))
+    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/") || file.startsWith("src/shared/")) && source.text.includes("vault"))
       vaultReads(program.getProject().checker, file, source, errors);
   }
 }

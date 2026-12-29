@@ -63,6 +63,13 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
+  { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
+  { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },
+  { kind: "operation", id: "access.import-places", gate: "never", zone: "talk", rule: "rights", why: "Importing old team rules carries forward restrictions and the names awaiting confirmation." },
+  { kind: "operation", id: "access.import-places-solo", gate: "never", zone: "talk", rule: "rights", why: "Only the personal migration may restore a note lock or an agent restriction." },
+  { kind: "operation", id: "access.protect", gate: "never", zone: "talk", rule: "rights", why: "Only a person may unlock a note or folder or let agents edit again." },
+  { kind: "operation", id: "access.update", gate: "asks", zone: "talk", rule: "rights", why: "Changing owners or editors can grant access to a note or an entire folder." },
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
   { kind: "operation", id: "agent.answer-ask-back", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person on this device can answer a clarifying question posed by a paused run." },
   { kind: "operation", id: "agent.apply-proposal", gate: "never", zone: "agent", rule: "rights", why: "Applies proposed changes that the agent could not execute directly, under the recipient's own rights and Undo." },
@@ -208,20 +215,22 @@ export const stays = [
   { kind: "operation", id: "memory.lend", gate: "never", zone: "agent", rule: "private-to-shared", why: "Lets an answer that others read use a private memory; only the person says so, for each entry." },
   { kind: "operation", id: "memory.share", gate: "never", zone: "agent", rule: "private-to-shared", why: "Writes a private memory where everybody can read it, in the words the person has seen." },
   { kind: "operation", id: "memory.unshare", gate: "never", zone: "agent", rule: "rights", why: "Takes a shared memory away from everybody; only its author decides that." },
+  { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
+  { kind: "operation", id: "message.import-messages", gate: "never", zone: "talk", rule: "rights", why: "Imports historical team messages with their original authors; only a person can start the transfer." },
+  { kind: "operation", id: "message.import-messages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal agent reports and their old authors during the device transfer." },
+  { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
   { kind: "operation", id: "logs.record-incident", gate: "never", zone: "agent", rule: "internal", why: "Keeps errors and refusals in this device's bounded log." },
   { kind: "operation", id: "logs.scrub-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local incidents that refer to an erased record." },
   { kind: "operation", id: "logs.scrub-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local run traces that refer to an erased record." },
   { kind: "operation", id: "logs.record-run", gate: "never", zone: "agent", rule: "internal", why: "Keeps the trace of an agent run in this device's bounded log." },
-  { kind: "operation", id: "mention.ask", gate: "asks", zone: "talk", rule: "rights", why: "Sends note words and context to a chosen agent; waking another person's agent needs their yes." },
+  { kind: "operation", id: "mention.ask", gate: "never", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
   { kind: "operation", id: "mention.convert", gate: "asks", zone: "talk", rule: "private-to-shared", why: "An agent turns a mention into a shared task or links it, so the person confirms first." },
   { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Discards unsent requests on this device without an Undo receipt." },
   { kind: "operation", id: "mention.resend", gate: "asks", zone: "talk", rule: "irreversible", why: "Posts a whole-note comment that notifies the named people in the team; it cannot be taken back." },
   { kind: "operation", id: "mention.unlink", gate: "asks", zone: "talk", rule: "private-to-shared", why: "An agent removes a mention's link to its task in the team, so the person confirms first." },
-  { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
   { kind: "operation", id: "message.got-it", gate: "never", zone: "talk", rule: "rights", why: "Telling a sender that you have taken note is a personal confirmation; an agent never sends Got it on its person’s behalf." },
-  { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
   { kind: "operation", id: "model.check-server", gate: "never", zone: "agent", rule: "rights", why: "Only the owner can press to request the model list from the configured server, using its key if required." },
   { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },
   { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
@@ -263,6 +272,7 @@ export const stays = [
   { kind: "operation", id: "sync.keep-branch", gate: "asks", zone: "core", rule: "only-person-knows", why: "Only the branch owner can decide to stay on a divergent checkout and dismiss its warning." },
   { kind: "operation", id: "sync.record-choice", gate: "never", zone: "core", rule: "internal", why: "Records the exact damaged settings version preserved on this device after a confirmed choice." },
   { kind: "operation", id: "sync.record-hold", gate: "never", zone: "core", rule: "internal", why: "Records a batch locally before the first change so a restart cannot expose a partial update." },
+  { kind: "operation", id: "sync.take-held", gate: "asks", zone: "core", rule: "only-person-knows", why: "The person chooses whether to replace the reviewed local edits with the other versions." },
   { kind: "operation", id: "sync.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Decides which edits to keep when the versions cannot be joined automatically." },
   { kind: "operation", id: "task.finish", gate: "never", zone: "work", rule: "final-acts", why: "Accepts finished work; one press by a person." },
   { kind: "operation", id: "task.import-tasks", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
@@ -307,9 +317,6 @@ export const stays = [
 
 export const goes = [
 
-  { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
-  { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
-  { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
   { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },

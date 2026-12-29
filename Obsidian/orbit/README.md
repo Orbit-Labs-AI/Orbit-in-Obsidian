@@ -24,7 +24,9 @@ The [importer](src/modules/transfer/records/index.ts) resumes from the log. Late
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device. If Orbit cannot tell whether a note is shared, it names the note when possible and explains which rules apply: a private folder or a Git ignore rule keeps it private. Nothing is sent.
+
+Only the comment window can keep or release a selection. Closing an empty comment releases it. If you have started writing, the passages stay with your draft on this device after a restart. Agents cannot use your selection. They can still cite passages they have read and act on comments within their existing rights. Delete moves a discussion to the trash without asking again. Undo brings back the whole thread.
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 

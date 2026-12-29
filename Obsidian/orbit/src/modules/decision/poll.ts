@@ -2,13 +2,16 @@ import {
   decisions, pollShown, sameWordings, standing, turned, wordingOf,
   type Decision, type DecisionKey, type DecisionState, type Outcome,
 } from "../../contracts/decision.ts";
-import { digest, type Context, type FieldOf, type Of, type Stamp } from "../../kernel/index.ts";
+import { localRights } from "../../contracts/access.ts";
+import { digest, type By, type Watch, type Context, type FieldOf, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { stageOf } from "../../shared/due.ts";
 import { countDecision, type BallotEvent, type CountedBallot, type ExtensionAct, type VoidBallot } from "./count/index.ts";
 
 export const ownerOf = (row: Decision) => authorOf(row.$.made)?.person ?? "";
+export const managesDecision = (row: Decision, here: Pick<Watch, "workspace" | "me" | "role">, by: By = { person: here.me }) =>
+  ownerOf(row) === by.person || !by.agent && localRights(here, by).maintains;
 export const breakerOf = (row: Decision) => row.tieBreaker || ownerOf(row);
 export const known = (person: string) => !!person.trim() && person !== "unknown";
 export const eligible = (row: Decision, person: string) => known(person) && (!row.voters.length || row.voters.includes(person));

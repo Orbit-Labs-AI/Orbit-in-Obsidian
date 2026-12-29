@@ -1,4 +1,5 @@
 import type { NoteMarksCode } from "../../contracts/editor.ts";
+import { talk } from "./talk.ts";
 import { foundTasks } from "./found.ts";
 import { oldTaskWriter, taskModule } from "../../contracts/task.ts";
 import { implement, type Draw } from "../../kernel/index.ts";
@@ -47,6 +48,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.progress": progressTasks(work),
         "task.readable": marked,
         "task.reference": taskReferences(context, work),
+        "task.talk": talk(context),
         "task.waiting": waitingTasks(work, item),
         passages: options.passagesPart ?? {
           says: (_item, _stay, show) => { show(null); return () => {}; },

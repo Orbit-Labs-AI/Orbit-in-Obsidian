@@ -4,6 +4,7 @@ import { addPassage, commentModule, createComment, replyTo } from "../../../src/
 import type { FieldsService } from "../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
 import { foldCommentText, foldQuote, passageView } from "../../../src/modules/comment/window/standing.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -89,6 +90,7 @@ test("comment.long-text folds and expands long comment bodies and contextual pas
   const around: Around = {
     host: dom.host,
     fields: makeFakeFields(),
+    picks: selectionsFor(dom.host.keep, stay, () => "shared", (a, b) => a === b),
     asker: state(null),
     fileOf: async () => NOTE,
     about: on => on === NOTE ? { name: "Harbour", path: "Harbour.md", key: NOTE, keys: [NOTE], scope: "shared" } : null,

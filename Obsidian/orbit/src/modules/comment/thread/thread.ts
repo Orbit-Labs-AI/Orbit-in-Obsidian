@@ -1,0 +1,231 @@
+import {
+  mostPassages, reopenThread, resolveThread,
+  type Comment, type CommentKey, type Thread, type ThreadKey,
+} from "../../../contracts/comment.ts";
+import type { Key, Stamp } from "../../../kernel/index.ts";
+import {
+  ActionRow, AlertBar, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  type Child, type Line, type Live, type Words,
+} from "../../../ui/index.ts";
+import { checkDeleteThreadRight, standingOf } from "../rules.ts";
+import { replyIn } from "../window/sending.ts";
+import { onDevice, words } from "../window/words.ts";
+import { createThreadEntries, type ThreadEntries } from "./entries.ts";
+import type { CommentEnv } from "./ground.ts";
+import type { PassageSet } from "./passages.ts";
+import type { ThreadProjection, ThreadRemoval } from "./remove.ts";
+
+const NARROW_PX = 600;
+
+export interface ThreadDrawerOptions {
+  readonly env: CommentEnv;
+  readonly passages: PassageSet;
+  readonly removal: ThreadRemoval;
+  readonly said: Live<readonly Comment[]>;
+  viewOf(id: ThreadKey): ThreadProjection;
+  backLabel(): Words | null;
+  onBack?: () => void;
+  offer?(thread: ThreadKey): Child;
+  atComment?(thread: ThreadKey): CommentKey | null;
+  onStartOtherScope?(target: Key): void;
+}
+
+export interface ThreadDrawer {
+  draw(thread: ThreadKey): Child;
+  clear(): void;
+}
+
+/** What changes how one writes here, or else that it is about the whole note. How many comments there are, one sees. */
+function standingLine(resolved: boolean, isPrivate: boolean, whole: boolean, keeping: typeof words | typeof onDevice): Child {
+  const says = resolved ? isPrivate ? keeping.isResolvedPrivate : words.isResolved : isPrivate ? keeping.privateHere : whole ? words.wholeNote : null;
+  return says && sentence(says, {}, "side");
+}
+
+export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
+  const { env, passages, removal, said, viewOf, backLabel, onBack, offer, atComment, onStartOtherScope } = options;
+  const { around, stay, life, host, barrier, canWrite, readOnly, whoOf, credit } = env;
+  const { about, privacy, choose } = around;
+
+  let active: { readonly id: ThreadKey; readonly row: ReturnType<typeof state<Thread>>; readonly entries: ThreadEntries } | null = null;
+  const clear = () => { active?.entries.end(); active = null; };
+  /** What the button of the box says. While somebody writes in it nothing is changed there, or his place in the words would be lost. */
+  let reopens = false, boxOf: ThreadKey | null = null;
+  life.own(clear);
+
+  const sessionFor = (row: Thread) => {
+    if (active && active.id === row.thread) {
+      if (active.row.peek() !== row) active.row.value = row;
+      return active.entries;
+    }
+    clear();
+    const rowLive = state(row);
+    const own = life.child();
+    const threadGround = env.threadGround(rowLive, one => removal.remove("comment", rowLive.peek(), one), own);
+    const inSight = derived(() => said.value.flatMap(({ thread, comment }) => thread === row.thread ? [comment] : []).join(" "));
+    const entries = createThreadEntries(env, threadGround, inSight);
+    active = { id: row.thread, row: rowLive, entries };
+    return entries;
+  };
+
+  const pressStanding = (operation: typeof resolveThread | typeof reopenThread, row: Thread) => async () => {
+    env.report(null);
+    env.markPressed();
+    try {
+      await stay.call(operation, { thread: row.thread }, { expect: row.$.revision });
+    } catch (error) {
+      env.fail(error);
+    }
+  };
+
+  const drawBack = (): Child => {
+    const label = backLabel();
+    return label && onBack
+      ? h(UnfoldingAction, { key: "back", icon: "messages-square", words: "shown", toward: "start", label, onPress: onBack })
+      : null;
+  };
+
+  const draw = (thread: ThreadKey): Child => {
+    const view = viewOf(thread);
+    const row = view.thread;
+    const at = atComment?.(thread) ?? null;
+    const back = drawBack();
+
+    if (!row || (!view.visible.length && !view.deleted.length)) {
+      const goneThread = view.deletedThread;
+      return [
+        env.trouble(),
+        h(EmptyState, {
+          key: "absent",
+          reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
+          ...(goneThread && canWrite(goneThread, "visibility")
+            ? { exits: [{ label: words.restoreThread, onPress: () => removal.restore("thread", goneThread) }] }
+            : {}),
+        }),
+        back && h(ActionRow, { key: "about", label: words.doable }, back),
+      ];
+    }
+
+    const entriesController = sessionFor(row);
+    const visibleComments = view.visible;
+    const standing = standingOf(row).is;
+    const resolved = standing === "resolved";
+    const page = about(row.on);
+    const target = page?.key ?? row.on;
+    const scope = page?.scope ?? privacy(target);
+    const writable = canWrite(row);
+    const canPoint = writable && scope === "shared";
+    const deletedStamp = view.deletedBeforeReply as Stamp | null;
+    const deleter = deletedStamp ? whoOf(deletedStamp) : null;
+    const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
+
+    if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
+    const found = passages.forThread(row, canPoint), several = found.length > 1, [only] = found;
+    /** One passage that stands where it stood needs no second press beside it: choosing again is in More. */
+    const again = !several && only && !only.lost ? only.onChoose : undefined, pointed = again ? [{ ...only!, onChoose: undefined }] : found;
+    const changeStanding = writable && standing !== "resolved-unseen" ? {
+      icon: resolved ? "rotate-ccw" : "check",
+      label: resolved ? words.reopen : words.resolve,
+      onPress: pressStanding(resolved ? reopenThread : resolveThread, row),
+    } as const : null;
+    const moreLines: Line[] = [];
+    if (several && changeStanding) moreLines.push({ id: "resolve", ...changeStanding });
+    if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
+      moreLines.push({
+        id: "add-passage",
+        icon: "plus",
+        label: words.another,
+        onPress: () => env.away(() => choose({ on: row.on, thread })),
+      });
+    }
+    if (again) moreLines.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
+    if (canDeleteThread) {
+      moreLines.push({
+        id: "delete-thread",
+        icon: "trash-2",
+        label: words.deleteThread,
+        section: "danger",
+        onPress: () => removal.remove("thread", row),
+      });
+    }
+
+    const endActions: Child[] = [
+      ...(!several && changeStanding
+        ? [h(UnfoldingAction, {
+            key: "resolve",
+            words: "shown",
+            toward: "start",
+            ...changeStanding,
+          })]
+        : []),
+      ...(moreLines.length > 0
+        ? [h(UnfoldingAction, {
+            key: "thread-more",
+            icon: "ellipsis",
+            words: "icon",
+            toward: "start",
+            label: words.moreActions,
+            onPress: menu(moreLines, { label: words.moreActions }),
+          })]
+        : []),
+    ];
+
+    const footer: Child = endActions.length > 0 && h(ActionRow, { key: "about", label: words.doable }, endActions);
+
+    return [
+      deleter && h(KeptAfterDelete, {
+        key: "deleted-before-reply",
+        who: deleter.words,
+        ...(deletedStamp?.at ? { at: deletedStamp.at } : {}),
+        ...(canDeleteThread ? { onDelete: () => removal.remove("thread", row) } : {}),
+      }),
+      !barrier.value && !writable && (scope === "unknown"
+        ? h(AlertBar, { key: "unknown", tone: "warn", text: env.closedReason(row)! })
+        : h(AlertBar, {
+            key: "changed",
+            text: env.closedReason(row)!,
+            ...(onStartOtherScope
+              ? { exits: [{ label: scope === "private" ? words.startPrivate : words.startShared, onPress: () => env.attempt(async () => onStartOtherScope(page ? await around.fileOf(page.path) : target)) }] }
+              : {}),
+          })),
+      writable && standing === "resolved-unseen" && h(AlertBar, {
+        key: "unseen",
+        tone: "warn",
+        text: words.unseen,
+        exits: [{ label: words.resolveAnyway, onPress: pressStanding(resolveThread, row) }],
+      }),
+      env.trouble(),
+      canPoint && offer?.(thread),
+      h(ThreadPart, {
+        key: thread,
+        label: env.name.value ? fill(words.thread, { name: env.name.value }) : words.bare,
+        passages: pointed,
+        ...(several && !pointed.some(one => one.lost || one.says) ? { passageSummary: fill(words.countPassages, { n: pointed.length }) } : {}),
+        entries: entriesController.build(row, visibleComments, view.deleted, {
+          quotes: passages.quotes.value,
+          jump: passages.jump,
+          restoreComment: commentRow => removal.restore("comment", commentRow),
+        }),
+        place: thread,
+        says: standingLine(writable && resolved, writable && Boolean(row.$.private), !pointed.length && row.on.startsWith("file:"), stay.workspace.kind === "team" ? onDevice : words),
+        ...(back ? { aside: back } : {}),
+        ...(at ? { at } : {}),
+        ...(footer ? { footer } : {}),
+        ...(readOnly() || !writable
+          ? {}
+          : {
+              composer: {
+                key: `${thread} ${reopens}`,
+                mount: env.writer(
+                  asks => replyIn(stay, thread, asks),
+                  words.answer,
+                  reopens ? words.replyReopen : words.reply,
+                  at ? Infinity : NARROW_PX,
+                ),
+              },
+            }),
+      }),
+    ];
+  };
+
+  return { draw, clear };
+}

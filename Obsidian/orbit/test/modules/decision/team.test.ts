@@ -86,6 +86,18 @@ test("voters, owners and agents do not inherit each other's rights, including in
   await assert.rejects(world.finish(agent.call(updateDecision, { decision, closes: "2028-01-01" }, { expect: shown.revision })), only("decided|not-voting"));
 });
 
+test("maintainers may archive another person's decision under their own name but may not replace a ballot", { tags: ["access.admin-work"] }, async () => {
+  const { a, b, decision, start, meet, world } = await desk({ voters: ["ann"] });
+  await start();
+  await a.cast(0);
+  await meet();
+  b.orbit.setRole("maintainer");
+  assert.equal(asks(b.me, decision, world.now)({ person: "bob", maintains: true }, "ballots", {}), false);
+  await b.call(archiveDecision, { decisions: [decision] });
+  assert.equal(b.me.get(decisions, decision)!.$.last.by?.person, "bob");
+  assert.ok(b.me.get(decisions, decision)!.ballots.ann?.length);
+});
+
 test("undo cannot substitute another voter or let a maintainer decide for the tie-breaker", { tags: ["decision.rights","decision.tie-breaker"] }, async () => {
   const { a, b, start, meet, decision, world } = await desk({ tieBreaker: "bob" });
   await start();

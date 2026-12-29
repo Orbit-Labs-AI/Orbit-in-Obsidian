@@ -11,6 +11,7 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   assert.equal(await history.head(t.signal), null);
   await git("config", "user.name", "Alice");
   await git("config", "user.email", "author@example.invalid");
+  assert.deepEqual(await history.self(t.signal), { name: "Alice", email: "author@example.invalid" });
   await write("old.md", "one");
   const first = await commit("first", "Bob");
   await git("mv", "old.md", "new.md");
@@ -29,6 +30,7 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   await assert.rejects(all(history.commits(first, tip, t.signal)), { reason: "rewritten" });
   life.abort();
   await assert.rejects(history.head(t.signal), { name: "AbortError" });
+  await assert.rejects(history.self(t.signal), { name: "AbortError" });
 });
 
 test("vault history skips over-limit blobs without truncating them or shifting their neighbours", async t => {

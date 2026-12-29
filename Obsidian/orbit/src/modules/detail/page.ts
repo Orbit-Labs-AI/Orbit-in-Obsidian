@@ -1,4 +1,5 @@
 import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
+import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -221,13 +222,22 @@ export class Page {
     } catch (error) { this.#fail(name, error); return false; }
   }
 
-  async save(name: string, text: string, base: Text): Promise<Saved> {
+  async save(name: string, text: string, base: Text, picks: readonly Picked[] = []): Promise<Saved> {
+    const names: Record<string, Address> = {};
+    if (this.key.startsWith("task:")) for (const pick of picks) {
+      const target = pick.trigger === TRIGGER && choiceOf(pick.value)?.target;
+      if (!target || target.to !== "agent" && target.to !== "person" && target.to !== "group") continue;
+      const words = pick.text.trimEnd();
+      if (!words.startsWith("@") || !text.startsWith(words, pick.from)) continue;
+      const key = meantKey(words, target);
+      if (key.length <= 200) names[key] = target;
+    }
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
     try {
       await this.#do(() => {
         const revision = this.#newest(base.revision);
         const was = revision === base.revision ? base.text : (this.#ownTexts.get(`${name}:${revision}`) ?? base.text);
-        return write({ key: this.key, title: this.title, revision, was }, text);
+        return write({ key: this.key, title: this.title, revision, was, ...Object.keys(names).length && { names } }, text);
       }, [name], undefined, { writtenTexts: { [name]: text } });
       const now = this.text(name);
       return { done: true, ...(now?.text === text && { base: now }) };

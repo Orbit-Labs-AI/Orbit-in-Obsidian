@@ -8,7 +8,7 @@ Lists what is broken in a note, a folder or the whole vault, marks problems in o
 
 Declared in `Obsidian/orbit/src/contracts/lint.ts`:
 
-- `lint.check`: checks one note (by path or lasting key), a folder or the whole vault, or unsaved Markdown text. Changes nothing. Returns repairs for single notes and unsaved text; folder checks list findings first so a note can be inspected on demand.
+- `lint.check`: checks one note (by path or lasting key), a folder or the whole vault, or unsaved Markdown text. For a task title or description, pass `task` with `text` to resolve names using that task’s saved choices. Changes nothing. Returns repairs for single notes and unsaved text; folder checks list findings first so a note can be inspected on demand.
 - `lint.open`: opens the Note checks side view for the active note, a named note or folder, or the vault.
 - `lint.set-aside`: records device-local findings in `lint.aside` that a person chooses not to see, or restores them.
 - `lint.rule`: contribution point for other modules (`cite`, `component`, `mention`, `property`) to contribute their own rules.
