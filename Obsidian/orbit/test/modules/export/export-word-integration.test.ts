@@ -291,7 +291,7 @@ describe("ExportModule, export.run operation, unified dialog, and phone gating",
     }
   });
 
-  it("says before a PDF is written that links hold the vault's name and paths, with Text only one click away", async () => {
+  it("says before a PDF is written that links hold the vault's name and paths, with Text only one click away", { tags: ["export.pdf-links"] }, async () => {
     const world = await createMockPdfWorld({ files: { "A.md": "a" }, language: "en" });
     let links = 0;
     world.onBuild = job => { job.vaultLinks = () => links; };
