@@ -1,14 +1,10 @@
+import { cleanName } from "../shared/export-name.ts";
 import { folderKey } from "../shared/home.ts";
 
 export type ExportExtension = "pdf" | "docx";
 
-function portableName(name: string): string {
-  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().replace(/[. ]+$/, "") || "export";
-  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(safe) ? "_" + safe : safe;
-}
-
 export function exportName(title: string, format: ExportExtension): string {
-  const name = portableName(title);
+  const name = cleanName(title);
   return name.toLowerCase().endsWith("." + format) ? name : name + "." + format;
 }
 
