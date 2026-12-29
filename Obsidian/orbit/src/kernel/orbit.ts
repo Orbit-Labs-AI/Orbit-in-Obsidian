@@ -591,7 +591,7 @@ export class Orbit {
       modules: show => watch(scope => {
         const tell = () => {
           draw(scope, "modules", caller => show(freeze([...this.#parts.values()].map(part => ({
-            of: part.of, state: part.state, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
+            of: part.of, get state() { return part.state; }, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
           }))), caller));
         };
         this.#states.add(tell);
