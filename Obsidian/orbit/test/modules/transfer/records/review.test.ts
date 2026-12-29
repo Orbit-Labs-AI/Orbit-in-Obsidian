@@ -281,6 +281,12 @@ test("quality-60: imported dev.23 team reviews preserve approvals, open inbox tu
   const bobList = await callAs(bob, listReviews, { person: bob, waitingOnly: true });
   deepStrictEqual(bobList.reviews.map(one => one.path).sort(), [barePendingPath, bareRevisedPath, openPath].sort());
 
+  let bobUpdated = "";
+  try { await callAs(bob, updateReview, { path: openPath, due: "2027-01-15" }); } catch (error) { bobUpdated = (error as { code: string }).code; }
+  equal(bobUpdated, "not-yours");
+  await callAs(alice, updateReview, { path: openPath, due: "2027-01-15" });
+  equal((await callAs(bob, checkReview, { path: openPath })).due, "2027-01-15");
+
   const verdict = await callAs(bob, approveReview, { path: openPath, version: versionOf(notes[openPath]!) });
   equal(verdict.state, "approved");
   equal((await callAs(bob, checkReview, { path: openPath })).approved, true);
@@ -289,6 +295,6 @@ test("quality-60: imported dev.23 team reviews preserve approvals, open inbox tu
   equal(sentBack.state, "sent-back");
 
   const gaveBack = await callAs(bob, giveBackReview, { path: bareRevisedPath, note: "Out of office" });
-  equal(gaveBack.state, "waiting");
+  equal(gaveBack.state, "revised");
   deepStrictEqual((await callAs(bob, checkReview, { path: bareRevisedPath })).turn, []);
 });

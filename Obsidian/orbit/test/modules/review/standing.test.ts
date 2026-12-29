@@ -121,7 +121,7 @@ test("only what a person decided himself counts, whatever name stands in the dec
   };
   const row = { review: "review:1", requests: [], decisions: [good, agent, forged, old], asked: ["bob"], enough: "every" } as unknown as Review;
   const look = { wrote: (_of: unknown, _key: unknown, _field: unknown, member: string) => writers[member] ?? null } as unknown as Pick<Look, "wrote">;
-  const held = heldOf([row], look, identities("team", "bob", "bob"), false);
+  const held = heldOf([row], look, identities("team", "bob", "bob", { old: true }), false);
   assert.deepEqual(held.decisions.map(one => one.id), [good.id, old.id]);
   assert.deepEqual(held.void.map(one => one.id), [agent.id, forged.id]);
   assert.deepEqual([held.asked, held.enough], [["bob"], "every"]);
@@ -256,4 +256,59 @@ test("record rules enforce decision immutability, author-only undo, asked review
   assert.equal(mayChangeReviewText(textChange("delete"), act("bob")).yes, false);
   assert.equal(mayChangeReviewText(textChange("delete"), act("bob", { restores: true })).yes, true);
   assert.equal(mayChangeReviewText(textChange("delete"), act("carol", { restores: true })).yes, false);
+});
+
+test("quality-60: heldOf, mayChangeReview, and countedReviews handle imported team reviews, bare fromNote requests, and reject imported team me", { tags: ["review.legacy", "review.people-decide"] }, async () => {
+  const oldStamp = (person?: string): Stamp => ({ act: "old.1", n: 1, device: null, old: { from: "team:review", place: "Docs/Note.md" }, ...(person ? { by: { person } } : {}) }) as Stamp;
+  const act = (person: string, more: Partial<AccessActor> = {}): AccessActor => ({ person, device: person, maintains: false, solo: false, now: 1000, restores: false, ...more });
+  const askReq = asks("alice", { version: "", versionAt: 0 }), bobDec = says("bob", "approve", { version: "", versionAt: 0 });
+  const rogueDec = says("me", "approve", { version: "", versionAt: 0 });
+  const baseRow = {
+    review: "review:old-1", file: "file:1", requests: [askReq], decisions: [bobDec, rogueDec], asked: ["bob", "carol", "me"], enough: "every", due: null,
+    $: { of: reviews.id, revision: "r1", made: oldStamp("bob"), last: oldStamp("bob"), private: false, open: [] },
+  } as unknown as Review;
+  const writers: Record<string, Stamp> = {
+    [`requests:${askReq.id}`]: oldStamp("alice"),
+    [`decisions:${bobDec.id}`]: oldStamp("bob"),
+    [`decisions:${rogueDec.id}`]: oldStamp("me"),
+    "asked:bob": oldStamp("alice"),
+    "asked:carol": oldStamp("alice"),
+    "asked:me": oldStamp("me"),
+  };
+  const wrote = (f: keyof typeof reviews.fields, m?: string) => writers[m ? `${f}:${m}` : f] ?? null;
+  const held = heldOf([baseRow], { wrote: (_of, _key, f, m) => wrote(f, m) }, identities("team", "bob", "bob", { old: true }), false);
+  assert.deepEqual(held.asked, ["bob", "carol"]);
+  assert.deepEqual(held.requests.map(one => one.by), ["alice"]);
+  assert.deepEqual(held.decisions.map(one => one.by), ["bob"]);
+  assert.deepEqual(held.void.map(one => one.id), [rogueDec.id]);
+
+  const change = <F extends keyof Review>(field: F, next: Review[F]): RecordChange<typeof reviews> => ({
+    key: baseRow.review, is: "change", field, old: baseRow[field], new: next, before: baseRow, wrote, other: () => null,
+  } as unknown as RecordChange<typeof reviews>);
+  const codeOf = (m: ReturnType<typeof mayChangeReview>) => m.yes ? null : m.code;
+  const carolDec = says("carol", "approve", { version: v1 });
+  assert.equal(mayChangeReview(change("decisions", [bobDec, rogueDec, carolDec]), act("carol")).yes, true);
+  assert.equal(codeOf(mayChangeReview(change("decisions", [bobDec, rogueDec, says("dan", "approve", { version: v1 })]), act("dan"))), "not-asked");
+  assert.equal(codeOf(mayChangeReview(change("asked", ["carol"]), act("alice"))), "answered");
+  assert.equal(mayChangeReview(change("asked", ["bob", "me"]), act("carol")).yes, true);
+  assert.equal(mayChangeReview(change("due", "2027-01-12"), act("alice")).yes, true);
+  assert.equal(mayChangeReview(change("due", "2027-01-12"), act("dan")).yes, false);
+  assert.equal(mayChangeReview(change("decisions", [rogueDec]), act("bob", { restores: true })).yes, false);
+  assert.equal(mayChangeReview({ key: baseRow.review, is: "delete", before: baseRow, wrote, other: () => null } as unknown as RecordChange<typeof reviews>, act("bob", { restores: true })).yes, false);
+
+  const bareReq = asks("", { kind: "revise", round: 2, at: "", version: "", versionAt: 0 });
+  const bobRound2 = says("bob", "approve", { round: 2, version: v1 });
+  const bareRow = {
+    review: "review:old-bare", file: "file:2", requests: [bareReq], decisions: [bobRound2], asked: ["bob"], enough: "one", due: null,
+    $: { of: reviews.id, revision: "r1", made: oldStamp(), last: oldStamp(), private: false, open: [] },
+  } as unknown as Review;
+  const bareLook = {
+    all: () => [bareRow],
+    wrote: (_of: unknown, _key: unknown, field: string, member?: string) => field === "decisions" && member === bobRound2.id
+      ? ({ act: "live.1", n: 2, by: { person: "bob" }, device: "bob" } as Stamp)
+      : oldStamp(),
+  } as unknown as Eye;
+  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "bob", device: "bob", setting: () => "one" } as unknown as Context, async () => undefined, () => []));
+  const metrics = await source.read(bareLook);
+  assert.deepEqual(metrics.map(one => [one.metric, one.by?.person, one.to]), [["review.approved", "bob", undefined]]);
 });
