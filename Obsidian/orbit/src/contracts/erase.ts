@@ -577,6 +577,16 @@ export interface EraseDialogCopy {
   readonly tone: "danger";
 }
 
+const collectionsWithUnlinkedComments = new Set([
+  "task.tasks",
+  "decision.decisions",
+  "project.projects",
+  "review.reviews",
+  "message.messages",
+  "comment.threads",
+  "comment.comments",
+]);
+
 export function eraseDialogCopy(
   preview: Pick<Of<typeof previewErase.output>, "items" | "limits">,
   subject?: { readonly singular: Name; readonly plural: Name },
@@ -593,7 +603,11 @@ export function eraseDialogCopy(
     en: "Unlike Delete, which moves it to the trash and can be undone, erasing removes these words from Orbit’s own files on this device and cannot be undone.",
     zh: "与“删除”不同：删除会把它移到回收站，之后还能恢复；彻底抹除会从这台设备的 Orbit 文件中清除这些文字，且无法撤销。",
   };
-  const join = (lang: Language) => [base[lang], ...preview.limits.map(limit => limit.says[lang])].join(lang === "zh" ? "" : " ");
+  const commentsStay: Name | undefined = preview.items.some(item => collectionsWithUnlinkedComments.has(item.of)) ? {
+    en: "Comments and replies on this item are not erased along with it and remain readable in Orbit’s files.",
+    zh: "这项内容上的评论和回复不会被一并彻底抹除，仍会保留在 Orbit 的文件中可供阅读。",
+  } : undefined;
+  const join = (lang: Language) => [base[lang], ...(commentsStay ? [commentsStay[lang]] : []), ...preview.limits.map(limit => limit.says[lang])].join(lang === "zh" ? "" : " ");
   return {
     title,
     says: { en: join("en"), zh: join("zh") },

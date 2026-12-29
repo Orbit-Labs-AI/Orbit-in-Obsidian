@@ -96,6 +96,14 @@ test("buildEraseConfirmSpec reports only applicable unreachable notices for priv
   strictEqual(syncSpec.says[1].includes("Git"), false);
   ok(syncSpec.says[0].includes("Obsidian Sync"));
   strictEqual(syncSpec.says[0].includes("Git"), false);
+
+  const taskSpec = buildEraseConfirmSpec({
+    items: [{ of: "task.tasks", key: "task:1", label: "Task A", revision: "rev-1", dependent: false }],
+    limits: [],
+  }, { onConfirm: () => {} });
+  ok(taskSpec.says[1].includes("Comments and replies on this item are not erased"));
+  ok(taskSpec.says[0].includes("评论和回复不会被一并彻底抹除"));
+  strictEqual(localSpec.says[1].includes("Comments and replies"), false);
 });
 
 test("permanent erase sends only the reviewed scope, keys and revisions, including dependents", { tags: ["store.erase-dialog"] }, () => {
