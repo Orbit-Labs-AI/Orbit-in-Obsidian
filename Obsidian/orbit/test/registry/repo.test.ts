@@ -689,3 +689,52 @@ test("importStagingRegistry splits staging lists into features.ts and old/<modul
     rmSync(staging, { recursive: true, force: true });
   }
 });
+
+test("loadRepoRegistry checks lives-on reader/test files on disk and fails release check on invented reader or test", async () => {
+  const make = (row: Record<string, unknown>) => makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src"), { recursive: true, force: true });
+    put("Obsidian/orbit/src/modules/ops/old.ts", 'export function readPinNote() { return "pin-note"; }\n');
+    put("Obsidian/orbit/test/modules/ops/old.test.ts", 'import { test } from "node:test";\ntest("reads pin-note command", { tags: ["ops.dispatch"] }, () => {});\n');
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old.jsonl"), [
+      JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+      JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+      JSON.stringify(row),
+    ].join("\n") + "\n");
+  });
+
+  const good = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+  });
+  const badReader = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/invented.ts#fakeReader",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+  });
+  const badTest = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#invented case",
+  });
+  try {
+    const okRes = await loadRepoRegistry(good);
+    assert.deepEqual(okRes.errors, []);
+    assert.equal(okRes.summary.releasedClaimed, 1);
+
+    const redReader = await loadRepoRegistry(badReader, { release: true });
+    assert.match(redReader.errors.join("\n"), /reader file "Obsidian\/orbit\/src\/modules\/ops\/invented\.ts" does not exist/);
+
+    const redTest = await loadRepoRegistry(badTest, { release: true });
+    assert.match(redTest.errors.join("\n"), /test probe "invented case" not found/);
+  } finally {
+    rmSync(good, { recursive: true, force: true });
+    rmSync(badReader, { recursive: true, force: true });
+    rmSync(badTest, { recursive: true, force: true });
+  }
+});

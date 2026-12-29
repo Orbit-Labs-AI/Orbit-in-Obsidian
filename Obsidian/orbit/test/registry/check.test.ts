@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ContractLike, Declaration, Feature, FeatureId, MergeRow, Module, OldKey, RegistryInput, Term, TestState } from "../../scripts/registry/types.ts";
 import { command } from "../../scripts/registry/types.ts";
-import { check, formatFeature, orbitKey, parseOldKey, projectContract, projectOrbitContract, readTests, splitMerge, validateMergeRows } from "../../scripts/registry/check.ts";
+import { check, fixedPartOf, formatFeature, hasDeclaredSymbol, orbitKey, parseOldKey, projectContract, projectOrbitContract, readTests, splitMerge, validateMergeRows } from "../../scripts/registry/check.ts";
 
 function shelfFixture() {
   const features: Feature<"shelf">[] = [
@@ -631,4 +631,71 @@ test("operation.with allows an optional cross-module operation without needs, wh
   const broken = projectContract(brokenContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
   const bad = check({ ...input, modules: [...input.modules, broken.module] } as unknown as RegistryInput);
   assert.match(bad.errors.join("\n"), /operation:desk\.add: declare operation:shelf\.ghost or fix the reference/);
+});
+
+test("lives-on rows verify reader files, declared symbols, test probes, fixed-part literals or successors, and refuse bare released retirements", () => {
+  const files = new Map<string, string>([
+    ["Obsidian/orbit/src/modules/shelf/old.ts", 'export const DEFAULT_PINS = { avoidBreaks: true };\nexport function readOldPin() { return "oldPin"; }\n// const ghostInComment = 1;\n'],
+    ["Obsidian/orbit/src/modules/shelf/renamed.ts", "export function newPinOp() { return 1; }\n"],
+    ["Obsidian/orbit/test/modules/shelf/old.test.ts", 'import { test } from "node:test";\ntest("reads avoidBreaks from legacy settings", () => { const k = "avoidBreaks"; });\n'],
+    ["Obsidian/orbit/test/modules/shelf/renamed.test.ts", 'import { test } from "node:test";\ntest("runs replacement pin op", () => {});\n'],
+    ["Obsidian/orbit/test/modules/shelf/empty.test.ts", "export const helper = 1;\n"],
+  ]);
+  const readFile = (p: string) => files.get(p) ?? null;
+
+  assert.equal(hasDeclaredSymbol(files.get("Obsidian/orbit/src/modules/shelf/old.ts")!, "DEFAULT_PINS.avoidBreaks"), true);
+  assert.equal(hasDeclaredSymbol(files.get("Obsidian/orbit/src/modules/shelf/old.ts")!, "ghostInComment"), false);
+  assert.equal(fixedPartOf("team/orbit-identity/record/Collaboration/log/admin/<event-id>.json"), "Collaboration/log/admin");
+  assert.equal(fixedPartOf("personal/orbit-pdf/setting/avoidBreaks"), "avoidBreaks");
+
+  const valid = sample();
+  valid.input.released.add("team/demo/setting/avoidBreaks");
+  valid.input.released.add("team/demo/operation/legacy.pin");
+  valid.input.released.add("team/demo/record/Collaboration/records/tasks.base");
+  valid.input.old.push(
+    {
+      old: "team/demo/setting/avoidBreaks",
+      reader: "Obsidian/orbit/src/modules/shelf/old.ts#DEFAULT_PINS.avoidBreaks",
+      test: "Obsidian/orbit/test/modules/shelf/old.test.ts#reads avoidBreaks from legacy settings",
+    },
+    {
+      old: "team/demo/operation/legacy.pin",
+      reader: "Obsidian/orbit/src/modules/shelf/renamed.ts#newPinOp",
+      test: "Obsidian/orbit/test/modules/shelf/renamed.test.ts#runs replacement pin op",
+      successor: "operation:shelf.pin",
+    },
+    {
+      old: "team/demo/record/Collaboration/records/tasks.base",
+      why: "Retired by owner decision.",
+      source: "owner:bc4740f21#work/board.bases-view",
+    },
+  );
+  const okRes = check({ ...valid.input, readFile } as unknown as RegistryInput, true);
+  assert.deepEqual(okRes.errors, []);
+  assert.deepEqual(okRes.renamedLivesOn, [
+    {
+      old: "team/demo/operation/legacy.pin",
+      successor: "operation:shelf.pin",
+      reader: "Obsidian/orbit/src/modules/shelf/renamed.ts#newPinOp",
+      test: "Obsidian/orbit/test/modules/shelf/renamed.test.ts#runs replacement pin op",
+    },
+  ]);
+
+  const cases: readonly [string, Record<string, unknown>, RegExp][] = [
+    ["missing reader file", { old: "team/demo/setting/avoidBreaks", reader: "Obsidian/orbit/src/modules/shelf/missing.ts#x", test: "Obsidian/orbit/test/modules/shelf/old.test.ts#reads avoidBreaks" }, /reader file .* does not exist/],
+    ["missing reader symbol (or only in comment)", { old: "team/demo/setting/avoidBreaks", reader: "Obsidian/orbit/src/modules/shelf/old.ts#ghostInComment", test: "Obsidian/orbit/test/modules/shelf/old.test.ts#reads avoidBreaks" }, /reader symbol "ghostInComment" is not declared/],
+    ["missing test file", { old: "team/demo/setting/avoidBreaks", reader: "Obsidian/orbit/src/modules/shelf/old.ts#DEFAULT_PINS", test: "Obsidian/orbit/test/modules/shelf/missing.test.ts#probe" }, /test file .* does not exist/],
+    ["test file with no test() calls", { old: "team/demo/setting/avoidBreaks", reader: "Obsidian/orbit/src/modules/shelf/old.ts#DEFAULT_PINS", test: "Obsidian/orbit/test/modules/shelf/empty.test.ts#helper" }, /defines no test\(\) or it\(\) cases/],
+    ["missing test probe", { old: "team/demo/setting/avoidBreaks", reader: "Obsidian/orbit/src/modules/shelf/old.ts#DEFAULT_PINS", test: "Obsidian/orbit/test/modules/shelf/old.test.ts#nonexistent case" }, /test probe "nonexistent case" not found/],
+    ["missing fixed part without successor", { old: "team/demo/operation/legacy.pin", reader: "Obsidian/orbit/src/modules/shelf/renamed.ts#newPinOp", test: "Obsidian/orbit/test/modules/shelf/renamed.test.ts#runs replacement pin op" }, /fixed part "legacy\.pin" does not appear in reader or test; name a registered successor/],
+    ["unregistered successor", { old: "team/demo/operation/legacy.pin", reader: "Obsidian/orbit/src/modules/shelf/renamed.ts#newPinOp", test: "Obsidian/orbit/test/modules/shelf/renamed.test.ts#runs replacement pin op", successor: "operation:shelf.ghost" }, /successor "operation:shelf\.ghost" is not a declared item or feature/],
+    ["bare free-text retirement of released team key without source", { old: "team/demo/record/Collaboration/records/tasks.base", why: "Not needed." }, /retiring a released key in old\.jsonl requires a verifiable source/],
+  ];
+  for (const [label, row, expected] of cases) {
+    const ctx = sample();
+    ctx.input.released.add(row["old"] as OldKey);
+    ctx.input.old.push(row);
+    const res = check({ ...ctx.input, readFile } as unknown as RegistryInput, true);
+    assert.match(res.errors.join("\n"), expected, label);
+  }
 });
