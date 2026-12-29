@@ -440,13 +440,13 @@ export function readInline(
   }
   const lastBracket = text.lastIndexOf("]")
   for (let i = 0; i < text.length;) {
-    const jump = jumps.get(i)
+    const c = text[i]!
+    const jump = c === "]" ? jumps.get(i) : undefined
     if (jump !== undefined) {
       i = jump
       continue
     }
     work.steps++
-    const c = text[i]!
     if (c === "\\" && i + 1 < text.length) {
       hide(i, i + 1)
       i += 2
