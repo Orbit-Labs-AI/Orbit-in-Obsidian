@@ -3,7 +3,7 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
-import { atOnce, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
+import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -336,7 +336,7 @@ export const agentModule = contract({
   collections: [answers, swarmParts, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  settings: [atOnce, maxMinutes, programPaths],
+  settings: [atOnce, dailyRemote, maxMinutes, programPaths],
   operations: {
     askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },

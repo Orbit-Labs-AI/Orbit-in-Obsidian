@@ -1,6 +1,6 @@
 import { agentModule, cannot, createRequest, permission, requests, type Permit, type Terms, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { answers as kept } from "../../contracts/answer.ts";
-import { crewRefusals } from "../../contracts/crew.ts";
+import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
@@ -32,12 +32,12 @@ export default implement(agentModule, async context => {
       const request = checked(input);
       const permit = remote ? allowed?.(request) : undefined;
       if (remote && !permit) throw cannot("not-trusted");
-      admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent));
-      return { terms: await runs.terms(request, eye.signal, permit), permit, request, now: context.now() };
+      admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
+      return { terms: await runs.terms(request, eye.signal, permit), permit, request };
     },
-    do(tx: Tx, _input: Input, { terms, permit, request, now }: { terms: Terms; permit?: Permit; request: NewRequest; now: number }) {
+    do(tx: Tx, _input: Input, { terms, permit, request }: { terms: Terms; permit?: Permit; request: NewRequest }) {
       const { ask, until } = request;
-      admit(request, context.me, runs.session, now, tx, permit, agent => runs.hasAgent(agent));
+      admit(request, context.me, runs.session, Date.parse(tx.now), tx, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
       tx.create(requests, {
         agent: ask.to.agent, state: "waiting", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
         ...permit && { from: permit.from },

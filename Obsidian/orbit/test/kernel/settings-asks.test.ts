@@ -32,6 +32,7 @@ const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; re
   "forge.auth-source": { category: "rights", reason: "Selects which credential source authenticates GitHub requests." },
   "agent.try-again": { category: "money-or-limit", reason: "Automatically retries interrupted requests and may spend more." },
   "agent.minutes": { category: "money-or-limit", reason: "Raises the maximum duration of an agent run." },
+  "agent.daily-remote": { category: "money-or-limit", reason: "Raises how many teammate requests may use this account each day." },
   "agent.at-once": { category: "money-or-limit", reason: "Raises the number of concurrent agent requests." },
   "model.longest-answer": { category: "money-or-limit", reason: "Raises or removes the per-answer token spending limit." },
   "model.month-limit": { category: "money-or-limit", reason: "Raises or removes the monthly model spending cap." },
