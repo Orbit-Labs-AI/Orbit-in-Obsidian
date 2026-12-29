@@ -53,6 +53,11 @@ function safeEnd(text: string, limit: number): number {
   return end;
 }
 
+export function shortLine(words: string, limit: number): string {
+  const line = words.replace(/\s+/g, " ").trim(), letters = [...line];
+  return letters.length > limit ? letters.slice(0, limit - 1).join("") + "…" : line;
+}
+
 export function previewText(text: string, limit: number): TextPreviewResult {
   if (text.length <= limit) return { whole: wellFormed(text), preview: null };
   const end = safeEnd(text, limit);

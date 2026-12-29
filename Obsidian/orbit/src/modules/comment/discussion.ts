@@ -13,6 +13,10 @@ import { createRemoval, type ThreadProjection } from "./thread/remove.ts";
 import { createThreadDrawer } from "./thread/thread.ts";
 import { drawnQuote } from "./window/standing.ts";
 
+export interface CommentPlace {
+  show(wanted: WindowInput): boolean | Promise<boolean>;
+}
+
 export interface WindowInput {
   readonly embedded?: true;
   readonly on?: Key | null;

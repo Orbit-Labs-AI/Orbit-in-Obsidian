@@ -18,7 +18,7 @@ import {
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
-  canRestoreComment, creditFor, resolveIdentity,
+  canRestoreComment, commentAuthor, creditFor, resolveIdentity,
   type AuthorCredit, type IdentitySource,
 } from "../rules.ts";
 import type { Selections } from "../selections.ts";
@@ -178,15 +178,9 @@ export function createCommentEnv(
     void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
     const fullIdentity = resolvedIdentity as (typeof resolvedIdentity & Partial<AuthorIdentity>) | undefined;
-    const reads: AuthorIdentity | undefined = resolvedIdentity?.byline ? {
-      byline: wrote => {
-        const found = resolvedIdentity.byline!(wrote);
-        const sure = "sure" in found && typeof found.sure === "string"
-          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
-          : (found.you || found.person !== null ? "known" : "open");
-        return { ...found, sure };
-      },
-      ...(resolvedIdentity.mine ? { mine: () => resolvedIdentity.mine!() } : {}),
+    const byline = commentAuthor(resolvedIdentity);
+    const reads: AuthorIdentity | undefined = byline ? {
+      ...byline,
       ...(fullIdentity?.here ? { here: () => fullIdentity.here!() } : {}),
       ...(fullIdentity?.localAgents ? { localAgents: () => fullIdentity.localAgents!() } : {}),
       ...(fullIdentity?.places ? { places: () => fullIdentity.places!() } : {}),

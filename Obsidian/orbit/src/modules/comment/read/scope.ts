@@ -4,7 +4,7 @@ import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
 import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
-import { authorPerson, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
+import { authorPerson, commentAuthor, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
 
 export interface Writer {
   readonly name: string;
@@ -117,21 +117,6 @@ export function commentStateOf(row: Comment): "here" | "unreadable" | "on-its-wa
   return "here";
 }
 
-function toAuthorIdentity(reads: IdentityReads | undefined, fallback: CommentIdentity | undefined): AuthorIdentity | null {
-  if (reads) return reads;
-  if (!fallback?.byline) return null;
-  return {
-    byline: wrote => {
-      const found = fallback.byline!(wrote);
-      const sure = "sure" in found && typeof found.sure === "string"
-        ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
-        : (found.you || found.person !== null ? "known" : "open");
-      return { ...found, sure };
-    },
-    ...(fallback.mine ? { mine: () => fallback.mine!() } : {}),
-  };
-}
-
 function foreignIdentity(reads: IdentityReads, caller: string): AuthorIdentity {
   const ownerCalled = reads.here()?.called?.trim() ?? "";
   return {
@@ -154,7 +139,7 @@ export function authorToolsFor(eye: Eye, env: AuthorEnv, reads: IdentityReads | 
   const sameOwner = eye.by.person === env.context.me;
   const device = sameOwner ? env.context.device : null;
   const fallback = env.identityOption;
-  const identity = sameOwner ? toAuthorIdentity(reads, fallback) : (reads ? foreignIdentity(reads, eye.by.person) : null);
+  const identity = sameOwner ? reads ?? commentAuthor(fallback) : (reads ? foreignIdentity(reads, eye.by.person) : null);
   const credit = creditFor(eye.by, device, reads ?? fallback);
   return {
     me: eye.by.person,

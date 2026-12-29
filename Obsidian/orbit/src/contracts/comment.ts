@@ -381,7 +381,7 @@ export const restoreThread = operation({
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
-export const created = event({
+const created = event({
   id: "comment.created",
   of: comments,
   feature: "comment.agent-read",
@@ -389,7 +389,7 @@ export const created = event({
   is: "created",
 });
 
-export const updated = event({
+const updated = event({
   id: "comment.updated",
   of: comments,
   feature: "comment.agent-read",
@@ -398,7 +398,7 @@ export const updated = event({
   fields: ["said"],
 });
 
-export const resolved = event({
+const resolved = event({
   id: "comment.resolved",
   of: threads,
   feature: "comment.agent-read",
@@ -408,7 +408,7 @@ export const resolved = event({
   to: { resolved: [true] },
 });
 
-export const reopened = event({
+const reopened = event({
   id: "comment.reopened",
   of: threads,
   feature: "comment.agent-read",
@@ -472,7 +472,7 @@ export const openThread = operation({
 export const commentLink = way("link", openThread, { id: "comment.link", input: { fromLink: true } });
 
 /** What is to be read or written, and about what: the same wherever it is shown. */
-export const placeInput = shape({
+const placeInput = shape({
   on: maybe(text(400)),
   selected: maybe(flag()),
   selection: maybe(key("selection")),
@@ -528,11 +528,10 @@ export const threadStates = {
   resolved: { zh: "已解决", en: "Resolved" },
   all: { zh: "全部", en: "All" },
 } as const satisfies Record<string, Name>;
-export const reactions = {
+const reactions = {
   like: { zh: "赞同", en: "Like" },
   dislike: { zh: "不赞同", en: "Dislike" },
 } as const satisfies Record<string, Name>;
-export type Reaction = keyof typeof reactions;
 
 const cursorGone: Name = {
   zh: "翻页位置已失效，请不带 after 从头重新获取。",
@@ -569,7 +568,7 @@ const where = {
 };
 
 /** One filter for the sidebar, the margin and agents. */
-export const threadFilter = {
+const threadFilter = {
   on: maybe(list(text(1_100), 100, { zh: "哪些笔记或条目：笔记的路径或持久编号（file:…），或条目，例如 task:…；改名前的路径也认。不写则为全部", en: "Which notes or items: a note by its path or lasting key (file:…), or an item such as task:…; a path from before a rename counts too. All without it" })),
   state: maybe(one(threadStates, { zh: "哪种状态；不写则为未解决", en: "Which state; open without it" })),
   with: maybe(one({ me: { zh: "我参与的", en: "Mine" }, agents: { zh: "有 Agent 参与的", en: "With agents" } }, { zh: "有谁参与", en: "Who took part" })),

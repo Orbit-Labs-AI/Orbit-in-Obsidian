@@ -18,7 +18,7 @@ import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
 import type { CommentIdentity } from "./rules.ts";
 import { watchPassages } from "./passages.ts";
-import { placesBefore } from "./places.ts";
+import type { CommentPlace } from "./discussion.ts";
 import { Margins } from "./margin/index.ts";
 import { drawSide, type SidePlace } from "./side/index.ts";
 import { commentWindow, drawWindow, type Around, type Meant, type WindowInput } from "./window/index.ts";
@@ -228,16 +228,18 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
 
   /** The list may be asked for before it is drawn: whoever is drawn next begins with it. */
-  const sides = new Set<SidePlace>(), sideTick = state(0);
+  const sides = new Set<SidePlace>(), marginPlaces = new Set<CommentPlace>(), sideTick = state(0);
   let listing: boolean | null = null;
   const enter = (place: SidePlace) => {
-    const leave = places.enter(place);
     sides.add(place);
     sideTick.value += 1;
     if (listing !== null) { place.list(listing); listing = null; }
-    return () => { sides.delete(place); sideTick.value += 1; leave(); };
+    return () => { sides.delete(place); sideTick.value += 1; };
   };
-  const places = placesBefore({ async show(input) { await getScreens().open(commentWindowDialog, dialogInput(input)); return true; } });
+  const showComment = async (input: WindowInput) => {
+    for (const place of [...[...sides].reverse(), ...marginPlaces]) if (await place.show(input)) return;
+    await getScreens().open(commentWindowDialog, dialogInput(input));
+  };
 
   /** What stands at these places of the note becomes a comment of its own, or what the person said he was choosing it for. */
   const pointedAt = async (on: FileKey, { text, spans }: Pick<Picked, "text" | "spans">, eye: Look, still?: () => boolean): Promise<WindowInput | null> => {
@@ -258,7 +260,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
   /** Somebody is choosing a block now. */
   let choosing: Life | null = null;
-  const open = (input: WindowInput) => { choosing?.end(); return places.show(input); };
+  const open = (input: WindowInput) => { choosing?.end(); return showComment(input); };
 
   const pane = commentWindow({
     about,
@@ -384,8 +386,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
       watch: passages.watch,
       listed: derived(() => { void sideTick.value; return [...sides].some(side => side.seen.value); }),
-      enter: place => places.enter(place, true),
-      open: input => places.show(input),
+      enter: place => { marginPlaces.add(place); return () => { marginPlaces.delete(place); }; },
+      open: showComment,
     });
     context.defer(ui.noteMargin(made.setup));
     return made;

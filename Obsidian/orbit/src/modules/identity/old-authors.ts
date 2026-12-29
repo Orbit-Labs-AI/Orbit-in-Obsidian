@@ -24,14 +24,6 @@ export function oldDisplayName(from: string, rawPerson: string, language: "zh" |
   if (rawPerson === ME && from.split("/")[0] === "personal") {
     return language === "zh" ? "早先的个人版" : "Earlier Personal version";
   }
-  if (rawPerson.startsWith("gh-")) {
-    const stripped = rawPerson.slice(3);
-    return isOpaqueId(stripped) ? "" : stripped;
-  }
-  if (rawPerson.startsWith("old:")) {
-    const stripped = rawPerson.slice(4);
-    return isOpaqueId(stripped) ? "" : stripped;
-  }
-  if (rawPerson === UNKNOWN || isOpaqueId(rawPerson)) return "";
-  return rawPerson;
+  const name = rawPerson.replace(/^(?:gh-|old:)/, "");
+  return rawPerson === UNKNOWN || isOpaqueId(name) ? "" : name;
 }
