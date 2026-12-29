@@ -55,7 +55,7 @@ Orbit Test/
 3. 在已安装插件右侧点文件夹图标（打开插件文件夹）。访达会打开 `Orbit Test` 中的 `.obsidian/plugins/`。若手动浏览，可在访达按 <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> 显示以点开头的文件夹。
 4. 把解压得到的整个 `orbit` 文件夹放进 `.obsidian/plugins/`，确认存在 `.obsidian/plugins/orbit/manifest.json`。
 5. 回到 Obsidian，点击已安装插件旁的环形箭头（重新加载插件），找到 Orbit in Obsidian 并打开右侧开关，然后关闭设置。
-6. 此时会弹出小窗口 Orbit 可以用了（英文界面为 “Orbit is ready”）。选好浅色或深色外观后点开始使用（“Start”）。该窗口只出现一次；按 <kbd>Esc</kbd> 可保留当前外观。
+6. 此时会弹出小窗口 Orbit 可以用了（英文界面为 “Orbit is ready”）。在 Orbit 自己的外观和当前 Obsidian 主题之间做好选择（浅色与深色模式跟随 Obsidian），再点开始使用（“Start”）。该窗口只出现一次；按 <kbd>Esc</kbd> 可保留当前外观。
 
 解压前可在 macOS 终端核对校验值：
 
@@ -70,7 +70,7 @@ shasum -a 256 orbit-<version>-b845c33c1.zip
 3. 在已安装插件右侧点文件夹图标，在文件资源管理器中打开 `.obsidian\plugins\`。若手动浏览，先在资源管理器打开查看 → 显示 → 隐藏的项目以显示 `.obsidian`。
 4. 把解压得到的 `orbit` 文件夹复制进 `.obsidian\plugins\`，确认 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `.obsidian\plugins\orbit\` 内。
 5. 回到 Obsidian，点击已安装插件旁的重新加载图标，打开 Orbit in Obsidian 开关，然后关闭设置。
-6. 出现 Orbit 可以用了（“Orbit is ready”）后，选好外观并点开始使用（“Start”）。Windows 上快捷键使用 <kbd>Ctrl</kbd> 替代 <kbd>Cmd</kbd>（例如命令面板为 <kbd>Ctrl</kbd>+<kbd>P</kbd>，撤销为 <kbd>Ctrl</kbd>+<kbd>Z</kbd>）。
+6. 出现 Orbit 可以用了（“Orbit is ready”）后，在 Orbit 自己的外观和当前 Obsidian 主题之间做好选择（浅色与深色模式跟随 Obsidian），再点开始使用（“Start”）。Windows 上快捷键使用 <kbd>Ctrl</kbd> 替代 <kbd>Cmd</kbd>（例如命令面板为 <kbd>Ctrl</kbd>+<kbd>P</kbd>，撤销为 <kbd>Ctrl</kbd>+<kbd>Z</kbd>）。
 
 解压前可在 PowerShell 核对校验值：
 
