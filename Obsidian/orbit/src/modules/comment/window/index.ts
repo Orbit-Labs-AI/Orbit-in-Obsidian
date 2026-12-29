@@ -284,7 +284,7 @@ function windowOf(
       });
       return (text, sending) => submit(text, sending);
     } });
-    const box = fields(own).composer(element, { ...writes, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);

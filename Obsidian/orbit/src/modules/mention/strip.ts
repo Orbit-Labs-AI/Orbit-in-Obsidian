@@ -7,6 +7,7 @@ import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, m
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
+import { remoteWords } from "./question.ts";
 import { words } from "./words.ts";
 
 export interface ScopedTerms {
@@ -44,7 +45,7 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
     if (choice?.target.to !== "agent") continue;
-    const key = addressKey(choice.target), had = all.get(key), how = asked.has(key) ? "asked" : had?.how === "lost" || dropped.includes(pick) ? "lost" : "named";
+    const key = addressKey(choice.target), had = all.get(key), how = had?.how === "lost" || dropped.includes(pick) ? "lost" : asked.has(key) ? "asked" : "named";
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }
@@ -136,6 +137,7 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     const reading = offers.of(agent, choice.wish).value;
     record?.(termsKey(agent, choice.wish), reading);
     const runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
+    if (reading && "remote" in reading) return h(ActionRow, { key, label }, sentence(remoteWords(reading), {}, "side"), leave);
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     if (own) {

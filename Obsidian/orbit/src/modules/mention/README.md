@@ -8,6 +8,10 @@ A name alone never sends a request. Send asks the agents picked from the list wh
 
 Only terms visible in this field count. The chat line shows the agent, model, thinking level, paying account and destination before Send. Its menu updates when the offer from `agent` arrives. A line in another window cannot authorize a request. If the choice or terms have changed since the press, the draft stays and the new terms must be shown before sending.
 
+In a shared comment, choose an agent on a particular trusted device. The line above Send identifies the agent, device, payer and what the agent can read. Confirm the first request from this device to that person’s agent on that device. Later sends still require the current terms on screen, but no second question. Only composers that set `asksAgents` can offer remote agents. A different device cannot take the request over. [Delivery](../delivery/README.md) verifies it and brings the receipts back. In a solo workspace, only your own devices are offered.
+
+Nobody asks on terms that he hasn't seen. The line above Send and the one below a waiting name show what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. What counts is what stood there at the press: take `terms()` of the asker in the event itself, before anything is awaited, and hand it to `send()` or, for what was not asked yet, to `again()`, with `line()` drawn beside that offer. If one of them differs, or nothing stood there yet, the line shows the present terms, and nothing is written or sent.
+
 | File | What it does |
 | --- | --- |
 | `list.ts`, `notes.ts` | The list that opens at @: my agents, then notes, headings, paragraphs and sentences. The names of notes are held in memory and follow the vault |

@@ -82,6 +82,8 @@ export class Program implements Driver {
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
+    const remote = !!this.#context.get(requests, handoff.request)?.from;
+    let shared = remote || this.#context.workspace.kind === "team" ? new Set<string>() : undefined;
     const turn = turnIn(ask), current = turn && await history(this.#context, as, ask, turn);
     if (turn && !current) return "changed";
     const attached = await pictures(this.#context, handoff.run, current?.files ?? []);
@@ -97,6 +99,8 @@ export class Program implements Driver {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }, chat),
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
+          if (!remote && sent.hasPrivate) shared = undefined;
+          if (shared) for (const source of sent.sources) shared.add(source.address);
           sources = sent.sources.map(({ address, title, revision, private: hidden }, i) => ({ n: i + 1, title, address, revision, private: hidden, cited: false }));
           left = packet.omitted.length + packet.sources.length - sources.length;
           earlier = chat?.earlier ?? 0;
@@ -113,9 +117,12 @@ export class Program implements Driver {
     await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
       request: handoff.request, earlier, left, sources: sources.map(one => ({ ...one, cited: used.has(one.n) })),
     }));
-    await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
+    const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
-    return draft.finish();
+    if (!shared) return draft.finish();
+    if (latest) for (const source of latest.packet.sources) if (!source.private) shared.delete(source.address);
+    const ready = shared.size === 0 && !!latest && isConfirmed(ask, latest) && latest.isCurrent();
+    return draft.finish(() => ready && latest.isCurrent("publishing"));
   }
 
   async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {
@@ -147,10 +154,10 @@ export class Program implements Driver {
       };
     });
     const turn = turnIn(ask), chat = turn && await history(this.#context, as, ask, turn);
-    if (!chat) return { packet, said, isCurrent: () => packer.isCurrent(packet) };
+    if (!chat) return { packet, said, isCurrent: phase => packer.isCurrent(packet, phase) };
     const omitted = packet.omitted.filter(one => one.address !== turn && one.address !== chat.from);
     if (packet.sources.some(one => one.changed) || omitted.some(one => ["changed", "gone", "not-allowed", "not-here"].includes(one.why))) throw cannot("unavailable", NOT_THERE);
-    return { packet: { ...packet, omitted }, said: ask.words, chat, isCurrent: () => chat.current() && packer.isCurrent(packet) };
+    return { packet: { ...packet, omitted }, said: ask.words, chat, isCurrent: phase => chat.current() && packer.isCurrent(packet, phase) };
   }
 
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */

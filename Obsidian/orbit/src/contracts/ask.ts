@@ -1,5 +1,5 @@
 import {
-  either, key, list, maybe, one, orNull, shape, text, whole, type Key, type Of, type Words,
+  either, flag, key, list, maybe, one, orNull, shape, text, whole, type Key, type Of, type Words,
 } from "../kernel/index.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
@@ -67,9 +67,9 @@ export interface Runs {
   readonly account: string;
   readonly destination: string;
 }
-export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80) });
-export interface Offer extends Runs {
-  readonly remote?: Of<typeof remoteTerms>;
+export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80), mine: flag() });
+export interface Remote { readonly remote: Of<typeof remoteTerms> }
+export type Offer = (Runs | Remote) & {
   readonly device: string | null;
   readonly pays: string;
   readonly stays: "device" | "workspace";
@@ -80,7 +80,7 @@ export type Offered = { readonly offer: Offer; readonly seal: string } | { reado
 
 export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
 /** What stands in the lines above a box at one moment, by agent and wish. The press takes it along, so that nothing runs on what came later. */
-export type TermsShown = ReadonlyMap<string, Runs | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
+export type TermsShown = ReadonlyMap<string, Runs | Remote | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
 
 export type Known = "here" | "never" | "unsure";
 

@@ -2,6 +2,7 @@ import {
   asks, canonical, type Ask, type Asker, type Handle, type Offer, type Outcome, type RequestKey, type Requests, type Send, type Sending, type Stopped, type TermsShown, type Unasked, type Unfinished,
 } from "../../contracts/mention.ts";
 import { createMentionGate, type MentionGesture, type MentionTarget } from "./intent.ts";
+import { runsOf } from "./offers.ts";
 import { gone, sourceOf, standing, type Evidence, type Kept } from "./sendings.ts";
 
 const DAYS = 7, NEVER = new AbortController().signal;
@@ -16,7 +17,7 @@ export interface Around extends Requests, Evidence {
   question(shown: Shown, signal: AbortSignal): Promise<boolean>;
 }
 
-export interface Terms extends Offer {
+export type Terms = Offer & {
   readonly person: string;
   readonly agent: string;
   readonly tools: readonly { readonly tool: string; readonly to: string }[];
@@ -220,8 +221,8 @@ export class Asking implements Omit<Asker, "line" | "box"> {
         skipped.push({ ask, why: why!, ...says });
         continue;
       }
-      const { person, agent } = ask.to, { device, pays, stays, starts, change, model, thinking, account, destination } = offered.offer, tools = toolsOf(ask, around);
-      can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, model, thinking, account, destination, tools });
+      const { person, agent } = ask.to, { device, pays, stays, starts, change } = offered.offer, tools = toolsOf(ask, around);
+      can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, ...runsOf(offered.offer), tools });
       targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));
     }
     if (stop && !can.length) return stop;
