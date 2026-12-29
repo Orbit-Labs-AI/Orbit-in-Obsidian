@@ -7,6 +7,7 @@ import {
 } from "../../../src/contracts/review.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
+import { countWaiting, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
   contract, files, filesChanged, implement, offer, undo,
   type FileChange, type Module, type Operation, type Options, type Stay,
@@ -377,4 +378,65 @@ test("two devices: newer approval holds over older send-back while keeping the s
     assert.equal(res.others[0]!.kind, "send-back");
     assert.equal(res.others[0]!.reason, "Typo in v1");
   }
+});
+
+test("waiting reviews appear in inbox.waiting, clear on send-back or approval, and resurface on revision or post-approval edits", {
+  tags: ["inbox.review-actions", "review.list"],
+}, async () => {
+  const { a, world } = await desk(89);
+  await world.finish(a.orbit.part(inboxModule.id).start());
+  let source: WaitingSource | undefined;
+  a.me.items(waitingPoint, all => { source = all.find(one => one.id === "review.waiting")?.code; });
+  await world.run();
+  assert.ok(source);
+
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
+  const submitted = (await a.agentCall(submitReview, { path: "Notes/Plan.md", note: "Initial rollout draft" })).out;
+  const first = (await a.call(listWaiting, {})).out;
+  assert.equal(first.entries.length, 1);
+  assert.equal(first.entries[0]!.kind, "review");
+  assert.equal(first.entries[0]!.item, submitted.review);
+  assert.equal(first.entries[0]!.title, "Plan");
+  assert.equal(first.entries[0]!.where, "Notes/Plan.md");
+  assert.equal(first.entries[0]!.line, "Initial rollout draft");
+  assert.equal(first.entries[0]!.from?.agent, "alphaino");
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
+
+  const ac = new AbortController();
+  const stay = a.orbit.stay(a.me, ac.signal);
+  const openSteps = source.steps!(first.entries[0]!, stay);
+  assert.equal(openSteps.length, 1);
+  assert.equal(openSteps[0]!.id, "approve");
+
+  await a.call(updateEntries, { entries: [{ entry: first.entries[0]!.entry, round: first.entries[0]!.round }], set: { away: true } });
+  assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
+
+  await a.call(sendBackReview, { review: submitted.review, reason: "Add rollback" });
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
+  assert.equal((await a.call(listWaiting, { of: "away" })).out.entries.length, 0);
+
+  a.vault.edit("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nRevised with rollback.\n", { is: "typed" }, 3000);
+  await a.agentCall(reviseReview, { path: "Notes/Plan.md", note: "Added rollback" });
+  const revised = (await a.call(listWaiting, {})).out;
+  assert.equal(revised.entries.length, 1);
+  assert.equal(revised.entries[0]!.line, "Added rollback");
+  assert.equal(revised.entries[0]!.read, false);
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
+
+  await a.call(approveReview, { review: submitted.review });
+  assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
+
+  a.vault.edit("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian.\n", { is: "other" }, 5000);
+  const changed = (await a.call(listWaiting, {})).out;
+  assert.equal(changed.entries.length, 1);
+  assert.equal(changed.entries[0]!.kind, "review");
+  assert.notEqual(changed.entries[0]!.round, revised.entries[0]!.round);
+  assert.equal(source.steps!(changed.entries[0]!, stay).length, 0);
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
+
+  await a.call(approveReview, { review: submitted.review });
+  assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
+  ac.abort();
 });
