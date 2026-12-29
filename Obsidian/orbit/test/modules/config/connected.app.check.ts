@@ -145,7 +145,7 @@ if (scenario === "first") {
     check("no unavailable features counted", !/\d+ off/.test(list), list);
     for (const query of ["Access", "Roster", "team", "团队动态"]) {
       const seen = await type(query);
-      check(query, !/Access|Roster|all devices follow|Show activity on start/.test(seen), seen);
+      check(query, !/Access|Activity|Roster|all devices follow|Show activity on start/.test(seen), seen);
     }
   });
   step("the same query follows the open note, carrier and feature without reopening settings", async () => {
@@ -191,7 +191,7 @@ if (scenario === "first") {
     await open("features");
     await pane.until("the features stand", said, "Thumbnails");
     const features = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
-    check("no team-only switches", !/Access|Roster/.test(features), features);
+    check("no team-only switches", !/Access|Activity|Roster/.test(features), features);
     const control = ".vertical-tab-content .orbit-checkbox input";
     const inPlace = () => pane.until("the switch is under the pointer", selector => {
       const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
