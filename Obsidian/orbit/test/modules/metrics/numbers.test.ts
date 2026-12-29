@@ -73,6 +73,14 @@ function row(date: Day, person: string, notes: Record<string, NoteDay>, extra: P
   return { ...counted(notes, date), $: { made: { by: { person } }, private: apart }, ...extra } as DayCount;
 }
 const mine = { me: "me", device: "phone", who: "me" };
+test("unattributed earlier team totals are counted only for everyone, never a person or a private row", { tags: ["metrics.incremental"] }, () => {
+  const counts = { "task.done": 1 };
+  const rows = [row(day, "", {}, { from: "old", counts }), row(day, "", {}, { from: "old", counts }, true), row(day, "chenmo", {}, { from: "old", counts: { "task.done": 2 } })];
+  const sum = writingOf(rows, { ...mine, who: "everyone" }).days.get(day)!;
+  assert.equal([...sum.values()].reduce((n, value) => n + (value.values["task.done"] ?? 0), 0), 3);
+  assert.equal(writingOf(rows, mine).days.get(day)?.has(""), false);
+});
+
 test("devices add and Git wins as a whole only when larger; private entries stay with their author", () => {
   const rows = [
     row(day, "me", { a: { own: 20 }, b: { own: 6, ownCut: 2 } }),

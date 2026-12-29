@@ -1,6 +1,7 @@
 import { items as detailItems, type ItemCode, type ItemData } from "../../contracts/detail.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { canvasDialog, explainTask, graphModule, mapLayout, planeLayout } from "../../contracts/graph.ts";
+import { oldPlaces } from "./old.ts";
+import { canvasDialog, explainTask, graphModule, mapLayout, oldPlaceWriter, planeLayout } from "../../contracts/graph.ts";
 import { projects as projectRecords, type ProjectKey } from "../../contracts/project.ts";
 import { deletedPlaces, nameOfAssignee, tasks as taskRecords, TieSources, type DeletedPlace, type Task, type TaskKey } from "../../contracts/task.ts";
 import { implement, Refusal, type Eye, type Item } from "../../kernel/index.ts";
@@ -56,6 +57,7 @@ export default implement(graphModule, context => {
   };
   return {
     operations: {
+      importTeam: oldPlaceWriter.take, importSolo: oldPlaceWriter.take,
       async explainTask({ task }, eye) {
         const { index } = await reading(eye);
         const out = explain(index, task);
@@ -91,6 +93,7 @@ export default implement(graphModule, context => {
       },
     },
     gives: {
+      "graph.old": oldPlaces,
       [mapLayout.id]: mountMap,
       [planeLayout.id]: mountPlane,
       [canvasDialog.id]: drawCanvasDialog,

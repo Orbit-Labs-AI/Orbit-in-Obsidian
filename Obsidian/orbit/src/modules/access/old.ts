@@ -31,7 +31,7 @@ function valid(path: string) {
     path.split("/").every(part => part && !part.startsWith(".") && part.trim() === part);
 }
 
-function parse(text: string, source: OldSource) {
+async function parse(text: string, source: OldSource) {
   if (!text || text.length > 65_536) return null;
   let file: unknown;
   try { file = JSON.parse(text); } catch { return null; }
@@ -51,6 +51,7 @@ function parse(text: string, source: OldSource) {
     const editors = people(raw.editors === undefined || everyone ? [] : raw.editors, source);
     if (!owners || !editors || typeof duty !== "string" || duty.length > 200) return null;
     const edits = raw.editors === undefined ? null : everyone ? "everyone" : editors.length ? "chosen" : "owners";
+    if (!folder) await source.ensure?.(path, "");
     const note = folder ? null : source.file(path, "");
     const mine = source.private(folder ? path + "/-" : path);
     if (!folder && !note) {
@@ -91,14 +92,14 @@ export const oldPlaces: OldKind<typeof places> = {
   async *read(source) {
     if (source.edition !== "team") return;
     const logs: OldFile[] = [], remarks: Remark[] = [];
-    let folderRules: ReturnType<typeof parse> | undefined;
+    let folderRules: Awaited<ReturnType<typeof parse>> | undefined;
     for await (const { path, text } of source.files()) {
-      if (path === rules) folderRules = parse(text, source);
+      if (path === rules) folderRules = await parse(text, source);
       else if (policyFile.test(path)) logs.push({ path, text });
     }
     if (folderRules === null) {
       await source.pause();
-      for await (const file of source.files(path => path === rules)) folderRules = parse(file.text, source);
+      for await (const file of source.files(path => path === rules)) folderRules = await parse(file.text, source);
       if (!folderRules) yield { unread: true, remark: { path: rules, is: "damaged", says: damaged } };
     }
     if (folderRules) yield* folderRules.items;
@@ -108,6 +109,7 @@ export const oldPlaces: OldKind<typeof places> = {
       await source.pause();
       const last = lines.at(-1)!;
       const at = lines.findLast(line => line.note === key && (line.op === "move" || line.op === "restore")) ?? last;
+      await source.ensure?.(at.file, at.at);
       const path = at.file, note = source.file(path, at.at), mine = lines.some(line => source.private(line.file));
       if (!note || !valid(path)) {
         yield { waiting: true, private: mine, remark: { is: "waiting", path: at.path, line: at.line, says: missing } };
