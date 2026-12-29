@@ -362,7 +362,7 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
+    "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.nexts", "alphaino.readings",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
     "calendar.announced", "calendar.read-reminders",
     "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",

@@ -5,7 +5,7 @@
     /* A soft ground and one line below it, which takes the accent while one writes. */
     border: 1px solid transparent;
     border-radius: min(var(--input-radius), var(--radius-m));
-    background: linear-gradient(var(--orbit-line-below), var(--orbit-line-below)) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
+    background: linear-gradient(var(--orbit-line-below) 0 0) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
     --orbit-line-below: var(--orbit-edge, var(--background-modifier-border-hover));
     --orbit-line-high: 1px;
   }
@@ -108,6 +108,9 @@
   .is-mobile .suggestion-container:has(.orbit-suggest-button) {
     min-width: min(340px, calc(100vw - 24px));
   }
+  .is-mobile .orbit-suggest-way {
+    min-height: 44px;
+  }
   .is-mobile .orbit-suggest-button {
     min-width: 44px;
     min-height: 44px;
@@ -115,6 +118,7 @@
   .orbit-shown.markdown-rendered {
     --orbit-field-line: calc(var(--font-ui-medium) * var(--line-height-normal));
     --orbit-field-gap: 1;
+    --orbit-field-table: 16px;
     min-width: 0;
     max-width: 100%;
     padding: 0 !important;
@@ -132,9 +136,6 @@
   }
   .orbit-shown.markdown-rendered > * + :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line)) !important;
-  }
-  .orbit-shown.markdown-rendered {
-    --orbit-field-table: 16px;
   }
   .orbit-shown.markdown-rendered > table:is(table) {
     margin-block: var(--orbit-field-table) !important;
@@ -213,8 +214,7 @@
   .orbit-text:hover:not(.is-edited),
   .orbit-note-pick-action:hover,
   button.orbit-note-mark-badge:hover,
-  .orbit-note-mark-line[data-orbit-tone="resolved"],
-  .orbit-note-mark-line[data-orbit-tone="muted"] {
+  .orbit-note-mark-line:is([data-orbit-tone="resolved"], [data-orbit-tone="muted"]) {
     background: var(--background-modifier-hover);
   }
   .orbit-text:focus-visible:not([data-quiet-focus]),
@@ -258,6 +258,12 @@
     gap: 8px;
     margin-top: 8px;
   }
+  @media (hover: none) {
+    .orbit-composer-foot > button:not(.mod-cta) {
+      min-inline-size: var(--orbit-target);
+      min-block-size: var(--orbit-target);
+    }
+  }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta {
     min-block-size: var(--orbit-target, var(--input-height, 30px)) !important;
     height: auto !important;
@@ -297,8 +303,10 @@
     flex: 1 0 100%;
     max-height: 30vh;
     overflow-y: auto;
-    border: 1px dashed var(--background-modifier-border);
-    border-radius: var(--radius-m);
+    border: 0;
+    background: var(--orbit-near);
+    border-radius: var(--orbit-round);
+    padding: 8px 12px;
   }
   .orbit-composer-strip {
     display: flex;
@@ -377,29 +385,29 @@
     text-decoration: none;
     color: var(--link-color);
   }
-  .orbit-note-mark-line {
+  .orbit-note-mark-line,
+  .orbit-note-mark-widget {
     border-radius: var(--radius-s);
     background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
   }
-  .orbit-note-mark-line[data-orbit-tone="warn"] {
+  .orbit-note-mark-line[data-orbit-tone="warn"],
+  .orbit-note-mark-widget[data-orbit-tone="warn"] {
     background: color-mix(in srgb, var(--text-warning) 10%, transparent);
   }
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     outline: 1px dotted var(--text-faint);
     outline-offset: -1px;
   }
-  .orbit-note-mark-line[data-orbit-tone="active"] {
+  .orbit-note-mark-line[data-orbit-tone="active"],
+  .orbit-note-mark-widget[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
   .orbit-note-mark-widget {
-    border-radius: var(--radius-s);
-    background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
     outline: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent);
     outline-offset: -1px;
     cursor: pointer;
   }
   .orbit-note-mark-widget[data-orbit-tone="warn"] {
-    background: color-mix(in srgb, var(--text-warning) 10%, transparent);
     outline-style: dashed;
     outline-color: var(--text-warning);
   }
@@ -414,7 +422,6 @@
     outline-color: var(--text-faint);
   }
   .orbit-note-mark-widget[data-orbit-tone="active"] {
-    background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
     outline-color: var(--interactive-accent);
   }
   /* A link keeps its own look; what is said about the note behind it stands after it. */

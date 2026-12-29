@@ -26,77 +26,13 @@ export function getPinyinTables() {
   return tables ??= buildPinyinTables();
 }
 
-function letterBit(code: number): number {
+export function letterBit(code: number): number {
   return code >= 97 && code <= 122 ? 1 << (code - 97) : 0;
 }
 
-function registerSyllable(
-  ids: Map<string, number>,
-  byFirst: string[][],
-  bySecond: string[][],
-  syl: string,
-): number {
-  let id = ids.get(syl);
-  if (id === undefined) {
-    id = ids.size;
-    ids.set(syl, id);
-    const bucket = byFirst[syl.charCodeAt(0) - 97];
-    if (bucket !== undefined) bucket.push(syl);
-    if (syl.length > 1) bySecond[syl.charCodeAt(1) - 97]?.push(syl);
-  }
-  return id;
-}
-
-function addUroReading(
-  table: (string[] | undefined)[],
-  iMasks: Uint32Array,
-  sMasks: Uint32Array,
-  cMasks: Uint32Array,
-  mLens: Uint8Array,
-  sBits: Uint32Array,
-  slot: number,
-  syl: string,
-  sylId: number,
-): void {
-  let list = table[slot];
-  if (list === undefined) {
-    list = [syl];
-    table[slot] = list;
-  } else if (!list.includes(syl)) {
-    list.push(syl);
-  }
-  iMasks[slot] = iMasks[slot]! | letterBit(syl.charCodeAt(0));
-  if (syl.length > 1) sMasks[slot] = sMasks[slot]! | letterBit(syl.charCodeAt(1));
-  let cm = cMasks[slot]!;
-  for (let i = 0; i < syl.length; i++) {
-    cm |= letterBit(syl.charCodeAt(i));
-  }
-  cMasks[slot] = cm;
-  if (syl.length > mLens[slot]!) mLens[slot] = syl.length;
-  const w = (sylId >>> 5) & 7;
-  sBits[slot * 8 + w] = sBits[slot * 8 + w]! | (1 << (sylId & 31));
-}
-
-function addExtraReading(
-  extra: Map<number, ExtraReading>,
-  cp: number,
-  syl: string,
-  sylId: number,
-): void {
-  let rec = extra.get(cp);
-  if (rec === undefined) {
-    rec = { readings: [syl], initMask: 0, charMask: 0, maxSylLen: 0, sylBits: new Uint32Array(8) };
-    extra.set(cp, rec);
-  } else if (!rec.readings.includes(syl)) {
-    rec.readings.push(syl);
-  }
-  rec.initMask |= letterBit(syl.charCodeAt(0));
-  for (let i = 0; i < syl.length; i++) {
-    rec.charMask |= letterBit(syl.charCodeAt(i));
-  }
-  if (syl.length > rec.maxSylLen) rec.maxSylLen = syl.length;
-  const w = (sylId >>> 5) & 7;
-  rec.sylBits[w] = rec.sylBits[w]! | (1 << (sylId & 31));
+function markSyllable(bits: Uint32Array, id: number, start = 0): void {
+  const word = start + ((id >>> 5) & 7);
+  bits[word] = bits[word]! | (1 << (id & 31));
 }
 
 function buildPinyinTables() {
@@ -111,34 +47,50 @@ function buildPinyinTables() {
   const byFirst: string[][] = Array.from({ length: 26 }, () => []);
   const bySecond: string[][] = Array.from({ length: 26 }, () => []);
 
-  const source = `${PINYIN_TABLE}|${EXTRA_NAME_READINGS}`;
-  let pos = 0;
-  const len = source.length;
-  while (pos < len) {
-    const colon = source.indexOf(":", pos);
-    if (colon < 0) break;
-    let pipe = source.indexOf("|", colon + 1);
-    if (pipe < 0) pipe = len;
-    const syl = source.slice(pos, colon);
-    const sylId = registerSyllable(ids, byFirst, bySecond, syl);
-    const alt = UV_EQUIV.has(syl)
-      ? (syl.includes("v") ? syl.replace("v", "u") : syl.replace("u", "v"))
-      : "";
-    const altId = alt ? registerSyllable(ids, byFirst, bySecond, alt) : -1;
-
-    for (let i = colon + 1; i < pipe; ) {
-      const cp = source.codePointAt(i)!;
-      i += cp > 0xffff ? 2 : 1;
+  function add(syl: string, characters: string): void {
+    let id = ids.get(syl);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(syl, id);
+      byFirst[syl.charCodeAt(0) - 97]?.push(syl);
+      if (syl.length > 1) bySecond[syl.charCodeAt(1) - 97]?.push(syl);
+    }
+    const initial = letterBit(syl.charCodeAt(0)), second = letterBit(syl.charCodeAt(1));
+    let mask = initial | second;
+    for (let i = 2; i < syl.length; i++) mask |= letterBit(syl.charCodeAt(i));
+    for (const char of characters) {
+      const cp = char.codePointAt(0)!;
+      let readings: string[];
       if (cp >= CJK_START && cp <= CJK_END) {
         const slot = cp - CJK_START;
-        addUroReading(table, iMasks, sMasks, cMasks, mLens, sBits, slot, syl, sylId);
-        if (alt) addUroReading(table, iMasks, sMasks, cMasks, mLens, sBits, slot, alt, altId);
+        readings = table[slot] ??= [];
+        iMasks[slot] = iMasks[slot]! | initial;
+        sMasks[slot] = sMasks[slot]! | second;
+        cMasks[slot] = cMasks[slot]! | mask;
+        mLens[slot] = Math.max(mLens[slot]!, syl.length);
+        markSyllable(sBits, id, slot * 8);
       } else {
-        addExtraReading(extra, cp, syl, sylId);
-        if (alt) addExtraReading(extra, cp, alt, altId);
+        let rec = extra.get(cp);
+        if (!rec) {
+          rec = { readings: [], initMask: 0, charMask: 0, maxSylLen: 0, sylBits: new Uint32Array(8) };
+          extra.set(cp, rec);
+        }
+        readings = rec.readings;
+        rec.initMask |= initial;
+        rec.charMask |= mask;
+        rec.maxSylLen = Math.max(rec.maxSylLen, syl.length);
+        markSyllable(rec.sylBits, id);
       }
+      if (!readings.includes(syl)) readings.push(syl);
     }
-    pos = pipe + 1;
+  }
+
+  for (const row of `${PINYIN_TABLE}|${EXTRA_NAME_READINGS}`.split("|")) {
+    const colon = row.indexOf(":");
+    if (colon < 0) break;
+    const syl = row.slice(0, colon), characters = row.slice(colon + 1);
+    add(syl, characters);
+    if (UV_EQUIV.has(syl)) add(syl.includes("v") ? syl.replace("v", "u") : syl.replace("u", "v"), characters);
   }
 
   return {
@@ -170,66 +122,23 @@ export function isPinyinSeparator(cp: number): boolean {
 }
 
 export function osa1Substr(syl: string, q: string, qi: number, len: number): number {
-  const ls = syl.length;
-  if (ls === len) {
-    let diffs = 0;
-    let d1 = -1;
-    let d2 = -1;
-    for (let i = 0; i < ls; i++) {
-      if (syl.charCodeAt(i) !== q.charCodeAt(qi + i)) {
-        diffs++;
-        if (diffs === 1) d1 = i;
-        else if (diffs === 2) d2 = i;
-        else return 2;
-      }
-    }
-    if (diffs === 0) return 0;
-    if (diffs === 1) return 1;
-    if (
-      diffs === 2 &&
-      d2 === d1 + 1 &&
-      syl.charCodeAt(d1) === q.charCodeAt(qi + d2) &&
-      syl.charCodeAt(d2) === q.charCodeAt(qi + d1)
-    ) {
-      return 1;
-    }
-    return 2;
+  const delta = syl.length - len;
+  if (Math.abs(delta) > 1) return 2;
+  let i = 0;
+  while (i < syl.length && i < len && syl.charCodeAt(i) === q.charCodeAt(qi + i)) i++;
+  if (i === syl.length || i === len) return delta === 0 ? 0 : 1;
+  let j = i;
+  if (delta === 0 && syl.charCodeAt(i) === q.charCodeAt(qi + i + 1) &&
+      syl.charCodeAt(i + 1) === q.charCodeAt(qi + i)) {
+    i++;
+    j++;
   }
-  if (ls === len + 1) {
-    let i = 0;
-    let j = 0;
-    let skipped = false;
-    while (i < ls && j < len) {
-      if (syl.charCodeAt(i) === q.charCodeAt(qi + j)) {
-        i++;
-        j++;
-      } else if (!skipped) {
-        skipped = true;
-        i++;
-      } else {
-        return 2;
-      }
-    }
-    return 1;
+  if (delta >= 0) i++;
+  if (delta <= 0) j++;
+  while (i < syl.length) {
+    if (syl.charCodeAt(i++) !== q.charCodeAt(qi + j++)) return 2;
   }
-  if (len === ls + 1) {
-    let i = 0;
-    let j = 0;
-    let skipped = false;
-    while (i < ls && j < len) {
-      if (syl.charCodeAt(i) === q.charCodeAt(qi + j)) {
-        i++;
-        j++;
-      } else if (!skipped) {
-        skipped = true;
-        j++;
-      } else {
-        return 2;
-      }
-    }
-    return 1;
-  }
-  return 2;
+  return 1;
 }
 
 export function swappedInitial(syl: string, query: string, start: number): number {
@@ -360,16 +269,8 @@ export function planReadings(q: string, asciiMask: number): ReadingPlan {
         const s = bucket[bi]!;
         const sl = s.length;
         if (sl < 2 || sStart + sl <= pos) continue;
-        let matches = false;
-        if (sl <= qRem) {
-          if (q.startsWith(s, sStart)) matches = true;
-        } else if (qRem >= 2) {
-          if (s.startsWith(q.slice(sStart))) matches = true;
-        }
-        if (matches) {
-          const id = ids.get(s)!;
-          const w = (id >>> 5) & 7;
-          sylBits[w] = sylBits[w]! | (1 << (id & 31));
+        if (sl <= qRem ? q.startsWith(s, sStart) : qRem >= 2 && s.startsWith(q.slice(sStart))) {
+          markSyllable(sylBits, ids.get(s)!);
         }
       }
     }
@@ -405,12 +306,10 @@ function buildInitPairBits(q: string): Uint32Array | null {
 
 export function passesInitPairBloom(recPair: Uint32Array | null, qPair: Uint32Array | null): boolean {
   if (recPair === null || qPair === null) return true;
-  return (
-    (qPair[0]! & ~recPair[0]!) === 0 &&
-    (qPair[1]! & ~recPair[1]!) === 0 &&
-    (qPair[2]! & ~recPair[2]!) === 0 &&
-    (qPair[3]! & ~recPair[3]!) === 0
-  );
+  for (let i = 0; i < 4; i++) {
+    if ((qPair[i]! & ~recPair[i]!) !== 0) return false;
+  }
+  return true;
 }
 
 function hasValidAsciiBi(folded: string, bi: string, neighborChar: number, checkBefore: boolean): boolean {
@@ -418,21 +317,12 @@ function hasValidAsciiBi(folded: string, bi: string, neighborChar: number, check
   const fLen = folded.length;
   while (pos >= 0) {
     if (neighborChar === 0) return true;
-    if (checkBefore) {
-      if (pos === 0) return true;
-      const start = Math.max(0, pos - 4);
-      for (let j = pos - 1; j >= start; j--) {
-        const c = folded.charCodeAt(j);
-        if (c === neighborChar || c >= 0x3400) return true;
-      }
-    } else {
-      const end = pos + 2;
-      if (end >= fLen) return true;
-      const stop = Math.min(fLen, end + 4);
-      for (let j = end; j < stop; j++) {
-        const c = folded.charCodeAt(j);
-        if (c === neighborChar || c >= 0x3400) return true;
-      }
+    if (checkBefore ? pos === 0 : pos + 2 >= fLen) return true;
+    const start = checkBefore ? Math.max(0, pos - 4) : pos + 2;
+    const stop = checkBefore ? pos : Math.min(fLen, start + 4);
+    for (let j = start; j < stop; j++) {
+      const c = folded.charCodeAt(j);
+      if (c === neighborChar || c >= 0x3400) return true;
     }
     pos = folded.indexOf(bi, pos + 1);
   }
@@ -481,19 +371,9 @@ export function passesDisjointIuvTypo1(
   return true;
 }
 
-function sylBloomOverlaps(
-  recBloom: Uint32Array | null,
-  qBits: Uint32Array | null,
-): boolean {
-  if (recBloom === null || qBits === null) return true;
-  return (
-    (recBloom[0]! & qBits[0]!) !== 0 ||
-    (recBloom[1]! & qBits[1]!) !== 0 ||
-    (recBloom[2]! & qBits[2]!) !== 0 ||
-    (recBloom[3]! & qBits[3]!) !== 0 ||
-    (recBloom[4]! & qBits[4]!) !== 0 ||
-    (recBloom[5]! & qBits[5]!) !== 0 ||
-    (recBloom[6]! & qBits[6]!) !== 0 ||
-    (recBloom[7]! & qBits[7]!) !== 0
-  );
+function sylBloomOverlaps(recBloom: Uint32Array, qBits: Uint32Array): boolean {
+  for (let i = 0; i < 8; i++) {
+    if ((recBloom[i]! & qBits[i]!) !== 0) return true;
+  }
+  return false;
 }

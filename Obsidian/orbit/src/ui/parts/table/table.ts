@@ -7,7 +7,7 @@ import { filling } from "../../filling.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing, tabbable } from "../../layers.ts";
-import { needing, TEXT_PX } from "../../needs.ts";
+import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
@@ -265,4 +265,4 @@ export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<s
   /** What stands above the first column where the names of the rows aren't titles, such as days. */
   readonly titleName?: Words | undefined };
 /** The table with the type of its rows. */
-export const table = <T>(props: TableProps<T>): Child => createElement(Table, props as unknown as TableProps<Row>);
+export const table = <T, const F extends Fact<T> = Fact<T>>(props: TableProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(Table, props as unknown as TableProps<Row>);

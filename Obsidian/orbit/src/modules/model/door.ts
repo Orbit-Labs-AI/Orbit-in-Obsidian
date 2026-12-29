@@ -167,6 +167,12 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
       if (draining > 0) throw ended("stopped");
       if (pictures) allowed(stands(context, all, { model, level, pictures }));
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
+      const server = isOwn(terms.provider) ? context.get(servers, terms.provider) : undefined;
+      if (isOwn(terms.provider) && !server) throw ended("gone");
+      const modelServer = server && {
+        id: server.key, revision: server.revision, ...(payer.method !== "none" && { account: payer.account }),
+        consent: { model: terms.model, work: terms.work, notice: terms.notice },
+      };
       const wanted = { work: terms.work, model: terms.model, ...(terms.level !== null && { level: terms.level }), seal };
       const longest = Math.min(terms.answer ?? Infinity, maxTokens);
       const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method, ...(isOwn(terms.provider) && { own: { window: terms.window } }) };
@@ -212,7 +218,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               }));
               if (isOwn(terms.provider)) cuts.push(context.live(servers, { where: one => one.key === terms.provider }, rows => {
-                if (!rows.some(one => terms.destination.startsWith(`${one.address}/`))) flow.stop.abort(ended("gone"));
+                if (!rows.some(one => one.revision === server?.revision && terms.destination.startsWith(`${one.address}/`))) flow.stop.abort(ended("gone"));
               }));
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
               await context.work.run(accounting, async caller => {
@@ -234,7 +240,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
                 const words = await last();
                 let kept: unknown;
                 answer = await web.open({
-                  url: terms.destination + format.query, method: "POST", most: MOST_ANSWER_BYTES, why: reserveRequest.id,
+                  url: terms.destination + format.query, method: "POST", most: MOST_ANSWER_BYTES, why: reserveRequest.id, ...(modelServer && { modelServer }),
                   headers: { "content-type": "application/json", accept: answers, ...headers, ...signIn },
                   body: () => { try { return decide(words); } catch (error) { throw kept = error; } },
                 }, live).catch((error: unknown) => {

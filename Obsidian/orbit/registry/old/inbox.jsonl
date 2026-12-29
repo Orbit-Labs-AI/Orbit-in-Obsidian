@@ -13,7 +13,6 @@
 {"old":"discuss/inbox.excerpts","to":"inbox.excerpts"}
 {"old":"discuss/inbox.identity-change","why":"The kernel ends every view and refuses every act of the identity before."}
 {"old":"discuss/inbox.integration","to":"inbox.integration","why":"Replaces legacy inter-plugin host callbacks with declared kernel operations."}
-{"old":"discuss/inbox.local-reminder-status","to":"calendar.reminders","why":"My reminders opens the Inbox, with the unread count in the desktop status bar."}
 {"old":"discuss/inbox.mentions","to":"inbox.mentions-view","why":"Unifies Board's Mentions tab, Inbox mentions activity and mention reminders into one surface while retiring the duplicate inbox conversion button."}
 {"old":"discuss/inbox.new-rows","to":"inbox.stability"}
 {"old":"discuss/inbox.note-lifecycle","why":"Entries carry the key of a note, not its path, so a move loses no mark and a new note under an old path inherits none."}
@@ -30,10 +29,8 @@
 {"old":"discuss/inbox.quit-flush","why":"The kernel writes every mark at once and safely."}
 {"old":"discuss/inbox.read-versions","to":"inbox.read-versions"}
 {"old":"discuss/inbox.reminder-ack","to":"inbox.account-marks","why":"Unifies Team account marks and Personal device-state sync across devices without conflating unrelated devices."}
-{"old":"discuss/inbox.reminder-dialog","to":"calendar.dialog","why":"My reminders opens the Inbox, with the unread count in the desktop status bar."}
 {"old":"discuss/inbox.reminder-import","to":"inbox.reminder-import"}
 {"old":"discuss/inbox.reply","to":"inbox.reply","why":"Adopts the shared rich comment composer and draft keeper while retaining inline inbox replies."}
-{"old":"discuss/inbox.retired-date-groups","why":"Type-based sections replaced date grouping in the Inbox; date grouping stays in Activity."}
 {"old":"discuss/inbox.retired-mention-todo","to":"inbox.mentions-view","why":"Unifies Board's Mentions tab, Inbox mentions activity and mention reminders into one surface while retiring the duplicate inbox conversion button."}
 {"old":"discuss/inbox.review-actions","to":"inbox.review-actions"}
 {"old":"discuss/inbox.sections","to":"inbox.open","why":"Unifies Team's type-sectioned inbox and Personal's three tabs into one adaptive Inbox."}

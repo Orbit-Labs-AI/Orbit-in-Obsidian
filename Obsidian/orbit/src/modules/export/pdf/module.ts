@@ -66,6 +66,12 @@ export class ExportPdfModule {
   }
 
   async exportToBytes(input: ExportNoteInput | readonly ExportNoteInput[], overrides?: Partial<PdfPrintOptions>, title?: string): Promise<Uint8Array> {
+    const { bytes, check } = await this.#render(input, overrides, title);
+    check?.();
+    return bytes;
+  }
+
+  async #render(input: ExportNoteInput | readonly ExportNoteInput[], overrides?: Partial<PdfPrintOptions>, title?: string) {
     this.#check();
     const files = [input].flat().flatMap(one => this.adapter.getNoteByPath(typeof one === "string" ? one : (one as { readonly path: string }).path) ?? []);
     if (!files.length) throw new Error("There are no notes to export.");
@@ -79,7 +85,7 @@ export class ExportPdfModule {
       this.#check(job);
       const bytes = await job.printToBytes(options);
       this.#check(job);
-      return bytes;
+      return { bytes, check: job.checkSources };
     } finally {
       this.activeJobs.delete(job);
       job.destroy();
@@ -90,8 +96,9 @@ export class ExportPdfModule {
     this.#check();
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error(CLOSED);
-    const bytes = await this.exportToBytes(input, overrides, title);
+    const { bytes, check } = await this.#render(input, overrides, title);
     this.#check();
+    check?.();
     await desktop.writeFile(target, bytes);
     return { path: target, size: bytes.byteLength };
   }

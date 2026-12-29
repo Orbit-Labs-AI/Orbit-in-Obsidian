@@ -16,6 +16,7 @@ import { screens, type Screens } from "../../../src/ui/host.ts";
 import { mount } from "../../../src/ui/mount.ts";
 import { readLink, registerLinks } from "../../../src/ui/shell/links.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { Bench } from "../agent/bench.ts";
 
 const NOTE = "file:k7m2q9xd4p" as Key;
@@ -32,7 +33,7 @@ class Window extends Bench {
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     ] });
-    const bench = this, seat = { open: async ({ id }: { id: string }) => { this.opened.push(id); }, host: host ?? { language: state("en" as const) }, pressed: () => bench.orbit.press(), stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
+    const bench = this, seat = { open: async ({ id }: { id: string }) => { this.opened.push(id); }, host: host ?? { ...fakeFrame(), language: state("en" as const) }, pressed: () => bench.orbit.press(), stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
     const { device } = this, setup = device.setup.bind(device);
     device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "Harbour (team)" }, services: [...has.services ?? [], offer(screens, seat)] }; };
   }

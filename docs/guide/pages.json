@@ -2224,7 +2224,7 @@
             "alphaino.chat-list",
             "alphaino.follow-devices"
           ],
-          "says": "Which way of keeping in step carries it."
+          "says": "How to find and restore private chats and protect their history."
         }
       ]
     },
@@ -2415,7 +2415,7 @@
           "owns": [
             "model.disclosure"
           ],
-          "says": "Who receives what; when Orbit asks again."
+          "says": "Checking a server only lists its models. Who receives what when you agree to send content, and when Orbit asks again."
         },
         {
           "id": "limit",
@@ -3914,7 +3914,8 @@
       "group": "team",
       "adds": [
         "start",
-        "settings"
+        "settings",
+        "chat"
       ],
       "en": "Join a team",
       "zh": "加入团队",
@@ -3962,13 +3963,14 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
             "identity.member-card"
           ],
-          "says": "Name, card, and that everybody in the vault can read everything in it."
+          "says": "Name, card and which chats the team can read, who can continue a chat or resolve conflicts and what stays private."
         },
         {
           "id": "yours",
@@ -4747,7 +4749,6 @@
         "decision.state",
         "diagram.cache",
         "diagram.fit",
-        "diagram.language",
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
@@ -4899,7 +4900,6 @@
     {
       "why": "It concerns only records of an earlier Orbit and ends with them.",
       "features": [
-        "diagram.old-crop",
         "sync.merge-tasks"
       ]
     },
