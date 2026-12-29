@@ -244,8 +244,8 @@ export const written: readonly Metric[] = [
   { id: "metrics.requests", name: { zh: "收到的请求", en: "Requests received" }, unit: units.times,
     how: { zh: "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论。按这些事本身计算，不是弹出过多少条通知。", en: "Mentions, assignments, review requests, invitations to vote, replies and verdicts that somebody received. The things themselves are counted, not the notices that appeared." },
     alone: { how: { zh: "Agent 交给你的事：提到你、回复你、请你审阅或决定。按这些事本身计算，不是弹出过多少条通知。", en: "What agents handed to you: mentions, replies, and requests to review or decide. The things themselves are counted, not the notices that appeared." } } },
-  { id: "metrics.vault-notes", name: { zh: "笔记总数", en: "Notes in all" }, unit: units.notes, now: true, how: { zh: "库里现在有多少篇笔记。Obsidian 设为忽略的文件不算。", en: "How many notes there are now. Files that Obsidian is told to ignore don’t count." } },
-  { id: "metrics.vault-words", name: { zh: "总字数", en: "Words in all" }, unit: units.words, now: true, how: { zh: "库里所有笔记现在的正文字数。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。", en: "The words of all notes as they stand now. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count." } },
+  { id: "metrics.vault-notes", name: { zh: "笔记总数", en: "Notes in all" }, unit: units.notes, now: true, how: { zh: "仓库里现在有多少篇笔记。Obsidian 设为忽略的文件不算。", en: "How many notes there are now. Files that Obsidian is told to ignore don’t count." } },
+  { id: "metrics.vault-words", name: { zh: "总字数", en: "Words in all" }, unit: units.words, now: true, how: { zh: "仓库里所有笔记现在的正文字数。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。", en: "The words of all notes as they stand now. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count." } },
   { id: "metrics.active-days", name: { zh: "活跃天数", en: "Active days" }, unit: units.days, how: { zh: "本人写过笔记，或处理过任务、评论、决策、审阅的天数。只有 Agent 做过事的日子不算。", en: "Days on which the person wrote or did something with a task, a comment, a decision or a review. Days on which only an agent worked don’t count." } },
 ];
 
@@ -271,7 +271,7 @@ export const scores = {
   team: [
     { id: "writing", name: { zh: "写作", en: "Writing" }, weight: 30, full: 5_000, daily: 3_000, of: { "metrics.words": 1 } },
     { id: "agents", name: { zh: "Agent", en: "Agents" }, weight: 10, full: 30_000, daily: 10_000, of: { "metrics.agent-words": 1 } },
-    { id: "discussion", name: { zh: "讨论", en: "Discussion" }, weight: 15, full: 10, daily: 8, of: { "comment.written": 1, "comment.resolved": 0.5, "metrics.mentions": 0.25 } },
+    { id: "discussion", name: { zh: "讨论", en: "Thread" }, weight: 15, full: 10, daily: 8, of: { "comment.written": 1, "comment.resolved": 0.5, "metrics.mentions": 0.25 } },
     { id: "decisions", name: { zh: "决策", en: "Decisions" }, weight: 15, full: 12, daily: 6, of: { "decision.voted": 1, "review.approved": 1.5, "review.sent-back": 1.5, "decision.started": 1.5, "decision.decided": 0.5, "review.requested": 0.5 } },
     { id: "tasks", name: { zh: "任务", en: "Tasks" }, weight: 15, full: 8, daily: 10, of: { "task.done": 1, "task.created": 0.5, "task.assigned": 0.25 } },
     { id: "rhythm", name: { zh: "节奏", en: "Rhythm" }, weight: 15, full: 5, of: { "metrics.active-days": 1 } },

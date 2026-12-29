@@ -134,17 +134,21 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the empty answer", () => !document.querySelector(".orbit-loading-state"));
   }));
 
-  test("the word beside the periods opens my own figures and reacts when permission to inspect one member goes away", { timeout: 40_000, tags: ["metrics.member-scope", "metrics.ranking"] }, () => stand({ team: true, front: true }, async page => {
+  test("the team scope tool filters by person until the chip is removed or permission goes away", { timeout: 40_000, tags: ["metrics.member-scope", "metrics.ranking"] }, () => stand({ team: true, front: true }, async page => {
     const { screen } = page;
-    assert.match(await page.above(), /全体/);
-    await page.press("全体", ".orbit-page-counts");
+    assert.equal(await page.above(), "");
+    await page.tool("统计范围");
     assert.doesNotMatch(await screen.run(() => document.querySelector(".orbit-layer")?.textContent ?? ""), /Robin/);
     await page.press("我", ".orbit-layer");
     await page.until("my figures", () => statistics.look().who === "me" && document.querySelector(".orbit-metric-label")?.textContent === "我写的字数");
+    assert.match(await page.above(), /我/);
+    await screen.click(await screen.at(".orbit-page-counts .orbit-filter-chip"));
+    await page.until("scope removed", () => statistics.look().who === "everyone" && !document.querySelector(".orbit-page-counts .orbit-filter-chip"));
     await screen.run(() => statistics.allow(true));
-    await page.press("我", ".orbit-page-counts");
+    await page.tool("统计范围");
     await page.press("Robin", ".orbit-layer");
     await page.until("a member", () => statistics.look().who === "p-robin" && statistics.questions.at(-1)?.who === "p-robin");
+    assert.match(await page.above(), /Robin/);
     await screen.run(() => statistics.allow(false));
     await page.until("back to the team", () => statistics.look().who === "everyone" && !document.querySelector(".orbit-page-counts")?.textContent?.includes("Robin"));
   }));
@@ -269,16 +273,21 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   test("numbers that can't be read are said and asked for again; a module that is off takes its numbers along", { timeout: 40_000, tags: ["metrics.partial-results"] }, () => stand({ off: "comment", vault: "failed" }, async page => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
-    assert.match(await page.above(), /暂时读不了Git历史，已有的数字保持不变。重试$/);
+    assert.match(await page.screen.run(() => document.querySelector(".orbit-page-foot .orbit-foot-line")?.textContent ?? ""), /暂时读不了 Git 历史，已有的数字保持不变。/);
+    assert.match(await page.above(), /暂时读不了Git历史重试$/);
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });
-    await page.until("the message", () => !!document.querySelector(".orbit-alert-bar"));
+    await page.until("the error replaces the warning", () => !!document.querySelector('.orbit-alert-bar[role="alert"]'));
+    assert.equal(await page.screen.run(() => document.querySelectorAll(".orbit-alert-bar").length), 1);
     assert.equal(await page.tile("words"), words);
     const before = await page.count();
     await page.press("重试", ".orbit-alert-bar");
     await page.until("asked again", (before: number) => statistics.questions.length > before, before);
     await page.screen.run(() => { statistics.breaks(false); });
-    await page.until("the message goes", () => !document.querySelector(".orbit-alert-bar"));
+    await page.until("the history warning returns", () => !!document.querySelector('.orbit-alert-bar[role="status"]'));
+    await page.screen.run(() => { statistics.vault("first"); });
+    await page.until("only coverage remains", () => !document.querySelector(".orbit-alert-bar") && document.querySelector(".orbit-page-foot")?.textContent?.includes("写作从"));
+    assert.equal(await page.above(), "");
   }));
 
   test("the person's own command opens the page as he says, an agent's only offers it", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {

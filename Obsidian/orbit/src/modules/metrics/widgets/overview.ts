@@ -26,7 +26,7 @@ export function standingLine(seen: Seen): Words {
 
 export const overview = (version: string | null): Widget => ({
   id: "overview", title: ["现在的情况", "How things stand"], wide: 2,
-  about: ["库和工作现在的样子，与选了哪段时间无关。", "The vault and the work as they are now, whatever period is chosen."],
+  about: ["仓库和工作现在的样子，与选了哪段时间无关。", "The vault and the work as they are now, whatever period is chosen."],
   needs: { also: ["now"], metrics: [...lines.map(([metric]) => metric), "task.open", "task.overdue"] },
   draw(seen) {
     const { parts, all, said } = tasks(seen), missing: Words = ["还在统计", "Still being counted"];
