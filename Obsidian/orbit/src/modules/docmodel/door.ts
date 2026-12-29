@@ -1,3 +1,4 @@
+import { vaultPathInput } from "../../shared/path.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, ManagedWork, NoteText } from "../../contracts/docmodel.ts"
 import { pages, Refusal } from "../../kernel/index.ts"
@@ -22,7 +23,7 @@ export function answered(path: string, answer: Patched) {
   return asWritten(path, answer)
 }
 /** As the host names the file, so that the right is asked for the note that is made. */
-const canonical = (path: string) => path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").normalize("NFC")
+const canonical = (path: string) => vaultPathInput(path).normalize("NFC")
 const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
   path, version, text: tree.text,
   headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
