@@ -69,7 +69,7 @@ type Slip = Pick<LayerOptions, "side" | "align" | "onClose"> & {
   readonly stays?: true;
 };
 /** Where it opens: at what was pressed, or at a place that the program chose. */
-type At = Omit<From, "event">;
+type At = Omit<From, "event"> & Partial<Pick<From, "event">>;
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
 export function popover({ title, head, aside, draw, stays, ...where }: Slip) {
