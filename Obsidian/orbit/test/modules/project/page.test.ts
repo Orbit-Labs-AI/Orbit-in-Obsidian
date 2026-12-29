@@ -27,10 +27,10 @@ describe("the page of a project", () => {
   test("one opens it from its task; it says what it is for and how far it is, and what is next stands on top", { tags: ["project.page"] }, async () => {
     const at = await open(), project = await make(at, "Spring guide", { about: "A **pocket guide**" });
     await at.task("Later", { project, status: "backlog" });
-    const plates = await at.task("Plates", { project });
+    const overdue = day(at, -1), plates = await at.task("Plates", { project, due: day(at, 7) });
     await at.task("Index", { project, prerequisites: [plates] });
     const text = await at.task("Text", { project }), going = await at.task("Photos", { project, status: "in-progress" }), done = await at.task("Title", { project });
-    await at.task("Paper", { project, due: day(at, -1) });
+    await at.task("Paper", { project, due: overdue });
     await at.task("Elsewhere");
     await at.call(finishTask, { tasks: [done] }, { expect: at.me.get(tasks, done)!.$.revision });
     const agent = at.orbit.as({ person: at.me.me, agent: { id: "alphaino" } }, "agent");

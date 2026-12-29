@@ -29,7 +29,7 @@ for (const action of ["rename", "archive", "delete"] as const) {
 }
 
 test("a project may have several repository names, compared without case but displayed as written", async () => {
-  const world = new World(), device = new Device(world, [module], "ada");
+  const world = new World(), device = new Device(world, loaded, "ada");
   const { me } = await device.open();
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", repositories: ["Orbit/Tools", "Orbit/Docs"] }));
   const repos = async () => (await world.finish(me.call(getProject, { project }))).out.repositories;
