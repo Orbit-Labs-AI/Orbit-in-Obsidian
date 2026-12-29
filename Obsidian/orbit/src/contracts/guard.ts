@@ -8,7 +8,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamSigners, type GuardReason,
-  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
+  privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
 export { guardReasons, type GuardReason };
@@ -219,6 +219,7 @@ export const guardModule = contract({
     pinSignersOp,
     rememberGit,
     restoreKept,
+    runInstallPreflight,
     showKept,
     signerStatusOp,
     sortPrivateNow,

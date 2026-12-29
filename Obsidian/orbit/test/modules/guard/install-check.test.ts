@@ -3,6 +3,10 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { installPreflightHost, runInstallPreflight as inspectInstall } from "../../../src/contracts/guard-team.ts";
+import { offer } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { isSafePreflightFolder } from "../../../src/modules/guard/install-check.ts";
 import { createInstallPreflightHost, runInstallPreflight } from "../../../src/platform/desktop/install-preflight.ts";
 
@@ -12,6 +16,21 @@ async function tempVault(t: TestContext): Promise<string> {
   await mkdir(path.join(dir, ".obsidian", "plugins"), { recursive: true });
   return dir;
 }
+
+test("the guard operation reads the selected vault and never lets a team override authorize uninstall", { tags: ["guard.install-team-vault", "guard.install-personal-preflight"] }, async t => {
+  const root = await tempVault(t);
+  await mkdir(path.join(root, ".git/orbit-sync"), { recursive: true });
+  const world = new World(), dev = new Device(world, modules.filter(part => part.of.id === "guard"), "me");
+  dev.setup = () => ({
+    person: "me", workspace: { kind: "team", name: "Lab" }, environment: { device: "computer" },
+    services: [offer(installPreflightHost, createInstallPreflightHost(root))],
+  });
+  const orbit = await dev.open();
+  t.after(() => dev.close());
+  const result = (await world.finish(orbit.me.call(inspectInstall, { mode: "uninstall", teamVaultOverride: true }))).out;
+  equal(result.ok, false);
+  ok(result.issues.some(issue => issue.code === "team-uninstall-refused"));
+});
 
 test("team vault markers block install without override, allow install with override, and always refuse uninstall", {
   tags: ["guard.install-team-vault"],
