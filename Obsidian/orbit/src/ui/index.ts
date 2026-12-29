@@ -48,6 +48,7 @@ export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { menu, type Lines } from "./parts/menu/menu.ts";
 export type { Line, Section } from "./parts/menu/lines.ts";
 export { list, type ListProps } from "./parts/list/list.ts";
+export { DEEPEST } from "./stem.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { find, Page, type Find, type Tool } from "./parts/page/page.ts";
 export { Path, type Step } from "./parts/path/path.ts";

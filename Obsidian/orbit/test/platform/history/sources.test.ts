@@ -444,3 +444,28 @@ test("recovery isolates same-time snapshots by path and keeps the readable part 
   assert.deepEqual(partial.versions.map(v => v.id), ["recovery:" + BASE]);
   assert.equal(partial.mark, null);
 });
+
+test("cold Sync reads distinguish unavailable history from a confirmed missing version", {
+  tags: ["history.sync-and-recovery-source", "obsidian-sync.versions"],
+}, async t => {
+  const requested = { id: "obsidian-sync:1", path: "A.md" };
+  for (const app of [{}, syncStub({ remote: null }).app, syncStub({ pages: { "A.md|null": new Error("offline") } }).app]) {
+    const source = obsidianSyncSource(app);
+    assert.deepEqual((await source.read([requested], t.signal)).get(requested.id), { is: "unreadable" });
+    source.dispose();
+  }
+  const { app } = syncStub({
+    pages: {
+      "A.md|null": { items: [{ uid: 2, ts: BASE, path: "A.md" }], more: true },
+      "A.md|2": new Error("disconnected"),
+      "B.md|null": { items: [], more: false },
+    },
+    contents: { 2: "available" },
+  });
+  const source = obsidianSyncSource(app);
+  const results = await source.read([requested, { id: "obsidian-sync:2", path: "A.md" }, { id: "obsidian-sync:3", path: "B.md" }], t.signal);
+  assert.deepEqual(results.get(requested.id), { is: "unreadable" });
+  assert.deepEqual(results.get("obsidian-sync:2"), { is: "text", text: "available" });
+  assert.deepEqual(results.get("obsidian-sync:3"), { is: "gone" });
+  source.dispose();
+});
