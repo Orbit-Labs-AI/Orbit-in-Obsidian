@@ -9,12 +9,13 @@ import type { Host } from "../../src/ui/host.ts";
 import { Life, type Win } from "../../src/ui/life.ts";
 import { bindSurface, createSurface, type KernelScreen, type KernelStay } from "../../src/ui/surface.ts";
 import type { Language, Words } from "../../src/ui/words.ts";
-import { fakeClock, fakeKeep } from "./fakes.ts";
+import { fakeClock, fakeKeep, fakeFrame } from "./fakes.ts";
 
 function fakeHost() {
   const language = signal<Language>("zh"), errors: string[] = [], clock = fakeClock();
   const around = { win: signal({} as Win), clock, report: (e: unknown) => host.report(e) };
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life: new Life(around),
     language,

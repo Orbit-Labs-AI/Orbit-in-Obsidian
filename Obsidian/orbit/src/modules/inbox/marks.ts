@@ -1,15 +1,11 @@
-import { marks, updateEntries } from "../../contracts/inbox.ts";
-import { digest, Refusal, type By, type Eye, type Key, type Of, type Rec, type Tx } from "../../kernel/index.ts";
+import { markOf, marks, updateEntries } from "../../contracts/inbox.ts";
+import { Refusal, type By, type Eye, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 
 export type MarkChange = Of<typeof updateEntries.input>["set"];
-type MarkKey = Key<"mark">;
 type MarkRecord = Rec<typeof marks>;
 export type MarkState = { readonly read: boolean; readonly away: boolean; readonly until: string | null };
 
 const DAY = 86_400_000;
-
-const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): MarkKey =>
-  `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
 
 const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
   record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)

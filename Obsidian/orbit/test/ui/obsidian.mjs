@@ -9,6 +9,7 @@ import { prove } from "./kit/prove.ts";
 import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
 import { actions } from "./proofs/actions.ts";
+import { nativeBack } from "./proofs/back.ts";
 import { columns } from "./proofs/columns.ts";
 import { dialog } from "./proofs/dialog.ts";
 import { diff } from "./proofs/diff.ts";
@@ -75,7 +76,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...dialog, ...diff, ...layers, ...fields, ...nativeNotes, ...notes, ...parts, ...patterns, ...people, ...facts, ...list, ...columns, ...table, ...treeTable, ...schedule, ...actions, ...words]) {
+  for (const proof of [...inside, ...nativeBack, ...dialog, ...diff, ...layers, ...fields, ...nativeNotes, ...notes, ...parts, ...patterns, ...people, ...facts, ...list, ...columns, ...table, ...treeTable, ...schedule, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     ran += 1;

@@ -4,7 +4,6 @@ export const VOTE_GRACE_MS = 120_000;
 export const DAY_MS = 86_400_000;
 export const MAX_CLOCK_AHEAD_MS = DAY_MS;
 export const DEFAULT_WAKE_CAP_MS = 15 * 60_000;
-export const LEGACY_DECISION_FORMAT = 2;
 
 export interface AgentRef {
   readonly id: string;

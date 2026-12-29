@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OriginTracker, coalesceFileEvents } from "../../../src/platform/services/index.ts";
+import { OriginTracker, coalesceFileEvents, normalizeVaultPath } from "../../../src/platform/services/index.ts";
 import type { FileChange } from "../../../src/kernel/index.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+test("a vault lookup collapses mixed separators without changing a note's name", { tags: ["document.move-tracking"] }, () => {
+  assert.equal(normalizeVaultPath("/A//\\B\\\\ a.MD/"), "A/B/ a.MD");
+  assert.equal(normalizeVaultPath(" A/Note.md "), " A/Note.md ");
+});
 
 test("200 files of one pull coalesce into a single filesChanged signal", { tags: ["events.changed-paths"] }, async () => {
   const world = new World(1);
