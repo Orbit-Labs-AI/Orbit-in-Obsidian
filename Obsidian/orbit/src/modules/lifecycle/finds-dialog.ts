@@ -1,0 +1,142 @@
+import { finds, listFinds, retryMove, settle, type Find } from "../../contracts/lifecycle.ts";
+import type { Of, Screen, Stay } from "../../kernel/index.ts";
+import {
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, h, list, mount, state, toast, type Child, type Words,
+} from "../../ui/index.ts";
+
+type FindsOut = Of<typeof listFinds.output>;
+type LooseRow = FindsOut["loose"][number];
+type FileIssue = FindsOut["files"][number];
+
+const allLabel: Words = ["全部", "All"];
+
+export async function showFinds(screen: Screen, stay: Stay) {
+  const initialOf = (screen.input as { readonly of?: Find } | undefined)?.of;
+  const active = state<Find | undefined>(initialOf);
+  const data = state<FindsOut | null>(null);
+
+  const reload = async () => {
+    const { out } = await stay.call(listFinds, active.value ? { of: active.value } : {});
+    if (!screen.signal.aborted) data.value = out;
+  };
+  await reload();
+  if (screen.signal.aborted) return;
+
+  mount(screen, stay, ui => () => {
+    const current = data.value;
+    if (!current) return [];
+    const totalCount = current.counts.reduce((sum, item) => sum + item.count, 0);
+
+    const actLoose = async (row: LooseRow, choice: "archive" | "delete" | "keep", event: Event) => {
+      try {
+        await stay.call(settle, { stamp: current.stamp, items: [{ id: row.id, choice }] }, {
+          expect: current.expect,
+          press: screen.pressed(event),
+        });
+        await reload();
+      } catch {
+        toast(ui.host.home, { text: ["处理失败，请刷新重试。", "Could not settle this item. Reload and try again."], tone: "crit" });
+      }
+    };
+
+    const actRetry = async (issue: FileIssue, event: Event) => {
+      if (!issue.ticket) return;
+      try {
+        await stay.call(retryMove, { ticket: issue.ticket }, { press: screen.pressed(event) });
+        await reload();
+      } catch {
+        toast(ui.host.home, { text: ["重试失败。", "Could not retry this move."], tone: "crit" });
+      }
+    };
+
+    const children: Child[] = [];
+    if (current.waits) {
+      children.push(h(AlertBar, { tone: "ink", text: [current.waits.zh, current.waits.en] }));
+    }
+    const allOn = state(!active.value);
+    children.push(h(FilterChip, {
+      label: allLabel,
+      count: totalCount,
+      on: allOn,
+      onRemove: () => { active.value = undefined; void reload(); },
+    }));
+    for (const c of current.counts) {
+      if (!c.count) continue;
+      const chipOn = state(active.value === c.of);
+      children.push(h(FilterChip, {
+        label: [finds[c.of].zh, finds[c.of].en],
+        count: c.count,
+        on: chipOn,
+      }));
+    }
+    if (current.loose.length === 0 && current.files.length === 0) {
+      children.push(h(EmptyState, {
+        reason: ["目前没有需要处理的条目或文件。", "Nothing needs attention right now."],
+      }));
+    }
+    if (current.loose.length > 0) {
+      children.push(list<LooseRow>({
+        label: ["失去笔记的条目", "Items without their note"],
+        place: "lifecycle.finds.loose",
+        rows: current.loose,
+        id: row => row.id,
+        name: row => row.title.en || row.title.zh,
+        title: row => [row.title.zh, row.title.en],
+        facts: [
+          {
+            id: "note",
+            name: ["笔记", "Note"],
+            width: 200,
+            draw: row => row.files.map(f => f.path ?? f.file).join(", "),
+          },
+        ],
+        empty: ["没有失去笔记的条目。", "No loose items."],
+        actions: row => [
+          ...(row.choices.includes("archive") ? [{
+            id: "archive",
+            label: ["归档", "Archive"] as Words,
+            icon: "archive",
+            onPress: (from: { readonly event: Event }) => actLoose(row, "archive", from.event),
+          }] : []),
+          ...(row.choices.includes("keep") ? [{
+            id: "keep",
+            label: ["保留", "Keep"] as Words,
+            icon: "check",
+            onPress: (from: { readonly event: Event }) => actLoose(row, "keep", from.event),
+          }] : []),
+        ],
+      }));
+    }
+    if (current.files.length > 0) {
+      children.push(list<FileIssue>({
+        label: ["需要处理的文件", "Files needing attention"],
+        place: "lifecycle.finds.files",
+        rows: current.files,
+        id: row => `${row.of}:${row.path}:${row.ticket ?? ""}`,
+        name: row => row.path,
+        facts: [
+          {
+            id: "why",
+            name: ["状态", "Status"],
+            width: 220,
+            draw: row => row.why ? [row.why.zh, row.why.en] : [finds[row.of].zh, finds[row.of].en],
+          },
+        ],
+        empty: ["没有需要处理的文件。", "No files needing attention."],
+        actions: row => row.of === "stopped" && row.ticket
+          ? [{
+              id: "retry",
+              label: ["重试", "Try again"] as Words,
+              icon: "rotate-ccw",
+              onPress: (from: { readonly event: Event }) => actRetry(row, from.event),
+            }]
+          : [],
+      }));
+    }
+    children.push(h(ActionRow, {
+      label: ["关闭", "Close"],
+      end: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }),
+    }));
+    return children;
+  });
+}

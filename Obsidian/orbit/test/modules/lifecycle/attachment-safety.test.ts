@@ -6,7 +6,8 @@ import { guardModule, privateFolder, transferGuard, type Guard } from "../../../
 import {
   archiveNote, attachmentLists, deleteNote, impact, lifecycleModule, moves, noteLinks, type Away, type NoteLinks,
 } from "../../../src/contracts/lifecycle.ts";
-import { agentEntry, contract, implement, offer, updateSettings, type AgentEntry, type Module, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import { pathRules } from "../../../src/contracts/reference.ts";
+import { agentEntry, contract, give, implement, offer, updateSettings, type AgentEntry, type Module, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { findUnusedAttachments } from "../../../src/modules/lifecycle/attachments.ts";
 import { extractCanvasLinks, extractExtraLinks } from "../../../src/platform/services/links.ts";
 import { World } from "../../kit/world/world.ts";
@@ -26,6 +27,8 @@ class Index implements NoteLinks {
     const relative = posix.join(posix.dirname(from), link);
     return this.uses(from).find(path => path === link || path === relative) ?? null;
   }
+  follow() { return null; }
+  write(p: string) { return p; }
   watch(changed: () => void) {
     this.listeners.add(changed);
     return () => { this.listeners.delete(changed); };
@@ -50,7 +53,9 @@ async function open(t: TestContext, seed: (vault: VaultFiles, links: Index) => v
       };
     }
   }
-  const device = new WithLinks(world, team ? [guard, lifecycle, client] : [lifecycle, client]);
+  const allowAllContract = contract({ id: "test-access", name: { en: "Access", zh: "权限" }, gives: [give(pathRules, { id: "test-access.allow", feature: "lifecycle.preview-impact", data: {} })] });
+  const allowAll: Module = { of: allowAllContract, load: async () => ({ default: implement(allowAllContract, () => ({ gives: { "test-access.allow": () => ({ yes: true }) } })) }) };
+  const device = new WithLinks(world, team ? [guard, allowAll, lifecycle, client] : [lifecycle, client]);
   const { vault } = device;
   seed(vault, links);
   const orbit = await device.open();
