@@ -169,7 +169,7 @@ export const tidyAll = operation({
   what: { zh: "按 property.list-changes 的结果整理。之后有修改的笔记保持原样并列出；可以用 property.undo-tidy 撤销。团队中由维护者进行。", en: "Tidies what property.list-changes has shown. A note that changed since is left and named; property.undo-tidy takes it back. In a team a maintainer does it." },
   input: shape({ ...choices, look: text(40, { zh: "property.list-changes 给出的编号", en: "As property.list-changes gave it" }) }),
   output: tidied, progress: shape({ done: count, of: count }),
-  refuses: { ...refusals, "look-again": listChanges.refuses["look-again"], running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" }, "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" } },
+  refuses: { ...refusals, "look-again": listChanges.refuses["look-again"], "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" }, running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" }, "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" } },
   says: ({ folder }, language) => language === "zh" ? `整理${folder ? `“${folder}”中` : "所有"}笔记的属性` : `Tidy the properties of ${folder ? `the notes in "${folder}"` : "all notes"}`,
   replaces: ["team/orbit-identity/operation/document.normalizeAll", "personal/orbit-personal/operation/document.normalizeAll"],
 });
