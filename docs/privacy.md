@@ -56,6 +56,8 @@ AlphainO sends requests only to the provider you connect, using your own API key
 | OpenAI | `api.openai.com` | OS keychain (`secretStorage`) | Your OpenAI API account |
 | Google | `generativelanguage.googleapis.com` | OS keychain (`secretStorage`) | Your Google API account |
 
+Other plugins in the same vault can also read Obsidian's keychain (`secretStorage`), so Orbit does not promise that only Orbit can read stored keys.
+
 ### What reaches the provider
 
 - Your question, plus the notes and images AlphainO reads to answer it.

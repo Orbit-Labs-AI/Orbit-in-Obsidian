@@ -3,10 +3,10 @@ import type { Filter } from "./board.ts";
 import {
   collection, contract, either, fence, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Caller, Done, Gesture, Json, JsonSchema, Language, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
+import type { Done, Json, JsonSchema, Language, NotePress, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
 
 export type { Filter };
-export type { JsonSchema, Language, Type, Words } from "../kernel/index.ts";
+export type { JsonSchema, Language, NotePlace, NotePress, Type, Words } from "../kernel/index.ts";
 /** `fields` and `typed` are one measure for what a form asks for, a draft keeps and a row takes: nothing can be typed that can't be kept and sent. */
 export const blockLimits = { characters: 8_192, lines: 60, values: 50, rows: 50, numbers: 6, places: 120, series: 5, blocks: 500, answer: 200_000, fields: 100, typed: 5_000 } as const;
 const limits = blockLimits;
@@ -137,7 +137,7 @@ export interface Act {
   readonly does: string;
   readonly with: Values;
   readonly expect?: Revision;
-  /** It names an agent, who may begin to work: the plan is shown before anything runs. */
+  /** It names somebody else's agent, who may begin to work: that is asked first. One's own agents need no question. */
   readonly agent?: true;
 }
 export interface Asked {
@@ -234,16 +234,32 @@ export interface NumbersPart { readonly part: "numbers"; readonly items: readonl
 export interface OutlinePart { readonly part: "outline"; readonly items: readonly { readonly id: string; readonly text: string; readonly level: number; readonly line: number }[] }
 export interface ButtonPart { readonly part: "button"; readonly label: string; readonly act: Act; readonly says: string }
 export interface FormPart { readonly part: "form"; readonly fields: readonly Asked[]; readonly label: string; readonly act: Act; readonly says: string }
+export interface VoteOption {
+  readonly id: string;
+  readonly text: string;
+  readonly votes: number;
+  readonly mine: boolean;
+  readonly won: boolean;
+  readonly out?: boolean;
+  readonly voters?: readonly string[];
+  readonly act?: Act;
+  readonly undo?: Act;
+}
 export interface VotePart {
   readonly part: "vote";
   readonly question: string;
-  /** Alone nobody votes: no counts, one press settles it. */
+  readonly revision?: Revision;
   readonly votes: boolean;
-  readonly options: readonly { readonly id: string; readonly text: string; readonly votes: number; readonly mine: boolean; readonly won: boolean; readonly act?: Act }[];
+  readonly several?: boolean;
+  readonly tallyShown?: boolean;
+  readonly ballotCount?: number;
+  readonly archivedNote?: true;
+  readonly options: readonly VoteOption[];
   readonly state: { readonly id: "draft" | "open" | "ended" | "decided" | "archived"; readonly text: Said };
   readonly facts: readonly Said[];
   readonly withdraw?: Act;
-  readonly open: { readonly act: Act; readonly label: string; readonly first: boolean };
+  readonly withdrawUndo?: Act;
+  readonly open?: { readonly act: Act; readonly label: string; readonly first: boolean };
 }
 export type BlockPart = ListPart | ChartPart | NumbersPart | OutlinePart | ButtonPart | FormPart | VotePart;
 
@@ -255,14 +271,15 @@ export interface ReadyAct extends Act {
   readonly says: string;
   readonly blocked?: string;
 }
-/** `pending`: it stands in the open note and not yet in the file, and settles by itself. `uncertain`: it may have been done, and only the person can tell. After every other `why` nothing was done. */
+/** `undo` takes the press on “Undo” itself, since only a person takes back what only a person does, such as a vote; it works also after the block was drawn anew. `pending`: it stands in the open note and not yet in the file, and settles by itself. `uncertain`: it may have been done, and only the person can tell. After every other `why` nothing was done. */
 export type PressOutcome =
-  | { readonly done: true; readonly says: string; undo?(): Promise<PressOutcome> }
+  | { readonly done: true; readonly says: string; undo?(event: unknown): Promise<PressOutcome> }
   | { readonly done: false; readonly why: "person-only" | "stale" | "left" | "not-allowed" | "pending" | "uncertain" | "failed"; readonly says: string };
 export interface BlockDraft {
+  /** Null in a block that is no form. A form has its own before anything is typed, so two presses on one drawing are one act. */
   readonly id: string | null;
   readonly values: Readonly<Record<string, string>>;
-  /** `sending`: an attempt is under way, and the fields wait for it. `uncertain`: it may stand there already. */
+  /** `sending`: an attempt is under way, and the fields wait for it. `uncertain`: it may stand there already, and nothing is tried again before the person has said so. */
   readonly state: "typing" | "sending" | "uncertain";
   /** Typed into a form that has changed or is gone. It is offered, never put in by itself. */
   readonly lost?: { readonly id: string; readonly values: Readonly<Record<string, string>> };
@@ -282,27 +299,22 @@ export interface BlockFrame {
   go(act: Act, event: Event): void;
   jump(line: number): void;
 }
-/** One press that a person really made in a note. `by` speaks as a note: the kernel then takes only this press and operations with `inNotes`. */
-export interface NotePress { readonly by: Caller; readonly press: Gesture }
 /** What the way from a press to its effect needs. */
 export interface PressHands {
-  readonly stay: Stay;
   /** The block still reads the same, and its note has neither been archived nor taken out since. */
   stands(on: BlockTarget): Promise<boolean>;
+  /** Asks the person, and only for what can't be taken back, leaves the vault or wakes somebody else's agent. A yes that is remembered answers by itself. */
   look(says: string, plan: Plan): Promise<boolean>;
 }
-/** `act` is whole: what was typed has joined it. `draft` is the half-filled form that it comes from. */
-export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, draft: DraftKey | null, hands: PressHands) => Promise<PressOutcome>;
-/** What the shell adds to the screen of a fence, as `stands`: where the block stands in its note. */
-export interface NotePlace {
-  readonly path: string;
-  /** The whole text around the block and its lines, counted from 0; null where Obsidian draws text that is no note. */
-  around(): { readonly text: string; readonly from: number; readonly to: number } | null;
-  /** Whether this note is archived or excluded, by its folder or by Obsidian's own list. Asked when the block is drawn and again at a press. */
-  archived(): boolean;
-  /** Nothing without a person's own event: a block that is only drawn, scrolled to or updated has no caller that could act. */
-  pressed(event: unknown): NotePress | undefined;
+/** A form as it was drawn, with its draft. */
+export interface FormDraft extends Pick<BlockFrame, "draft" | "keep"> {
+  readonly id: DraftKey;
+  /** Gives the way back, or null where nothing was lost. */
+  drop(id: string): Promise<(() => Promise<void>) | null>;
+  readonly spot: { readonly note: string; readonly asks: string; readonly block: string; readonly table: string | null };
 }
+/** `act` is whole: what was `typed` into the `form` has joined it. */
+export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, form: { readonly at: FormDraft; readonly typed: Readonly<Record<string, string>> } | null, hands: PressHands) => Promise<PressOutcome>;
 export type RowWritten = Done<Of<typeof addRow.output>>;
 export type TableAt = Of<typeof tableAt>;
 export type DraftKey = Of<typeof draftKey>;
@@ -426,9 +438,10 @@ const attempt = shape({
   key: text(80, { zh: "这一次的编号，由草稿和提交的内容算出", en: "The key of this attempt, made from the draft and what was sent" }),
   does: text(100, { zh: "哪个操作", en: "Which operation" }),
   with: json(2_000_000, { zh: "提交的内容，一字不差", en: "What was sent, word for word" }),
+  asked: maybe(flag({ zh: "没人能确定写进去没有，已经问了本人；之后不再自动重试", en: "Nobody can tell whether it was written, and the person was asked; it isn't tried again by itself" })),
 }, { zh: "已经提交、还不知道写进去没有的一次", en: "An attempt of which it isn't known yet whether it was written" });
 export const blockDrafts = collection({
-  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device",
+  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device", personOnly: true,
   key: { key: draftKey }, shownAs: "note",
   fields: {
     note: text(1_100, { zh: "表单在哪篇笔记", en: "The note of the form" }),

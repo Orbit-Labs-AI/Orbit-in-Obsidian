@@ -1,5 +1,5 @@
 import { normalizeVaultPath, noteTitle as titleOf } from "../../shared/path.ts";
-import { reviewKeyOf, reviewRefusals, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
+import { reviewKeyOf, reviewRefusals, reviewSeen, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { digest, Refusal, type Eye, type Files, type Look, type Tx } from "../../kernel/index.ts";
 
@@ -24,6 +24,17 @@ export function visibleNote(file: FileKey, look: Look, register: FileRegister | 
   if (!about || about.is === "unknown" || about.path && notePrivacy(about.path, look, register) === "unknown") return null;
   return about;
 }
+
+/** Whether this device showed this very version of the file to this person (review.seen), never just listed or checked. */
+export function shownHere(look: Pick<Look, "get" | "by">, file: FileKey, version: string | null): boolean {
+  if (!version) return false;
+  const row = look.get(reviewSeen, file);
+  if (!row || row.version !== version) return false;
+  const person = (row as { readonly person?: string }).person;
+  return person === undefined || person === look.by.person;
+}
+
+/** The single place in review that checks privacy and reads a note from the vault. */
 export async function readVaultFile(
   path: string,
   look: Look,

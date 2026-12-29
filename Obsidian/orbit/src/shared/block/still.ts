@@ -5,9 +5,10 @@ import { paper, say, sentence } from "./say.ts";
 const plain = (text: string): string => text
   .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
   .replace(/[\\`*[\]<#|$^]|={2,}|~{2,}|%{2,}|\{{2,}|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, marks => marks.replace(/./g, "\\$&"))
-  .replace(/&(?=#?\w+;)/g, "&amp;")
+  .replace(/&(?=#?\w+;)/g, "\\&")
   .replace(/^(\s*)(?:([-+>])|(\d+)([.)]))(?=\s|$)/, "$1$3\\$2$4")
-  .replace(/(https?|obsidian|javascript|data|file):/giu, "$1&#58;");
+  .replace(/\b(https?|ftp|file|mailto|obsidian|javascript|data):/giu, "$1\\:")
+  .replace(/\b(www)\./giu, "$1\\.");
 const strong = (text: string): string => `**${plain(text)}**`;
 
 type Row = readonly string[];
@@ -21,7 +22,7 @@ function listOf({ head, facts, statusSaid, groups, more }: ListPart, here: Here)
   const tables = groups.flatMap(({ name, count, rows }) => [
     ...(name === null ? [] : [plain(say(here, `${name} (${count})`, `${name}（${count}）`))]),
     tableOf(heads, rows.map(row => [
-      "&emsp;".repeat(row.level) + plain(row.text),
+      "↳ ".repeat(row.level) + plain(row.text),
       ...(statusSaid ? [] : [row.context ? "" : plain(row.status)]),
       ...row.facts.map(fact => row.context ? "" : plain(paper(fact.text))),
     ])),
@@ -37,11 +38,16 @@ function chartOf({ across, series, unit }: ChartPart, says: string, here: Here):
   return [plain(says), tableOf(head, rows.slice(0, MOST_READ), 1), ...(left > 0 ? [say(here, `and ${left} more rows`, `另有 ${left} 行`)] : [])];
 }
 
-function voteOf({ question, votes, options, state, facts }: VotePart, here: Here): readonly string[] {
-  const head = [say(here, "Option", "选项"), ...(votes ? [say(here, "Votes", "票数")] : [])];
-  const rows = options.map(one => [plain(one.won ? say(here, `${one.text} (chosen)`, `${one.text}（选中）`) : one.text), ...(votes ? [String(one.votes)] : [])]);
+function voteOf({ question, votes, tallyShown, archivedNote, options, state, facts }: VotePart, here: Here): readonly string[] {
   const colon = say(here, ": ", "：");
-  return [strong(question), tableOf(head, rows, 1), `${say(here, "State", "状态")}${colon}${strong(paper(state.text))}`, ...(facts.length ? [`*${plain(sentence(facts.map(paper), here))}*`] : [])];
+  const stateLine = `${say(here, "State", "状态")}${colon}${strong(paper(state.text))}`;
+  if (archivedNote || !options.length) {
+    return [strong(question), stateLine, ...(facts.length ? [`*${plain(sentence(facts.map(paper), here))}*`] : [])];
+  }
+  const showVotes = votes && tallyShown !== false;
+  const head = [say(here, "Option", "选项"), ...(showVotes ? [say(here, "Votes", "票数")] : [])];
+  const rows = options.map(one => [plain(one.won ? say(here, `${one.text} (chosen)`, `${one.text}（选中）`) : one.text), ...(showVotes ? [String(one.votes)] : [])]);
+  return [strong(question), tableOf(head, rows, 1), stateLine, ...(facts.length ? [`*${plain(sentence(facts.map(paper), here))}*`] : [])];
 }
 
 function stillPart(part: BlockPart, says: string, here: Here): readonly string[] {
