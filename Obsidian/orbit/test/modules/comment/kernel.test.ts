@@ -6,6 +6,7 @@ import {
   restoreThread, restored as commentRestoredEvent, threadOf, threads, visibleComment, visibleThread,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
+import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
 import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
@@ -290,6 +291,27 @@ test("private roots, receipts, replies and state changes survive a restart witho
   assert.deepEqual([...me.all(comments, "shared")].map(row => row.comment), [common.out.comment]);
   assert.equal(log("log/"), before);
   for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
+});
+
+test("a private agent reply never enters the shared inbox or prevents marking all its public replies read", { tags: ["comment.reply", "inbox.comment-relevance"] }, async () => {
+  const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  let moved = false;
+  const { one } = await start(["me"], { extraModules: [inbox], moduleOptions: {
+    privacy: on => on === PRIVATE_NOTE || moved && on === NOTE_B ? "private" : "shared",
+    nameOf: on => on === NOTE_A ? "Harbour" : "Private diary",
+  } });
+  const agent = one.as({ person: "me", agent: { id: "writer" } });
+  for (const item of [PRIVATE_NOTE, NOTE_B, NOTE_A]) {
+    const { out: { thread } } = await one.call(createComment, { on: { item }, text: "Please check" });
+    await agent(replyTo, { thread, text: item === NOTE_A ? "Common answer" : "Personal answer" });
+  }
+  moved = true;
+  const list = async () => (await one.call(listWaiting, { of: "waiting" })).out.entries;
+  const entries = await list();
+  assert.deepEqual(entries.map(({ title, where }) => [title, where]), [["Common answer", "Harbour"]]);
+  await one.call(updateEntries, { entries: entries.map(({ entry, round }) => ({ entry, round })), set: { read: true } }, { press: one.device.orbit.press() });
+  assert.deepEqual((await list()).map(row => row.read), [true]);
+  assert.equal(one.allComments().length, 6);
 });
 
 test("private comment and thread deletion, restoration and undo stay in their own log after restart", { tags: ["comment.delete"] }, async () => {

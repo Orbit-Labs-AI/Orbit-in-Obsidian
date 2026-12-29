@@ -18,12 +18,12 @@ const AGENT: By = { person: "me", agent: { id: "alphaino" } };
 class Harbour extends Device {
   override setup() { return { ...super.setup(), workspace: { kind: "solo" as const, name: "Harbour" } }; }
 }
-async function start(count = 1, withAnchors = true) {
+async function start(count = 1, withAnchors = true, reader = engine) {
   const world = new World(11), hub = new Hub(world);
   const all = await Promise.all(Array.from({ length: count }, async () => {
     const same = (one: Key, other: Key) => one === other || [one, other].every(key => key === NOTE || key === ALIAS);
     const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({
-      privacy: target => target === PRIVATE ? "private" : "shared", same, ...withAnchors ? { anchors: () => engine } : {},
+      privacy: target => target === PRIVATE ? "private" : "shared", same, ...withAnchors ? { anchors: () => reader } : {},
     }) }) };
     const modules = withAnchors ? [anchorStand, comment] : [comment], device = new Harbour(world, modules, "me");
     const open = async () => { await device.open(); for (const { of } of modules) await world.finish(device.orbit.part(of.id).start()); };
@@ -48,6 +48,23 @@ test("a comment on three passages is one act, keeps their order, and stands the 
   await one.open();
   assert.deepEqual(one.words(thread), ["zebra", "fee", "mast"]);
   assert.equal(one.device.orbit.me.get(selections, selection)!.reads.length, 3);
+});
+
+test("private passages are refused before reading any text, checking a version or keeping evidence", { tags: ["comment.write", "comment.drafts"] }, async () => {
+  const seen: string[] = [];
+  const { one } = await start(1, true, { ...engine, read: (at, since, span) => {
+    seen.push(at);
+    return engine.read(at, since, span);
+  } });
+  const { thread } = (await one.call(createComment, { on: { item: NOTE }, text: "A public thread" })).out;
+  for (const passages of [[place(1, PRIVATE)], [place(1), place(4, PRIVATE)], [{ at: PRIVATE + "/p/abc", since: "stale" }]]) {
+    await assert.rejects(one.asAgent(createComment, { on: { passages }, text: "No quote" }), refused("private"));
+    await assert.rejects(one.call(addPassage, { thread, on: { passages } }), refused("private"));
+  }
+  assert.deepEqual(seen, []);
+  await assert.rejects(one.call(setSelection, { file: PRIVATE, reads: [read("Not for the record")] }), refused("private"));
+  assert.equal([...one.device.orbit.me.all(selections)].length, 0);
+  assert.equal([...one.device.orbit.me.all(passages)].length, 0);
 });
 
 test("a selection grows and shrinks while one writes, and never takes a passage of another note", { tags: ["comment.drafts"] }, async () => {
