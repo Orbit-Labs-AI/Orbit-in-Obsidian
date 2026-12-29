@@ -43,7 +43,7 @@ const small = async (name: string) => {
   await look(true, "zh");
   await new Promise(done => setTimeout(done, 400));
   await hand.picture(name + "-360-dark-zh");
-  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel:not([data-beside])'); return box ? box.scrollWidth - box.clientWidth : 0; });
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
