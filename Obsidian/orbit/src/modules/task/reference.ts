@@ -12,7 +12,7 @@ const stay = {
   archived: { en: "Already archived.", zh: "已经归档。" },
   open: { en: "Two versions of it wait for a choice.", zh: "有两个版本等待选择。" },
   shared: { en: "Another note uses it too.", zh: "还有其他笔记关联它。" },
-  scope: { en: "Stored in a different privacy scope than this note.", zh: "这条记录的私密范围与这篇笔记不同。" },
+  scope: { en: "Stored in a different privacy scope than this note.", zh: "此记录的私密范围与这篇笔记不同。" },
   notAllowed: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" },
 };
 
