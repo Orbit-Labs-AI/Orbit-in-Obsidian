@@ -106,6 +106,16 @@ test("found, changed, gone and chosen anew are four different sentences, and wha
     assert.match(h.view.text(), said, "a sentence, and no empty comparison");
     assert.equal(h.view.all(".orbit-diff").length, 0);
   }
+  await h.view.press("Not found again so far");
+  answer({ is: "gone", version: SINCE, last: { version: "v0", at: "2026-12-01T10:00:00.000Z", text: "words 26" }, history: null });
+  await h.view.press("Not found again so far");
+  assert.match(h.view.text(), /Still there/, "a recent snapshot where the words stood as they were");
+  assert.equal(h.view.all(".orbit-diff").length, 0, "the same words make no comparison");
+  await h.view.press("Not found again so far");
+  answer({ is: "gone", version: SINCE, last: { version: "v0", at: null, text: null }, history: "no-source" });
+  await h.view.press("Not found again so far");
+  assert.match(h.view.text(), /There is no edit history to check/, "the history sentence stands even when an earlier version is remembered");
+  assert.equal(h.view.all(".orbit-diff").length, 0);
 });
 
 test("possible places are read below their heading, a formula as it was written, and one press takes one", { tags: ["comment.passage-state", "anchor.choose-again"] }, async t => {

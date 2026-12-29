@@ -93,12 +93,22 @@ try {
     [...document.querySelectorAll<HTMLElement>('[data-line^="forge."]')].some(one =>
       (one.dataset["line"] ?? "").endsWith("." + repo) && one.textContent!.includes(repo) && one.textContent!.includes("Reading room")), repo);
   await hand.key("Escape", "Escape", 27);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  await hand.until("search field and state filters stand in the page", () => document.querySelector(".orbit-page-find input") && ["与我相关", "未关闭", "已关闭", "已合并"].every(word => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].some(one => one.textContent!.includes(word))));
   await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-more button")!.click());
-  await hand.until("search, state, repository and account actions", () => ["page.find", "forge.state.merged", "forge.add", "forge.disconnect"].every(id => document.querySelector(`[data-line="${id}"]`)));
-  await hand.run(() => document.querySelector<HTMLElement>('[data-line="forge.state.merged"]')!.click());
-  await hand.until("filtered list", () => document.querySelector(".orbit-page-narrowed") && !document.querySelector(".orbit-menu"));
-  await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-narrowed button")!.click());
-  await hand.until("clearing restores the issues", () => !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list-line[data-kind=row]"));
+  await hand.until("repository and account actions", () => ["forge.add", "forge.disconnect"].every(id => document.querySelector(`[data-line="${id}"]`)));
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("More closed", () => !document.querySelector(".orbit-menu"));
+  const rowcount = () => hand.run(() => Number(document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") ?? 0));
+  const allRows = await rowcount();
+  await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].find(one => one.textContent!.includes("已合并"))!.click());
+  await hand.until("filtered list", (all: number) => {
+    const chip = [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].find(one => one.textContent!.includes("已合并"));
+    const rows = Number(document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") ?? 0);
+    return Boolean(chip?.hasAttribute("data-on")) && rows > 1 && rows < all && !document.querySelector(".orbit-menu");
+  }, allRows);
+  await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-counts .orbit-filter-chip[data-on]")!.click());
+  await hand.until("clearing restores the issues", (all: number) => !document.querySelector(".orbit-page-counts [data-on]") && Number(document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") ?? 0) > all, allRows);
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus());
   await hand.key("Enter", "Enter", 13);
   await hand.until("conversation", () => document.body.innerText.includes("Could we cover the keyboard shortcut"));

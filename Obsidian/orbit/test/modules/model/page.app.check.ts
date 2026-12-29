@@ -189,7 +189,7 @@ const flow: [string, () => Promise<void>][] = [
     await press("save", t("保存", "Save"));
     await closed();
     await act("Google", t("移除", "Remove"));
-    await says(t("不能撤销", "can't be undone"));
+    await says(t("无法撤销", "cannot be undone"));
     await pane.picture("remove");
     await press("remove", t("移除“Google”", "Remove “Google”"));
     await closed();
@@ -246,7 +246,7 @@ const trouble: [string, () => Promise<void>][] = [
     await closed();
   }],
   ["a provider that is busy or gives no usable answer is said, and Check again goes on", async () => {
-    for (const [mood, words, name] of [["busy", "takes no more requests just now", "Google 2"], ["portal", "gave no usable answer", "Google 3"]] as const) {
+    for (const [mood, words, name] of [["busy", "is temporarily rate-limiting requests", "Google 2"], ["portal", "returned no usable response", "Google 3"]] as const) {
       providers.mood = mood;
       await connect(second);
       await press("connect", "Connect");
@@ -265,8 +265,8 @@ const trouble: [string, () => Promise<void>][] = [
     await wait(500);
     await pane.key("Escape", "Escape", 27);
     await closed();
-    for (const end = Date.now() + 26_000; Date.now() < end && !(await pane.run(flat)).includes("nobody knows yet whether “Google 4” works"); await wait(300));
-    await says("nobody knows yet whether “Google 4” works");
+    for (const end = Date.now() + 26_000; Date.now() < end && !(await pane.run(flat)).includes("couldn’t verify whether “Google 4” works"); await wait(300));
+    await says("couldn’t verify whether “Google 4” works");
     providers.mood = "answers";
     await act("Google 4", "Check again");
     await says("Google 4 Google, ready");

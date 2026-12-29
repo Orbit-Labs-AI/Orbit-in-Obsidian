@@ -20,6 +20,6 @@
 
 导入时只用 `s:` 快照识别提醒，不据此判断是否已收起。只有仍然有效的 `a:` 或 `as:` 标记才表示提醒已收起。导入时调用 `inbox.update` 并传入 `ifUnmarked`，以免重试时覆盖新标记。共享和私密标记都写入成功后，才会返回导入结果。
 
-要让一个模块加入，就给出一个 `WaitingSource`。`read` 返回完整的列表，不写入任何内容，每条都标明 `private`。`round` 说明条目因什么而重新开始等待：标记只对一轮有效，所以新的回复或任务标题、说明、截止日期的修改都会让它以未读状态再次出现，而仅调整排序不会。`next` 是仅因时间推移就会改变列表的时刻。`countForBoard` 与 `inbox.count-panels` 和看板共用同一套分类计数规则（`task`、`decision`、含 `revise` 的 `review`、`mentions`、`discussions`、`notices`）。
+要让一个模块加入，就给出一个 `WaitingSource`。`read` 返回完整的列表，不写入任何内容，每条都标明 `private`。来源还可以实现可选的 `resolve(look, wanted)`，用来核对已离开收件箱但仍可在自身视图中标记的条目（例如消息板上已读、已收起或我写的消息），返回调用者可见条目的当前 `round` 与 `private` 标志，而不把它们加入 `inbox.list`。`round` 说明条目因什么而重新开始等待：标记只对一轮有效，所以新的回复或任务标题、说明、截止日期的修改都会让它以未读状态再次出现，而仅调整排序不会。`next` 是仅因时间推移就会改变列表的时刻。`countForBoard` 与 `inbox.count-panels` 和看板共用同一套分类计数规则（`task`、`decision`、含 `revise` 的 `review`、`mentions`、`discussions`、`notices`）。
 
 列表中的按键：方向键移动，Enter 打开，R 回复，D 设置或修改截止日期，E 收起或放回，U 切换已读和未读，S 推迟，/ 搜索。
