@@ -183,7 +183,8 @@ test("the line stands above a note as soon as Orbit has started, before anybody 
 
 test("whoever takes back his first answer or his request can give it again, for the same text, on every device", { tags: ["review.approve", "review.request", "review.what-changed", "review.two-devices"] }, async () => {
   const { a, open, meet, world } = await desk(), path = "Notes/Spec.md", checked = async (one: typeof a) => (await one.call(checkReview, { path, withText: true })).out;
-  for (const [op, input, state] of [[approveReview, { path }, "approved"], [sendBackReview, { path, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
+  const version = versionOf("# Spec\nOriginal spec.\n");
+  for (const [op, input, state] of [[approveReview, { path, version }, "approved"], [sendBackReview, { path, version, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
     const first = await a.call(op as typeof approveReview, input);
     await a.call(undo, { act: first.act! });
     assert.equal((await checked(a)).exists, false, "nothing of it is left");
@@ -191,7 +192,7 @@ test("whoever takes back his first answer or his request can give it again, for 
     assert.equal(again.out.state, state);
     await a.call(undo, { act: again.act! });
   }
-  const kept = await a.call(approveReview, { path });
+  const kept = await a.call(approveReview, { path, version });
   assert.equal((await checked(a)).state, "approved", "what was taken back stays taken back, and what came after it counts");
   assert.equal((await checked(a)).others.length, 0);
   const b = await open();
@@ -215,7 +216,7 @@ test("final decisions require a person with a press; agents cannot approve, send
   await assert.rejects(world.finish(a.me.call(approveReview, { path: "Notes/Plan.md" })), only("person-only"));
   await assert.rejects(world.finish(a.me.call(sendBackReview, { path: "Notes/Plan.md", reason: "No" })), only("person-only"));
 
-  const { act: approveAct } = await a.call(approveReview, { path: "Notes/Plan.md" });
+  const { act: approveAct } = await a.call(approveReview, { path: "Notes/Plan.md", version: versionOf("---\ntitle: Plan\n---\n# Plan\nFirst draft.\n") });
   await assert.rejects(a.agentCall(reopenReview, { path: "Notes/Plan.md" }, { press: a.orbit.press() }), only("person-only"));
   await assert.rejects(world.finish(a.me.call(reopenReview, { path: "Notes/Plan.md" })), only("person-only"));
   await assert.rejects(a.agentCall(undo, { act: approveAct! }), only("person-only|forbidden"));
@@ -241,10 +242,10 @@ test("review follows renamed pages, preserves each review across name swaps, and
 }, async () => {
   const { a, world } = await desk();
   await a.agentCall(submitReview, { path: "Notes/Plan.md" });
-  const planApproved = (await a.call(approveReview, { path: "Notes/Plan.md" })).out;
+  const planApproved = (await a.call(approveReview, { path: "Notes/Plan.md", version: versionOf("---\ntitle: Plan\n---\n# Plan\nFirst draft.\n") })).out;
 
   await a.agentCall(submitReview, { path: "Notes/Spec.md" });
-  const specSent = (await a.call(sendBackReview, { path: "Notes/Spec.md", reason: "Add examples" })).out;
+  const specSent = (await a.call(sendBackReview, { path: "Notes/Spec.md", version: versionOf("# Spec\nOriginal spec.\n"), reason: "Add examples" })).out;
 
   a.vault.rename("Notes/Plan.md", "Notes/Plan-Renamed.md");
   await world.run();
@@ -292,10 +293,10 @@ test("two devices deciding at once: newer version holds, other is shown, none is
   });
   await meet(b);
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(approveReview, { review: submitted.review, version: submitted.version });
   const v2Text = "---\ntitle: Plan\n---\n# Plan\nSecond draft on device B.\n";
   b.vault.edit("Notes/Plan.md", v2Text, { is: "typed" }, 5000);
-  await b.call(approveReview, { review: submitted.review, reason: "Looks good in v2" });
+  await b.call(approveReview, { review: submitted.review, version: versionOf(v2Text), reason: "Looks good in v2" });
   a.vault.edit("Notes/Plan.md", v2Text, { is: "carrier" }, 5000);
   await meet(b);
 
@@ -312,8 +313,8 @@ test("two devices deciding at once: newer version holds, other is shown, none is
 
   const specSub = (await a.agentCall(submitReview, { path: "Notes/Spec.md" })).out;
   await meet(b);
-  await a.call(approveReview, { review: specSub.review });
-  await b.call(sendBackReview, { review: specSub.review, reason: "Needs section 3" });
+  await a.call(approveReview, { review: specSub.review, version: specSub.version });
+  await b.call(sendBackReview, { review: specSub.review, version: specSub.version, reason: "Needs section 3" });
   await meet(b);
 
   for (const dev of [a, b]) {
@@ -325,7 +326,7 @@ test("two devices deciding at once: newer version holds, other is shown, none is
     assert.equal(res.others[0]!.kind, "approve");
   }
 
-  await a.call(approveReview, { review: specSub.review });
+  await a.call(approveReview, { review: specSub.review, version: specSub.version });
   await meet(b);
   const settled = (await b.call(checkReview, { review: specSub.review })).out;
   assert.equal(settled.state, "approved");
@@ -373,7 +374,7 @@ test("listReviews filters by state, search, waitingOnly and paginates; invalid t
   await assert.rejects(a.agentCall(reviseReview, { path: "Notes/Plan.md" }), only("not-sent-back"));
 
   await a.agentCall(submitReview, { path: "Notes/Spec.md", note: "Beta spec" });
-  await a.call(sendBackReview, { path: "Notes/Spec.md", reason: "Clarify scope" });
+  await a.call(sendBackReview, { path: "Notes/Spec.md", version: versionOf("# Spec\nOriginal spec.\n"), reason: "Clarify scope" });
 
   const all = (await a.call(listReviews, {})).out;
   assert.equal(all.reviews.length, 2);
@@ -406,10 +407,10 @@ test("two devices: newer approval holds over older send-back while keeping the s
   });
   await meet(b);
 
-  await a.call(sendBackReview, { review: submitted.review, reason: "Typo in v1" });
+  await a.call(sendBackReview, { review: submitted.review, version: submitted.version, reason: "Typo in v1" });
   const v2 = "---\ntitle: Plan\n---\n# Plan\nFixed draft v2.\n";
   b.vault.edit("Notes/Plan.md", v2, { is: "typed" }, 8000);
-  await b.call(approveReview, { review: submitted.review });
+  await b.call(approveReview, { review: submitted.review, version: versionOf(v2) });
   a.vault.edit("Notes/Plan.md", v2, { is: "carrier" }, 8000);
   await meet(b);
 
@@ -455,19 +456,19 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
   await a.call(updateEntries, { entries: [{ entry: first.entries[0]!.entry, round: first.entries[0]!.round }], set: { away: true } });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
 
-  await a.call(sendBackReview, { review: submitted.review, reason: "Add rollback" });
+  await a.call(sendBackReview, { review: submitted.review, version: submitted.version, reason: "Add rollback" });
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
   assert.equal((await a.call(listWaiting, { of: "away" })).out.entries.length, 0);
 
   a.vault.edit("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nRevised with rollback.\n", { is: "typed" }, 3000);
-  await a.agentCall(reviseReview, { path: "Notes/Plan.md", note: "Added rollback" });
+  const revision = (await a.agentCall(reviseReview, { path: "Notes/Plan.md", note: "Added rollback" })).out;
   const revised = (await a.call(listWaiting, {})).out;
   assert.equal(revised.entries.length, 1);
   assert.equal(revised.entries[0]!.line, "Added rollback");
   assert.equal(revised.entries[0]!.read, false);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(approveReview, { review: submitted.review, version: revision.version });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
 
@@ -479,7 +480,7 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
   assert.equal(source.steps!(changed.entries[0]!, stay).length, 0);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(approveReview, { review: submitted.review, version: versionOf("---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian.\n") });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
   ac.abort();

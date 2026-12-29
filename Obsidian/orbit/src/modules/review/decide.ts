@@ -6,6 +6,7 @@ import { Refusal, type Act, type Archive, type Context, type Eye, type Implement
 import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
 import { mayDo, teamOf } from "./rights.ts";
+import { seenVersionOf } from "./seen.ts";
 import { createReview, entryId, filed, momentOf, notePrivacy, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
@@ -52,7 +53,9 @@ function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"], isPriva
 export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveReview" | "sendBackReview" | "checkReview"> {
   const look = async (input: TargetInput & { readonly version?: string | undefined }, eye: Parameters<typeof prepare>[1]) => {
     const seen = await prepare(input, eye, await reads.register(), reads.vault);
-    if (input.version && input.version !== seen.note.version) refuse("changed");
+    const version = input.version ?? (seen.file && eye.by.person === context.me && seenVersionOf(eye, seen.register, seen.file));
+    if (!version) refuse("unseen");
+    if (version !== seen.note.version) refuse("changed");
     return seen;
   };
   const checkUndo = async (act: Act, eye: Eye) => {

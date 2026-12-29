@@ -1,7 +1,8 @@
 import { copyLink, openItem, sends, type Act, type Seen, type Step } from "../../contracts/detail.ts";
 import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { fields } from "../../contracts/editor.ts";
-import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
+import { remember } from "./seen.ts";
+import { oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
 import {
   ActionRow, asWritten, Button, confirm, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
@@ -106,8 +107,8 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       if (life.ended || now.peek() !== out) return;
       const old = text === null ? null : oldLineIn(text);
       top?.toggleAttribute("data-orbit-old-line", old !== null && out?.state !== "withdrawn" && !/^ {0,3}>/.test(text!.slice(old.from).split("\n")[1] ?? ""));
-      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible" || !stay.may(keepSeen).yes) return;
-      if (versionOf(text) === out.currentVersion) await stay.call(keepSeen, { file: out.file, version: out.currentVersion });
+      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible") return;
+      if (versionOf(text) === out.currentVersion) await remember(context, out.file, out.currentVersion);
     };
     const watch = (element: HTMLElement, own: Life) => {
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };

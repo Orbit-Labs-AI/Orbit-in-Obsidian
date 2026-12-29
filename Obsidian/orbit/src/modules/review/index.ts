@@ -4,6 +4,7 @@ import { implement, type Item } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
+import { recordShown } from "./seen.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
@@ -32,7 +33,7 @@ export default implement(reviewModule, context => {
   }
 
   return {
-    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
+    operations: { keepSeen: recordShown(context), ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
-import { approveReview, checkReview, listReviews, reviews, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { approveReview, checkReview, keepSeen, listReviews, reviews, reviewSeen, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
   agentEntry, contract, files, filesChanged, implement, offer, operation, shape, undo, writes, updateSettings,
-  type AgentEntry, type FileChange, type Module, type Stay, type Tx,
+  type AgentEntry, type Context, type FileChange, type Module, type Stay, type Tx,
 } from "../../../src/kernel/index.ts";
 import { changesOf } from "../../../src/modules/review/diff.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -14,6 +14,7 @@ import { modules } from "../../../src/modules/index.ts";
 import { follow } from "../../../src/modules/review/follow.ts";
 import { attachReviewLine } from "../../../src/modules/review/line.ts";
 import { Names } from "../../../src/modules/review/names.ts";
+import { remember } from "../../../src/modules/review/seen.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
 import { state } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -60,7 +61,14 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") 
     }),
   };
 
-  const dev = new Device(world, [...modules.filter(m => m.of.id !== "agent"), bridge, agentHost], "me");
+  let reviewContext!: Context;
+  const parts = modules.filter(m => m.of.id !== "agent").map((m): Module => m.of.id !== "review" ? m : {
+    ...m, load: async () => ({ default: async (ctx, caller) => {
+      reviewContext = ctx;
+      return (await m.load()).default(ctx, caller);
+    } }),
+  });
+  const dev = new Device(world, [...parts, bridge, agentHost], "me");
   const baseSetup = dev.setup.bind(dev);
   dev.setup = () => {
     const s = baseSetup();
@@ -93,8 +101,42 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") 
       ...(at ? { answer: { at } } : {}),
     });
   };
-  return { world, dev, orbit, vault, entry, openRun, reg: () => reg };
+  return { world, dev, orbit, vault, entry, openRun, reg: () => reg, reviewContext };
 }
+
+test("a versionless press requires a version shown here, not a check, a list, an agent or an older version", {
+  tags: ["review.in-order", "review.approve", "review.changes"],
+}, async t => {
+  const { world, orbit, vault, openRun, reviewContext } = await privacyDesk(t);
+  const path = "Notes/Public.md";
+  const { file, version } = (await world.finish(orbit.me.call(submitReview, { path }))).out;
+  const checked = async () => (await world.finish(orbit.me.call(checkReview, { file }))).out;
+  const listed = async () => (await world.finish(orbit.me.call(listReviews, {}))).out.reviews[0]!;
+  const approve = () => world.finish(orbit.me.call(approveReview, { file }, { press: orbit.press() }));
+  assert.equal((await checked()).seen, false);
+  assert.equal((await listed()).seen, false);
+  await assert.rejects(approve(), { code: "unseen" });
+  await assert.rejects(world.finish(orbit.me.call(sendBackReview, { file, reason: "More" }, { press: orbit.press() })), { code: "unseen" });
+  await assert.rejects(world.finish(orbit.me.call(keepSeen, { file, version }, { press: orbit.press() })), { code: "unseen" });
+  await world.finish(remember(reviewContext, file, version));
+  const receipt = reviewContext.own.get(reviewSeen, file);
+  assert.equal(receipt?.version, version);
+  assert.equal(receipt?.person, orbit.me.me);
+  await world.finish(remember(reviewContext, file, version));
+  assert.equal(reviewContext.own.get(reviewSeen, file)?.$.last.act, receipt?.$.last.act);
+  assert.equal((await checked()).seen, true);
+  assert.equal((await listed()).seen, true);
+  assert.equal((await world.finish(openRun("own-chat").call(checkReview, { file }))).out.seen, undefined);
+  assert.equal((await world.finish(orbit.as({ person: "other" }, "window").call(checkReview, { file }))).out.seen, undefined);
+  const edited = "# Revised\n";
+  vault.edit(path, edited, { is: "typed" }, 2100);
+  await world.run();
+  assert.equal((await listed()).seen, false);
+  await assert.rejects(approve(), { code: "changed" });
+  await world.finish(remember(reviewContext, file, versionOf(edited)));
+  assert.equal((await approve()).out.version, versionOf(edited));
+});
+
 
 test("work-48: review.check never reads Orbit/private or Private notes for shared agents or colleagues, and matches missing notes", { tags: ["review.check", "ops.check-access"] }, async t => {
   const { world, orbit, vault, openRun } = await privacyDesk(t);
@@ -152,7 +194,7 @@ test("work-48: owner private agent run reading Private note via review.check is 
 test("work-48: approving a Private note in solo keeps review and text private and versions cache still taints private runs", { tags: ["review.approve", "review.check", "ops.check-access"] }, async t => {
   const { world, dev, orbit, entry, openRun } = await privacyDesk(t);
 
-  const approved = (await world.finish(orbit.me.call(approveReview, { path: "Private/secret.md" }, { press: orbit.press() }))).out;
+  const approved = (await world.finish(orbit.me.call(approveReview, { path: "Private/secret.md", version: versionOf("# Personal Secret\nKey: XYZ-123\n") }, { press: orbit.press() }))).out;
   assert.equal(approved.state, "approved");
 
   const rev = orbit.me.get(reviews, approved.review);
@@ -189,7 +231,7 @@ test("work-48: pre-registered Private note stays private on approve and shared n
   await world.finish(orbit.me.call(ensureFile, { path: "Private/Already.md" }));
   await world.run();
 
-  const approvedPriv = (await world.finish(orbit.me.call(approveReview, { path: "Private/Already.md" }, { press: orbit.press() }))).out;
+  const approvedPriv = (await world.finish(orbit.me.call(approveReview, { path: "Private/Already.md", version: versionOf("# Pre-registered\nToken: SECRET-99\n") }, { press: orbit.press() }))).out;
   assert.equal(orbit.me.get(reviews, approvedPriv.review)?.$.private, true);
   assert.equal(dev.disk.names("log/").map(n => dev.disk.peek(n) ?? "").join("").includes("SECRET-99"), false);
 

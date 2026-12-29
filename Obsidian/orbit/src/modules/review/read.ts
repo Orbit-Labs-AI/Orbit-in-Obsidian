@@ -4,12 +4,14 @@ import { files, type Context, type Day, type Eye, type Files, type Look, type Re
 import { identities } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
 import { canonicalFileKey, inOrder, notePrivacy, noteTitle } from "./state.ts";
+import { seenVersionOf } from "./seen.ts";
 import { Versions } from "./versions.ts";
 
 export interface ReviewNow extends ReviewEvaluation {
   readonly review: ReviewKey; readonly file: FileKey; readonly path: string | null; readonly title: string; readonly fileState: ReviewFileState;
   /** null: the note isn't here or hasn't been read. */
   readonly version: string | null;
+  readonly seen?: boolean;
   readonly askedBy: { readonly person: string; readonly agent: string | null } | null; readonly enough: Enough; readonly due: Day | null;
   readonly can: readonly ReviewAction[]; readonly revision: Revision; readonly held: Held;
   /** The version that the one who looks has answered last, in whatever round: what he compares with. */
@@ -42,6 +44,7 @@ export class Reviews {
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
+      ...!look.by.agent && look.by.person === this.#context.me && version !== null && { seen: seenVersionOf(look, register, file) === version },
       ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
       askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: held.due,
       waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
@@ -75,8 +78,8 @@ export class Reviews {
 
 export const summaryOf = ({ id, round, kind, version, versionAt, reason, by, at }: ReviewEvaluation["others"][number]) => ({ id, round, kind, version, versionAt, reason, by, at });
 /** The part of an answer that a list, the page and publishing have in common. */
-export const standingOf = ({ askedBy, people, turn, enough, due, can }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can">) => ({
-  askedBy, turn, enough, due, can, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at ?? null, reason: decision?.reason ?? "", version: decision?.version || null })),
+export const standingOf = ({ askedBy, people, turn, enough, due, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can" | "seen">) => ({
+  askedBy, turn, enough, due, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at ?? null, reason: decision?.reason ?? "", version: decision?.version || null })),
 });
 export const rowOf = (now: ReviewNow): ReviewRow => ({
   review: now.review, file: now.file, path: now.path, title: now.title, fileState: now.fileState, state: now.state, round: now.round, version: now.version, approvedVersion: now.approvedVersion,

@@ -89,7 +89,7 @@ export const reviewTextKeyOf = (file: FileKey, version: string): Key<"review-tex
 
 export const reviewSeen = collection({
   id: "review.seen", feature: "review.in-order", name: { zh: "这台设备上看过的版本", en: "Versions shown on this device" }, place: "device", most: 2_000,
-  key: { file: fileKey }, fields: { version: versionDigest }, quiet: ["version"],
+  key: { file: fileKey }, fields: { version: versionDigest, person: text(120) }, quiet: ["person", "version"],
 });
 
 export const reviewFields = {
@@ -425,7 +425,7 @@ export const keepSeen = operation({
   id: "review.keep-seen", feature: "review.in-order", does: "write", silent: true, agent: "never",
   name: { zh: "记住看过的版本", en: "Remember the version that was shown" },
   what: { zh: "由 Orbit 自己调用：笔记在屏幕上显示时，在这台设备上记下是哪一版。", en: "Called by Orbit itself: notes on this device which version of a note stood on the screen." },
-  input: shape({ file: fileKey, version: versionDigest }), writes: [writes(reviewSeen, { create: true, fields: ["version"] })],
+  input: shape({ file: fileKey, version: versionDigest }), writes: [writes(reviewSeen, { create: true, fields: ["person", "version"] })],
 });
 
 export const stepKinds = {
@@ -523,7 +523,6 @@ export const reviewItem = on.item({
 
 /** A declaration without its code doesn't compile, so what is still to build stands apart, by piece. Each piece moves its own into `reviewModule`; the last one removes this. */
 export const toBuild = {
-  "review-verdict": { collections: [reviewSeen], operations: { keepSeen } },
   "review-ask": { operations: { giveBackReview, updateReview, withdrawReview }, settings: [enoughApprovals] },
   "review-dialog": { operations: { openAsk }, gives: [askDialog, command(openAsk, { needs: "note", icon: "user-round-check" }), way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" })] },
   "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
@@ -542,8 +541,8 @@ const metrics: readonly Metric[] = [
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
-  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { approveReview, checkReview, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
+  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
+  operations: { approveReview, checkReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
