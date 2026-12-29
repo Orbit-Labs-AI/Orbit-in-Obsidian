@@ -141,7 +141,7 @@ test("off, disconnected, paused, offline and subscription errors are distinct", 
   a.dispose();
 });
 
-test("a new vault identity cannot release a pending download or prove the previous vault's records", first, async () => {
+test("disconnecting while a download is pending ends the wait without certifying anything", first, async () => {
   const { a, i, clock, emit } = fixture({ initial: true });
   const pending = a.waitForFirstDownload();
   i.initial = false;
@@ -150,7 +150,7 @@ test("a new vault identity cannot release a pending download or prove the previo
   i.vaultId = "another";
   emit("status-change");
   await clock.advance(60_000);
-  assert.equal((await pending).reason, "timeout");
+  assert.equal((await pending).reason, "not-set-up");
   a.dispose();
 });
 
@@ -170,16 +170,34 @@ test("a connected, ready client must finish the initial transfer and drain its q
   a.dispose();
 });
 
-test("unknown readiness and a disconnected socket time out without permission to start", first, async () => {
+test("unknown parts at rest do not block startup and never prove a completed download", first, async () => {
   for (const key of ["getStatus", "serverFiles", "newServerFiles", "ready", "initial", "isConnected"]) {
     const { a, i, clock } = fixture();
     if (key === "isConnected") i.server.isConnected = () => false;
     else delete i[key];
     const pending = a.waitForFirstDownload();
     await clock.advance(60_000);
-    assert.equal((await pending).reason, "timeout", key);
+    assert.equal((await pending).reason, "unavailable", key);
     a.dispose();
   }
+});
+
+test("only download progress resets the idle minute, not repeated log messages", first, async () => {
+  const { i, a, clock, emit } = fixture();
+  i.newServerFiles.push({}, {}, {});
+  const waiting = a.waitForFirstDownload();
+  for (let n = 0; n < 2; n++) {
+    await clock.advance(50_000);
+    i.newServerFiles.pop();
+    emit("status-change");
+    assert.equal(clock.activeTimers, 1);
+  }
+  await clock.advance(59_999);
+  emit("new-log");
+  await clock.advance(1);
+  assert.equal((await waiting).reason, "timeout");
+  assert.equal(clock.activeTimers, 0);
+  a.dispose();
 });
 
 test("an interrupted host startup disposes the shared subscriptions and the pending first download", first, async () => {
@@ -220,7 +238,7 @@ test("partial subscription, disposal and abort leave no listener or timer behind
     if (action === "abort") c.abort();
     else a.dispose();
     assert.equal(clock.activeTimers + listenerCount(), 0);
-    assert.equal((await pending).reason, "aborted");
+    assert.equal((await pending).reason, action === "broken" ? "unavailable" : "aborted");
     a.dispose();
   }
 });

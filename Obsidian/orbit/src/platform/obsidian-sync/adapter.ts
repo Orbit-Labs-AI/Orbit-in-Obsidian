@@ -17,11 +17,11 @@ const messages = {
   stopped: { en: "Orbit stopped checking Sync on this device.", zh: "Orbit 已停止检查本机的同步状态。" },
 } satisfies Record<string, Name>;
 
-type Wait = { reason: "settled" | "not-set-up" | "timeout" | "aborted" };
+type Wait = { reason: "settled" | "not-set-up" | "unavailable" | "timeout" | "aborted" };
 
 export interface ObsidianSyncRuntime extends ObsidianSyncAdapter, Pick<NonNullable<Host["carrier"]>, "arrived" | "carries"> {
   readonly active: boolean;
-  waitForFirstDownload(options?: { timeoutMs?: number }, signal?: AbortSignal): Promise<Wait>;
+  waitForFirstDownload(options?: { timeoutMs?: number | null }, signal?: AbortSignal): Promise<Wait>;
   refreshOnline(): void;
   dispose(): void;
 }
@@ -103,23 +103,36 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
     async waitForFirstDownload({ timeoutMs = 60_000 } = {}, signal) {
       const cancel = signal ? AbortSignal.any([signal, stopped]) : stopped;
       if (cancel.aborted) return { reason: "aborted" };
-      const { phase } = inspect();
-      if (phase === "settled" || phase === "not-set-up") return { reason: phase };
       return new Promise<Wait>(resolve => {
-        const timer = new AbortController();
+        const life = new AbortController();
+        let timer: AbortController | undefined, progress: string | undefined;
         const abort = () => finish("aborted");
+        const off = watch(update);
         function finish(reason: Wait["reason"]) {
-          if (timer.signal.aborted) return;
-          timer.abort();
+          if (life.signal.aborted) return;
+          life.abort();
+          timer?.abort();
           off();
           cancel.removeEventListener("abort", abort);
           resolve({ reason });
         }
-        const off = watch(({ phase }) => {
-          if (phase === "settled" || phase === "not-set-up") finish(phase);
-        });
+        function update({ phase }: ObsidianSyncReport) {
+          if (phase === "settled" || phase === "not-set-up") return finish(phase);
+          const next = (phase === "working" || phase === "unknown") && sync.progress();
+          if (!next || !stop) return finish("unavailable");
+          if (next === progress || timeoutMs === null) return;
+          progress = next;
+          timer?.abort();
+          const turn = timer = new AbortController();
+          void clock.wait(timeoutMs, turn.signal).then(() => {
+            if (turn.signal.aborted) return;
+            update(inspect());
+            if (!turn.signal.aborted) finish("timeout");
+          });
+        }
         cancel.addEventListener("abort", abort, { once: true });
-        void clock.wait(timeoutMs, timer.signal).then(() => finish("timeout"));
+        clock.woke(() => update(inspect()), life.signal);
+        update(inspect());
       });
     },
   };

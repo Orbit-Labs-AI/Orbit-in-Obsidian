@@ -17,7 +17,7 @@ test("the store cannot open itself on timeout, and checking again observes the r
   }).then(() => { opened = true; });
   await clock.advance(60_000);
   await asked.promise;
-  assert.equal(clock.activeTimers + f.listenerCount(), 0);
+  assert.equal(clock.activeTimers, 0);
   assert.equal(opened, false);
   f.instance.newServerFiles.push({ path: "Note.md" });
   f.instance.initial = false;
@@ -32,6 +32,38 @@ test("the store cannot open itself on timeout, and checking again observes the r
   assert.ok(opened);
   assert.equal(clock.activeTimers + f.listenerCount(), 0);
   sync.dispose();
+});
+
+test("the default filter, paused Sync, excluded records and missing status at rest need no prompt", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
+  for (const options of [{ allowTypes: [] }, { pause: true }, { ignoreFolders: ["Orbit"] }, { error: true }, {}]) {
+    const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ...options });
+    if (!Object.keys(options).length) delete f.instance.getStatus;
+    const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app: f.app, clock });
+    await beforeFirstStore(sync, new AbortController().signal, async () => assert.fail("no question at rest"));
+    assert.equal(clock.totalWaitsScheduled + f.listenerCount(), 0);
+    sync.dispose();
+  }
+});
+
+test("Start now releases a stalled download; Wait offers no more questions and resumes automatically", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
+  for (const choice of ["start", "wait"] as const) {
+    const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], initial: true, ready: false });
+    const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app: f.app, clock });
+    let asked = 0, opened = false;
+    const opening = beforeFirstStore(sync, new AbortController().signal, async () => { asked++; return choice; }).then(() => { opened = true; });
+    await clock.advance(60_000);
+    await clock.advance(6 * 60_000);
+    if (choice === "wait") {
+      assert.equal(opened, false);
+      f.instance.initial = false;
+      f.instance.ready = true;
+      clock.triggerWake();
+    }
+    await opening;
+    assert.equal(asked, 1);
+    assert.equal(f.listenerCount() + clock.activeTimers, 0);
+    sync.dispose();
+  }
 });
 
 test("aborting startup never grants permission to open a new store", { tags: ["obsidian-sync.first-start-wait"] }, async () => {

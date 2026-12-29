@@ -42,24 +42,22 @@ interface Options {
   restart(): void;
 }
 
-async function askSync(app: App, { sync, language }: Options, signal: AbortSignal) {
+async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const { Modal, ButtonComponent } = await import("obsidian");
   signal.throwIfAborted();
   const zh = language === "zh";
-  const state = sync.inspect(), modal = new Modal(app);
+  const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
-    ? "等待一分钟后，Orbit 仍无法确认本机已完成首次下载，尚未创建记录库。请检查同步设置，或稍后再检查。"
-    : "After a minute, Orbit still cannot confirm the first download on this device. No store was created. Check Sync settings or try again." });
-  if (state.phase !== "unknown") modal.contentEl.createEl("p", { text: state.summary[language] });
+    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
   const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
   const close = () => modal.close();
-  if (state.canOpenSettings) new ButtonComponent(actions)
-    .setButtonText(zh ? "打开 Obsidian Sync 设置" : "Open Obsidian Sync settings")
-    .onClick(() => { close(); sync.openSettings(); });
-  new ButtonComponent(actions).setButtonText(zh ? "重新检查" : "Check again").setCta().onClick(close);
-  await new Promise<void>(resolve => {
-    modal.onClose = resolve;
+  let choice: "start" | "wait" = "wait";
+  new ButtonComponent(actions).setButtonText(zh ? "继续等待" : "Wait").onClick(close);
+  new ButtonComponent(actions).setButtonText(zh ? "现在启动" : "Start now").setCta().onClick(() => { choice = "start"; close(); });
+  return new Promise<"start" | "wait">(resolve => {
+    modal.onClose = () => resolve(choice);
     signal.addEventListener("abort", close, { once: true });
     modal.open();
   }).finally(() => signal.removeEventListener("abort", close));
@@ -131,8 +129,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   try {
     signal.throwIfAborted();
     const { sync } = options;
-    if (!(await memory.local.read(["device"])).has("device")) {
-      await beforeFirstStore(sync, signal, () => askSync(app, options, signal));
+    const pending = "sync/first-download";
+    const saved = await memory.local.read(["device", pending]);
+    let provisional = false;
+    if (!saved.has("device") || saved.has(pending)) {
+      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
+      if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
     }
     signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
@@ -143,7 +146,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       options.restart();
     });
     const observe = watch(app, time, lifetime.signal, status.arrived);
-    const space = await status.open();
+    const space = provisional ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const vault = app.vault as { getConfig?(key: string): unknown };
@@ -152,7 +155,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
-    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
@@ -194,6 +197,16 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;
       await askMove(offer, options, signal, tell);
       break;
+    }
+    if (provisional && !signal.aborted) {
+      const resume = ({ phase }: ReturnType<typeof sync.inspect>) => {
+        if (signal.aborted || phase !== "settled" && phase !== "not-set-up") return;
+        stop();
+        options.restart();
+      };
+      const stop = sync.watch(resume);
+      lifetime.signal.addEventListener("abort", stop, { once: true });
+      resume(sync.inspect());
     }
     return { host, orbit, close };
   } catch (error) {

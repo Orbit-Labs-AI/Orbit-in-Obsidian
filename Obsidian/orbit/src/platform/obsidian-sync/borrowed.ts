@@ -128,6 +128,16 @@ export function borrow(app: unknown, online: () => boolean) {
       return observe(current, online(), original, path, bytes, piece);
     }) ?? "unknown";
   }
+  function progress() {
+    return read(() => {
+      const current = plugin(), sync = current.instance;
+      if (current.enabled !== true) return;
+      if (sync.initialized === false) return "loading";
+      if (!sync.initialized || !original || vault(sync) !== original || !Array.isArray(sync.newServerFiles)) return;
+      const pending = sync.newServerFiles.length;
+      if (pending || sync.initial === true || sync.ready === false || sync.syncing === true) return [sync.version, pending, sync.initial, sync.ready].join(":");
+    });
+  }
   function listen(changed: () => void) {
     const releases: (() => void)[] = [];
     const stop = () => { for (const release of releases.splice(0)) read(release); };
@@ -145,7 +155,7 @@ export function borrow(app: unknown, online: () => boolean) {
     return undefined;
   }
   return {
-    check, listen,
+    check, listen, progress,
     canOpen: () => read(() => typeof native().openSettings === "function") === true,
     canEnable: () => read(() => typeof native().setSyncType === "function") === true,
     open: () => read(() => immediate(native().openSettings()) === undefined) === true,

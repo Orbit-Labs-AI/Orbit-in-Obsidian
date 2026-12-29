@@ -502,7 +502,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     containerEl: { ownerDocument: { defaultView: window } },
   };
   const app = { appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; shell?: { host: import("../../../src/ui/host.ts").Host }; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -544,6 +544,25 @@ test("the plugin opens no store on a new device until Sync drains the first down
     assert.equal(f.listenerCount(), 2);
   } finally { await orbit.close(); }
   assert.equal(f.listenerCount(), 0);
+});
+
+test("before the first download settles, a private write stays off the vault even before a team sign arrives", { tags: ["obsidian-sync.first-start-wait"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], pause: true, initial: true, ready: false });
+  const adapter = obsidian(), { orbit } = await plugin(t, adapter, f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const running = orbit.running!.orbit;
+    let said = "";
+    orbit.shell!.say = words => { said = words.join(" "); };
+    await running.store.privateFiles.write("files/early.md", "Only on this device");
+    await adapter.mkdir("Collaboration");
+    await adapter.mkdir("Collaboration/log");
+    assert.match(said, /this device only/);
+    assert.equal(await adapter.stat("Orbit/private/files/early.md"), null);
+    assert.equal(running.me.workspace.kind, "team");
+  } finally { await orbit.close(); }
 });
 
 test("the running plugin warns without opening settings, once per start, only on the device missing the switch", { tags: ["obsidian-sync.settings-status"] }, async t => {

@@ -13,7 +13,9 @@ If **Sync all other types** is off on this device, notes can arrive without task
 
 ## First download and record checks
 
-On a device without a stored identity, [startup](../host/start.ts) waits before opening the store. It can proceed when Sync is explicitly off or not configured, or when this device reports a completed download and no outstanding work. After one minute it offers **Check again** or, when available, **Open Obsidian Sync settings**. A timeout does not create a store.
+[Startup](../host/start.ts) waits for Sync to load and for the first download to finish. If Sync is off, paused, cannot deliver records, or cannot report its state, Orbit opens without waiting. After one minute without progress, Orbit asks once: **Start now** adds later arrivals as they come in; **Wait** opens Orbit when the download ends. Progress resets the minute. A restart during the first transfer resumes the check.
+
+Until the device can confirm whether the vault is shared, Orbit applies team rules: private work stays on this device. After the first download settles, Orbit checks the workspace again.
 
 [The host](../host/records.ts) checks which service is in use each time. Without a connected remote vault, Obsidian Sync holds back no records. The host adds `Orbit/` to record paths. A record is eligible only if the native filter and the current size limit allow it. Eligibility is not a receipt. `arrived` returns:
 
@@ -39,5 +41,5 @@ The isolated desktop and emulated phone checks use no account. Connected behavio
 1. Connect two isolated profiles to a disposable remote vault. Use synthetic notes only.
 2. On the first device turn on other file types, then exclude `Orbit/log`. Check the warning after each change. Remove the exclusion and try an oversized record.
 3. Write a small record. Check its receipt, queue a replacement or deletion and verify that the old receipt stops counting.
-4. Start Orbit on the second device during the first download. Keep it offline for a minute and check that no store appears. Reconnect, choose **Check again** and verify the first record appears once.
+4. Start Orbit on the second device during the first download. Stall the download for a minute. Choose **Start now**, write a private comment and resume the transfer. Check that the comment stays on this device and that each incoming record appears once.
 5. Remove the temporary remote vault, device registrations, profiles and local vaults.

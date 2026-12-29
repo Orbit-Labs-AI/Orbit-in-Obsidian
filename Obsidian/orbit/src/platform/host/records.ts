@@ -1,15 +1,23 @@
 import type { Host } from "../../kernel/index.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
-export async function beforeFirstStore(sync: ObsidianSyncRuntime, signal: AbortSignal, prompt: () => Promise<void>) {
-  for (;;) {
-    const { reason } = await sync.waitForFirstDownload({}, signal);
+type Prompt = (signal: AbortSignal) => Promise<"start" | "wait" | void>;
+
+export async function beforeFirstStore(sync: ObsidianSyncRuntime, signal: AbortSignal, prompt: Prompt) {
+  const first = await sync.waitForFirstDownload({}, signal);
+  signal.throwIfAborted();
+  if (first.reason === "aborted") throw new DOMException("Sync stopped", "AbortError");
+  if (first.reason !== "timeout") return first.reason !== "unavailable";
+  const decision = new AbortController(), until = AbortSignal.any([signal, decision.signal]);
+  try {
+    const end = sync.waitForFirstDownload({ timeoutMs: null }, until);
+    const choice = await Promise.race([prompt(until), end]);
     signal.throwIfAborted();
-    if (reason === "settled" || reason === "not-set-up") return;
+    if (choice === "start") return false;
+    const { reason } = await end;
     if (reason === "aborted") throw new DOMException("Sync stopped", "AbortError");
-    await prompt();
-    signal.throwIfAborted();
-  }
+    return reason === "settled" || reason === "not-set-up";
+  } finally { decision.abort(); }
 }
 
 type RecordCarrier = NonNullable<Host["carrier"]>;
