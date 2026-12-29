@@ -635,7 +635,7 @@ export const openDecisions = operation({
   input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
 });
 
-export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, type: "orbit-decisions" });
+export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
 export const decisionBlockKind = give(kinds, {
   id: "decision.block", feature: "component.decision-block", order: 60,
