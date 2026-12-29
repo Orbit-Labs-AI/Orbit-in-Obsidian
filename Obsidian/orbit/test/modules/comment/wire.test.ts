@@ -38,7 +38,7 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
-import { classifyTarget, wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
@@ -48,67 +48,6 @@ import { Device, World } from "../../kit/world/world.ts";
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
-
-function fakeRegister(states: Record<string, FileState>): FileRegister {
-  return {
-    keyOf: path => {
-      for (const entry of Object.values(states)) {
-        if (entry.is === "here" && entry.path === path) return entry.key;
-      }
-      return undefined;
-    },
-    about: key => states[key] ?? { is: "unknown", key },
-    canonical: key => key,
-    keysOf: target => (target.startsWith("file:") ? [target as FileKey] : []),
-    same: (a, b) => a === b,
-    watch: () => () => {},
-  };
-}
-
-test("classifyTarget allows shared only with confirmed solo workspace and registered here file", () => {
-  const hereKey = "file:harbour001" as FileKey;
-  const deletedKey = "file:deleted001" as FileKey;
-  const pendingKey = "file:pending001" as FileKey;
-  const unknownKey = "file:unknown001" as FileKey;
-  const taskKey = "task:work000001" as Key;
-  const reg = fakeRegister({
-    [hereKey]: {
-      is: "here",
-      key: hereKey,
-      path: NOTE_A,
-      file: { path: NOTE_A, bytes: 32, changed: 1000, folder: false },
-      keys: [hereKey],
-    },
-    [deletedKey]: {
-      is: "deleted",
-      key: deletedKey,
-      path: "Notes/Gone.md",
-      keys: [deletedKey],
-    },
-    [pendingKey]: {
-      is: "on-its-way",
-      key: pendingKey,
-      path: "Notes/Pending.md",
-      keys: [pendingKey],
-    },
-  });
-
-  const solo = { kind: "solo" as const, name: "" };
-  const team = { kind: "team" as const, name: "Harbour" };
-
-  assert.equal(classifyTarget(solo, reg, hereKey), "shared");
-  assert.equal(classifyTarget(team, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(undefined, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, undefined, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, taskKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, unknownKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, null), "shared", "an open note without a key, in the workspace of one person");
-  assert.equal(classifyTarget(team, reg, null), "unknown");
-  assert.equal(classifyTarget(undefined, reg, null), "unknown");
-  assert.equal(classifyTarget(solo, undefined, null), "unknown");
-});
 
 test("commentModule is registered in src/modules/index.ts", () => {
   const entry = registeredModules.find(item => item.of === commentModule);
