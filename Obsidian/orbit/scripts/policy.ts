@@ -7,6 +7,20 @@ export const optionalPoints: ReadonlySet<string> = new Set([
   "diagram.folder-sections", "docmodel.managed", "docmodel.region", "task.beside", "transfer.device-takers",
 ]);
 
+// Each slot is consumed once. These subscriptions last exactly as long as their owning Stay's abort signal.
+const wholeStay: Readonly<Record<string, readonly string[]>> = {
+  "src/modules/detail/desk.ts": ["blanks"],
+  "src/modules/identity/overview.ts": ["known", "devices"],
+  "src/modules/identity/status.ts": ["known", "devices"],
+  "src/modules/layout/index.ts": ["kind"],
+  "src/modules/mention/index.ts": ["rows", "putAway"],
+  "src/modules/ui/look.ts": ["looks"],
+};
+
+export function lifetimeSubscriptions(file: string) {
+  return new Set(wholeStay[file]);
+}
+
 const vaultMethods = new Set(["vault.read", "vault.cachedRead", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"]);
 
 // repo-08: privacy decisions stay in the note readers; host bridges only get their specific storage operations.
