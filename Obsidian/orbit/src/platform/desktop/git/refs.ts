@@ -37,7 +37,7 @@ export function watchRefs(gitDir: string, commonDir: string, storage: string, si
   return close;
 }
 
-export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean } = {}): Promise<string[]> {
+export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean; excludes?: string | undefined } = {}, view?: string): Promise<string[]> {
   git.check(options.signal);
   if (!paths.length) return [];
   const blocked = new Set<string>(), folders = new Set<string>();
@@ -63,8 +63,9 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
   if (check.length) {
     const input = check.map(path => "./" + path + "\0").join("");
     let output;
-    try { output = await git.read(["check-ignore", ...(options.noIndex ? ["--no-index"] : []), "--verbose", "--non-matching", "-z", "--stdin"],
-      { signal: options.signal, input, ok: [0, 1] }); }
+    const config = options.excludes ? ["-c", "core.excludesFile=" + options.excludes] : [];
+    try { output = await git.read([...config, ...view ? ["-C", view] : [], "check-ignore", ...(options.noIndex ? ["--no-index"] : []), "--verbose", "--non-matching", "-z", "--stdin"],
+      { signal: options.signal, input, ok: [0, 1], ...view && { env: { GIT_WORK_TREE: view } } }); }
     catch (error) {
       if (!(error instanceof GitError && error.kind === "submodule")) throw error;
       const index = await git.text(["ls-files", "--stage", "-z"], { signal: options.signal });
@@ -72,7 +73,7 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
       const rest = check.filter(path => !links.some(link => path.startsWith(link)));
       if (rest.length === check.length) throw error;
       const keep = new Set(rest);
-      const skipped = new Set(await ignored(git, rest, options));
+      const skipped = new Set(await ignored(git, rest, options, view));
       return paths.filter(path => !keep.has(path) || skipped.has(path));
     }
     const fields = output.toString().split("\0");

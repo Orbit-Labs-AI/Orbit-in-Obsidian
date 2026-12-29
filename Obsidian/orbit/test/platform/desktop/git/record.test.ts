@@ -126,6 +126,47 @@ test("a fetch from another clone makes the new objects available, without changi
   await assert.rejects(stat(join(root, ".git/FETCH_HEAD")), { code: "ENOENT" });
 });
 
+test("a checked push can only advance the exact tip, even after a rewind or branch deletion", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("a", "a");
+  const base = await commit(), peer = join(home, "peer.git");
+  await at(home, "clone", "-q", "--bare", root, peer);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const first = (await repo.build(base, [page("a", "one")], meta))!;
+  const next = (await repo.build(first, [page("a", "two")], meta))!;
+  await assert.rejects(repo.push(peer, "main", next, { expected: first }), { kind: "rejected" });
+  assert.equal(await at(peer, "rev-parse", "main"), base);
+  await repo.push(peer, "main", first, { expected: base });
+  await assert.rejects(repo.push(peer, "main", base, { expected: first }), { kind: "invalid-input" });
+  await at(peer, "update-ref", "-d", "refs/heads/main");
+  await assert.rejects(repo.push(peer, "main", next, { expected: first }), { kind: "rejected" });
+  assert.equal(await at(peer, "branch", "--list"), "");
+});
+
+test("a private checkpoint keeps one held blob without changing the real index or HEAD", async t => {
+  const { root, git, write, commit } = await lab(t);
+  await write("one", "was");
+  const first = await commit(), old = await git("rev-parse", "HEAD:one");
+  await write("one", "next");
+  await write("two", "same");
+  await write("Sub/.gitignore", "*.txt\n!keep.txt\n");
+  const second = await commit(), rule = await git("rev-parse", "HEAD:Sub/.gitignore");
+  await write("Sub/.gitignore", "local\n");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const held = await repo.project(second, new Map([["one", old]]), meta);
+  const ref = "refs/orbit/work/shared";
+  await repo.checkpoint([{ ref, value: held, expected: null }]);
+  await assert.rejects(repo.checkpoint([{ ref, value: first, expected: null }]));
+  assert.equal(await git("show", ref + ":one"), "was");
+  assert.equal(await git("show", ref + ":two"), "same");
+  assert.equal(await git("show", ":one"), "next");
+  assert.equal(await repo.head(), second);
+  const paths = ["Sub/local", "Sub/hide.txt", "Sub/keep.txt"];
+  assert.deepEqual(await repo.ignored(paths, { noIndex: true }, new Map([["Sub/.gitignore", rule]])), paths.slice(0, 2));
+});
+
 test("ref updates compare the expected tip, wait for Git locks and never unlink somebody else's lock", async t => {
   const { root, write, commit } = await lab(t);
   await write("a", "a");

@@ -1,8 +1,8 @@
-import { access, realpath } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
-import { oid } from "./format.ts";
+import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
@@ -107,9 +107,25 @@ class Repository extends Recorder {
 
   settings(signal?: AbortSignal) { return settings(this.#git, this.#gitDir, this.#commonDir, signal); }
 
-  converted(paths: readonly string[], signal?: AbortSignal) { return converted(this.#git, paths, signal); }
+  converted(paths: readonly string[], signal?: AbortSignal, source?: string) {
+    return converted(this.#git, paths, signal, source && oid(source, this.objectFormat));
+  }
 
   get folder() { return this.#gitDir; }
+  get common() { return this.#commonDir; }
+
+  async unresolved(signal?: AbortSignal) {
+    return !!(await this.#git.read(["ls-files", "-u", "-z"], { signal })).length;
+  }
+
+  async checkpoint(changes: readonly { ref: string; value: string; expected: string | null }[], signal?: AbortSignal) {
+    const input = changes.map(({ ref, value, expected }) => {
+      if (!refName(ref).startsWith("refs/orbit/")) throw new GitError("invalid-input");
+      const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
+      return "update " + ref + " " + oid(value, this.objectFormat) + " " + old + "\n";
+    }).join("");
+    if (input) await this.#git.read(["update-ref", "--no-deref", "--stdin"], { input, signal });
+  }
 
   async watch(notify: (error?: GitError) => void, signal?: AbortSignal) {
     return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, this.#git.lifetime(signal), notify);
@@ -169,5 +185,21 @@ class Repository extends Recorder {
     await this.#git.read(["update-ref", "--no-deref", ref, oid(value, this.objectFormat), old], { signal });
   }
 
-  ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2]) { return ignored(this.#git, paths, options); }
+  async ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2], rules?: ReadonlyMap<string, string>) {
+    const here = await ignored(this.#git, paths, options);
+    if (!paths.length || !rules?.size) return here;
+    const dir = await mkdtemp(join(this.#git.commonView, "rules-")), names = [...rules.keys()];
+    try {
+      let i = 0;
+      for await (const rule of this.objects([...rules.values()].map(oid => ({ oid })), { signal: options?.signal, maxBytes: 1 << 24 })) {
+        const path = pathOf(names[i++]!, true);
+        if (basename(path) !== ".gitignore" || rule?.type !== "blob" || rule.truncated) throw new GitError("unsupported");
+        const file = join(dir, path);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, rule.bytes, { flag: "wx" });
+      }
+      const there = await ignored(this.#git, paths, options, dir);
+      return [...new Set([...here, ...there])];
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
 }

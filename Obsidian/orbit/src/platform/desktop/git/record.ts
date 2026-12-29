@@ -18,7 +18,7 @@ export interface Transfer {
 }
 
 export function refName(value: string) {
-  if (!/^refs\/(?:heads|remotes)\/.+/.test(value) || /[\x00-\x20\x7f~^:?*\\[]|\.\.|@\{|[/.]$/.test(value)
+  if (!/^refs\/(?:heads|remotes|orbit)\/.+/.test(value) || /[\x00-\x20\x7f~^:?*\\[]|\.\.|@\{|[/.]$/.test(value)
     || value.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock") || part.startsWith("-"))) {
     throw new GitError("invalid-input");
   }
@@ -163,11 +163,7 @@ export abstract class Recorder {
   async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
     this.#git.check(signal);
     if (parent !== null) oid(parent, this.objectFormat);
-    const { author: { name, email }, message } = info;
-    const date = Math.floor((info.at ?? Date.now()) / 1000);
-    if (!name || !email || /[<>\r\n\0]/.test(name + email) || message.includes("\0") || !Number.isSafeInteger(date) || date < 0) {
-      throw new GitError("invalid-input");
-    }
+    const header = this.#header(parent, info);
     const pending = snapshot(pages);
     if (!pending.size) return null;
     const entries = new Map<string, { oid: string; mode: string }>();
@@ -201,10 +197,31 @@ export abstract class Recorder {
       }
     }
     if (!remove.length && !add.length) return null;
+    return this.#import(header, [...remove, ...add], signal);
+  }
+
+  async project(parent: string, changes: ReadonlyMap<string, string | null>, info: CommitInfo, signal?: AbortSignal) {
+    if (!changes.size) return oid(parent, this.objectFormat);
+    const rows = [...changes].map(([path, blob]) => {
+      const command = blob === null ? "D" : "M 100644 " + oid(blob, this.objectFormat);
+      return Buffer.from(command + " " + quote(pathOf(path, true)) + "\n");
+    });
+    return this.#import(this.#header(oid(parent, this.objectFormat), info), rows, signal);
+  }
+
+  #header(parent: string | null, { author: { name, email }, message, at }: CommitInfo) {
+    const date = Math.floor((at ?? Date.now()) / 1000);
+    if (!name || !email || /[<>\r\n\0]/.test(name + email) || message.includes("\0") || !Number.isSafeInteger(date) || date < 0) {
+      throw new GitError("invalid-input");
+    }
     const ref = "refs/heads/record-" + randomUUID();
     const prelude = "commit " + ref + "\nmark :1\ncommitter " + name + " <" + email + "> " + date + " +0000\n"
       + "data " + Buffer.byteLength(message) + "\n" + message + "\n" + (parent ? "from " + parent + "\n" : "");
-    const input = Buffer.concat([Buffer.from(prelude), ...remove, ...add, Buffer.from("\nget-mark :1\nreset " + ref + "\n\ndone\n")]);
+    return { prelude, ref };
+  }
+
+  async #import({ prelude, ref }: { prelude: string; ref: string }, rows: Buffer[], signal?: AbortSignal) {
+    const input = Buffer.concat([Buffer.from(prelude), ...rows, Buffer.from("\nget-mark :1\nreset " + ref + "\n\ndone\n")]);
     return oid(await this.#run(["fast-import", "--quiet", "--done"], { input, signal }), this.objectFormat);
   }
 
@@ -235,9 +252,15 @@ export abstract class Recorder {
     return oid(match[1]!, this.objectFormat);
   }
 
-  async push(remote: string, branch: string, commit: string, options: Transfer = {}) {
+  async push(remote: string, branch: string, commit: string, options: Transfer & { expected?: string } = {}) {
     const ref = refName("refs/heads/" + branch);
-    await this.#transfer(remote, ["push", "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit",
-      oid(commit, this.objectFormat) + ":" + ref], options);
+    const next = oid(commit, this.objectFormat), lease: string[] = [];
+    if (options.expected !== undefined) {
+      const base = oid(options.expected, this.objectFormat);
+      const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal });
+      if (parents !== next + " " + base) throw new GitError("invalid-input");
+      lease.push("--force-with-lease=" + ref + ":" + base);
+    }
+    await this.#transfer(remote, ["push", ...lease, "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit", next + ":" + ref], options);
   }
 }

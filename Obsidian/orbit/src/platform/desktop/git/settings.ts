@@ -9,6 +9,8 @@ export interface Settings {
   readonly remote: { readonly name: string; readonly branch: string; readonly fetch: string; readonly push: string } | null;
   readonly author: { readonly name: string; readonly email: string } | null;
   readonly signs: boolean;
+  readonly crlf?: true;
+  readonly excludes?: string;
   readonly hooks: readonly { readonly name: string; readonly file: string | null }[];
 }
 
@@ -28,7 +30,7 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
 }
 
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal): Promise<Settings> {
-  const keys = /^(user\.(name|email)|core\.hookspath|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
+  const keys = /^(user\.(name|email)|core\.(hookspath|autocrlf|excludesfile)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([
     config(git, keys, signal), config(git, keys, signal, gitDir),
     git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] }),
@@ -45,8 +47,9 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
   const branch = head || null;
   const name = branch && values.get("branch." + branch + ".remote"), target = branch && values.get("branch." + branch + ".merge");
   const fetch = name && values.get("remote." + name + ".url");
-  const user = values.get("user.name"), email = values.get("user.email");
+  const user = values.get("user.name"), email = values.get("user.email"), excludes = values.get("core.excludesfile");
   return {
+    ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
     author: user && email ? { name: user, email } : null,
     remote: name && fetch && target?.startsWith("refs/heads/")
@@ -77,10 +80,10 @@ export async function transport(git: GitProcess, url: string, signal?: AbortSign
   return env;
 }
 
-export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal): Promise<Set<string>> {
+export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal, source?: string): Promise<Set<string>> {
   if (!paths.length) return new Set();
   const input = paths.map(path => pathOf(path, true) + "\0").join("");
-  const fields = (await git.read(["check-attr", "--stdin", "-z", "filter"], { signal, input })).toString().split("\0");
+  const fields = (await git.read(["check-attr", ...source ? ["--source=" + source] : [], "--stdin", "-z", "filter", "working-tree-encoding", "ident", "text", "eol"], { signal, input })).toString().split("\0");
   const found = new Set<string>();
   for (let i = 0; i + 2 < fields.length; i += 3) if (!["unspecified", "unset"].includes(fields[i + 2]!)) found.add(fields[i]!);
   return found;
