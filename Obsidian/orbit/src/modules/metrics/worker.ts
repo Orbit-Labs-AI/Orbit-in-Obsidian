@@ -7,8 +7,8 @@ const failed = () => new Refusal("failed", { zh: "暂时无法统计写作数据
 export class Counter {
   readonly #context: Context;
   readonly #store: string;
-  #worker?: { channel: WorkerChannel; replies: AsyncIterator<unknown>; stop: AbortController };
-  #snapshot?: Memory;
+  #worker: { channel: WorkerChannel; replies: AsyncIterator<unknown>; stop: AbortController } | undefined;
+  #snapshot: Memory | undefined;
   memory = false;
   fresh = true;
 
@@ -39,7 +39,7 @@ export class Counter {
         if (!this.#worker) {
           const stop = new AbortController(), channel = context.use(workers).start("metrics", stop.signal);
           this.#worker = { channel, replies: channel.messages[Symbol.asyncIterator](), stop };
-          const opened = await this.#send("open", { store: this.#store, memory: this.#snapshot, bulk: limits.bulk, keywords: limits.keywords });
+          const opened = await this.#send("open", { store: this.#store, ...this.#snapshot && { memory: this.#snapshot }, bulk: limits.bulk, keywords: limits.keywords });
           this.memory = opened.memory;
           this.fresh = opened.fresh;
           this.#snapshot = undefined;

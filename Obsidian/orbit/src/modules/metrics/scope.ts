@@ -8,10 +8,10 @@ export const titleOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/
 
 export class Scope {
   readonly #context: Context;
-  #register?: FileRegister;
-  #guard?: Guard;
-  #scope?: NoteScope;
-  #stop?: () => void;
+  #register: FileRegister | undefined;
+  #guard: Guard | undefined;
+  #scope: NoteScope | undefined;
+  #stop: (() => void) | undefined;
   revision = 0;
 
   constructor(context: Context, changed: () => void) {

@@ -10,7 +10,7 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 export class Store {
-  readonly #db?: IDBDatabase;
+  readonly #db: IDBDatabase | undefined;
   readonly memory?: Memory;
 
   constructor(db?: IDBDatabase, memory?: Memory) {

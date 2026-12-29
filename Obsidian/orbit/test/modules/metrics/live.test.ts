@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { limits, noteKey, type Observation } from "../../../src/contracts/metrics.ts";
 import { Live } from "../../../src/workers/metrics/live.ts";
+import { Past } from "../../../src/workers/metrics/past.ts";
 import { Store } from "../../../src/workers/metrics/store.ts";
 
 const day = "2026-12-10", next = "2026-12-11", options = { bulk: limits.bulk, keywords: limits.keywords };
@@ -58,4 +59,36 @@ test("renaming a draft carries its day and cached lines; a late log acknowledgem
   const { days } = await restarted.read(day, next);
   assert.equal(days.get(day)?.hours[15], 2);
   assert.equal(days.get(next)?.hours[15], 1);
+});
+
+test("a stopped history import reuses complete diffs, ignores moves, copies and passing notes, and keeps other authors local", async () => {
+  const store = new Store(), at = Date.parse(day + "T12:00:00");
+  const file = (note: string, before: string | null, after: string | null) => ({ note, before, after, apart: false, was: null, title: note, typed: false });
+  const git = (id: string, changes: ReturnType<typeof file>[], person = "me") => ({
+    id, day, hour: 12, at, person, author: person, assisted: false, changes,
+  });
+  const commits = [
+    git("third", [file("other", null, "b")], "friend"),
+    git("second", [file("temporary", "a", null), file("clone", null, "c")]),
+    git("first", [file("temporary", null, "a"), file("draft", null, "c")]),
+  ];
+  const forced = new Past(store, 200);
+  assert.equal(await forced.cursor("rule", false), null);
+  const start = await forced.plan(commits, true, "third", "me");
+  assert.deepEqual(start.ids, ["b", "a", "c"]);
+  const contents = (id: string) => [id, new TextEncoder().encode("three whole words").buffer] as const;
+  assert.equal(await forced.receive([contents("b")]), 1);
+  const resumed = new Past(store, 200);
+  assert.equal(await resumed.cursor("rule", false), null);
+  const rest = await resumed.plan(commits, true, "third", "me");
+  assert.deepEqual(rest.ids, ["a", "c"]);
+  await resumed.receive(rest.ids.map(contents));
+  const result = await resumed.finish();
+  assert.deepEqual(result.rows.map(row => row.notes), [{ draft: { own: 3, is: "new" }, clone: { is: "new" } }]);
+  await resumed.publish("third");
+  assert.equal(await resumed.cursor("rule", false), "third");
+  assert.equal(await resumed.cursor("another", false), null);
+  const data = await new Live(store, options).read(day, day);
+  assert.equal(data.past[0]?.person, "friend");
+  assert.equal(data.days.get(day)?.hours[12], 2);
 });

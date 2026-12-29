@@ -18,13 +18,13 @@ export class Past {
   #rules = "";
   #head = "";
   #me = "";
-  #before?: Cursor;
+  #before: Cursor | undefined;
   #archive: Recorded[] = [];
   #waiting: GitCommit[] = [];
   #done: Recorded[] = [];
   #cached = new Map<string, Recorded>();
-  #totals?: Totals;
-  #staged?: Batch;
+  #totals: Totals | undefined;
+  #staged: Batch | undefined;
 
   constructor(store: Store, bulk: number) {
     this.#store = store;
