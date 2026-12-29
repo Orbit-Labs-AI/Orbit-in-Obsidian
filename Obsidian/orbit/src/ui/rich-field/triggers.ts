@@ -94,6 +94,7 @@ interface Open {
   readonly view: EditorView;
   readonly main: EditorView;
   readonly from: number;
+  readonly tail: number;
   readonly found: TriggerFound;
 }
 
@@ -408,7 +409,7 @@ export class Triggers extends EditorSuggest<Row> {
         this.#abortAsked();
         continue;
       }
-      return { trigger, asking, view, main, from, found };
+      return { trigger, asking, view, main, from, tail: view.state.doc.length - head, found };
     }
     return null;
   }
@@ -576,26 +577,22 @@ export class Triggers extends EditorSuggest<Row> {
     return suggestions?.values?.[suggestions.selectedItem ?? -1] as Row | undefined;
   }
 
-  #take(row: Row, now: boolean): void {
+  #current(): Open | null {
     const open = this.#open;
-    const stillAlive = Boolean(
-      open
-      && !open.asking.signal.aborted
-      && open.view.dom.isConnected
-      && open.main.dom.isConnected,
-    );
+    if (!open || open.asking.signal.aborted || !open.view.dom.isConnected || !open.main.dom.isConnected) return null;
+    const { state } = open.view;
+    const { head, empty } = state.selection.main;
+    if (!empty || state.doc.length - head !== open.tail) return null;
+    const match = opened([open.trigger], readTriggerPrefix(state.doc, head), open.asking.where);
+    if (!match || open.from + open.trigger.opens.length + match.query.length !== head) return null;
+    return { ...open, asking: { ...open.asking, query: match.query } };
+  }
+
+  #take(row: Row, now: boolean): void {
+    const open = this.#current();
     this.close();
-    if (open && stillAlive) {
-      choose(
-        open.view,
-        row,
-        open.asking,
-        open.from,
-        open.from + open.trigger.opens.length + open.asking.query.length,
-        now,
-        open.main,
-        this.#calls,
-      );
+    if (open && row.trigger === open.trigger) {
+      choose(open.view, row, open.asking, open.from, open.view.state.selection.main.head, now, open.main, this.#calls);
     }
   }
 
@@ -613,7 +610,7 @@ export class Triggers extends EditorSuggest<Row> {
   }
 
   #go(items: readonly unknown[]): void {
-    const open = this.#open;
+    const open = this.#current();
     if (!open) return;
     const { trigger, view, from, asking } = open;
     const start = from + trigger.opens.length;

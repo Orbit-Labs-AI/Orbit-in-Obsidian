@@ -104,6 +104,28 @@ for (const place of ["canvas", "cell", "frontmatter"] as const) {
   });
 }
 
+test("fast Enter replaces through the live caret, but a stale menu cannot erase other text", { tags: ["editor.insert-menu"] }, async () => {
+  const chosen: string[] = [];
+  for (const action of ["type", "jump", "replace"]) {
+    const fake = makeFakeView("Ask @a later", 6);
+    const list = new Triggers({ workspace: {} } as App);
+    list.add({
+      id: "mention.at", opens: "@", blanks: true, find: () => ["Al"], show() {}, text: () => "@Al ",
+      value: () => "Al", chosen: (_, { asking }) => { chosen.push(asking.query); },
+    });
+    assert.ok(list.onTrigger({ line: 0, ch: 6 }, fake.editor));
+    const row = (await list.getSuggestions())[0]!;
+    if (action === "type") fake.view.dispatch({ changes: { from: 6, insert: "l" }, selection: { anchor: 7 } });
+    if (action === "jump") fake.view.dispatch({ selection: { anchor: 12 } });
+    if (action === "replace") fake.view.dispatch({ changes: { from: 4, to: 5, insert: "#" } });
+    const before = fake.getState().doc.toString();
+    list.selectSuggestion(row);
+    assert.equal(fake.getState().doc.toString(), action === "type" ? "Ask @Al  later" : before);
+    assert.equal(picksOf(fake.getState()).length, action === "type" ? 1 : 0);
+  }
+  assert.deepEqual(chosen, ["al"]);
+});
+
 test("a failing find leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, () => {
   const fake = makeFakeView("@", 1);
   const faults: string[] = [];
