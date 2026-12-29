@@ -41,6 +41,7 @@ export interface RawRegisterRow {
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: boolean;
   readonly first?: number;
   readonly page: string;
@@ -103,6 +104,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       ...(row.words ? { words: row.words } : {}),
       ...(row.when ? { when: row.when } : {}),
       ...(row.optionWhen ? { optionWhen: row.optionWhen } : {}),
+      ...(row.optionWhat ? { optionWhat: row.optionWhat } : {}),
       ...(row.restarts ? { restarts: true } : {}),
     }));
   }

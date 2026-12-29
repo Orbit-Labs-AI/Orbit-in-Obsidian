@@ -157,6 +157,10 @@ export interface Group {
   readonly level: "main" | "advanced";
   readonly as?: As;
   readonly name?: Name;
+  /** One sentence below its heading, where the names of its rows don't say it. */
+  readonly says?: Name;
+  /** For whom all of its rows count: it stands at the right of the heading, and so at none of them. */
+  readonly scope?: "device" | "person" | "team";
   readonly module?: string;
   readonly parts?: readonly GroupPartRef[];
 }
@@ -171,6 +175,8 @@ export interface Page {
   readonly icon: string;
   readonly name: Name;
   readonly what: readonly Topic[];
+  /** What the page governs, in two sentences at its top. */
+  readonly lead?: Name;
   readonly when?: When;
   readonly module?: string;
   readonly tells?: string;
@@ -213,6 +219,8 @@ export interface Setting<T = any> {
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  /** What each option does. With it the choice stands on the page as a list in which one compares them. */
+  readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: true;
   readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
