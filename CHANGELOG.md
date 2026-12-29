@@ -15,6 +15,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
+### Added
+
+- **Swarm parts in the connected programs**: Claude Code, Codex, Antigravity and Pi take parts of a request beside AlphainO, each with its brief alone and through the same process handling, Stop and cost. At most four parts run at once on the device for all requests together, a part that fails keeps its reason, and after a restart a waiting part goes on while one at work is closed as interrupted.
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 Internal development build for isolated tests. [Read the limitations](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing an import or team features.

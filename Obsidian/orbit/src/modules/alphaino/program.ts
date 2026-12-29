@@ -140,9 +140,9 @@ export class Program implements Driver {
 
   /** The agents of this device that may take a part of this ask: only the built-in one, and only for the person himself. */
   participants(ask: Ask): ReadonlyMap<string, PartWorker> {
-    if (ask.asker !== this.#context.me || ask.to.person !== this.#context.me || ask.to.agent !== BUILT_IN) return new Map();
-    return new Map([[BUILT_IN, partWorker(this.#context, this.#door)]]);
+    return ask.asker === this.#context.me && ask.to.person === this.#context.me && ask.to.agent === BUILT_IN ? this.workers() : new Map();
   }
+  workers(): ReadonlyMap<string, PartWorker> { return new Map([[BUILT_IN, partWorker(this.#context, this.#door)]]); }
 
   async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
     const { wish } = ask, door = await this.#door(), may = as.may(sendQuestion);

@@ -86,6 +86,8 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
       if ("error" in out) throw out.error;
       return out.value;
     },
+    /** Opens the device again, as after a restart; the admission of the host follows the new one. */
+    async again() { await Lab.prototype.again.call(lab); access.attach(lab.orbit); },
     async places(...entries: string[]) { await it.real(lab.orbit.me.call(updateSettings, { for: "device", set: { [programPaths.id]: entries } }, press())); },
     async install(...kinds: ProgramKind[]) {
       for (const kind of kinds) copyFileSync(join(import.meta.dirname, `fixtures/${standIns[kind] ?? "program"}.mjs`), join(dir, `${kind}.mjs`));

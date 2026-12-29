@@ -1,4 +1,5 @@
-import { BUILT_IN, cannot, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN } from "../../contracts/agent.ts";
+import { without } from "../../contracts/agent-state.ts";
 import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
 import { workers } from "../../contracts/services.ts";
@@ -11,8 +12,6 @@ import { talk, type Talk, type ToolInvoke } from "./talk.ts";
 const LEAVES = 5_000;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
 const utf8 = new TextEncoder();
-/** What ends a part without an answer although the person did nothing wrong: his own settings, not the provider. */
-const RULES = new Set<Why>(["rule", "changed", "unavailable", "limit", "tools"]);
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -111,7 +110,7 @@ async function answer(context: Context, door: () => Promise<ModelDoor>, part: Pa
     /** The channel may end under the worker; that is no reason to lose the answer it has already settled. */
     closed = now.closed.catch(error => { if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; }); });
     const ended = await now.ended;
-    if ("why" in ended) throw RULES.has(ended.why) ? cannot("rule") : new Error(`The part ended as ${ended.why}`);
+    if ("why" in ended) throw without(ended.why);
     signal.throwIfAborted();
     context.work.after(LEAVES, close, () => over.abort());
     await closed;
