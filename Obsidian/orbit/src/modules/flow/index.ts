@@ -1,6 +1,6 @@
 import { isActive, requests, startRequest, type Agreed } from "../../contracts/agent.ts";
 import {
-  automations, flowModule, forgetRun, PER_DAY, recordRun, requestOf, runs, startOf, turnOn, untilOf, type Automation, type Run, type Skip,
+  automations, flowModule, forgetRun, isOn, PER_DAY, recordRun, requestOf, runs, startOf, turnOn, untilOf, type Run, type Skip,
 } from "../../contracts/flow.ts";
 import { canonical } from "../../contracts/mention.ts";
 import { digest, implement, Refusal, same, type Key, type Speaker } from "../../kernel/index.ts";
@@ -8,14 +8,13 @@ import { drawAutomation } from "./dialog.ts";
 import { drawPage } from "./page.ts";
 
 const KEPT = 200, DAY = 86_400_000;
-const isOn = (one: Automation | undefined): one is Automation & { readonly agreed: Agreed } => !!one?.agreed;
 
-/** Null: it waits until the agent has room. */
+/** Null: it waits until the agent has room. The request that is there already, or was stopped, is the one of this run. */
 function skipOf(error: unknown): Skip | "asked" | null {
   if (!(error instanceof Refusal)) throw error;
   const { code } = error;
   if (code === "limit" || code === "stale") return null;
-  return code === "reused" ? "asked" : code === "over" ? "late" : code === "not-agreed" ? "terms" : "agent";
+  return code === "reused" || code === "over" ? "asked" : code === "not-agreed" ? "terms" : "agent";
 }
 
 function proper(when: string, ask: string): void {
@@ -28,7 +27,7 @@ export default implement(flowModule, context => {
   let isBusy = false;
   const agreedTo = (consent: Key, request: Parameters<typeof canonical>[0]): Agreed => {
     const run = own.get(runs, consent as Run["run"]), one = run && own.get(automations, run.automation);
-    if (run?.state !== "due" || !isOn(one) || !same(canonical(requestOf(one, run, me)), canonical(request))) throw new Refusal("not-agreed", startRequest.refuses["not-agreed"]);
+    if (run?.state !== "due" || !isOn(one, me) || !same(canonical(requestOf(one, run, me)), canonical(request))) throw new Refusal("not-agreed", startRequest.refuses["not-agreed"]);
     return one.agreed;
   };
   const record = async ({ run, automation, on, at }: Pick<Run, "run" | "automation" | "on" | "at">, state: Run["state"], why: Skip | null = null) => {
@@ -36,10 +35,11 @@ export default implement(flowModule, context => {
   };
   const begin = async (run: Run, caller: Speaker): Promise<void> => {
     const one = own.get(automations, run.automation);
-    if (!isOn(one)) return record(run, "skipped", "off");
-    if (Date.parse(untilOf(run)) <= context.now()) return record(run, "skipped", "late");
+    const isLate = () => Date.parse(untilOf(run)) <= context.now();
+    if (!isOn(one, me)) return record(run, "skipped", "off");
+    if (isLate()) return record(run, "skipped", "late");
     try { await caller.call(startRequest, { consent: run.run, ...requestOf(one, run, me) }); } catch (error) {
-      const fate = skipOf(error);
+      const fate = isLate() ? "late" : skipOf(error);
       return fate === "asked" ? record(run, "asked") : fate ? record(run, "skipped", fate) : undefined;
     }
     await record(run, "asked");
@@ -63,7 +63,7 @@ export default implement(flowModule, context => {
       async happened({ act, at, by, via, undoes, record: on, private: isPrivate }) {
         // What an agent or another automatic step did starts nothing, so automations can't set each other off.
         if (by.person !== me || by.agent || via === "automatic" || undoes || isPrivate) return;
-        for (const one of own.all(automations)) if (isOn(one) && one.when === flowModule.follows.happened.event.id) {
+        for (const one of own.all(automations)) if (isOn(one, me) && one.when === flowModule.follows.happened.event.id) {
           await record({ run: `automation-run:${digest(JSON.stringify([one.automation, act.act]))}`, automation: one.automation, on: on as Key, at }, "due");
         }
         start();
@@ -84,9 +84,10 @@ export default implement(flowModule, context => {
       deleteAutomation(tx, { automation }) { tx.delete(automations, automation); },
       listAutomations(_, eye) {
         const all = [...eye.all(runs)];
-        return { automations: [...eye.all(automations)].map(({ automation, when, ask, agreed }) => {
+        return { automations: [...eye.all(automations)].map(one => {
+          const { automation, when, ask } = one;
           const last = all.filter(run => run.automation === automation).toSorted((a, b) => a.at < b.at ? 1 : -1)[0];
-          return { automation, when, ask, on: !!agreed, last: last ? { at: last.at, on: last.on, state: last.state, why: last.why ?? null } : null };
+          return { automation, when, ask, on: isOn(one, me), last: last ? { at: last.at, on: last.on, state: last.state, why: last.why ?? null } : null };
         }) };
       },
       recordRun(tx, { run, automation, on, at, state, why }) {

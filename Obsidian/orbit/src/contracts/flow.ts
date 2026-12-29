@@ -31,6 +31,8 @@ export const automations = collection({
   countsFor: { agreed: ["when", "ask"] },
 });
 export type Automation = Rec<typeof automations>;
+/** Whoever uses this device now has to be the one who agreed. */
+export const isOn = (one: Automation | undefined, me: string): one is Automation & { readonly agreed: Agreed } => !!one?.agreed && one.$.last.by?.person === me && !one.$.last.by.agent;
 
 export const runStates = {
   due: { zh: "等待开始", en: "Waiting to start" },
@@ -72,7 +74,7 @@ export const turnOn = operation({
   input: shape({ automation: orNull(automation), when, ask, agreed: agreement }),
   output: shape({ automation: key("automation") }),
   writes: [writes(automations, { create: true })],
-  says: (_, language) => language === "zh" ? "开启自动化" : "Turn on an automation",
+  says: ({ ask }, language) => language === "zh" ? `开启自动化：“${ask}”` : `Turn on an automation: “${ask}”`,
   refuses: {
     empty: { zh: "请写明要请 Agent 做什么", en: "Say what the agent should do" },
     unknown: { zh: "这件事不能触发自动化", en: "This can’t start an automation" },
@@ -138,7 +140,7 @@ export const automationDialog = dialog({
   id: "flow.automation-dialog", feature: "flow.automation", main: turnOn, name: { zh: "自动化", en: "Automation" }, icon: "zap", size: "medium",
   input: shape({ automation: maybe(automation) }),
 });
-export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.automation", name: { zh: "自动化", en: "Automations" }, icon: "zap" });
+export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.automation", at: "agents/starting", name: { zh: "自动化", en: "Automations" }, icon: "zap" });
 
 export const flowModule = contract({
   id: "flow", name: { zh: "自动化", en: "Automations" }, what: { zh: "某件事发生时，自动请你的 Agent 处理。", en: "When something happens, asks your agent by itself." },

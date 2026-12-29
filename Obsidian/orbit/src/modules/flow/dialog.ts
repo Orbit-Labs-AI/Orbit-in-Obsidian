@@ -1,4 +1,4 @@
-import { automations, createAutomation, deleteAutomation, example, PER_DAY, starts, startOf, turnOff, turnOn, type Automation } from "../../contracts/flow.ts";
+import { automations, createAutomation, deleteAutomation, example, isOn, PER_DAY, starts, startOf, turnOff, turnOn, type Automation } from "../../contracts/flow.ts";
 import { status } from "../../contracts/model.ts";
 import { Refusal, type Context, type Draw, type Key, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import { AlertBar, Button, component, h, LoadingState, mount, pair, PlainField, s, SettingIntro, SettingSheet, state, toast } from "../../ui/index.ts";
@@ -19,6 +19,7 @@ const EditAutomation = component({
     had.value = one ?? null;
   }));
   ui.life.own(stay.answer(status, {}, answer => { now.value = answer; }, () => { trouble.value = failed; }));
+  const isTeam = stay.workspace.kind === "team";
   const act = async (work: () => PromiseLike<unknown>) => {
     trouble.value = null;
     try { await work(); screen.close(); } catch (error) {
@@ -30,19 +31,19 @@ const EditAutomation = component({
   return () => {
     const one = had.value, { terms, blocked } = now.value ?? {}, start = startOf(one?.when ?? starts[0]!.id)!;
     if (one === undefined || !now.value) return trouble.value ? h(AlertBar, { tone: "crit", text: pair(trouble.value) }) : h(LoadingState, { kind: "line" });
-    const isOn = !!one?.agreed && ask.value === one.ask, options = one ? { expect: one.$.revision } : {};
+    const isRunning = !!one && isOn(one, stay.me) && ask.value === one.ask, options = one ? { expect: one.$.revision } : {};
     const agreed = terms && { model: terms.model, thinking: terms.level, account: terms.account, destination: terms.destination };
-    return h(SettingSheet, { act: isOn
+    return h(SettingSheet, { act: isRunning
       ? h(Button, { label: pair(turnOff.name), onPress: () => act(() => stay.call(turnOff, { automation: one.automation }, options)) })
       : h(Button, { label: pair(turnOn.name), tone: "main", blocked: blocked ? pair(blocked.says) : !ask.value.trim() ? pair(turnOn.refuses.empty) : undefined,
           onPress: ({ event }) => agreed && act(() => stay.call(turnOn, { automation: one?.automation ?? null, when: start.id, ask: ask.value, agreed }, { ...options, press: screen.pressed(event) })) }) },
     h(SettingIntro, { text: [`${start.name.zh}时，请 AlphainO：`, `${start.name.en}: ask AlphainO to`] }),
     h(PlainField, { label: ["请 Agent 做什么", "What the agent is asked"], kind: "words", value: ask, onCommit: value => { typed.value = true; ask.value = value; } }),
     blocked ? h(AlertBar, { tone: "warn", text: pair(blocked.says) }) : terms && h(SettingIntro, { text: [
-      `由 ${terms.name} 回答，费用记在“${terms.accountLabel}”上，每天最多 ${PER_DAY} 次。它只阅读和回答，回答写在任务的评论里。只在这台设备上运行。`,
-      `${terms.name} answers, paid by “${terms.accountLabel}”, at most ${PER_DAY} times a day. It only reads and answers, in a comment on the task. Runs on this device only.`,
+      `由 ${terms.name} 回答，费用记在“${terms.accountLabel}”上，每天最多 ${PER_DAY} 次。它只阅读和回答，回答写在任务的评论里${isTeam ? "，能看到任务的同事都能读到" : ""}。只在这台设备上运行。`,
+      `${terms.name} answers, paid by “${terms.accountLabel}”, at most ${PER_DAY} times a day. It only reads and answers, in a comment on the task${isTeam ? ", which colleagues who see the task can read" : ""}. Runs on this device only.`,
     ] }),
-    one && h(SettingIntro, { text: pair(stateOf(one, undefined)) }),
+    one && h(SettingIntro, { text: pair(stateOf(one, stay.me)) }),
     one && h(Button, { label: pair(deleteAutomation.name), tone: "quiet", onPress: () => act(async () => { await stay.call(deleteAutomation, { automation: one.automation }, options); deleted(one); }) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };

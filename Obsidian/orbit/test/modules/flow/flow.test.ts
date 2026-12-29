@@ -143,8 +143,19 @@ test("what is deleted or only drafted asks nothing, and the page and the list sa
   strictEqual(ran(bench).length, 0);
   const { out } = await bench.soon(me.call(listAutomations, {}));
   deepStrictEqual(out.automations.map(({ automation, on, last }) => ({ automation, on, last })), [{ automation: draft, on: false, last: null }]);
-  const lines = linesOf([...me.all(automations)], []);
+  const lines = linesOf([...me.all(automations)], "ada", []);
   deepStrictEqual(lines.map(({ kind }) => kind), ["item", "act"]);
   deepStrictEqual(lines[0]!.kind === "item" && [lines[0]!.name.en, lines[0]!.beside?.en], [`New task: ask AlphainO “${words}”`, "Off"]);
-  deepStrictEqual(linesOf([], []).map(({ kind }) => kind), ["says"]);
+  deepStrictEqual(linesOf([], "ada", []).map(({ kind }) => kind), ["says"]);
+});
+
+test("when somebody else uses this device, what the first person agreed to stands still", async () => {
+  const bench = await open();
+  await enable(bench);
+  await bench.device.close();
+  (bench.device as { person: string }).person = "bob";
+  await bench.open();
+  await newTask(bench, "Order the labels");
+  await bench.pass();
+  deepStrictEqual([bench.orbit.me.by.person, bench.program.runs.length, ran(bench).length], ["bob", 0, 0]);
 });
