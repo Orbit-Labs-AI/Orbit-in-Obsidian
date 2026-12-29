@@ -1,3 +1,4 @@
+import { isEntryPoint } from "../entry.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parse, write } from "./color.ts";
 import { make, modes, readMap, readRecorded } from "./make.ts";
@@ -29,7 +30,7 @@ export const sheet = \`${css}\`;
   return { text, there, problems: raised ? problems : [...problems, `the look has changed and is still called ${version}: raise the version in map.json, or nobody who has the look gets the new one`] };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const check = process.argv.includes("--check"), { text, there, problems } = buildLook(), wrong = [...problems];
   if (check && text !== there) wrong.push("src/modules/ui/theme.ts is stale: run node Obsidian/orbit/scripts/look/build.ts");
   if (!check && !wrong.length) writeFileSync(target, text);

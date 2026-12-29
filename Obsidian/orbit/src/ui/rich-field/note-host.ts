@@ -1,9 +1,11 @@
 import type { Extension } from "@codemirror/state";
 import type { ContributedNoteMarks, ContributedNotePanels } from "../../contracts/editor.ts";
 import { EditorCalls } from "./editor-calls.ts";
+import type { MarkdownPostProcessor } from "./internals.ts";
 import { createNoteMarksExtension, type NoteMarksPaneHandle } from "./note-marks.ts";
 import { createNotePanelsExtension, type NotePanelsPaneHandle } from "./note-panels.ts";
 import { createNotePicksExtension, type NotePicksPaneHandle } from "./note-picks.ts";
+import { createNoteReadingHost, type NoteViews } from "./note-reading.ts";
 import type { Trigger } from "./types.ts";
 
 export type NoteExtension = Extension;
@@ -17,16 +19,19 @@ export interface NoteHostPorts {
 
 export interface NoteHostController {
   readonly extension: Extension;
+  readonly postProcessor: MarkdownPostProcessor;
   activate(ports: NoteHostPorts): void;
   handleModEnter(event: KeyboardEvent): boolean;
   focusPanel(): boolean;
   syncTriggers(): void;
   syncNoteMarks(): void;
   syncNotePanels(): void;
+  /** An editor sees this by itself, a drawn note doesn't. */
+  notesRenamed(): void;
   deactivate(): void;
 }
 
-export function createNoteHost(calls = new EditorCalls()): NoteHostController {
+export function createNoteHost(calls = new EditorCalls(), views?: NoteViews): NoteHostController {
   let active = false;
   let ports: NoteHostPorts | null = null;
   const pickPanes = new Set<NotePicksPaneHandle>();
@@ -76,14 +81,18 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
   });
 
+  const readingHost = createNoteReadingHost(getNoteMarks, calls, views);
+
   return {
     extension: [picksHost.extension, marksExtension, panelsExtension],
+    postProcessor: readingHost.processor,
     activate(nextPorts) {
       ports = nextPorts;
       active = true;
       for (const pane of [...pickPanes]) pane.refresh();
       for (const pane of [...markPanes]) pane.sync();
       for (const pane of [...panelPanes]) pane.sync();
+      readingHost.sync();
     },
     handleModEnter(event) {
       return picksHost.handleModEnter(event);
@@ -101,9 +110,13 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
     syncNoteMarks() {
       for (const pane of [...markPanes]) pane.sync();
+      readingHost.sync();
     },
     syncNotePanels() {
       for (const pane of [...panelPanes]) pane.sync();
+    },
+    notesRenamed() {
+      readingHost.sync();
     },
     deactivate() {
       active = false;
@@ -111,6 +124,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
       for (const pane of [...pickPanes]) pane.clear();
       for (const pane of [...markPanes]) pane.clear();
       for (const pane of [...panelPanes]) pane.clear();
+      readingHost.sync();
     },
   };
 }

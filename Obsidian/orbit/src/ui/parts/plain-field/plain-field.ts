@@ -361,7 +361,7 @@ export const PlainField = component({
           },
           onKeyDown,
         }))
-      : createElement("div", ui.at("row", { kind, mono: isMono, numeric: isNum }),
+      : createElement("div", ui.at("row", { kind, mono: isMono, numeric: isNum, steps: kind === "number" && steps, wrong: Boolean(err) }),
         icon && createElement("span", ui.at("lead"), createElement(Icon, { name: icon })),
         kind === "number" && steps && !locked && stepper("minus", -1, "less"),
         kind === "slider" && createElement("div", ui.at("range-wrap"),
@@ -451,7 +451,7 @@ export const PlainField = component({
         back();
         return work;
       }),
-      framed: kind !== "code" && kind !== "slider",
+      framed: kind !== "code" && kind !== "slider" && !steps,
       invalid: Boolean(err),
       controlId: ids.control,
       labelId: ids.label,

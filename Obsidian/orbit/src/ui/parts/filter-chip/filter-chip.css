@@ -7,7 +7,7 @@
     min-block-size: var(--orbit-target);
     padding-inline: 8px;
     border-radius: var(--orbit-round);
-    font-size: var(--orbit-side);
+    font-size: var(--orbit-text);
     text-align: start;
     cursor: pointer;
   }
@@ -16,8 +16,12 @@
     margin-inline-start: -8px;
   }
 
-  .orbit-filter-chip:is(:hover, [data-on], [data-removable]) {
-    background: var(--orbit-near);
+  .orbit-filter-chip:hover {
+    background: var(--orbit-touched);
+  }
+
+  .orbit-filter-chip:is([data-on], [data-removable]) {
+    background: var(--orbit-chosen);
   }
 
   .orbit-filter-chip[data-tone="crit"] { color: var(--orbit-crit); }

@@ -1,3 +1,4 @@
+import { normalizeVaultPath } from "../../shared/path.ts";
 import { MarkdownView, setIcon, TFile, TFolder, type App, type EventRef, type Menu, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
   DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth,
@@ -7,7 +8,6 @@ import {
 import type { Json } from "../../kernel/index.ts";
 
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
-const normVaultPath = (path: string) => path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\/+/g, "/");
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
 const OBSIDIAN_VIEW_KEYS: Readonly<Record<string, string>> = {
   "all-properties": "plugins.properties.name-global",
@@ -178,7 +178,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
       await leaf.setViewState({ type: entry.target, active: false, ...(entry.state && typeof entry.state === "object" ? { state: entry.state as Record<string, unknown> } : {}) });
       return true;
     }
-    const targetPath = normVaultPath(entry.target), file = app.vault.getAbstractFileByPath(targetPath);
+    const targetPath = normalizeVaultPath(entry.target), file = app.vault.getAbstractFileByPath(targetPath);
     if (!(file instanceof TFile)) return false;
     let already = false;
     app.workspace.iterateAllLeaves(leaf => { if (leaf.view instanceof MarkdownView && leaf.view.file?.path === targetPath) already = true; });
@@ -199,7 +199,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     if (mode === "replace") for (const leaf of app.workspace.getLeavesOfType("markdown")) leaf.detach();
     let opened = 0, skippedMissing = 0, activeLeaf: WorkspaceLeaf | null = null;
     for (const rawPath of paths) {
-      const path = normVaultPath(rawPath), file = app.vault.getAbstractFileByPath(path);
+      const path = normalizeVaultPath(rawPath), file = app.vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) { skippedMissing += 1; continue; }
       const leaf = app.workspace.getLeaf("tab");
       await leaf.openFile(file, { active: path === active });
@@ -329,7 +329,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     getWorkspaceLayout: () => { try { return internal.workspace.getLayout?.() ?? null; } catch { return null; } },
     changeWorkspaceLayout: async next => { await internal.workspace.changeLayout?.(next); },
     getOpenMarkdownTabs, openMarkdownTabs, openStartupEntry, viewName,
-    hasNote: path => app.vault.getAbstractFileByPath(normVaultPath(path)) instanceof TFile,
+    hasNote: path => app.vault.getAbstractFileByPath(normalizeVaultPath(path)) instanceof TFile,
     registeredViews: () => Object.keys(internal.viewRegistry?.viewByType ?? {}),
     rightSidebarTypes, otherLeafTypes, closeRightLeaves, seedRightLeaf, guardSideLeaf,
     applyRibbonPrefs, bindContextMenus, watchWorkspace,

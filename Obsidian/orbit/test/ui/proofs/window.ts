@@ -117,10 +117,12 @@ export const windows: readonly Proof[] = [
     await screen.type("bbb");
     await screen.key("Escape");
     await screen.rest(60);
-    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen)], [0, ["没有保存。输入的内容还留着。", "没有保存。输入的内容还留着。"]]);
+    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen)], [0, ["没有保存。输入的内容还留着。"]]);
     await screen.click(await screen.at(".orbit-toast-card:nth-of-type(1) .orbit-button"));
     await screen.rest(60);
-    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), (await toasts(screen)).length], ["任务 B", "bbb", 1]);
+    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), (await toasts(screen)).length], ["任务 A", "aaa", 0]);
+    await follow(screen);
+    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field)], ["任务 B", "bbb"]);
     await screen.key("Escape");
   } },
   { name: "Cancel gives up what was typed without a question, and Undo brings it back with what it began from", async run({ screen }) {

@@ -1,5 +1,6 @@
+import { watchPoint } from "../../shared/points.ts";
 import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Name, type Point, type Stay } from "../../kernel/index.ts";
-import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
@@ -48,15 +49,9 @@ const shown = (state: ModuleState["state"]) => state === "off" || state === "fai
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
   const carrier = state(device.carrier);
-  let identityNow: IdentityReads | undefined;
-  if (typeof stay.items === "function") {
-    stay.items(identityReads, items => {
-      const item = items[0];
-      if (!item) { identityNow = undefined; return; }
-      if (item.code) { identityNow = item.code; return; }
-      void item.load().then(code => { if (!stay.signal.aborted) identityNow = code; }, () => {});
-    });
-  }
+  const identity = state<IdentityReads | undefined>(undefined), identityTick = state(0);
+  if (typeof stay.items === "function") watchPoint(stay, identityReads, code => { identity.value = code; });
+  stay.on(identityChanged, () => { identityTick.value += 1; });
   stay.on(surroundingsChanged, next => { carrier.value = next.carrier; });
   let operations: ReadonlyMap<string, AnyOperation> = new Map();
   const own: SettingsStay = {
@@ -66,7 +61,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
-    explain: of => explained(stay, of, team, identityNow),
+    explain: of => { void identityTick.value; return explained(stay, of, team, identity.value); },
     settings: (of, show) => stay.settings(of as never, () => show()),
     leaving: last => stay.leaving(last),
     modules(show) {

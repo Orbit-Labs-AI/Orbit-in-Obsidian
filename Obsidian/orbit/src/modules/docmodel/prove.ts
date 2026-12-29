@@ -14,10 +14,14 @@ type PlainProven =
 
 export const asProven = (value: PlainProven): Proven => value as Proven
 const goneP = (near: Block | null): Proven => asProven({ state: "gone", near })
-const unsureP = (blocks: readonly Block[]): Proven => asProven({ state: "unsure", candidates: blocks.map(block => spotOf([block])) as unknown as [Spot, ...Spot[]] })
+const unsureP = (blocks: readonly Block[]): Proven => {
+  const [first, ...rest] = blocks
+  return first ? asProven({ state: "unsure", candidates: [spotOf([first]), ...rest.map(block => spotOf([block]))] }) : goneP(null)
+}
 const unsureSpotsP = (candidates: readonly [Spot, ...Spot[]]): Proven => asProven({ state: "unsure", candidates })
 
 export const HERE = "" as FileKey
+export const WHOLE_NOTE = HERE as string as Place
 
 const LITERAL = new Set(["code", "formula", "comment", "html", "properties"])
 const EDGE = "0000", NOBODY = "zzzz", RUN = 3

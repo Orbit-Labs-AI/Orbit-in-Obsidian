@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { asks } from "../../../src/contracts/mention.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -306,21 +307,42 @@ const looks: [string, () => Promise<void>][] = [
     await everywhere("done", page);
   }],
   ["what the month has cost, by model and account, and a question that was turned away for want of credit", async () => {
-    const ask = (name: string, used: object | null, refused?: string) => hand.run(async (name, used, refused) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running, call = async (id: string, input: object) => (await orbit.me.call(orbit.named(id), input)).out;
-      const { terms: { model, level, seal } } = await call("model.status", {}), request = "request:" + name;
-      await call("model.reserve-request", { request, exchange: name, model, level, seal, bytes: 9_000, asked: 4_000 });
-      await call("model.settle-request", { request, exchange: name, used, ...refused && { refused } });
-    }, name, used, refused);
-    await ask("one", { read: 48_200, reread: 0, cacheWrite: 0, written: 2_310, cost: 179_250 });
-    await ask("two", { read: 1_200, reread: 0, cacheWrite: 0, written: 900, cost: 17_100 });
+    const ask = async (key: string, used: { read: number; written: number } | null) => {
+      const words = "@{AlphainO} How much is left?";
+      const { asker, item } = await hand.run(async words => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out: { tasks } } = await orbit.me.call(orbit.named("task.create"), { title: "Check the bill" });
+        const { out: { comment } } = await orbit.me.call(orbit.named("comment.create"), { on: { item: tasks[0] }, text: words });
+        return { asker: orbit.me.me, item: comment };
+      }, words);
+      const [question] = asks({ key, asker, words, names: [], to: [{ agent: { person: asker, agent: "alphaino" }, wish: null }],
+        about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }], answer: "reply" });
+      if (!used) providers.refuse(402);
+      await hand.run(async request => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running, send = orbit.named("agent.create-request");
+        const { plan } = await orbit.me.call(send, request, { dry: true });
+        await orbit.me.call(send, request, { plan: plan.seal, press: orbit.press() });
+      }, { ask: question!, until: new Date(Date.now() + 60_000).toISOString() });
+      if (used) {
+        const sent = await Promise.race([providers.next(), wait(9_000).then(() => assert.fail("the request never arrived"))]);
+        sent.say("Two items.");
+        sent.end(used);
+      }
+      await hand.until("the request ended", id => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const rows = orbit.part("agent").of.collections.find((one: { id: string }) => one.id === "agent.requests");
+        return ["answered", "failed"].includes(orbit.me.get(rows, id)?.state);
+      }, question!.request);
+    };
+    await ask("one", { read: 48_200, written: 2_310 });
+    await ask("two", { read: 1_200, written: 900 });
     await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
     await press("the month", t("约 0.20 美元", "about $0.20"));
     await says(t("2 次请求", "requests: 2"));
     await everywhere("month", dialog);
     await pane.key("Escape", "Escape", 27);
     await closed();
-    await ask("three", null, "used-up");
+    await ask("three", null);
     await says(t("额度或余额用完了", "its allowance or credit is used up"));
     await everywhere("used-up", page);
   }],
