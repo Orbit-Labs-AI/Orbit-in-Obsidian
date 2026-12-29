@@ -7,7 +7,7 @@ import {
   listDecisionDrafts, objectToDecision, restoreDecisionDraft, updateDecision, withdraw,
   type DecisionKey,
 } from "../../../src/contracts/decision.ts";
-import { Refusal, type Module, type Operation } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, key as keyType, operation, Refusal, shape, whole, type Module, type Operation } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device } from "../../kit/world/world.ts";
@@ -258,6 +258,94 @@ test("decision.unsaved keeps typed drafts across restart and account switches, i
   const keptAfterPurge = (await call(keepDecisionDraft, { draft: legacyDraft.draft, question: "Fresh draft" })).out;
   assert.notEqual(keptAfterPurge.draft, legacyDraft.draft);
   assert.equal((await call(importLegacyDecisionDrafts, { entries: legacyEntries })).out.imported.length, 0);
+
+  await device.close();
+});
+
+test("decision.unsaved hides unsaved drafts and private reasons from own-chat agents", { tags: ["decision.unsaved"] }, async () => {
+  const peekDrafts = operation({
+    id: "probe.peek-drafts",
+    feature: "decision.unsaved",
+    does: "read",
+    agent: "may",
+    name: { zh: "探测草稿可见性", en: "Probe draft visibility" },
+    what: { zh: "检查集合层对智能体的可见性。", en: "Checks collection-level visibility to agents." },
+    input: shape({ draft: keyType("decision-draft") }),
+    output: shape({ found: flag(), count: whole(0, 100) }),
+  });
+  const probeContract = contract({
+    id: "probe-drafts",
+    name: { zh: "草稿探测", en: "Draft probe" },
+    what: { zh: "检查集合可见性。", en: "Checks collection visibility." },
+    reads: [decisionDrafts],
+    operations: { peekDrafts },
+  });
+  const probeModule: Module = {
+    of: probeContract,
+    async load() {
+      return {
+        default: implement(probeContract, () => ({
+          operations: {
+            peekDrafts({ draft }, eye) {
+              return {
+                found: eye.get(decisionDrafts, draft) !== undefined,
+                count: [...eye.all(decisionDrafts)].length,
+              };
+            },
+          },
+        })),
+      };
+    },
+  };
+
+  const world = new Clock(105);
+  const agentTool = hands();
+  class LocalTeamDevice extends Device {
+    override setup() {
+      return { ...super.setup(), person: "ada", workspace: { kind: "team" as const, name: "Studio" } };
+    }
+  }
+  const device = new LocalTeamDevice(world, [...modules, agentTool.module, probeModule], "ada");
+  const orbit = await device.open();
+  await world.finish(orbit.part("tool").start());
+  await world.finish(orbit.part("decision").start());
+  await world.finish(orbit.part("probe-drafts").start());
+
+  const kept = (await world.finish(orbit.me.call(keepDecisionDraft, {
+    question: "Confidential hiring choice?",
+    options: ["Candidate A", "Candidate B"],
+    background: "Internal budget notes.",
+    reason: "Private reason: salary band is confidential.",
+    ownWords: "Revisit next quarter",
+  }, { press: orbit.press() }))).out;
+
+  const ownChat = agentTool.open(orbit.me, "own-chat");
+  const agentSeen = (await world.finish(ownChat.call(peekDrafts, { draft: kept.draft }))).out;
+  assert.deepEqual(agentSeen, { found: false, count: 0 }, "own-chat agent must not read personOnly decision drafts");
+
+  await assert.rejects(
+    () => world.finish(ownChat.call(listDecisionDrafts, {})),
+    (error: unknown) => error instanceof Refusal && error.code === "person-only",
+  );
+  await assert.rejects(
+    () => world.finish(ownChat.call(discardDecisionDraft, { draft: kept.draft })),
+    (error: unknown) => error instanceof Refusal && error.code === "person-only",
+  );
+  await assert.rejects(
+    () => world.finish(ownChat.call(keepDecisionDraft, { question: "Agent draft" })),
+    (error: unknown) => error instanceof Refusal && error.code === "person-only",
+  );
+  await assert.rejects(
+    () => world.finish(ownChat.call(restoreDecisionDraft, { draft: kept.draft })),
+    (error: unknown) => error instanceof Refusal && error.code === "person-only",
+  );
+
+  const personSeen = (await world.finish(orbit.me.call(peekDrafts, { draft: kept.draft }))).out;
+  assert.deepEqual(personSeen, { found: true, count: 1 }, "person still sees own drafts");
+  const listedByPerson = (await world.finish(orbit.me.call(listDecisionDrafts, {}, { press: orbit.press() }))).out.drafts;
+  assert.equal(listedByPerson.length, 1);
+  assert.equal(listedByPerson[0]!.draft, kept.draft);
+  assert.equal(listedByPerson[0]!.reason, "Private reason: salary band is confidential.");
 
   await device.close();
 });

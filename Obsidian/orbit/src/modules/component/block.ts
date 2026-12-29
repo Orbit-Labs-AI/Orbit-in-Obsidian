@@ -20,6 +20,7 @@ import { confirm, h, mount, state, toast, type Child, type Life, type Words } fr
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
+import type { VoteSlot } from "./draw/vote.ts";
 import { readOldBlock, type BlockFence } from "./old.ts";
 import type { Presses } from "./press.ts";
 import {
@@ -168,8 +169,9 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    const voteSlots = new Map<string, VoteSlot>();
     const formSession = createFormSession();
-    life.own(() => formSession.dispose());
+    life.own(() => { voteSlots.clear(); formSession.dispose(); });
     screen.el.classList.add("orbit-block");
     life.own(() => screen.el.classList.remove("orbit-block"));
     if (onMount) life.own(onMount());
@@ -644,6 +646,7 @@ export function mountBlock(options: BlockMountOptions): void {
         onOutcome: sayToast,
         fieldsService,
         formSession,
+        voteSlots,
       });
     };
   });

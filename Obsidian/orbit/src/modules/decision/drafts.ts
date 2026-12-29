@@ -270,7 +270,7 @@ export function decisionDraftOps(context: Context): Pick<
     },
 
     discardDecisionDraft(tx, { draft }) {
-      const row = tx.get(decisionDrafts, draft);
+      const row = tx.visible.get(decisionDrafts, draft);
       const now = context.now();
       if (!row || row.workspace !== workspace() || row.account !== tx.by.person || isClearedLegacy(row)) {
         throw new Refusal("missing", discardDecisionDraft.refuses!.missing!);

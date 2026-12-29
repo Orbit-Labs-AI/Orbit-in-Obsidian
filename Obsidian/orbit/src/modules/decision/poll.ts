@@ -24,7 +24,7 @@ export const personOf = (stamp: Stamp | null | undefined, who?: Who): string => 
 };
 
 export const ownerOf = (row: Decision, who?: Who) => personOf(row.$.made, who);
-export const breakerOf = (row: Decision, who?: Who) => row.tieBreaker || ownerOf(row, who);
+export const breakerOf = (row: Decision, who?: Who) => (row.tieBreaker && row.tieBreaker !== "me" ? row.tieBreaker : ownerOf(row, who));
 export const known = (person: string) => !!person.trim() && person !== "unknown";
 export const eligible = (row: Decision, person: string) => known(person) && (!row.voters.length || row.voters.includes(person));
 export const answerId = (row: Decision, outcome: Outcome) => digest(JSON.stringify([row.asked, outcome.options, outcome.words]));
