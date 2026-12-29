@@ -3,6 +3,8 @@ import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { noteLock } from "../../contracts/access.ts";
+import { createNoteLock } from "./note-lock.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -251,6 +253,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension)),
     offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),

@@ -298,8 +298,8 @@ export const enforceRules = setting({
   ],
 });
 
-const protectWays = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  (["file", "folder"] as const).map(at => way("menu", protectPlace, { id: `access.${id}-${at}`, at, group: "change", input, name, icon, order }));
+const protectWay = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
+  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "change", input, name, icon, order });
 
 export const editRequests = collection({
   id: "access.requests", feature: "access.ask", name: { zh: "修改申请", en: "Requests to edit" },
@@ -327,10 +327,10 @@ export const accessModule = contract({
   collections: [places, editRequests], reads: [tasks], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
   operations: { askToEdit, carryRules, checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
   gives: [
-    ...protectWays("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
-    ...protectWays("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
+    protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
+    protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
-    ...protectWays("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person
       ? { yes: true }
       : { yes: false, code: "not-yours", says: { zh: "只有申请人才能更改申请。", en: "Only the requester can change this request." } }),
@@ -338,7 +338,7 @@ export const accessModule = contract({
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     touching(setPriority, ({ path }) => [{ does: "edit", path }]),
     command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
-    ...protectWays("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
+    protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
   ],
   skill: {
     zh: "修改笔记前可用 access.check 查询能否修改。被拒绝时不要换一种方式写入：告诉本人原因和可以询问的人。锁定和对 Agent 的限制只能由本人解除。",
@@ -422,6 +422,6 @@ export const toBuild = {
   gives: [
     accessWindow, foldersPart, give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
     command(openAccess, { needs: "note", icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    ...(["file", "folder"] as const).map(at => way("menu", openAccess, { id: `access.open-${at}`, at, group: "open", icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } })),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
   ],
 } as const;

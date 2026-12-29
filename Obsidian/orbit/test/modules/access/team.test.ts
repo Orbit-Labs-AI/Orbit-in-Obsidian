@@ -45,6 +45,8 @@ test("asking to edit creates one linked task per person and place without granti
   await assert.rejects(ask(), { code: "may-already" });
   await alice.press(updateRule, { path: "Finance", edits: "owners" });
   await meet();
+  await assert.rejects(bob.press(askToEdit, { paths: [path, "Notes/Plan.md"] }), { code: "may-already" });
+  assert.equal([...bob.orbit.me.all(tasks)].length, 0);
   const first = await ask(), [key] = first.out.tasks;
   assert.equal(first.out.tasks.length, 1);
   assert.deepEqual(first.out.open, []);
@@ -62,6 +64,10 @@ test("asking to edit creates one linked task per person and place without granti
   assert.notEqual(again.out.tasks[0], key);
   await meet();
   assert.equal([...alice.orbit.me.all(tasks)].length, 2);
+  await alice.press(updateSettings, { for: "team", set: { [privateFolder.id]: "Finance" } });
+  await meet();
+  await assert.rejects(ask(), { code: "private" });
+  assert.equal([...bob.orbit.me.all(tasks)].length, 2);
 });
 
 test("a team reminder and an enforced refusal name the person in charge in both languages", { tags: ["access.check", "access.enforce"] }, async t => {
