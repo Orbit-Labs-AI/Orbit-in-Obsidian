@@ -44,7 +44,7 @@ export const reasons = {
   "signed-out": ["还没有连接 GitHub。", "Not connected to GitHub."],
   rejected: ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Enter a different one."],
   storage: ["无法访问这台设备的钥匙串。", "Cannot access the keychain on this device."],
-  offline: ["当前离线。", "You’re offline."], limited: ["GitHub 暂时限制了请求。", "GitHub is limiting requests."],
+  offline: ["当前离线。", "You are offline."], limited: ["GitHub 暂时限制了请求。", "GitHub is limiting requests."],
   denied: ["没有权限读取。", "Access denied."], missing: ["找不到，或没有权限查看。", "Not found or not accessible."],
   gone: ["条目已移除。", "This item is gone."], moved: ["地址已改变，请在 GitHub 上核对。", "The address changed. Check it on GitHub."],
   failed: ["没有读到完整答复。", "Could not read a complete answer."],

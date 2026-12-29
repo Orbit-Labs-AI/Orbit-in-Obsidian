@@ -30,7 +30,14 @@
 
 ## 在测试仓库中安装
 
-请在电脑上使用 [Obsidian](https://obsidian.md/) 1.15.0 或更新版本。[插件清单](Obsidian/orbit/manifest.json)中标有构建版本。如果已有预览版压缩包，解压后即可得到 `orbit` 文件夹。没有压缩包时，可按下面的说明从源码构建。
+请在电脑上使用 [Obsidian](https://obsidian.md/) 1.15.0 或更新版本。[当前构建版本](Obsidian/orbit/manifest.json)的一键离线安装包尚未发布。
+
+1. 在 Obsidian 的“管理仓库”中，选一个位于其他仓库之外的位置，新建空仓库 `Orbit Test`，打开一次后退出 Obsidian。
+2. 发布后，从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip`，对照同一版本的 `SHA256SUMS` [核对 SHA-256 校验值](docs/install.zh-CN.md#环境要求)。将安装包完整解压到同一目录，里面的插件压缩包不要解压。
+3. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`。Linux 上在解压后的目录中运行 `bash ./install.sh`。核对完整路径，确认选择 `Orbit Test` 或输入它的编号。安装程序只会安装并启用一个插件 `orbit`。
+4. 重新打开仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，确认 Orbit in Obsidian 已开启。关闭设置，在“Orbit 可以用了”窗口中选择外观，点“开始使用”。
+
+如果只有预览版插件压缩包，或是自己从源码构建的插件，请改用[手动安装](docs/install.zh-CN.md#手动安装)。如果要更新已有的测试仓库，请先阅读[更新与迁移](docs/update.zh-CN.md)。
 
 <details>
 <summary>使用 Git 和 Node.js 22.19.0 或更新版本从源码构建</summary>
@@ -42,14 +49,9 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-构建完成后，插件文件位于 `Obsidian/orbit/dist/`。第 3 步会用到这些文件。
+将 `Obsidian/orbit/dist/` 中的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `Orbit Test/.obsidian/plugins/orbit/`，刷新插件列表，启用 Orbit in Obsidian。
 
 </details>
-
-1. 在 Obsidian 的仓库菜单中选择“管理仓库…”。点“新建仓库”旁的“创建”，将仓库命名为 `Orbit test`，选一个位于其他仓库之外的目录，然后点“创建仓库”。
-2. 在新仓库中打开“设置”，选择“第三方插件”。在“安全模式”下点“退出受限模式”。再点“已安装插件”旁的文件夹图标，打开插件目录。
-3. 将解压得到的 `orbit` 文件夹复制到插件目录。如果从源码构建，请在插件目录中新建 `orbit` 文件夹，再将构建好的文件复制到其中。确认 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `Orbit test/.obsidian/plugins/orbit/` 下。
-4. 返回“第三方插件”，点“已安装插件”旁的刷新图标。启用 Orbit in Obsidian，关闭设置。在 **Orbit 可以用了** 窗口中选择外观，然后点**开始使用**。
 
 <p align="center">
   <img src="docs/assets/readme/first-start.png" alt="首次启动窗口提供两种外观预览，右下角是“开始使用”按钮" width="560"><br>

@@ -1,8 +1,4 @@
 @layer orbit.parts {
-  .orbit-path-steps {
-    list-style: none;
-  }
-
   .orbit-path-item {
     display: inline;
   }
@@ -21,36 +17,12 @@
     max-inline-size: calc(100% - 2em);
     padding-block: calc((24.5px - var(--orbit-lead)) / 2);
     vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-path-item:last-child > .orbit-path-step {
-    max-inline-size: 100%;
-  }
-
-  .orbit-path[data-line] {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-
-  .orbit-path[data-line] > .orbit-path-steps,
-  .orbit-path[data-line] .orbit-path-item {
-    display: flex;
-    align-items: center;
-    min-inline-size: 0;
-  }
-
-  .orbit-path[data-line] .orbit-path-item > .orbit-icon {
-    flex: none;
   }
 
   .orbit-path[data-line] .orbit-path-step {
     min-block-size: 0;
     padding-block: 0;
     max-inline-size: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .orbit-path-step[data-leads],
@@ -59,18 +31,12 @@
   }
 
   .orbit-path-more {
-    position: relative;
     display: inline-grid;
     place-items: center;
     inline-size: max(24px, 1.75em);
     min-block-size: 24px;
     border-radius: var(--radius-s);
     vertical-align: middle;
-  }
-
-  .orbit-path-more:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
   }
 
   @media (hover: none) {
