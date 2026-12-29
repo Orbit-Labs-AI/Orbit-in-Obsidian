@@ -15,6 +15,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
+### Added
+
+- **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 Internal development build for isolated tests. [Read the limitations](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing an import or team features.

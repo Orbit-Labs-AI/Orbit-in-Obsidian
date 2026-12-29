@@ -1,6 +1,7 @@
 import {
   eraseDependents,
   eraseLimits,
+  eraseNow,
   eraseRefusals,
   eraseStatusChanged,
   erased,
@@ -11,7 +12,7 @@ import {
   type ErasedNotice,
   type EraseScope,
   type ReviewedTarget,
-  type eraseNow,
+  type openErase,
   type previewErase,
 } from "../../../contracts/erase.ts";
 import { syncChanged } from "../../../contracts/sync.ts";
@@ -19,6 +20,7 @@ import {
   kernelErase,
   Refusal,
   type ActId,
+  type AnyCollection,
   type By,
   type Context,
   type Item,
@@ -28,7 +30,9 @@ import {
   type Revision,
   type Speaker,
 } from "../../../kernel/index.ts";
+import { screens, type From } from "../../../ui/index.ts";
 import { countLocalCopies, eraseLocalCopies } from "./copies.ts";
+import { openEraseConfirm, reviewedErase } from "./dialog.ts";
 import { createEraseScheduler } from "./schedule.ts";
 import { sharedErase } from "./shared.ts";
 import { eraseStatusOperation } from "./status.ts";
@@ -216,6 +220,35 @@ export function createStoreErase(context: Context) {
     },
   };
 
+  const collections = new Map<string, AnyCollection>();
+  context.defer(context.modules(all => {
+    collections.clear();
+    for (const part of all) for (const of of part.of.collections ?? []) {
+      if (of.place === "device") continue;
+      for (const field of Object.values(of.key ?? {})) if (field.prefix) collections.set(field.prefix, of);
+    }
+  }));
+
+  const openEraseOperation: Read<Of<typeof openErase.input>, Of<typeof openErase.output>, never> = async (input, eye) => {
+    if (eye.by.agent) throw new Refusal("person-only", eraseRefusals["not-allowed"]);
+    const at = input.item.indexOf(":");
+    const of = at > 0 ? collections.get(input.item.slice(0, at)) : undefined;
+    if (!of) throw new Refusal("not-allowed", eraseRefusals["not-allowed"]);
+    const preview = await previewOperation({ targets: [{ of: of.id, key: input.item }] }, eye);
+    if (!context.has(screens)) return { shown: "offered" as const };
+    const ui = context.use(screens);
+    const stay = ui.stay(context.signal);
+    const ground = ui.here, win = ground.win.peek();
+    const from: From = { at: win.document.body, ground, life: ground.view, event: new win.Event("press") };
+    openEraseConfirm(from, preview, {
+      onConfirm: async nextFrom => {
+        const press = ui.pressed(nextFrom.event);
+        await stay.call(eraseNow, reviewedErase(preview), press ? { press } : {});
+      },
+    });
+    return { shown: "here" as const };
+  };
+
   const scheduler = createEraseScheduler(context, kernel,
     (input, _caller, signal) => executeErase(input, undefined, signal),
     targets => expandTargets(targets, true),
@@ -240,6 +273,7 @@ export function createStoreErase(context: Context) {
     alarms() { resumeScrubs(); scheduler.alarms(); },
     operations: {
       previewErase: previewOperation,
+      openErase: openEraseOperation,
       eraseNow: eraseOperation,
       scheduleErase: scheduler.operations.scheduleErase,
       cancelErase: scheduler.operations.cancelErase,
