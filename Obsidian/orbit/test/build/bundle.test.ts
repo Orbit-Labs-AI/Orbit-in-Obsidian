@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
 import { fixture } from "./fixture.ts";
 
-test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
+test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", { tags: ["system.bundle-build"] }, async t => {
   const dir = fixture(t, {});
   const first = await buildPlugin();
   writePlugin(dir, first);

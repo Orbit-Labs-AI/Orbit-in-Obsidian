@@ -1,0 +1,7 @@
+{"id":"system.bundle-build","feature":"system.bundle-build","at":"Obsidian/orbit/scripts/build.ts","zh":"统一单插件构建与版本校验","en":"Single-plugin bundle build and version checks"}
+{"id":"system.install-dev","feature":"system.install-dev","at":"Obsidian/orbit/install.mjs","zh":"从本地源码目录安装构建产物","en":"Install built plugin outputs from source"}
+{"id":"system.install-integrity","feature":"system.install-integrity","at":"Obsidian/installer/install.sh","zh":"校验安装包下载与摘要完整性","en":"Verify release downloads and archive checksums"}
+{"id":"system.install-legacy-single-archive","feature":"system.install-legacy-single-archive","at":"Obsidian/installer/install.sh","zh":"拒绝执行未校验单包安装脚本","en":"Refuse unverified single-archive installer scripts"}
+{"id":"system.install-offline","feature":"system.install-offline","at":"Obsidian/installer/install.sh","zh":"从本地离线发布文件夹安装","en":"Install from an offline release folder"}
+{"id":"system.install-version","feature":"system.install-version","at":"Obsidian/installer/install.sh","zh":"选择正式版、指定版本或开发预发布版","en":"Select stable, specific or prerelease versions"}
+{"id":"system.test-runners","feature":"system.test-runners","at":"Obsidian/orbit/scripts/test.ts","zh":"离线按模块测试与隔离宿主端到端验证","en":"Targeted offline tests and isolated Obsidian runner"}
