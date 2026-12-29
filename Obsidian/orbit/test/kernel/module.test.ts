@@ -167,10 +167,15 @@ test("a starting module sees declared contributions and module states immediatel
 
 test("an unopened collection reaches problems even when the caller handles the refusal", { tags: ["store.collection-readiness"] }, async () => {
   const world = new World(72), mac = new Device(world, modules), orbit = await mac.open();
-  let caught: unknown;
-  try { [...orbit.me.all(notes)]; } catch (error) { caught = error; }
-  ok(caught instanceof Refusal && caught.code === "failed");
-  ok(orbit.problems.some(problem => problem.where === notes.id && problem.error === caught));
+  const caught: unknown[] = [];
+  for (let i = 0; i < 100; i++) {
+    try { [...orbit.me.all(notes)]; } catch (error) { caught.push(error); }
+  }
+  strictEqual(caught.length, 100);
+  ok(caught.every(error => error instanceof Refusal && error.code === "failed"));
+  const failures = orbit.problems.filter(problem => problem.where === notes.id);
+  strictEqual(failures.length, 1);
+  strictEqual(failures[0]?.error, caught[0]);
   await mac.close();
 });
 
