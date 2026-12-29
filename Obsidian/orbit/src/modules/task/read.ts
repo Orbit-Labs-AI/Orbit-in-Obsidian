@@ -65,7 +65,7 @@ function bounded(profile: TaskProfile) {
 }
 
 function guidance(row: Task, waits: boolean, may: (action: TaskAction, remove?: readonly Assignee[]) => boolean, own: readonly Assignee[], work: Work) {
-  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "当前状态下无法执行这项操作", en: "Not available in this state or role" });
+  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
     if (action === "policy" || action === "create" || action === "attach") continue;
