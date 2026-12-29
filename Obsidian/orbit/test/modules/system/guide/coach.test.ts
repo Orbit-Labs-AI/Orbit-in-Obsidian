@@ -357,6 +357,17 @@ test("Back, Next, close with skip notice and Don't show again, Guide, and Escape
   await settle(env);
   assert.equal(lowerDialog.open, false, "the lower dialog closed on Escape");
   assert.ok(card(doc), "the coach card stays visible after closing the lower dialog");
+  coach.stop();
+  await settle(env);
+
+  const bodyFocusDialog = openLayer(env.ground, env.life, { kind: "dialog", draw: () => null })!;
+  (doc.activeElement as HTMLElement | null)?.blur?.();
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  assert.equal(env.pressKey("Escape"), true, "even when focus sits on body, Escape closes the dialog below a stays popover first");
+  await settle(env);
+  assert.equal(bodyFocusDialog.open, false, "the dialog below closed on the first Escape");
+  assert.ok(card(doc), "the stays coach card stays visible after closing the dialog below");
 
   buttons.get("target-one")!.focus();
   assert.equal(env.pressKey("Escape"), false, "when focus sits on a page control outside the stays card, Escape stays with the page");

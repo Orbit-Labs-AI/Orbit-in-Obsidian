@@ -473,11 +473,15 @@ class Stack {
     if (!top) return false;
     if (event.key === "Escape") {
       const { activeElement: at, body } = this.win.document;
-      const target = top.stays && at && at !== body && !top.element.contains(at)
+      const under = top.stays && (!at || !top.element.contains(at))
         ? [...this.layers].reverse().find(layer => layer !== top && layer.kind !== "message" && !layer.stays)
-        : top;
-      if (!target) return false;
-      target.close("escape");
+        : undefined;
+      if (under) {
+        under.close("escape");
+        return true;
+      }
+      if (top.stays && at && at !== body && !top.element.contains(at)) return false;
+      top.close("escape");
       return true;
     }
     const dialog = this.#top("message", "hint");
