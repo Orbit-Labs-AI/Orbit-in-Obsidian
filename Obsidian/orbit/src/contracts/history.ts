@@ -221,9 +221,9 @@ export const historyModule = contract({
   operations: { getAuthors, getVersion, getVersions, keepLook, listVersions, openHistory, restoreVersion },
   points: [versionMarks],
   gives: [
+    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history" }),
     historyView,
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),
-    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history" }),
   ],
   skill: {
     zh: "想知道笔记以前怎么写、谁改过时，先用 history.list-versions，再用 history.get-version 读需要的版本。只有使用者要求恢复时才调用 history.restore，since 填 docmodel.get 刚给出的 version。",
