@@ -1,6 +1,6 @@
 import {
   CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
-  type Cast, type Decision, type DecisionKey, type Option, type Point,
+  type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
@@ -59,16 +59,17 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
     }
     if (!by.solo) {
       const owns = ownerOf(row) === by.person, breaks = breakerOf(row) === by.person, value = change.is === "change" ? change.new : undefined;
-      const mine = (field: FieldOf<typeof decisions>) => authorOf(change.wrote(field))?.person === by.person;
-      const noted = field === "reason" || field === "again";
-      if (by.restores && (noted || field === "outcome") && row.outcome?.tie && row.applied !== answerId(row, row.outcome) && mine("outcome") && mine(field)) return yes;
+      const mine = authorOf(change.wrote(field))?.person === by.person, noted = ["reason", "again", "applied"].includes(field);
       if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
+      const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
+      if (by.restores && mine && (noted || field === "outcome" && !apart)) return yes;
       if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
-        !(noted && breaks && (!by.restores || mine(field)) && !settled(row, count, by.now, true))) return denied("not-owner");
+        !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
       if (by.restores && counted.includes(field)) {
         const { state, outcome } = poll(row, count, by.now);
         if (outcome) return denied("decided");
-        if (state === "incomplete" ? !row.$.open.some(one => "field" in one && one.field.split("/")[0] === field) : state !== "draft" && state !== "open") return denied("over");
+        const goesOn = state === "counting" && field === "closes" && (typeof value !== "string" || Date.parse(value) > by.now);
+        if (!goesOn && (state === "incomplete" ? !row.$.open.some(one => "field" in one && one.field.split("/")[0] === field) : state !== "draft" && state !== "open")) return denied("over");
         if (field === "closes" && typeof value === "string" && Object.values(row.ballots).some(casts => Date.parse(casts.at(-1)!.at) > Date.parse(value))) return denied("past");
       }
     }
@@ -194,6 +195,20 @@ function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly strin
   return said(key);
 }
 
+/** What follows from an outcome is written with it, by the operations of the tasks and with their rights. */
+function carryOut(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [] }: NonNullable<Of<typeof conclude.input>["apply"]>) {
+  const keys = [...start, ...cancel, ...assign.map(one => one.task)];
+  if (!keys.length && !create.length || start.some(key => cancel.includes(key))) refuse("unrelated");
+  for (const key of new Set(keys)) {
+    const task = tx.visible.get(tasks, key);
+    if (!task || task.$.private || !(row.related.includes(key) || task.prerequisites.includes(row.key) || task.related.includes(row.key))) refuse("unrelated");
+  }
+  if (start.length) tx.do(updateTask, { tasks: start, status: "in-progress" });
+  if (cancel.length) tx.do(cancelTask, { tasks: cancel });
+  for (const { task, add } of assign) tx.do(assignTask, { tasks: [task], add });
+  for (const title of create) tx.do(createTask, { title, related: [row.key] });
+}
+
 export function writes(device: string, team: boolean): Writes {
   const owned = (tx: Tx, row: Decision) => {
     if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
@@ -287,7 +302,7 @@ export function writes(device: string, team: boolean): Writes {
       }
       return said(key);
     },
-    conclude(tx, { decision, wording, outcome = [], words, reason, again, review }) {
+    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply }) {
       const row = active(tx, decision, wording);
       let tie = false;
       if (team) {
@@ -301,7 +316,7 @@ export function writes(device: string, team: boolean): Writes {
         } else {
           owned(tx, row);
           if (current.state === "open") {
-            if (outcome.length || words?.trim()) refuse("not-voting");
+            if (outcome.length || words?.trim() || apply) refuse("not-voting");
             if (!current.count.tally.quorumMet || !current.count.tally.voters) refuse("too-few");
             const clock = checkEarlyCloseClock(current.ballots, tx.now);
             if (!clock.ok) refuse("clock-ahead");
@@ -311,7 +326,8 @@ export function writes(device: string, team: boolean): Writes {
           if (current.state === "decided" && current.count.decidedBy === "votes" && current.outcome) {
             if ((current.outcome.words ?? "") !== (words?.trim() ?? "") || current.outcome.options.length !== outcome.length ||
               current.outcome.options.some((id, i) => outcome[i] !== id)) refuse("decided");
-            tx.change(decisions, decision, { ...reason !== undefined && { reason }, ...again !== undefined && { again } });
+            tx.change(decisions, decision, { ...reason !== undefined && { reason }, ...again !== undefined && { again }, ...apply && { applied: answerId(row, current.outcome) } });
+            if (apply) carryOut(tx, row, apply);
             return said(decision);
           }
           if (current.state !== "unanswered") refuse("not-voting");
@@ -323,26 +339,19 @@ export function writes(device: string, team: boolean): Writes {
       if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
       if (new Set(outcome).size !== outcome.length) refuse("no-option");
       const chosen = outcome.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
-      tx.change(decisions, decision, { outcome: { options: outcome, wording, chosen, ...tie && { tie }, ...words?.trim() && { words: words.trim() } }, reason: reason ?? "", ...again !== undefined && { again } });
+      const result: Outcome = { options: outcome, wording, chosen, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
+      tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
+      if (apply) carryOut(tx, row, apply);
       return said(decision);
     },
-    applyDecision(tx, { decision, review, start = [], cancel = [], assign = [], create = [] }) {
+    applyDecision(tx, { decision, review, ...steps }) {
       const row = owned(tx, active(tx, decision));
       if (row.$.revision !== review) refuse("changed");
       const current = poll(row, tx, Date.parse(tx.now));
       if (current.state === "applied") refuse("decided");
       if (!current.outcome) return refuse("not-voting");
-      const keys = [...start, ...cancel, ...assign.map(one => one.task)];
-      if (!keys.length && !create.length || start.some(key => cancel.includes(key))) refuse("unrelated");
-      for (const key of new Set(keys)) {
-        const task = tx.visible.get(tasks, key);
-        if (!task || task.$.private || !(row.related.includes(key) || task.prerequisites.includes(decision) || task.related.includes(decision))) refuse("unrelated");
-      }
-      if (start.length) tx.do(updateTask, { tasks: start, status: "in-progress" });
-      if (cancel.length) tx.do(cancelTask, { tasks: cancel });
-      for (const { task, add } of assign) tx.do(assignTask, { tasks: [task], add });
-      for (const title of create) tx.do(createTask, { title, related: [decision] });
       tx.change(decisions, decision, { applied: answerId(row, current.outcome) });
+      carryOut(tx, row, steps);
       return said(decision);
     },
     reopenDecision(tx, { decision, closes }) {

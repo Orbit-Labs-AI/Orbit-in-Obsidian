@@ -211,6 +211,14 @@ test("an agent cannot undo an option after a person has answered that wording", 
   assert.equal((await a.get(decision)).state, "decided");
 });
 
+test("alone, too, one press decides and starts what waited, and one undo takes both back", { tags: ["decision.outcome","decision.apply"] }, async () => {
+  const { a, decision, task } = await desk(), { wording, options } = await a.get(decision);
+  const { act } = await a.call(conclude, { decision, wording, outcome: [options[0]!.id], reason: "Sooner", apply: { start: [task], create: ["Tell the author"] } });
+  assert.deepEqual([(await a.get(decision)).state, a.me.get(tasks, task)!.status, [...a.me.all(tasks)].length], ["decided", "in-progress", 2]);
+  await a.call(undo, { act: act! });
+  assert.deepEqual([(await a.get(decision)).state, a.me.get(tasks, task)!.status, [...a.me.all(tasks)].length], ["open", "todo", 1]);
+});
+
 test("reopening offers the last reason but deciding without one clears it", { tags: ["decision.outcome"] }, async () => {
   const { a, decision } = await desk();
   await a.decide(decision, 0, "Sooner");

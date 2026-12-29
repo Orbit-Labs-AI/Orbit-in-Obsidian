@@ -117,8 +117,7 @@ export const options = (context: Context): Draw => (screen, stay) => {
                 if (choice === other && (!words || words.length > decisionLimits.option)) return { failed: stay.say({ zh: "请用 1 到 200 个字写下决定。", en: "Write your choice in 1 to 200 characters." }) };
                 try {
                   const { act } = await send({ by: conclude, input: { decision: item, wording, ...voting && { review: revision }, ...chosen ? { outcome: [chosen.id] } : { words }, reason, ...!row.again && again.peek() && { again: again.peek() as Day } }, expect: [revision] }, press);
-                  if (act && (!voting || voting.tied)) done(act, ["已决定", "Decided"]);
-                  else if (act) toast(ground, { key: `${item}:done`, text: ["已决定", "Decided"] });
+                  if (act) done(act, ["已决定", "Decided"]);
                   choose.value = ownWords.value = "";
                   return { done: true };
                 } catch (failure) { return { failed: why(failure)[ground.host.language.peek() === "zh" ? 0 : 1] }; }

@@ -4,6 +4,7 @@ import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
   startVote, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
+import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { Refusal, undo, type Of, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device } from "../../kit/world/world.ts";
@@ -186,7 +187,7 @@ test("whoever broke a tie takes his choice back until it is carried out; nobody 
   assert.equal((await b.get()).state, "applied");
 });
 
-test("a result, its reason and what was counted come back only by deciding again, not by an undo of the owner or of the tie-breaker", { tags: ["decision.rights", "decision.outcome"], ...guarded }, async () => {
+test("what was counted comes back only by deciding again, and nobody undoes the conclusion of somebody else", { tags: ["decision.rights", "decision.outcome"], ...guarded }, async () => {
   const { a, b, decision, world, meet, start, open, back } = await desk({ tieBreaker: "bob", quorum: 2, closes: "2026-12-30T00:00:00.000Z" })
     .then(found => ({ ...found, back: (member: typeof found.a, act?: string | null) => member.call(undo, { act: act! }) }));
   const { act: started } = await a.call(startVote, { decision });
@@ -195,7 +196,7 @@ test("a result, its reason and what was counted come back only by deciding again
   assert.equal((await a.get()).state, "unanswered");
   const { act } = await a.end(0);
   await meet();
-  for (const [member, taken] of [[b, act], [a, act], [a, started], [b, started]] as const) await assert.rejects(back(member, taken), only("decided|not-owner"));
+  for (const [member, taken] of [[b, act], [a, started], [b, started]] as const) await assert.rejects(back(member, taken), only("decided|not-owner"));
   const { act: day } = await a.call(updateDecision, { decision, set: { again: "2028-01-01" } });
   await meet();
   await assert.rejects(back(b, day), only("not-owner"));
@@ -226,8 +227,8 @@ test("the tie-breaker writes his choice and nothing else into a result", { tags:
   await over();
   const wording = (await a.get()).wording, options = [(await a.get()).options[0]!.id], tie = { tie: true, options, wording }, plain = { options, wording };
   const during = asks(a.me, decision, world.now);
-  assert.deepEqual([during(bob, "outcome", tie), during(bob, "reason", "Nearer"), during(bob, "again", "2027-05-01")], [true, true, true]);
-  assert.deepEqual([during(ann, "outcome", tie), during(bob, "outcome", plain), during(bob, "applied", "x"), during(bob, "closes", null)], [false, false, false, false]);
+  assert.deepEqual([during(bob, "outcome", tie), during(bob, "reason", "Nearer"), during(bob, "again", "2027-05-01"), during(bob, "applied", "x")], [true, true, true, true]);
+  assert.deepEqual([during(ann, "outcome", tie), during(bob, "outcome", plain), during(carol, "outcome", tie), during(bob, "closes", null)], [false, false, false, false]);
   await b.end(0);
   await meet();
   const after = asks(a.me, decision, world.now);
@@ -235,7 +236,7 @@ test("the tie-breaker writes his choice and nothing else into a result", { tags:
     assert.deepEqual([after(bob, field, null), after({ ...bob, restores: true }, field, null), after({ ...ann, restores: true }, field, null), after({ ...carol, restores: true }, field, null)],
       [false, true, field === "again", field === "again"], field);
   }
-  assert.deepEqual([after(ann, "outcome", null), after(carol, "outcome", null)], [true, false]);
+  assert.deepEqual([after(ann, "outcome", null), after(carol, "outcome", null), after(bob, "applied", "x")], [true, false, false]);
 });
 
 test("reopening a vote asks until when it runs; with a deadline or without one it can always end", { tags: ["decision.start-end", "decision.more-time"] }, async () => {
@@ -293,4 +294,61 @@ test("a deadline that was put off is not taken back over a ballot that came mean
   await meet();
   await assert.rejects(back(a, act), only("past"));
   assert.equal((await a.get()).state, "open");
+});
+
+test("deciding carries the result out in the same act, and one undo of whoever decided takes both back", { tags: ["decision.outcome", "decision.apply", "decision.rights"] }, async () => {
+  const { a, b, decision, world, meet, over, back } = await voted();
+  const task = async (title: string, more: object) => (await a.call(createTask, { title, ...more })).out.tasks[0]!;
+  const first = await task("Order paper", { prerequisites: [decision] }), second = await task("Ask press B", { related: [decision] }), other = await task("Unrelated", {});
+  await meet();
+  await over();
+  const conclusion = async (member: typeof a, apply: NonNullable<Of<typeof conclude.input>["apply"]>) => {
+    const { wording, revision, options } = await member.get();
+    return member.call(conclude, { decision, wording, review: revision, outcome: [options[0]!.id], reason: "Nearer", apply }, { expect: revision });
+  };
+  const apply = { start: [first], cancel: [second], create: ["Send the files"] };
+  await assert.rejects(conclusion(b, { start: [other] }), only("unrelated"));
+  await assert.rejects(conclusion(a, apply), only("tied"));
+  assert.equal((await b.get()).state, "tie");
+  const { act } = await conclusion(b, apply);
+  await meet();
+  const stand = () => [first, second].map(key => a.me.get(tasks, key)!.status), made = () => [...a.me.all(tasks)].filter(one => one.title === "Send the files").length;
+  assert.deepEqual([(await a.get()).state, stand(), made()], ["applied", ["in-progress", "canceled"], 1]);
+  await back(b, act);
+  await meet();
+  const again = await a.get();
+  assert.deepEqual([again.state, again.reason, stand(), made()], ["tie", "", ["todo", "todo"], 0]);
+
+  await b.end(0);
+  await meet();
+  const { closes } = await a.get();
+  await a.call(reopenDecision, { decision, closes: null });
+  await a.cast(0);
+  await meet();
+  const { act: ended } = await a.end();
+  assert.notEqual((await a.get()).closes, closes);
+  assert.equal((await a.get()).state, "counting");
+  await back(a, ended);
+  assert.deepEqual([(await a.get()).state, (await a.get()).closes, (await a.get()).poll!.ballots.length], ["open", null, 2]);
+  await a.end();
+  await world.run(world.now + 120_000);
+  assert.equal((await a.get()).state, "decided");
+  const { act: noted } = await conclusion(a, apply);
+  assert.deepEqual([(await a.get()).state, (await a.get()).reason, stand()], ["applied", "Nearer", ["in-progress", "canceled"]]);
+  await back(a, noted);
+  assert.deepEqual([(await a.get()).state, stand(), made()], ["decided", ["todo", "todo"], 0]);
+});
+
+test("the owner undoes his own answer to an open vote, but not once something else has been carried out", { tags: ["decision.outcome", "decision.rights"] }, async () => {
+  const { a, decision, world, start } = await desk({ quorum: 2, closes: "2026-12-30T00:00:00.000Z" }), back = (act?: string | null) => a.call(undo, { act: act! });
+  await start();
+  await world.run(Date.parse("2027-01-08T00:02:00.000Z"));
+  await back((await a.end(0)).act);
+  assert.deepEqual([(await a.get()).state, (await a.get()).reason, (await a.get()).again], ["unanswered", "", null]);
+  const { act } = await a.end(1), decided = await a.get(), input = { decision, review: decided.revision, create: ["Order paper"] };
+  const { plan } = await a.call(applyDecision, input, { expect: decided.revision, dry: true });
+  const { act: carried } = await a.call(applyDecision, input, { expect: decided.revision, plan: plan!.seal });
+  if (!guarded.skip) await assert.rejects(back(act), only("decided"));
+  await back(carried);
+  assert.equal((await a.get()).state, "decided");
 });

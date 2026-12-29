@@ -246,18 +246,23 @@ export const objectToDecision = operation({
   says: saysOf({ zh: "提出异议", en: "Raise an objection" }),
 });
 
+const steps = {
+  start: maybe(list(key("task"), limits.links)), cancel: maybe(list(key("task"), limits.links)),
+  assign: maybe(list(shape({ task: key("task"), add: list(assignee, limits.links) }), limits.links)), create: maybe(list(text(300), 20)),
+};
 export const conclude = operation({
   id: "decision.conclude", feature: "decision.outcome", does: "write", agent: "never",
   name: { zh: "作出决定", en: "Decide" },
-  what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. Only a person does this." },
+  what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的改动，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
     decision: it, wording: seen, review: maybe(review),
     outcome: maybe(list(optionId, limits.options, { zh: "选定的选项", en: "The options that were chosen" })), words: maybe(text(limits.option, { zh: "选项之外的决定", en: "A decision that is none of the options" })),
     reason: why, again: maybe(orNull(day()), f.again.says),
+    apply: maybe(shape(steps, { zh: "随决定一起落实：开始、取消或交办相关任务，新建后续任务", en: "What is carried out with it: related tasks to start, cancel or give out, and new ones" })),
   }),
   output: written,
-  writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes"] })],
-  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced"),
+  writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes", "applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
+  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
 });
@@ -266,11 +271,7 @@ export const applyDecision = operation({
   id: "decision.apply", feature: "decision.apply", does: "write", agent: "never", shown: true, when: { workspace: "team" },
   name: { zh: "落实结果", en: "Carry it out" },
   what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。先逐项列出，确认后才写入；笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome." },
-  input: shape({
-    decision: it, review,
-    start: maybe(list(key("task"), limits.links)), cancel: maybe(list(key("task"), limits.links)),
-    assign: maybe(list(shape({ task: key("task"), add: list(assignee, limits.links) }), limits.links)), create: maybe(list(text(300), 20)),
-  }),
+  input: shape({ decision: it, review, ...steps }),
   output: written,
   writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
   refuses: refuses("unrelated", "decided", "changed", "not-owner", "not-voting"),
