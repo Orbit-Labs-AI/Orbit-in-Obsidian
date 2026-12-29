@@ -57,7 +57,7 @@ const follow = (ground: Ground, to: "go" | "beside") => {
 };
 
 export const examples: readonly Example[] = [
-  { name: ["一项任务", "A task"], shows: ["wide"], press: true, draw: () => createElement(Button, { icon: "file-text", label: ["打开任务", "Open the task"], onPress: dialog(task(chapter)) }) },
+  { name: ["一项任务", "A task"], shows: ["thing"], press: true, draw: () => createElement(Button, { icon: "file-text", label: ["打开任务", "Open the task"], onPress: dialog(task(chapter)) }) },
   { name: ["从任务到它的子任务，窗口不变", "From a task to its subtask, in the same window"], shows: ["followed"], press: true, draw: ground => createElement(Button, { icon: "list-tree", label: ["打开子任务", "Open the subtask"], onPress: () => { follow(ground, "go"); } }) },
   { name: ["任务和旁边的 Agent", "A task with an agent beside it"], shows: ["pair"], press: true, draw: ground => createElement(Button, { icon: "send", label: ["和 Agent 谈这项任务", "Talk to an agent about it"], onPress: () => { follow(ground, "beside"); } }) },
   { name: ["几个字段", "A few fields"], shows: ["rest"], press: true, draw: (ground, life) => open(ground, life, "example:short", async () => {}) },

@@ -5,6 +5,7 @@ import { projectModule } from "../../../../src/contracts/project.ts"
 import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
+import { retry } from "../../../../src/ui/shell/absence.ts"
 import type { Host } from "../../../../src/ui/index.ts"
 import { pageHost } from "../../../ui/gallery/host.ts"
 import themes from "../../../ui/host/themes.json" with { type: "json" }
@@ -14,6 +15,7 @@ import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
 import { fill } from "./fill.ts"
+import { guests, lines, stays } from "./guests.ts"
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
@@ -66,10 +68,10 @@ export async function start() {
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
   }
   const guard = rights()
-  orbit = await Orbit.open(kernel(), asked.has("rights") ? [...modules, guard.module] : modules, {
+  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
-      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed, lines: () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
+      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: asked.has("guests") ? lines(about => { opened.push(about) }) : () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
       offer(fields, standIn as unknown as FieldsService),
     ],
   })
@@ -84,6 +86,7 @@ export async function start() {
   Object.assign(window, { board: {
     orbit, show, keys, opened, errors: around.errors, waiting: around.waiting, speak: around.speak, wear,
     pressCount: () => pressCount,
+    stays: () => ({ begun: stays.length, open: stays.filter(one => !one.aborted).length }),
     listViews: () => orbit.me.call(listViews, {}).then(res => res.out.views),
     seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
     changeView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(updateView, input as never),

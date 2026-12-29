@@ -185,6 +185,8 @@ export interface Row {
 export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
+  /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
+  readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }

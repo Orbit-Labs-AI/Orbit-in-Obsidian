@@ -1,9 +1,11 @@
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
   applyTeamLayout, deleteTeamLayout, deviceState, dismissTeamLayout, openDeviceTabs,
   restorePreviousSidebars, tabHandoff, teamTemplate,
   type DeviceLayoutRec, type TabHandoffRec, type TeamTemplateRec,
 } from "../../contracts/layout.ts";
 import type { Screen, Stay } from "../../kernel/index.ts";
+import { authorLabel, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import {
   ActionRow, AlertBar, Button, Chip, confirm, Disclosure, EmptyState, FootLine,
   h, mount, PropertyList, state, toast, type Child, type Fold, type Property, type Words,
@@ -47,11 +49,23 @@ export function drawLayoutOffers(deviceId: string) {
     const deviceRows = state<readonly DeviceLayoutRec[]>([]);
     const teamRows = state<readonly TeamTemplateRec[]>([]);
     const tabRows = state<readonly TabHandoffRec[]>([]);
+    const identityNow = state<IdentityReads | undefined>(undefined);
+    const identityTick = state(0);
     const stopDevice = stay.live(deviceState, {}, rows => { deviceRows.value = rows; });
     const stopTeam = stay.live(teamTemplate, {}, rows => { teamRows.value = rows; });
     const stopTabs = stay.live(tabHandoff, {}, rows => { tabRows.value = rows; });
+    const stopIdentity = typeof stay.items === "function"
+      ? stay.items(identityReads, items => {
+        const item = items[0];
+        if (!item) { identityNow.value = undefined; return; }
+        if (item.code) { identityNow.value = item.code; return; }
+        void item.load().then(code => { if (!ended) identityNow.value = code; }, () => {});
+      })
+      : () => {};
+    if (typeof stay.on === "function") stay.on(identityChanged, () => { identityTick.value += 1; });
 
     const mounted = mount(host, screen.el, () => {
+      void identityTick.value;
       const isTeam = stay.workspace.kind === "team";
       const dev = deviceRows.value.find(row => row.device === deviceId);
       const dismissed = new Set(dev?.dismissedTeamTemplates ?? []);
@@ -79,9 +93,18 @@ export function drawLayoutOffers(deviceId: string) {
       if (isTeam && offers.length > 0) {
         blocks.push(h(AlertBar, { key: "team-info", tone: "ink", icon: "layout-panel-left", text: offers.length > 1 ? w.multipleNote : w.teamIntro }));
         for (const offer of offers) {
-          const title: Words = offer.note ? [offer.note, offer.note] : [`${w.offerTitle[0]} · ${offer.id}`, `${w.offerTitle[1]} · ${offer.id}`];
+          const title: Words = offer.note ? [offer.note, offer.note] : w.offerTitle;
+          const publisher = offer.publishedBy
+            ? authorLabel(nameAuthor({ person: offer.publishedBy }, {
+              me: stay.me,
+              workspace: stay.workspace.kind,
+              device: deviceId,
+              identity: identityNow.value,
+              nameOf: id => stay.nameOf(id),
+            }))
+            : null;
           const props: Property[] = [
-            ...(offer.publishedBy ? [{ id: "by", name: w.publisher, draw: [offer.publishedBy, offer.publishedBy] as Words }] : []),
+            ...(publisher ? [{ id: "by", name: w.publisher, draw: publisher }] : []),
             { id: "digest", name: w.digestLabel, draw: [offer.digest, offer.digest] as Words },
             { id: "startup", name: w.startupLabel, draw: [`${offer.startupViews.length} 项`, `${offer.startupViews.length} items`] as Words },
           ];
@@ -121,7 +144,10 @@ export function drawLayoutOffers(deviceId: string) {
       }
 
       for (const tab of tabs) {
-        const label: Words = [`${tab.deviceName || tab.device}（${tab.paths.length} 个标签页）`, `${tab.deviceName || tab.device} (${tab.paths.length} tabs)`];
+        const fromDevice: Words = !isOpaqueId(tab.deviceName, [tab.device, deviceId, tab.person])
+          ? [tab.deviceName, tab.deviceName]
+          : ["另一台设备", "Another device"];
+        const label: Words = [`${fromDevice[0]}（${tab.paths.length} 个标签页）`, `${fromDevice[1]} (${tab.paths.length} tabs)`];
         const openTabs = (mode: "append" | "replace") => async (from: { event: Event; ground: Parameters<typeof toast>[0] }) => {
           const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, { press: screen.pressed(from.event) });
           toast(from.ground, { key: `${mode}-${tab.key}`, text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone });
@@ -140,7 +166,7 @@ export function drawLayoutOffers(deviceId: string) {
     });
 
     let ended = false;
-    const cleanup = () => { if (ended) return; ended = true; stopDevice(); stopTeam(); stopTabs(); mounted.end(); };
+    const cleanup = () => { if (ended) return; ended = true; stopDevice(); stopTeam(); stopTabs(); stopIdentity(); mounted.end(); };
     host.life.on(screen.signal, "abort", cleanup, { once: true });
     stay.leaving(cleanup);
   };

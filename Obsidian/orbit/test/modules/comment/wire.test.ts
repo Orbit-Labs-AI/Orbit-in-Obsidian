@@ -260,6 +260,7 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
+    again() {},
     async open(what, input) {
       openedDialogs.push({ id: what.id, input });
       options.onOpen?.(input);

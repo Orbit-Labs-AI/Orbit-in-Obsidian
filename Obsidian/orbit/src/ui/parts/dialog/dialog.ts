@@ -92,6 +92,7 @@ export const Dialog = component({
   ],
   states: {
     rest: ["平时", "At rest"],
+    thing: ["一件事：标题、一句话、正文", "One thing: its title, a sentence and its text"],
     long: ["内容比窗口长", "More content than space"],
     trouble: ["没有保存成功", "Could not be saved"],
     restored: ["找回了上次没有保存的内容", "Brought back what was not saved"],

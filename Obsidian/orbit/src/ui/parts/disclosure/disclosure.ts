@@ -51,9 +51,12 @@ export const Disclosure = component({
   },
 }, ui => {
   const { place } = ui.props.peek(), own = openAt(ui.host, place);
+  /** What stood open because it waited stays where it is while one looks, also when the last of it is done. */
+  let stood: string | null = null;
   return ({ label, folds, open }) => {
     const has = (at: Opened) => at === null || folds.some(({ id }) => id === at), led = open?.value, chosen = own.value;
-    const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : folds.find(({ waits }) => waits)?.id ?? null, shown = folds.find(({ id }) => id === at);
+    if (stood === null || !has(stood)) stood = folds.find(({ waits }) => waits)?.id ?? null;
+    const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : stood, shown = folds.find(({ id }) => id === at);
     const press = (id: string) => () => {
       own.value = id === at ? null : id;
       ui.host.keep.write(keyOf(place), { at: own.value });
