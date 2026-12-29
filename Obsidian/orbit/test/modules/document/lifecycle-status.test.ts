@@ -285,3 +285,19 @@ test("document.get-key reads lifecycle.moves and lifecycle.outcomes for pages de
   strictEqual(byKeyAns.by, "ada");
   deepStrictEqual(device.orbit.problems, []);
 });
+
+test("document.get-key does not record an unopened-collection problem when lifecycle is not registered", { tags: ["document.lifecycle-status"] }, async t => {
+  const world = new World(82);
+  const device = new VaultDevice(world, [], "ada");
+  device.vault.seed("Notes/Plain.md", "plain");
+  await device.open();
+  t.after(() => device.close());
+
+  const created = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Plain.md" }))).out.file;
+  const answer = (await world.finish(device.orbit.me.call(getFile, { file: created }))).out;
+  strictEqual(answer.is, "here");
+  strictEqual(answer.archived, false);
+  const missing = (await world.finish(device.orbit.me.call(getFile, { path: "Notes/Missing.md" }))).out;
+  strictEqual(missing.is, "unknown");
+  deepStrictEqual(device.orbit.problems, []);
+});

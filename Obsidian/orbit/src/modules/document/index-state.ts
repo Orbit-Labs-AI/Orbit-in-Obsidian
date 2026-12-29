@@ -67,6 +67,8 @@ export class RegisterIndex {
   readonly #groupOf = new Map<FileKey, readonly FileKey[]>();
   readonly #aliasLinks = new Set<FileKey>();
   readonly #privateLinks = new Map<FileKey, Set<FileKey>>();
+  readonly #privatePathKeys = new Set<FileKey>();
+  readonly #livePrivateKeys = new Set<FileKey>();
   readonly #privatePath: (path: string) => boolean;
   readonly #collidingPaths = new Set<string>();
   readonly #createdHere: (row: FileRecord) => boolean;
@@ -125,6 +127,8 @@ export class RegisterIndex {
     this.#groupOf.clear();
     this.#aliasLinks.clear();
     this.#privateLinks.clear();
+    this.#privatePathKeys.clear();
+    this.#livePrivateKeys.clear();
     this.#collidingPaths.clear();
     this.#attach(rows, true);
   }
@@ -134,6 +138,8 @@ export class RegisterIndex {
     if (!row) return;
     this.#byKey.delete(key);
     this.#aliasLinks.delete(key);
+    this.#privatePathKeys.delete(key);
+    this.#livePrivateKeys.delete(key);
     if (row.$.private) for (const shared of row.sharedKeys) {
       const links = this.#privateLinks.get(shared);
       links?.delete(key);
@@ -153,24 +159,33 @@ export class RegisterIndex {
   }
 
   #attach(rows: Iterable<FileRecord>, fresh: boolean): void {
+    const byKey = this.#byKey;
+    const liveByPath = this.#liveByPath;
+    const hasDepartures = this.#departures.size > 0;
     for (const row of rows) {
       const key = row.file;
       if (!fresh) this.#detach(key);
-      this.#byKey.set(key, row);
+      byKey.set(key, row);
       if (row.sameAs !== null) this.#aliasLinks.add(key);
-      if (row.$.private) for (const shared of row.sharedKeys) {
-        let links = this.#privateLinks.get(shared);
-        if (!links) this.#privateLinks.set(shared, links = new Set());
-        links.add(key);
+      if (row.$.private) {
+        if (!row.gone) this.#livePrivateKeys.add(key);
+        for (const shared of row.sharedKeys) {
+          let links = this.#privateLinks.get(shared);
+          if (!links) this.#privateLinks.set(shared, links = new Set());
+          links.add(key);
+        }
+      } else if (!row.gone && this.#privatePath(row.path)) {
+        this.#privatePathKeys.add(key);
       }
-      if (this.#departures.size) {
+      if (hasDepartures && this.#departures.size) {
         const move = this.#departures.get(key);
         if (move && !row.gone && samePath(move.from, row.path)) continue;
         if (move) this.#departures.delete(key);
       }
       const path = pathKey(row.path);
       if (row.gone) addToBucket(this.#deletedByPath, path, key);
-      else if (addToBucket(this.#liveByPath, path, key)) this.#collidingPaths.add(path);
+      else if (liveByPath.get(path) === undefined) liveByPath.set(path, key);
+      else if (addToBucket(liveByPath, path, key)) this.#collidingPaths.add(path);
     }
     if (this.#canonicalOf.size || this.#aliasLinks.size || this.#collidingPaths.size) this.#rebuildAliases();
   }
@@ -361,7 +376,7 @@ export class RegisterIndex {
     return [...keys];
   }
 
-  about(key: FileKey, look: Look, vault: Files | undefined): FileState {
+  about(key: FileKey, look: Look, vault: Files | undefined, viewer: "owner" | "shared" | "register" = "register"): FileState {
     const keys = this.keysOf(key, look);
     const root = keys[0] ?? key;
     const row = look.get(registeredFiles, root);
@@ -375,10 +390,13 @@ export class RegisterIndex {
     }
 
     const mine = this.#privatePath(row.path);
-    if (mine && !row.$.private) return { is: "deleted", key: root, path: null, keys };
+    const info = row.gone || this.#liveKeyAtClean(row.path) !== root || this.#awaiting(row) ? undefined : findFileInfo(vault, row.path);
+    if (mine && !row.$.private) {
+      if (!info || viewer === "shared") return { is: "deleted", key: root, path: null, keys };
+      if (viewer === "register") return { is: "unknown", key };
+    }
     const state = { key: root, path: row.path, keys, private: mine };
     if (row.gone) return { is: "deleted", ...state };
-    const info = this.#liveKeyAtClean(row.path) !== root || this.#awaiting(row) ? undefined : findFileInfo(vault, row.path);
     if (info) {
       return { is: "here", ...state, file: info };
     }
@@ -457,6 +475,21 @@ export class RegisterIndex {
   groupMembers(key: FileKey): readonly FileKey[] {
     const root = this.canonical(key);
     return this.#groupOf.get(root) ?? [root];
+  }
+
+  privateMoveCandidates(): readonly FileKey[] {
+    if (!this.#privatePathKeys.size && !this.#livePrivateKeys.size && !this.#privateLinks.size) return [];
+    const keys = new Set<FileKey>(this.#privatePathKeys);
+    for (const key of this.#livePrivateKeys) {
+      const row = this.#byKey.get(key);
+      if (!row || row.gone) continue;
+      const shared = this.#liveKeyAtClean(row.path, false);
+      if (shared) keys.add(shared);
+    }
+    for (const shared of this.#privateLinks.keys()) {
+      keys.add(this.canonical(shared));
+    }
+    return [...keys];
   }
 }
 

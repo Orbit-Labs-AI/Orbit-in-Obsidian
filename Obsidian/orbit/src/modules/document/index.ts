@@ -55,6 +55,7 @@ const SNAPSHOT_SLOT = "latest";
 const MAX_BATCH = 5_000;
 type PrivateMove = { readonly file: FileKey; readonly to: string | null };
 const RECONCILE = "document:reconcile";
+const MAYBE_PRIVATE = /(?:^|[\\/])(?:private|私有|私人)[\\/]/i;
 
 function requireHost(tx: Tx): void {
   if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有笔记库可以报告文件变更。" });
@@ -79,21 +80,28 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 export default implement(documentModule, context => {
   const privacy = (path: string) => pagePrivacy(context.workspace, path);
   const scope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
+  let lifecycleRunning = false;
+  let lifecycleMovesOpen = false;
+  let lifecycleOutcomesOpen = false;
   let stopLifecycleMoves: (() => void) | undefined;
   let stopLifecycleOutcomes: (() => void) | undefined;
   const stopModulesWatch = context.modules(parts => {
-    const active = parts.some(part => part.of.id === "lifecycle" && part.state !== "off");
+    const lifecyclePart = parts.find(part => part.of.id === "lifecycle");
+    const active = !!lifecyclePart && lifecyclePart.state !== "off";
+    lifecycleRunning = lifecyclePart?.state === "running";
     if (active && !stopLifecycleMoves && !context.signal.aborted) {
       context.work.once("document:lifecycle", "idle", () => {
         if (context.signal.aborted || stopLifecycleMoves) return;
-        stopLifecycleMoves = context.live(lifecycleMoves, {}, () => {});
-        stopLifecycleOutcomes = context.live(lifecycleOutcomes, {}, () => {});
+        stopLifecycleMoves = context.live(lifecycleMoves, {}, () => { lifecycleMovesOpen = true; });
+        stopLifecycleOutcomes = context.live(lifecycleOutcomes, {}, () => { lifecycleOutcomesOpen = true; });
       });
-    } else if (!active && stopLifecycleMoves) {
-      stopLifecycleMoves();
+    } else if (!active) {
+      stopLifecycleMoves?.();
       stopLifecycleMoves = undefined;
       stopLifecycleOutcomes?.();
       stopLifecycleOutcomes = undefined;
+      lifecycleMovesOpen = false;
+      lifecycleOutcomesOpen = false;
     }
   });
   context.defer(() => {
@@ -106,16 +114,13 @@ export default implement(documentModule, context => {
     readonly moves: readonly LifecycleMoveRow[];
     readonly outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined;
   } | undefined => {
-    try {
-      const allMoves = [...eye.all(lifecycleMoves)];
-      if (!allMoves.length) return undefined;
-      return {
-        moves: allMoves,
-        outcomeOf: ticket => eye.get(lifecycleOutcomes, ticket),
-      };
-    } catch {
-      return undefined;
-    }
+    if (!lifecycleRunning && !(lifecycleMovesOpen && lifecycleOutcomesOpen)) return undefined;
+    const allMoves = [...eye.all(lifecycleMoves)];
+    if (!allMoves.length) return undefined;
+    return {
+      moves: allMoves,
+      outcomeOf: ticket => eye.get(lifecycleOutcomes, ticket),
+    };
   };
   const requireScope = (path: string, mine?: boolean) => {
     const scope = privacy(path);
@@ -127,7 +132,7 @@ export default implement(documentModule, context => {
   const index = new RegisterIndex(
     row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act,
     snapshot.departures, row => snapshot.awaitingFile(row.file, row.path, vault),
-    path => privacy(path) === "private",
+    path => MAYBE_PRIVATE.test(path) && privacy(path) === "private",
   );
   index.rebuild(context.all(registeredFiles));
   let broadcastRows: Map<FileKey, FileRecord> | undefined;
@@ -243,12 +248,30 @@ export default implement(documentModule, context => {
     }
   };
 
+  const privateMoveFor = (file: FileKey): PrivateMove | undefined => {
+    const row = index.rowOf(file);
+    if (!row || row.$.private || row.gone || index.keyOf(row.path, false) !== file) return;
+    const scope = privacy(row.path);
+    if (scope === "unknown") return;
+    const personal = index.privateFor(file, context);
+    if (scope === "private") {
+      if (personal || !findFileInfo(vault, row.path)) return;
+    } else {
+      const twin = personal && index.rowOf(personal);
+      if (!twin || privacy(twin.path) !== "shared" || twin.gone) return;
+      if (samePath(twin.path, row.path) && twin.sharedKeys.includes(file)) return;
+    }
+    return { file, to: row.path };
+  };
+
+  const pendingTwins = new Set<FileKey>();
   const pendingRestores = new Set<FileKey>();
   const scheduleRepairs = (touched: ReadonlySet<FileKey>): void => {
     for (const key of touched) {
       if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) pendingRestores.add(key);
+      if (privateMoveFor(key)) pendingTwins.add(key);
     }
-    if (!pendingRestores.size && !index.pendingAliasSyncFor(context.device).length) return;
+    if (!pendingRestores.size && !pendingTwins.size && !index.pendingAliasSyncFor(context.device).length) return;
     context.work.once("repair", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         syncIndexFromStore();
@@ -257,6 +280,9 @@ export default implement(documentModule, context => {
           if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
         }
         pendingRestores.clear();
+        const twins = [...pendingTwins].flatMap(key => privateMoveFor(key) ?? []);
+        pendingTwins.clear();
+        if (twins.length) await applyBatch(emptyPlan, speaker, twins);
         if (restored.length) await applyPlan({ ...emptyPlan, restored }, speaker);
         syncIndexFromStore();
         const merged = index.pendingAliasSyncFor(context.device);
@@ -401,20 +427,20 @@ export default implement(documentModule, context => {
   };
 
   const adoptPrivatePaths = (): void => {
-    if (!vault || !index.size) return;
+    if (!vault || !index.size || !index.privateMoveCandidates().length) return;
     context.work.once("private-paths", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         syncIndexFromStore();
         let visited = 0;
-        const batch: PrivateMove[] = [];
-        for (const row of context.all(registeredFiles, "shared")) {
+        let batch: PrivateMove[] = [];
+        for (const key of index.privateMoveCandidates()) {
           if (++visited % 256 === 0) await context.work.breathe(speaker);
-          if (row.gone || privacy(row.path) !== "private" || index.keyOf(row.path, false) !== row.file
-            || index.privateFor(row.file, context) || !findFileInfo(vault, row.path)) continue;
-          batch.push({ file: row.file, to: row.path });
+          const move = privateMoveFor(key);
+          if (!move) continue;
+          batch.push(move);
           if (batch.length === MAX_BATCH) {
             await applyBatch(emptyPlan, speaker, batch);
-            batch.length = 0;
+            batch = [];
           }
         }
         if (batch.length) await applyBatch(emptyPlan, speaker, batch);
@@ -638,12 +664,12 @@ export default implement(documentModule, context => {
       getFile(input, eye) {
         syncIndexFromStore();
         const lifecycle = readLifecycle(eye);
-
+        const owner = eye.by.person === context.me && !eye.by.agent;
         const answerForKey = (key: FileKey): FileAnswer => {
           refreshKeyFromContext(key);
           const row = index.rowOf(key);
           if (row && privacy(row.path) === "unknown") return { is: "unknown", key, path: null };
-          const state = index.about(key, eye, vault);
+          const state = index.about(key, eye, vault, owner ? "owner" : "shared");
           if (state.is === "unknown") return { ...state, path: null };
           if (state.is === "here") {
             const { file, ...here } = state;
@@ -742,7 +768,7 @@ export default implement(documentModule, context => {
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
         const mine = privacy(clean) === "private";
-        const found = originalAt(clean) ?? index.keyOf(clean, mine);
+        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (owner && mine ? index.keyOf(clean, false) : undefined);
         if (found) {
           const answer = answerForKey(found);
           if (answer.is !== "unknown") return answer;
@@ -862,7 +888,7 @@ export default implement(documentModule, context => {
         for (const { file, to } of input.privateMoves ?? []) {
           const source = tx.need(registeredFiles, file);
           const path = to === null ? source.path : assertValidPath(to);
-          if (!source.$.private && to === source.path && (source.gone || privacy(path) !== "private" || !findFileInfo(vault, path))) continue;
+          if (!source.$.private && to === source.path && !privateMoveFor(file)) continue;
           const existing = index.privateFor(file, tx);
           if (existing) writeGroupState(tx, existing, path, to === null, false, true);
           else requireScope(path, true);

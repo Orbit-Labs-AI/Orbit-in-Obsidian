@@ -35,8 +35,9 @@ test("Features leaves out team-only modules and what depends on them, but not in
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
-  const { world, orbit, opened, pages } = await open();
+  const { world, orbit, opened, pages, rows } = await open();
   assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "identity", "maintenance"]);
+  assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "document.excluded-folders"]]);
@@ -66,7 +67,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "export.pdf-custom-css"]);
+  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };

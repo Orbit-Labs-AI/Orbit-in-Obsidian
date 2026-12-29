@@ -59,7 +59,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
 }): Long {
   const body = createRef<HTMLElement>(), above = createRef<HTMLElement>(), below = createRef<HTMLElement>();
   const scroller = state<HTMLElement | null>(null);
-  const top = state(0), high = state(0), laid = state(0), first = state(0), rest = state(0), names = new WeakMap<Element, string>();
+  const top = state(0), stuck = state(0), high = state(0), laid = state(0), first = state(0), rest = state(0), names = new WeakMap<Element, string>();
   let heights = new Heights<string>(guess.peek()), guessed = guess.peek(), places = new Map<string, number>(), elements = new Map<string, HTMLElement>();
   let kept: { key: string; part?: string | undefined; align?: "start" | "end" | undefined } | null = null;
   let around: readonly HTMLElement[] = [], mark: { readonly key: string; readonly y: number } | null = null, settled: readonly string[] | null = null, begun = false;
@@ -113,17 +113,23 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
     const element = body.current;
     if (!element?.isConnected) return;
     syncAround();
+    const win = ground.win.peek(), scrollEl = scroller.peek();
     const { from, to } = view(), box = element.getBoundingClientRect(), y = Math.max(0, Math.min(from - box.top, box.height)), { list } = laidOut.peek();
+    const stick = scrollEl && scrollEl !== win.document.documentElement
+      ? scrollEl.getBoundingClientRect().top + scrollEl.clientTop + (parseFloat(win.getComputedStyle(scrollEl).scrollPaddingTop) || 0)
+      : from;
+    const scrolled = Math.max(0, Math.min(stick - box.top, box.height));
     batch(() => {
       top.value = y;
+      stuck.value = scrolled;
       high.value = Math.max(0, to - floor() - Math.max(from, box.top));
-      first.value = heights.at(y + lid());
+      first.value = heights.at(scrolled + lid());
       const end = y + high.peek(), last = heights.at(end);
       const start = heights.top(last), tall = heights.top(last + 1) - start;
       rest.value = last >= list.length - 1 && start + tall <= end + 1 ? list.length : last + (tall ? Math.round(Math.max(0, Math.min(end - start, tall)) / tall * 10) / 10 : 0);
     });
-    const anchor = heights.at(y + 1), key = list[anchor];
-    mark = y > 0 && key !== undefined ? { key, y: heights.top(anchor) - y } : null;
+    const anchor = heights.at(scrolled + 1), key = list[anchor];
+    mark = scrolled > 0 && key !== undefined ? { key, y: heights.top(anchor) - scrolled } : null;
   };
   /** The nearest place that can scroll takes what it can, the one around it the rest. */
   const scroll = (by: number) => {
@@ -170,10 +176,10 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
   };
   /** Takes the real heights of rows; what one sees stays where it is while those above it change. */
   const learn = (found: readonly (readonly [string, number])[]) => {
-    const { changed, moved } = heights.measure(found, heights.at(top.peek() + 1));
+    const { changed, moved } = heights.measure(found, heights.at(stuck.peek() + 1));
     if (!changed) return false;
     laid.value += 1;
-    if (moved && top.peek() > 0 && steers()) scroll(moved);
+    if (moved && stuck.peek() > 0 && steers()) scroll(moved);
     return true;
   };
   const sizes = life.sizes(entries => {
@@ -232,7 +238,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       return here;
     },
     reveal(element) { syncAround(); hold(element); look(); },
-    under: computed(() => top.value > 0),
+    under: computed(() => stuck.value > 0),
     index: key => { laidOut.peek(); return places.get(key) ?? -1; },
     top: index => { laidOut.value; laid.value; return heights.top(index); },
     page: (index, way) => { const next = heights.at(Math.max(0, heights.top(index) + way * Math.max(1, high.peek() - lid()))); return next === index ? index + way : next; },
@@ -250,7 +256,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       const { list } = laidOut.peek(), was = mark, other = settled !== list;
       if (settled && other && was && steers()) {
         const index = places.get(was.key);
-        if (index !== undefined) { const off = heights.top(index) - was.y - top.peek(); if (Math.abs(off) >= 1) scroll(off); }
+        if (index !== undefined) { const off = heights.top(index) - was.y - stuck.peek(); if (Math.abs(off) >= 1) scroll(off); }
       }
       settled = list;
       if (count() || other || kept) refresh();
