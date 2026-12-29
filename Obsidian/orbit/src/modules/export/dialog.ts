@@ -12,7 +12,7 @@ const words = {
   format: ["格式", "Format"],
   view: ["视图", "View"],
   preview: ["预览", "Preview"],
-  tools: ["纸张和页面", "Paper and pages"],
+  tools: ["导出选项", "Export options"],
   several: ["多篇笔记", "Several notes"],
   merge: ["合并为一个文件", "One file"],
   separate: ["每篇笔记一个文件", "One file for each note"],
@@ -166,13 +166,12 @@ function told(session: ExportSession, module: ExportModule): Child {
   if (session.isWord) return null;
   if (session.mobileBatchBlocked) return h(AlertBar, { key: "single", tone: "warn", text: session.refuse()!,
     exits: [{ label: words.useWord, onPress: () => { session.format.value = "docx"; } }] });
-  const mode = session.options.text("internalLinks"), count = session.vaultLinks.value;
-  if (!count) return null;
+  if (!session.vaultLinks.value) return null;
+  const mode = session.options.text("internalLinks"), paths = session.vaultLinkPaths.value, count = paths.length;
   if (mode.value === "embed") return h(AlertBar, { key: "embedded", tone: "ink",
     text: fill(words.linksEmbedded, { count, notes: counted(count, "篇笔记", "linked note", "linked notes") }),
     exits: [{ label: words.pathText, onPress: () => { mode.value = "path"; } }] });
   if (mode.value !== "obsidian") return null;
-  const paths = session.vaultLinkPaths.value;
   const preview = { label: words.previewLinks, onPress: popover({ title: words.previewLinks, draw: () => previewLinkedNotes(paths, module, module.ui.host.language.value === "zh") }) };
   const plain = { label: words.plain, onPress: () => { mode.value = "plain"; } };
   return h(AlertBar, { key: "links", tone: "warn", text: words.links, exits: paths.length ? [preview, plain] : [plain] });

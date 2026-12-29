@@ -208,6 +208,12 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run(() => bench.printed.at(-1)?.pageRange), "2");
   }, [620, 900, false]));
 
+  test("two PDF links to the same note announce one embedded note and can switch to path text", { tags: ["export.pdf-links"] }, t => use(t, "&links&internalLinks=embed", async ({ screen, press, until }) => {
+    strictEqual(await screen.run(() => document.querySelector(".orbit-alert-bar-text")?.textContent), "The PDF includes content from 1 linked note.");
+    await press("Use path text");
+    await until(() => bench.printed.at(-1)?.internalLinks === "path" && !document.querySelector(".orbit-alert-bar"));
+  }));
+
   test("one line says what links carry out of the vault, and its button keeps the text only", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
     await press("Keep the text only");
