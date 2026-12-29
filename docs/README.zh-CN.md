@@ -7,7 +7,7 @@ updated: 2026-12-30
 
 [English](README.md) | 简体中文
 
-Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的审阅与决策、同步与笔记历史、富内容以及 PDF、Word、Markdown 导出，还有内置 AlphainO 智能体，放进同一个 Obsidian 插件（`orbit`）。本页是个人使用 Orbit 时的文档总览。仓库项目介绍见 [README.md](../README.zh-CN.md)。
+Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的审阅与决策、同步与笔记历史、富内容以及 PDF、Word、Markdown 导出，还有内置的 AlphainO Agent，放进同一个 Obsidian 插件（`orbit`）。本页是个人使用 Orbit 时的文档总览。仓库项目介绍见 [README.md](../README.zh-CN.md)。
 
 这些页面在 Agent 的协助下写成，并对照当前代码核对过。如果哪里与实际不符，请[告诉我们](../SUPPORT.zh-CN.md)。
 
@@ -117,36 +117,36 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 | --- | --- | --- |
 | 文档 Wiki | [Wiki 主页](wiki/README.zh-CN.md)、[实战教程](wiki/tutorials.zh-CN.md) 与 [Wiki 架构](wiki/architecture.zh-CN.md) | 63 模块功能目录全景图、按角色规划的阅读路径、六套端到端实战手册和分层设计 |
 | 分步使用指南 | [开始使用 Orbit](guide/start.zh-CN.md) 以及上方的指南分组表 | 对照当前界面标签编写的实操指南，覆盖个人空间日常使用功能 |
-| 生成的模块参考 | [参考文档索引](reference/README.zh-CN.md) | 各模块已声明的操作、输入结构、智能体权限、设置项与默认值、记录集合、命令与拒绝码 |
+| 生成的模块参考 | [参考文档索引](reference/README.zh-CN.md) | 各模块已声明的操作、输入结构、Agent 权限、设置项与默认值、记录集合、命令与拒绝码 |
 | 平台矩阵与错误码 | [各平台可用性](reference/platforms.zh-CN.md)、[错误码](reference/errors.zh-CN.md) 与 [术语表](reference/words.zh-CN.md) | 按功能逐项生成的平台支持说明、拒绝码和统一界面词汇 |
 | 源码架构 | [架构说明](architecture.zh-CN.md) 与 [内核编写指南](../Obsidian/orbit/src/kernel/README.md) | 源码分层、允许的导入方向、模块隔离、存储结构和如何声明记录与操作 |
 | 契约与接口细节 | [接口与操作索引](wiki/api-operations-index.zh-CN.md) | 操作 ID、事件与信号名、权限级别（`may`、`asks`、`never`）、版本检查、幂等键与调用入口 |
-| 名称变更记录 | [更名对照](reference/renamed.zh-CN.md) | 旧命令、旧设置、旧操作、旧记录、旧视图和旧功能名称及替代它们的新名称 |
+| 更名记录 | [更名对照](reference/renamed.zh-CN.md) | 旧命令、旧设置、旧操作、旧记录、旧视图和旧功能名称及替代它们的新名称 |
 
 ## 参与贡献
 
 | 页面 | 内容 |
 | --- | --- |
-| [CONTRIBUTING.md](../CONTRIBUTING.zh-CN.md) | 从克隆仓库到运行构建、拉取请求规则、智能体署名与审阅流程 |
+| [CONTRIBUTING.md](../CONTRIBUTING.zh-CN.md) | 从克隆仓库到运行构建、拉取请求规则、Agent 署名与审阅流程 |
 | [检查与持续集成](contributing-checks.zh-CN.md) | 本地钩子、校验命令、托管检查与标签含义 |
 | [路线图](../ROADMAP.zh-CN.md) | 从 dev.24 集成到公开测试版和更成熟阶段的顺序与验收条件 |
-| [治理规则](../GOVERNANCE.zh-CN.md) | 决策权限、受保护改动、设计提案流程和公开发布前门槛 |
-| [更新日志](../CHANGELOG.zh-CN.md) 与 [日志规范](releases.zh-CN.md#更新日志) | 面向使用者的改动记录与版本小节格式 |
+| [治理规则](../GOVERNANCE.zh-CN.md) | 决策权限、受保护修改、设计提案流程和公开发布前要求 |
+| [更新日志](../CHANGELOG.zh-CN.md) 与 [日志规范](releases.zh-CN.md#更新日志) | 面向使用者的修改记录与版本小节格式 |
 | [行为准则](../.github/CODE_OF_CONDUCT.md) 与 [安全策略](../.github/SECURITY.md) | 社区行为准则与私密漏洞报告方式 |
 | [MIT 许可证](../LICENSE) | MIT 许可证原文 |
 
-## 面向编程智能体的文档
+## 面向编码 Agent 的文档
 
 | 页面 | 内容 |
 | --- | --- |
-| [AGENTS.md](../AGENTS.zh-CN.md) | 编程智能体在本仓库工作时的规则、边界、检查与双语写作要求 |
+| [AGENTS.md](../AGENTS.zh-CN.md) | 编码 Agent 在本仓库工作时的规则、边界、检查与双语写作要求 |
 | [内置技能说明](../Obsidian/orbit/skills/orbit.zh-CN.md) | 通过 Orbit 操作安全读写仓库内容的技能指引（目录 `Obsidian/orbit/skills/`） |
 | [接口与操作索引](wiki/api-operations-index.zh-CN.md) 与 [参考文档索引](reference/README.zh-CN.md) | 精确的操作 ID、权限级别、输入契约与拒绝码 |
 | [MCP 与工具说明](wiki/api-operations-index.zh-CN.md) | `help`、`read` 和 `change` 如何映射到操作，以及审批和版本检查如何执行 |
 
 ## 已归档与被取代的页面
 
-统一插件之前的旧页面（包括旧多插件使用指南和历史设计契约）保存在 `docs/archive/README.md` 下，归档 README 标明各自的适用截止日期和现行替代页面。当前产品行为一律以上方列出的现行页面和 `Obsidian/orbit/src/contracts/` 中的声明为准，绝不要以归档文档为准。
+统一插件之前的旧页面（包括旧多插件使用指南和历史设计契约）保存在 `docs/archive/README.md` 下，归档 README 标明各自的适用截止日期和现行替代页面。当前产品行为一律以上方列出的现行页面和 `Obsidian/orbit/src/contracts/` 中的声明为准，不要以归档文档为准。
 
 <!-- markdownlint-disable MD033 -->
 
@@ -156,4 +156,4 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 
 <!-- markdownlint-enable MD033 -->
 
-指向旧契约、图表检查与开发测试小节的历史链接会落到本页：现行契约见[架构说明](architecture.zh-CN.md)与[参考文档索引](reference/README.zh-CN.md)；图表行为见[图表指南](guide/diagrams.zh-CN.md)；本地检查见[检查与持续集成](contributing-checks.zh-CN.md)。
+指向旧契约、示意图检查与开发测试小节的历史链接会落到本页：现行契约见[架构说明](architecture.zh-CN.md)与[参考文档索引](reference/README.zh-CN.md)；示意图行为见[示意图指南](guide/diagrams.zh-CN.md)；本地检查见[检查与持续集成](contributing-checks.zh-CN.md)。

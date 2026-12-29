@@ -2,7 +2,7 @@
 
 [English](architecture.md) | 简体中文
 
-Orbit in Obsidian 0.1.0-dev.24 以单一统一插件形态位于 `Obsidian/orbit/`。全部 63 个源码模块目录均构建在 1 个精简内核之上，仅通过声明的契约、操作、事件、信号与扩展点协作；同级模块之间严禁直接互相导入，任何越界导入都会在静态检查阶段被拒绝。
+Orbit in Obsidian 0.1.0-dev.24 以单一统一插件形态位于 `Obsidian/orbit/`。全部 63 个源码模块目录均构建在 1 个精简内核之上，仅通过声明的契约、操作、事件、信号与贡献项协作；同级模块之间不能直接互相导入，任何越界导入都会在静态检查阶段被拒绝。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-overview-zh-dark.svg">
@@ -69,7 +69,7 @@ flowchart TB
 | 桌面层 | `src/platform/desktop/` | 隔离 Node.js 与 Electron 调用（Git、子进程、PDF 打印、保存弹窗、DoH 校验、CLI 桥接） | `desktop`、`platform`、`kernel`、`contracts`、`shared`、`obsidian`、Node.js 内置模块与 Electron |
 | Worker 层 | `src/workers/` | 基于 Pi Durable 的后台 Worker（`alphaino.ts`）及索引、统计与 Word 导出辅助目录 | `workers`、`kernel`、`shared`、`contracts`（仅类型）、`@earendil-works/pi-durable`、`@earendil-works/pi-ai`、`@earendil-works/pi-schema`、`@earendil-works/chord`、`docx`、`docx/math` |
 | 契约层 | `src/contracts/` | 声明带类型的记录结构、779 项操作、48 个事件、32 个信号、112 条命令、126 项设置与守卫 | `contracts`、`kernel` |
-| 内核层 | `src/kernel/` | 声明运行时、权限门禁（`gate.ts`）、事件溯源存储、后台工作调度器与后续执行器 | `kernel`、`shared` |
+| 内核层 | `src/kernel/` | 声明运行时、权限检查（`gate.ts`）、事件溯源存储、后台工作调度器与后续执行器 | `kernel`、`shared` |
 | 共享层 | `src/shared/` | 不依赖 DOM 或 Node API 的纯 ECMAScript 算法（4 层 Markdown 解析器、外发隐私核验器、路径与示意图工具） | `shared`、`contracts`（仅类型）、`yaml` |
 
 `Obsidian/orbit/scripts/policy.ts` 中的 `obsidian` 宿主包集合涵盖 `obsidian`、`@codemirror/*` 与 `@lezer/*`。
@@ -78,15 +78,15 @@ flowchart TB
 
 要确认哪些模块在启动时运行，请查阅 `src/modules/index.ts`；仅在 `features.ts` 中声明功能不会注册模块。在 `src/modules/` 下的全部 63 个目录中：
 
-- **57 个已注册运行时模块**通过 `src/modules/index.ts` 加载，包含 11 个始终开启的固定模块（`access`、`component`、`config`、`docmodel`、`document`、`editor`、`export`、`guard`、`identity`、`transfer`、`ui`）以及 46 个可按空间或个人偏好开关的可选模块。
+- **57 个已注册运行时模块**通过 `src/modules/index.ts` 加载，包含 11 个始终启用的固定模块（`access`、`component`、`config`、`docmodel`、`document`、`editor`、`export`、`guard`、`identity`、`transfer`、`ui`）以及 46 个可按工作空间或个人设置启用或停用的可选模块。
 - **5 个内核与宿主子系统目录**（`runtime`、`ops`、`events`、`jobs`、`host`）定义内核与宿主的基础契约及功能清单，不由可选模块加载器动态启停。
-- **1 个按需启用的遥测契约**（`telemetry`）在发布配置明确开启前保持未注册于 `src/modules/index.ts`。
+- **1 个按需启用的遥测契约**（`telemetry`）在发布配置明确启用前保持未注册于 `src/modules/index.ts`。
 
 模块之间禁止轮询：宿主仅响应启动、唤醒与仓库文件事件，经由单一事件溯源存储提交写入，并严格通过内核事件流唤醒订阅方。
 
-## 自动强制的检查体系
+## 自动检查
 
-每一项架构约束均由本地与 CI 脚本自动核验，而非依赖人工记忆：
+每项架构约束都由本地和 CI 脚本自动检查，不靠人工记忆：
 
 | 命令 | 检查脚本 | 强制校验内容 |
 | --- | --- | --- |
@@ -97,14 +97,14 @@ flowchart TB
 | `npm run check:registry` | `Obsidian/orbit/scripts/registry.ts` | 校验模块目录、功能清单、规范词汇表（`words.jsonl`）与旧版迁移记录。 |
 | `npm run check:docs` | `Obsidian/orbit/scripts/docs.ts --check` | 检查中英双语结构对齐、行内代码跨度一致、数字一致、加粗标点规范、指南索引与参考文档时效。 |
 | `npm run check:look` | `Obsidian/orbit/scripts/look/build.ts --check` | 核验编译后的视觉令牌与样式表是否与源令牌保持一致。 |
-| `npm run check:craft` | `Obsidian/orbit/scripts/craft.ts` | 检查 `Obsidian/orbit/` 源码规范与代码整洁度约束。 |
+| `npm run check:craft` | `Obsidian/orbit/scripts/craft.ts` | 检查 `Obsidian/orbit/` 源码规范与代码整洁度规则。 |
 | `npm run check:notices` | `Obsidian/orbit/scripts/notices.ts --check` | 核验 `THIRD_PARTY_NOTICES.txt` 与打包引入的第三方许可证清单一致。 |
-| `npm run check:public` | `scripts/public-readiness.mjs --check-public` | 核验公开发布就绪状态、元数据与仓库合规门禁。 |
+| `npm run check:public` | `scripts/public-readiness.mjs --check-public` | 核验公开发布就绪状态、元数据与仓库合规检查。 |
 
 ## 相关文档
 
-- [文档 Wiki 总索引](wiki/README.zh-CN.md)：按角色阅读路径与 63 模块总目录。
+- [Wiki 总索引](wiki/README.zh-CN.md)：按角色阅读路径与 63 模块总目录。
 - [第 01 章：架构、内核与存储](wiki/01-architecture-kernel-store.zh-CN.md)：内核执行模型、存储与生命周期详解。
 - [接口、操作、事件、MCP 与 CLI 总索引](wiki/api-operations-index.zh-CN.md)：契约实时统计、权限分级与多通道调用协议。
 - [模块编写指南](../Obsidian/orbit/src/kernel/README.zh-CN.md)：如何在内核上声明记录、操作、守卫和后续执行器。
-- [参与贡献](../CONTRIBUTING.zh-CN.md) 与 [检查、钩子与持续集成](contributing-checks.zh-CN.md)：开发环境配置、主题分支流程与 CI 门禁。
+- [参与贡献](../CONTRIBUTING.zh-CN.md) 与 [检查、钩子与持续集成](contributing-checks.zh-CN.md)：开发环境配置、主题分支流程与 CI 检查。

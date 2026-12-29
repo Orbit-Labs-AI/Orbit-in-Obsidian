@@ -2,7 +2,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-zh-dark.svg">
-    <img src="docs/assets/readme/hero-banner-zh-light.svg" alt="Orbit in Obsidian：基于 Obsidian、面向 Markdown 文档的智能 Agent 协作交互插件套组" width="100%">
+    <img src="docs/assets/readme/hero-banner-zh-light.svg" alt="Orbit in Obsidian：让人和 Agent 在 Obsidian Markdown 笔记中协作的插件" width="100%">
   </picture>
 </p>
 

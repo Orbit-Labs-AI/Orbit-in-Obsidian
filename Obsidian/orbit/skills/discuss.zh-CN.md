@@ -10,9 +10,9 @@ needs: [comment]
 
 <!-- note: comment -->
 
-1. 写之前先读到最后。 用 `comment.list` 找到讨论，再用 `comment.get` 读完每一条回复和它所指的原文。不要只看标题或开头就作答。
-2. 每条评论只说一件事。 在已有的讨论里回答用 `comment.reply`；是新的要点就用 `comment.create` 另起一条讨论。仓库里缺少信息时，说明缺什么并提出来，不要编造答案。
-3. 事情说清楚之后才关闭讨论。 确实解决了才调用 `comment.resolve`；出现新的事实时用 `comment.reopen` 重新打开。
+1. 写之前先读到最后。用 `comment.list` 找到讨论，再用 `comment.get` 读完每一条回复和它所指的原文。不要只看标题或开头就作答。
+2. 每条评论只说一件事。在已有的讨论里回答用 `comment.reply`；是新的要点就用 `comment.create` 另起一条讨论。仓库里缺少信息时，说明缺什么并提出来，不要编造答案。
+3. 事情说清楚之后才关闭讨论。确实解决了才调用 `comment.resolve`；出现新的事实时用 `comment.reopen` 重新打开。
 
 <!-- with: decision -->
 <!-- note: decision -->
@@ -23,7 +23,7 @@ needs: [comment]
 <!-- with: review -->
 <!-- note: review -->
 
-修改之前，用 `review.list` 和 `review.check` 查看待审阅的内容和提出的修改意见。改完用 `review.submit` 或 `review.revise` 交回；绝不调用 `review.approve`、`review.send-back` 或 `review.reopen`。
+修改之前，用 `review.list` 和 `review.check` 查看待审阅的内容和提出的修改意见。改完用 `review.submit` 或 `review.revise` 交回；不要调用 `review.approve`、`review.send-back` 或 `review.reopen`。
 <!-- end -->
 
 <!-- with: inbox -->

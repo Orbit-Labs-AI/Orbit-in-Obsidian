@@ -2,7 +2,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-en-dark.svg">
-    <img src="docs/assets/readme/hero-banner-en-light.svg" alt="Orbit in Obsidian: an Obsidian plugin suite for people and agents working together in Markdown" width="100%">
+    <img src="docs/assets/readme/hero-banner-en-light.svg" alt="Orbit in Obsidian: an Obsidian plugin for people and agents working together in Markdown notes" width="100%">
   </picture>
 </p>
 
