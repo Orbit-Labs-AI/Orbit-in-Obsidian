@@ -119,7 +119,7 @@ const TASK_FIELDS: Readonly<Record<string, ItemField>> = {
   priority: { words: words("Priority", "优先级"), boardField: "priority", is: "choice", options: PRIORITY_OPTIONS },
   tags: { words: words("Tags", "标签"), also: ["tag", "label", "labels"], boardField: "tags", is: "label" },
   note: { words: words("Note", "笔记"), also: ["page", "notes", "页面"], boardField: "files", is: "note" },
-  blocked: { words: words("Blocked", "受阻"), also: ["waiting", "在等别的"], boardField: "waits", is: "yes" },
+  blocked: { words: words("Blocked", "等待"), also: ["waiting", "受阻", "在等别的"], boardField: "waits", is: "yes" },
 };
 
 const SPACES: Readonly<Record<"project" | "person" | "label" | "note", Words>> = {

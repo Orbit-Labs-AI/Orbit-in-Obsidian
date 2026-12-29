@@ -339,7 +339,9 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-fact > .orbit-time {
+  .orbit-dependency-graph-fact > .orbit-time,
+  .orbit-dependency-graph-cell .orbit-state-mark,
+  .orbit-dependency-graph-cell .orbit-state-mark[data-short] {
     white-space: normal;
   }
 

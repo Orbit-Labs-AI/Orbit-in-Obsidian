@@ -492,7 +492,7 @@ export const createMemberNote = operation({
   name: { zh: "生成个人看板笔记", en: "Create personal board note" },
   what: { zh: "为团队成员生成一篇包含看板链接与公开待办任务的笔记；绝不包含私密任务，从不覆盖已有文件。", en: "Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files." },
   input: shape({
-    person: text(80, { zh: "成员标识", en: "Member identity" }),
+    person: text(80, { zh: "成员编号", en: "Member identity" }),
     name: maybe(text(120, { zh: "显示名称", en: "Display name" })),
     folder: maybe(text(400, { zh: "目标文件夹", en: "Target folder" })),
   }),
