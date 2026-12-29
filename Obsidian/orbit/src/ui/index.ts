@@ -3,6 +3,7 @@ export { component, derived, h, state, together, type Child, type Declaration, t
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { modOf, screens, type Host, type ModKey, type Screens } from "./host.ts";
+export { inlay } from "./inlay.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";
@@ -63,4 +64,4 @@ export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 export type { From, Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
-export { asWritten, counted, fill, type Language, type Words } from "./words.ts";
+export { asWritten, counted, fill, pair, type Language, type Words } from "./words.ts";

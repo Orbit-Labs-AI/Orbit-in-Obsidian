@@ -48,6 +48,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
     case "busy": return { en: "the note is being changed at this very moment. Call again in a few seconds.", zh: "笔记正在被修改。请过几秒再调用。" }
     case "stopped": return { en: "Orbit is closing or was stopped.", zh: "Orbit 正在关闭，或操作已停止。" }
     case "no-note": return { en: "there is no such note.", zh: "没有这篇笔记。" }
+    case "exists": return { en: "a note with this name is there already. Read it and change it, or take another name.", zh: "已有同名的笔记。请读取后修改，或换一个名称。" }
     case "homeless": return one.candidates?.length ? {
       en: "the block that the answer belongs to can't be told any more. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
       zh: "无法再确定回答所属的块。可能的有：" + list(one) + "\n请用 docmodel.patch 和 " + since + " 把回答写到正确的块旁边。",

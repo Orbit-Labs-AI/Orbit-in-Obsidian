@@ -1,9 +1,12 @@
+import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
+import { alphainoModule } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
 import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
+import { contextModule } from "../contracts/context.ts";
 import { decisionModule } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
@@ -16,7 +19,9 @@ import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
+import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
+import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { taskModule } from "../contracts/task.ts";
@@ -24,12 +29,15 @@ import { transferModule } from "../contracts/transfer.ts";
 import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
+  { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
+  { of: alphainoModule, load: () => import("./alphaino/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
+  { of: contextModule, load: () => import("./context/index.ts") },
   { of: decisionModule, load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
@@ -42,7 +50,9 @@ export const modules: readonly Module[] = [
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
+  { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
+  { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },

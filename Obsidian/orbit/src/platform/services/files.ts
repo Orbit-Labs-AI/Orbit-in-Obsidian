@@ -277,7 +277,7 @@ export function fileAccess(options: { readonly signal: AbortSignal; readonly per
         read: backend.read,
         bytes: backend.bytes,
         async write(path, seen, text) {
-          const clean = writableFile(path);
+          const clean = module === "docmodel" && seen === null ? validPath(path) : writableFile(path);
           return change([clean], () => backend.write(clean, seen, text, writer));
         },
         async move(from, to) {
