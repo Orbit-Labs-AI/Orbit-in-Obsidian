@@ -73,12 +73,6 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
   if (sync.initialized !== true || id === undefined) return "unknown";
   if (original && id !== original) return "unknown";
   if (id === null) return status === "disconnected" ? "not-set-up" : "unknown";
-  if (!online) return "offline";
-  if (typeof sync.syncStatus !== "string") return "unknown";
-  if (/subscription expired/i.test(sync.syncStatus)) return "expired";
-  if (status === "paused") return "paused";
-  if (status === "error") return "failed";
-  if (status !== "synced" && status !== "syncing") return "unknown";
   const { filter, server } = sync;
   if (!(filter.allowTypes instanceof Set) || ![...filter.allowTypes].every(t => typeof t === "string") ||
     !Array.isArray(filter.ignoreFolders) ||
@@ -86,6 +80,12 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
   const allowed = immediate(filter.allowSyncFile(path, false));
   if (typeof allowed !== "boolean") return "unknown";
   if (path.endsWith(".jsonl") && !filter.allowTypes.has("unsupported")) return allowed ? "unknown" : "other-types-off";
+  if (!online) return "offline";
+  if (typeof sync.syncStatus !== "string") return "unknown";
+  if (/subscription expired/i.test(sync.syncStatus)) return "expired";
+  if (status === "paused") return "paused";
+  if (status === "error") return "failed";
+  if (status !== "synced" && status !== "syncing") return "unknown";
   if (!allowed || (path === sample && filter.ignoreFolders.some(dir => dir.startsWith(log)))) return "excluded";
   if (!server || immediate(server.isConnected()) !== true || !validNumber(server.perFileMax) || !validNumber(bytes)) return "unknown";
   if (bytes > server.perFileMax) return "too-large";

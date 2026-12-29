@@ -28,7 +28,7 @@ export default class OrbitPlugin extends Plugin {
   #home: Running | undefined;
   #editor: OfferedEditorServices | undefined;
   #closing: Promise<void> | undefined;
-  #clearWarning?: () => void;
+  #clearWarning: (() => void) | undefined;
 
   #watchSync(shell: Shell, services: HostServicesRuntime, language: "zh" | "en") {
     const warning = shell.host.pageWarning;
@@ -173,6 +173,7 @@ export default class OrbitPlugin extends Plugin {
 
   close(): Promise<void> {
     this.#clearWarning?.();
+    this.#clearWarning = undefined;
     this.running = undefined;
     this.exportModule?.stop();
     this.exportModule = undefined;

@@ -63,6 +63,19 @@ test("native skip, excluded subfolder and a disabled type each give a reason on 
   a.dispose();
 });
 
+test("a confirmed disabled type still needs attention offline or paused, never on an unconfigured device", adapter, () => {
+  for (const online of [true, false]) {
+    const { a, i } = fixture({ allowTypes: [], pause: online }, online);
+    assert.equal(a.inspect().otherTypesOff, true);
+    assert.equal(a.enableOtherTypes(), true);
+    assert.equal(a.inspect().phase, online ? "paused" : "offline");
+    i.filter.allowTypes.clear();
+    i.vaultId = null;
+    assert.equal(a.inspect().otherTypesOff, false);
+    a.dispose();
+  }
+});
+
 test("a late server and a zero limit are live facts, not the default plan", adapter, () => {
   const { a, i } = fixture();
   i.server = null;

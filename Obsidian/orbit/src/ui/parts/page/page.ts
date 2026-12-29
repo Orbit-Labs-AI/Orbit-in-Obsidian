@@ -28,16 +28,16 @@ export const Page = component({
 }, ui => ({ title, beside, says, tools, controls = [], margin, foot, children }) => {
   const warning = ui.host.pageWarning?.value;
   return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
-  warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
-  createElement("header", ui.at("top"),
-    createElement("div", ui.at("head"),
-      createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-      beside && createElement("span", ui.at("beside"), ui.say(beside))),
-    tools && createElement("div", ui.at("tools"), tools),
-    says && createElement("div", ui.at("says"), says),
-    controls.some(Boolean) && createElement("div", ui.at("controls"), controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)))),
-  createElement("div", ui.at("body"),
-    createElement("div", ui.at("main"), children),
-    margin && createElement("aside", ui.at("margin"), margin)),
-  foot && createElement("div", ui.at("foot"), foot));
+    warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
+    createElement("header", ui.at("top"),
+      createElement("div", ui.at("head"),
+        createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
+        beside && createElement("span", ui.at("beside"), ui.say(beside))),
+      tools && createElement("div", ui.at("tools"), tools),
+      says && createElement("div", ui.at("says"), says),
+      controls.some(Boolean) && createElement("div", ui.at("controls"), controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)))),
+    createElement("div", ui.at("body"),
+      createElement("div", ui.at("main"), children),
+      margin && createElement("aside", ui.at("margin"), margin)),
+    foot && createElement("div", ui.at("foot"), foot));
 });
