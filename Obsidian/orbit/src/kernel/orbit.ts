@@ -1,7 +1,7 @@
 import { canonical, namedAuthor, type Act, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
+import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type OperationEnd, type Options, type Outcome, type Rule } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -132,6 +132,7 @@ type Reader = (value: any, act?: Act, local?: boolean, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, force?: boolean): void; stop(): void; current?: [unknown, Act | undefined, boolean, unknown] }
 
 export interface Setup { readonly person?: string; readonly language?: keyof Words | (() => keyof Words); readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+  readonly onAside?: (count: number, newer: boolean) => void;
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
 export type ServiceCall = { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean; readonly via?: RequestVia; readonly localOperation?: string } &
@@ -146,6 +147,9 @@ function requestOf(who: Caller, person: string): RequestVia | undefined {
 export type Provider<T> = T | { readonly for: (who: ServiceCall) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
+export const operationEnded = signal<OperationEnd>("host.operationEnded");
+export const thrown = signal<{ readonly where: string; readonly error: unknown }>("host.thrown");
+type Hear = (value: any, from: Caller) => Promise<void>;
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
 const PATIENCE = 3000;
 const cycle = (path: Iterable<Part>, part: Part): Refusal => {
@@ -186,7 +190,7 @@ export class Orbit {
   readonly #parts = new Map<string, Part>();
   readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
-  readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
+  readonly #hears = new Map<Signal<any>, Set<Hear>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
   readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #voiceJobs = new WeakMap<AbortSignal, Set<Caller>>();
@@ -202,7 +206,7 @@ export class Orbit {
   readonly #pendingAuto = new Map<string, { readonly before: unknown; readonly remote: boolean }>();
   readonly #corruptReported = new Set<string>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused, onAside }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = typeof language === "function" ? language : () => language;
     const { role: initialRole, ...restEnv } = environment ?? {};
@@ -227,11 +231,12 @@ export class Orbit {
         const last = this.#active, mine = this.store.privateAct(act.act);
         if (!last?.n || (mine === this.store.privateAct(last.act) ? created(last, act) < 0 : !mine)) this.#active = { n: act.n, act: act.act, device: act.device };
       }
-    }, person, workspace.kind === "team");
+    }, person, workspace.kind === "team", onAside);
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
+      if (unheard?.observing) return this.#record(where, error);
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
     }, find, (caller, eye, key) => {
@@ -481,7 +486,8 @@ export class Orbit {
   readonly #handling = new WeakMap<AbortSignal, Caller>();
   #source(owner: Caller): Caller {
     if (owner.own) {
-      const voice = this.#inheritHops(owner.signal, owner);
+      let voice = this.#inheritHops(owner.signal, owner);
+      for (const turn of this.#turns.get(owner.signal) ?? []) if (turn.observing) voice = { ...voice, observing: true };
       return owner === this.#picture && owner.own !== "view" && owner.own.living ? { ...voice, signal: owner.own.living.signal } : voice;
     }
     const active = this.#handling.get(owner.signal);
@@ -493,7 +499,7 @@ export class Orbit {
       if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
-    if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0 };
+    if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0, ...(from.observing && { observing: true }) };
     return from ?? owner;
   }
 
@@ -534,8 +540,36 @@ export class Orbit {
     return part;
   }
 
+  #listen(heard: Signal<any>, tell: Hear): Stop {
+    const all = slot(this.#hears, heard, () => new Set<Hear>());
+    all.add(tell);
+    if (heard === operationEnded && all.size === 1) this.#gate.ended = value => this.#observe(operationEnded, value, all);
+    return () => {
+      all.delete(tell);
+      if (all.size) return;
+      this.#hears.delete(heard);
+      if (heard === operationEnded) this.#gate.ended = undefined;
+    };
+  }
+
+  #observe(heard: Signal<any>, value: object, all: Set<Hear>): void {
+    const listeners = [...all];
+    this.work.frame(value, () => {
+      const from: Caller = { observing: true, by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+      for (const hear of listeners) if (all.has(hear)) {
+        void hear(Object.freeze(value), from).catch(error => this.#record(heard.id, error));
+      }
+    });
+  }
+
   report(where: string, error: unknown): void {
     if (error instanceof Unopened && this.problems.some(problem => problem.error instanceof Unopened && problem.error.collection === error.collection)) return;
+    this.#record(where, error);
+    const all = this.#hears.get(thrown);
+    if (all) this.#observe(thrown, { where, error }, all);
+  }
+
+  #record(where: string, error: unknown): void {
     this.problems.push({ where, error });
     if (this.problems.length > 100) this.problems.shift();
   }
@@ -803,7 +837,6 @@ export class Orbit {
       ...this.#speaker(cause), ...this.#watch(cause),
       on: (heard, hear) => {
         if (cause.signal.aborted) return;
-        const all = slot(this.#hears, heard, () => new Set());
         const tell = (value: unknown, from: Caller) => this.work.limit(60_000, cause.signal, turn => {
           const source = this.#heard(cause.signal, from, turn);
           const before = this.#handling.get(cause.signal);
@@ -811,8 +844,7 @@ export class Orbit {
           try { return hear(value as never, this.#speaker(source)); }
           finally { if (before) this.#handling.set(cause.signal, before); else this.#handling.delete(cause.signal); }
         });
-        all.add(tell);
-        cause.signal.addEventListener("abort", () => { all.delete(tell); if (!all.size) this.#hears.delete(heard); }, { once: true });
+        cause.signal.addEventListener("abort", this.#listen(heard, tell), { once: true });
       },
       leaving: last => { if (!cause.signal.aborted) { before.add(last); this.#views.add(finish); } },
     };
@@ -1114,17 +1146,16 @@ export class Orbit {
       newest: reads.newest,
       emit: (heard, value, from) => {
         living();
+        if (heard === operationEnded || heard === thrown) throw denied();
         const cause = source(from, "emit");
         this.#step(cause);
         for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.id, () => hear(freeze(value), cause));
       },
       hear: (heard, hear) => {
         living();
-        const all = slot(this.#hears, heard, () => new Set());
         const tell = (value: any, from: Caller) => this.work.limit(60_000, heard === leaving ? AbortSignal.any([signal, from.signal]) : signal, turn =>
           hear(value, this.#speaker(this.#heard(signal, from, turn, part))));
-        all.add(tell);
-        end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
+        end.defer(this.#listen(heard, tell));
       },
       give: (point, item, from) => {
         living();

@@ -3,7 +3,7 @@ import { options, pages, type Collection, type Contract, type Gesture, type Oper
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
-import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
+import { privateRead, reasons, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, UNDO_CHUNK, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
@@ -24,7 +24,12 @@ interface AgentRun {
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
-export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export interface Caller { readonly observing?: true; readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export type OperationEnd = {
+  readonly op: string;
+  readonly who: "person" | "agent" | "module" | "automatic";
+  readonly ms: number;
+} & ({ readonly result: "done" | "failed" } | { readonly result: "refused"; readonly code: string });
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -806,11 +811,27 @@ export class Gate {
     return { is: "done", out: local ? JSON.parse(local.answer).out : had.out, act: had.act };
   }
 
+  ended: ((value: OperationEnd) => void) | undefined;
+
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const run = caller.run, until = caller.own ? caller.signal : run?.signal;
     if (run && leaves(operation)) caller = { ...caller, external: true };
     const call = new Call<O, P>(until && options.signal ? AbortSignal.any([until, options.signal]) : until ?? options.signal, String(++this.#next));
-    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
+    const release = this.#work.hold(operation.id);
+    const ended = caller.observing ? undefined : this.ended, start = ended ? this.#host.clock.now() : 0;
+    const work = this.#once<O>(operation, input, caller, { ...options }, call);
+    if (ended && this.#homes.get(operation.id)?.operation === operation) {
+      const who = caller.own ? "module" : caller.by.agent || ["agent", "mcp", "another-device"].includes(caller.via) ? "agent" : caller.via === "automatic" ? "automatic" : "person";
+      const finish = (result: "done" | "failed", error?: unknown) => {
+        const row = { op: operation.id, who, ms: Math.max(0, this.#host.clock.now() - start) } as const;
+        if (error instanceof Refusal && error.code !== "failed") {
+          const known = (reasons as readonly string[]).includes(error.code) || Object.hasOwn(operation.refuses ?? {}, error.code);
+          ended({ ...row, result: "refused", code: known ? error.code : "unknown" });
+        } else ended({ ...row, result });
+      };
+      void work.then(() => finish("done"), error => finish("failed", error));
+    }
+    return call.run(work.finally(release), error => this.#report(operation.id, error, caller));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {
@@ -930,7 +951,7 @@ export class Gate {
     const step = <T>(work: () => T): T => {
       try { return work(); } catch (error) {
         if (error instanceof Refusal) throw error;
-        this.#report(operation.id, error);
+        this.#report(operation.id, error, caller.observing ? caller : undefined);
         if (shared) separate();
         throw new Refusal("failed", error instanceof Error ? error.message : String(error));
       }
@@ -1099,7 +1120,7 @@ export class Gate {
         }
       } else out = decision;
       if (typeof (out as { then?: unknown } | undefined)?.then === "function") {
-        void Promise.resolve(out).catch(error => this.#report(operation.id, error));
+        void Promise.resolve(out).catch(error => this.#report(operation.id, error, caller.observing ? caller : undefined));
         throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
       }
       if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;

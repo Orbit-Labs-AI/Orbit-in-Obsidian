@@ -176,13 +176,14 @@ export const SettingListEditor = component({
 export const SettingSheet = component({
   id: "setting-sheet",
   name: ["设置句子页", "Settings sheet"],
-  purpose: ["在弹窗里排几句设置，末尾一个按钮。", "A few sentences of settings in a dialog, with one button at the end."],
-  props: { act: s.own<Child>(), children: s.optional(s.slot()) },
+  purpose: ["在弹窗里排几句设置，末尾一个按钮，左边可以有安静的退路。", "A few sentences of settings in a dialog, with one button at the end and room for a quiet way beside it."],
+  props: { act: s.own<Child>(), beside: s.optional(s.slot()), children: s.optional(s.slot()) },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ act, children }) => createElement("div", ui.at(), children, createElement("div", ui.at("act"), act)));
+}, ui => ({ act, beside, children }) => createElement("div", ui.at(), children,
+  createElement("div", ui.at("act"), beside, createElement("div", ui.at("main"), act))));
 
 const RESULTS = ".orbit-setting-find-results :is(button, [role=button], a, input):not([disabled])";
 export const SettingFind = component({

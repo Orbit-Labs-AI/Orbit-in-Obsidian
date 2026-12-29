@@ -38,6 +38,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": [
+          "system.guide"
+        ],
+        "zh": "指南",
+        "en": "the guide"
       }
     ],
     "tells": "identity.workspace",
@@ -53,6 +60,10 @@ export const PAGES: readonly Page[] = [
           {
             "part": "identity.workspace",
             "after": "ui.look"
+          },
+          {
+            "part": "system.guide",
+            "after": "identity.workspace"
           }
         ]
       },
@@ -157,6 +168,13 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
+      {
+        "of": [
+          "guard.private-sort"
+        ],
+        "zh": "是否在这台设备上整理 Git 忽略文件",
+        "en": "whether to sort Git-ignored files on this device"
+      },
       {
         "of": [
           "git."
@@ -745,8 +763,8 @@ export const PAGES: readonly Page[] = [
           "system.",
           "store."
         ],
-        "zh": "Orbit 的版本、存储和修复",
-        "en": "Orbit's version, store and repair"
+        "zh": "Orbit 版本、记录、存储与本机诊断",
+        "en": "Orbit's version, records, storage and device diagnostics"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
@@ -756,6 +774,7 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
+      "system.build",
       "store.state"
     ],
     "tells": "system.state",
@@ -764,7 +783,29 @@ export const PAGES: readonly Page[] = [
         "id": "usage",
         "level": "main",
         "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
-      }] as const : [])
+      }] as const : []),
+      {
+        "id": "tools",
+        "level": "advanced",
+        "parts": [
+          {
+            "part": "system.log"
+          },
+          {
+            "part": "system.care"
+          }
+        ]
+      }
+    ],
+    "advanced": [
+      {
+        "of": [
+          "system.log",
+          "system.care"
+        ],
+        "zh": "本机日志与缓存重建",
+        "en": "the device log and rebuilding caches"
+      }
     ]
   }
 ] as const;

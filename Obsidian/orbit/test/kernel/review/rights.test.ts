@@ -22,7 +22,7 @@ test("R10b an agent cannot change a setting of the team by itself", async () => 
 });
 
 test("device settings cannot enter a shared layer and an agent needs consent even on this device", { tags: ["config.per-person-device"] }, async () => {
-  const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), normal: false });
+  const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), agent: "asks", normal: false });
   const screen = contract({ id: "screen", name: words("screen"), settings: [local] });
   const { world, orbit, me, device } = await start([drive(screen, () => ({}))]);
   const set = { [local.id]: true }, agent = orbit.as(helper, "agent");

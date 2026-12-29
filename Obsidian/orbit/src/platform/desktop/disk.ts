@@ -1,6 +1,6 @@
-import { lstat, mkdir, open, readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
-import { listing, parts, type Storage } from "../host/disk.ts";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
+import { listing, partial, parts, type Storage } from "../host/disk.ts";
 import type { Retry } from "./busy.ts";
 import { removeFile, replaceFile } from "./replace-file.ts";
 
@@ -25,6 +25,25 @@ async function syncFolder(dir: string) {
   const handle = await open(dir, "r");
   try { await handle.sync(); }
   finally { await handle.close(); }
+}
+
+export async function writeBeside(file: string, text: string, confirm?: () => void | Promise<void>) {
+  const tmp = join(dirname(file), partial());
+  const handle = await open(tmp, "wx");
+  try {
+    try {
+      const ready = confirm?.();
+      if (ready) await ready;
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally { await handle.close(); }
+    const ready = confirm?.();
+    if (ready) await ready;
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    throw error;
+  }
 }
 
 export function computer(root: string, skipped?: (path: string) => void, retry: Retry = {}): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {

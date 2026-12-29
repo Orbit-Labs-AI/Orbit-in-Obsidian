@@ -169,12 +169,102 @@ Hands one whole request to the built-in agent on this device: a dry run shows th
 | --- | --- |
 | `limit` | Another request is being worked on, or the limit is reached |
 | `no-home` | This agent isn’t on this device |
-| `not-trusted` | Only your own agent can be asked for now |
+| `not-trusted` | This device hasn’t authorized the request |
 | `over` | The request was withdrawn or its time has passed |
 | `reused` | The agent already has this request; it can’t be changed |
 | `rule` | Your settings don’t allow this request |
 | `too-long` | This is too long for the agent |
 | `unavailable` | The agent can’t work here now; nothing was sent to it |
+
+### Identify assisted changes (`agent.credit-activity`)
+
+Classifies a change as human, agent-assisted or outside Orbit from request records, Assisted-by trailers or agent page paths, naming the person and model.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.activity-credit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | No | — |
+| `text` | `string (<= 20000)` | No | — |
+| `path` | `string (<= 1000)` | No | — |
+| `person` | `string (<= 80)` | No | — |
+| `agent` | `string (<= 80)` | No | — |
+| `model` | `string (<= 200)` | No | — |
+| `fromOutside` | `boolean` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `source` | `enum: own \| agent \| outside` | Yes | — |
+| `assisted` | `boolean` | Yes | — |
+| `person` | `string (<= 80) \| null` | Yes | — |
+| `agent` | `string (<= 80) \| null` | Yes | — |
+| `model` | `string (<= 200) \| null` | Yes | — |
+| `reason` | `enum: request \| trailer \| agent-page \| stamp \| outside \| person` | Yes | — |
+| `says` | `object` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "text": "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4",
+    "person": "me"
+  }
+}
+```
+
+### Recognize agent work in updates (`agent.describe-attribution`)
+
+Formats the person, agent and model markers for an edit, comment or message; solo workspaces never show names of others.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.notification-attribution` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `person` | `string (<= 80)` | No | — |
+| `agent` | `string (<= 80)` | No | — |
+| `model` | `string (<= 200)` | No | — |
+| `trailer` | `string (<= 500)` | No | — |
+| `kind` | `enum: edit \| comment \| message` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `assisted` | `boolean` | Yes | — |
+| `person` | `string (<= 200) \| null` | Yes | — |
+| `agent` | `string (<= 200) \| null` | Yes | — |
+| `model` | `string (<= 200) \| null` | Yes | — |
+| `label` | `object` | Yes | — |
+| `summary` | `object` | Yes | — |
+| `tags` | `array<object> (<= 8)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "person": "me",
+    "agent": "alphaino",
+    "model": "claude-sonnet-4",
+    "kind": "comment"
+  }
+}
+```
 
 ### Throw a kept answer away (`agent.drop-answer`)
 
@@ -217,7 +307,7 @@ Recorded only by Orbit itself: kept before it is written, with the reason if it 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.answer-in-note` |
 
 #### Input
@@ -245,7 +335,7 @@ Recorded only by the run that works on the request.
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.progress` |
 
 #### Input
@@ -306,6 +396,51 @@ Writes a kept answer into its place once, after the person has seen both; if the
 | `undo-uncertain` | The answer may still be in the note. Check the original place or copy the answer. |
 | `unplaced` | It was not written; the answer is still kept for you |
 
+### Accept a remote request (`agent.receive-request`)
+
+Accepts only a request verified and allowed on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `agent.request` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ask` | `object` | Yes | — |
+| `until` | `date-time` | Yes | Nobody begins after this |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `device` | `string (<= 400)` | Yes | — |
+| `pays` | `string (<= 200)` | Yes | — |
+| `stays` | `enum: device` | Yes | — |
+| `starts` | `enum: at-once` | Yes | — |
+| `change` | `enum: suggest` | Yes | — |
+| `model` | `string (<= 400)` | Yes | — |
+| `thinking` | `string (<= 80) \| null` | Yes | — |
+| `account` | `string (<= 400)` | Yes | — |
+| `destination` | `string (<= 400)` | Yes | — |
+| `seal` | `string (<= 400)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `limit` | Another request is being worked on, or the limit is reached |
+| `no-home` | This agent isn’t on this device |
+| `not-trusted` | This device hasn’t authorized the request |
+| `over` | The request was withdrawn or its time has passed |
+| `reused` | The agent already has this request; it can’t be changed |
+| `rule` | Your settings don’t allow this request |
+| `too-long` | This is too long for the agent |
+| `unavailable` | The agent can’t work here now; nothing was sent to it |
+
 ### Record an answer that is in its place (`agent.settle-request`)
 
 Recorded only by Orbit itself once the answer is proven to stand in its place; a request that was stopped stays stopped.
@@ -313,7 +448,7 @@ Recorded only by Orbit itself once the answer is proven to stand in its place; a
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.progress` |
 
 #### Input
@@ -339,8 +474,8 @@ Stops a request that is being worked on; one that hasn’t arrived yet can never
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Kind | Write |
+| Rights | Person or agent |
 | Feature | `agent.stop` |
 
 #### Input
@@ -367,7 +502,7 @@ Gives the kept answer, why it was kept, and what stands in its place now.
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `agent.answer-in-note` |
 
 #### Input
@@ -396,3 +531,9 @@ Gives the kept answer, why it was kept, and what stands in its place now.
 | --- | --- |
 | `being-written` | This answer is being written |
 | `no-answer` | This answer is in its place already, or no longer on this device |
+
+## Plain features
+
+| Feature | Name | Declarations | Description |
+| --- | --- | --- | --- |
+| `agent.notification-attribution` | Recognize agent work in updates | `agent.describe-attribution` | Formats the person, agent and model markers for an edit, comment or message; solo workspaces never show names of others. |

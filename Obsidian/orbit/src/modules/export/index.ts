@@ -17,7 +17,7 @@ export default implement(exportModule, async context => {
     write: async options => {
       try { await me.call(rememberExport, { options: options as unknown as Json }); } catch (error) { ui.host.report(error, ui.here); }
     },
-  });
+  }, () => context.work.hold("export"));
   context.defer(() => { module.stop(); host.runs(undefined); });
   let loaded = false, loading: Promise<void> | null = null;
   const loadOptions = () => loaded ? Promise.resolve() : loading ??= module.pdf.load()

@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { buildPlugin } from "../../../scripts/build.ts";
 import { createObsidianNet, createWorkersController } from "../../../src/platform/services/index.ts";
-import { fixture, linkDependencies } from "../../build/fixture.ts";
+import { fixture, linkDependencies, pluginManifest } from "../../build/fixture.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeSecrets } from "../../kit/services/secrets.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
@@ -192,7 +192,7 @@ test("workers wraps worker.ts behind the contract and terminates every worker on
 
 test("bundled startWorker integrates with createWorkersController cleanly", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'export { startWorker } from "./platform/worker.ts";',
     "src/platform/worker.ts": readFileSync(new URL("../../../src/platform/worker.ts", import.meta.url), "utf8"),
     "src/workers/double.ts": "self.onmessage = e => postMessage(e.data * 2);",

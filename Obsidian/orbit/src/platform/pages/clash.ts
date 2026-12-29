@@ -1,4 +1,5 @@
-import { contract, implement, list, moment, operation, Refusal, shape, text, type Module, type Of } from "../../kernel/index.ts";
+import { bothVersions, pagesId } from "../../contracts/services.ts";
+import { contract, implement, Refusal, type Module, type Of } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
@@ -89,27 +90,16 @@ export function clashRecord(id: string, path: string, clash: Clash, whole: strin
   });
 }
 
-const passage = text(5_000_000);
-const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
-const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
-export const bothVersions = operation({
-  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "may",
-  name: showName,
-  what: {
-    en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
-    zh: "对于在这里和别处同时改过的每个段落，显示你写的内容和另一个版本。",
-  },
-  input: shape({ path: text(1000) }), output: shape({ versions: list(version, 10_000) }),
-});
+export { bothVersions };
 
 export const pagesPart = contract({
-  id: "pages", fixed: true,
+  id: pagesId, fixed: true,
   name: { en: "Writing into notes", zh: "写入笔记" },
   what: { en: "Joins what is written into a note at the same time.", zh: "合并同时写入同一篇笔记的内容。" },
   operations: { bothVersions },
 });
 
-export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof version>[]> {
+export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof bothVersions.output>["versions"]> {
   const clean = normalizeVaultPath(path);
   return (await store.all())
     .map(record => JSON.parse(record) as Clash & { id: string; path: string; at: number })

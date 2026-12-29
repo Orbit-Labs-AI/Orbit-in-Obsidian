@@ -181,6 +181,25 @@ Selecting a name from the @ menu inserts the name without sending a question. If
 
 A module can use [the editor contract](src/contracts/editor.ts) to put a panel below a paragraph. A panel keeps its input across edits by `id`; change `key` to redraw it. A failed render shows a short message in place, without changing the note. A call to `set()` during an editor update takes effect after that update.
 
+## Diagnostics on this device
+
+If Orbit cannot read records, the settings list marks the Maintenance page on phones and computers. Open it to see what might be missing and whether this device needs an update. The warning clears when the records can be read again. Advanced settings let you search the device log by local time or event. A copied report includes the Orbit version and exact UTC times for all recent entries, not just the search results. Rebuilding caches replaces local indexes without changing notes, drafts or settings.
+
+Modules emit [`diagnostic`](src/contracts/system.ts) once per occurrence. Only declared steps and levels, duration, count and the device time enter the log. Keep messages, paths, names and credentials out of the event. The device keeps one list of the latest 500 entries and saves pending entries on quit. `system.recent` returns up to 500 entries, newest first, with optional module, step, level and time filters. `system.stats` counts retained, pending and dropped entries. `system.flush` saves pending entries. Only a person can invoke `system.copy-report` with a click or key press.
+
+## Updates and recovery
+
+Maintenance shows the version running on this device. Orbit checks the installed files against the official release description and checksums. It follows only visible HTTPS redirects to the project’s release pages or GitHub release assets. A verified prerelease with no newer stable release is current. If the network is off, the check stays offline.
+
+Only your press can start a restart. Orbit names the work it is waiting for, lets you cancel and pauses after a minute. Modules use `context.work.hold(reason)` for work outside an operation or scheduled job and call the returned function when it ends. Before a restart, Orbit saves open notes and the tab layout, flushes pending work and checks the installed files again.
+
+After 30 seconds of successful operation, Orbit keeps the files it read at startup on this device, without going online. After two failed starts, you can restore that build in one press. Each replacement is written beside the original and renamed into place, with `main.js` last. An interrupted restore never blocks startup. If the plugin cannot execute at all, use the official installer.
+## Usage data
+
+The default build has no sender, setting or receiver address. For a local integration test, run `npm run build -- --usage --out <folder>/orbit` from the repository root. Only this build includes [the sender](src/modules/telemetry/index.ts). It sends only to `127.0.0.1:8411` and never follows redirects. The [server](#the-server-for-usage-data) needs the matching `<folder>/usage/<version>.json` and `<folder>/usage/<version>.map`, not the plugin folder.
+
+The first page explains the switch, which starts on. Nothing leaves the device until that page has shown the switch and closed. Orbit sends a daily summary of usage and errors, never note contents, names, titles or paths. In “Settings → Orbit in Obsidian → Maintenance”, turn sending off to stop an active request and clear pending counts. “See what was sent” shows each message for 30 days. Open a day to see the names of the operations and modules. Expand “Exact message” to copy the original bytes. Orbit retries for up to 14 days. If a request was interrupted and could have reached the server, switching off or reaching that limit leaves a “May have arrived” receipt instead of sending it again.
+
 ## The server for usage data
 
 [`server/telemetry/`](server/telemetry/pulse.ts) is a program of its own for the maintainer's machine and never part of the plugin. It shares only `src/shared/usage.ts`, the one check that every message has to pass on both sides. It needs macOS, Node.js 26 and a disk of its own for the messages, and listens on `127.0.0.1` only.

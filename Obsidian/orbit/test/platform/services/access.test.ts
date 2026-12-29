@@ -51,7 +51,7 @@ test("every packaged module declaring network, link or program access has an act
 
 test("installing or naming a service sends and starts nothing; no module borrows another's approval", { tags: ["host.offline-default"] }, async () => {
   const { sent, network, programs, preview } = device();
-  for (const id of ["model", "auth", "forge", "export", "card", "cite", "telemetry", "unknown"]) {
+  for (const id of ["model", "auth", "forge", "export", "card", "cite", "system", "telemetry", "unknown"]) {
     await assert.rejects(network.for(call(id)).fetch(request, signal), denied);
     await assert.rejects(network.for(call(id)).open(request, signal), denied);
   }
@@ -84,7 +84,7 @@ test("turning link previews off stops a live request and a held handle cannot by
   const { sent, access, preview } = device();
   const world = new World(18), mac = new Device(world, []);
   const name = { en: "Automatic previews", zh: "自动预览" };
-  const auto = setting({ id: "card.fetch-online", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
+  const auto = setting({ id: "card.fetch-online", agent: "asks", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
   const of = contract({ id: "card", name, settings: [auto] });
   const part: Module = { of, load: async () => ({ default: implement(of, () => ({})) }) };
   const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" } }));
@@ -157,4 +157,22 @@ test("the chosen program check can probe versions but cannot start an agent", { 
   assert.throws(() => scan.open({ program: "program", args: [] }, signal), denied);
   await assert.rejects(programs.for(call("other", "agent.scan-programs")).run({ program: "program", args: ["--version"] }, signal), denied);
   assert.equal(sent.length, 1);
+});
+
+test("release check reaches only official release URLs after a person presses Check for updates", { tags: ["host.offline-default", "system.verified-build-delivery"] }, async () => {
+  const { sent, network } = device();
+  const officialUrl = "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/latest/download/release.json";
+  const assetUrl = "https://release-assets.githubusercontent.com/release/SHA256SUMS";
+  const releaseReq = { ...request, url: officialUrl, redirect: "manual" as const, why: "system.check-build" };
+  assert.equal(network.for(call("system")).online, false);
+  await assert.rejects(network.for(call("system")).fetch(releaseReq, signal), denied);
+  const pressed = network.for(call("system", "system.check-build"));
+  assert.equal(pressed.online, true);
+  await assert.rejects(pressed.fetch({ ...releaseReq, url: "https://example.org/release.json" }, signal), denied);
+  await assert.rejects(pressed.fetch({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
+  await assert.rejects(pressed.open({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
+  await assert.rejects(pressed.fetch({ ...releaseReq, method: "POST" }, signal), denied);
+  await pressed.fetch(releaseReq, signal);
+  await pressed.fetch({ ...releaseReq, url: assetUrl }, signal);
+  assert.equal(sent.length, 2);
 });

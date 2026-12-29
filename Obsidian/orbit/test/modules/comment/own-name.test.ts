@@ -279,7 +279,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
 const NOTE = "file:harbour01" as Key<"file">;
 const testFlag = setting({
   id: "own-name.flag",
-  feature: "own-name.flag",
+  feature: "own-name.flag", agent: "asks",
   type: flag(),
   normal: false,
   for: "person",

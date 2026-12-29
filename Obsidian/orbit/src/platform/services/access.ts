@@ -1,4 +1,5 @@
-import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, type Net, type NetOpening, type NetRequest, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
@@ -10,6 +11,15 @@ const closed = () => Object.assign(new Refusal("off", {
   en: "Enable this feature on this device first.",
   zh: "请先在此设备上启用这项功能。",
 }), { sent: false });
+
+function isOfficialRelease(raw: string): boolean {
+  let url: URL;
+  try { url = new URL(raw); } catch { return false; }
+  return url.protocol === "https:" && !url.username && !url.password && !url.port && (
+    url.href.startsWith(releaseRoot + "/") ||
+    url.hostname === "objects.githubusercontent.com" || url.hostname === "release-assets.githubusercontent.com"
+  );
+}
 
 function take(who: ServiceCall, file = false) {
   if (who.signal.aborted || !who.pressed || !who.takePress()) throw new Refusal("person-only", file
@@ -110,11 +120,13 @@ export class DeviceAccess {
 
   net(service: Net): Bound<Net> {
     return { for: who => {
+      let checkedRelease = false;
       const permission = rule(who).net;
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
-        || permission === "connection" && this.#active.has("verify");
-      const authorize = (request: NetOpening, stop: AbortSignal, open: boolean) => {
+        || permission === "connection" && this.#active.has("verify")
+        || permission === deviceAccess.system.net && !!who.pressed && who.operation === deviceAccess.system.net;
+      const authorize = (request: NetRequest | NetOpening, stop: AbortSignal, open: boolean) => {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
           return this.#scope(who, stop, usage.setting);
         }
@@ -122,6 +134,16 @@ export class DeviceAccess {
         if (permission === "connection" && !this.#active.has(permission)) {
           if (!open || request.url !== "https://api.github.com/user" || (request.method ?? "GET") !== "GET" || !request.headers?.authorization) throw closed();
           return this.#scope(who, stop, "verify");
+        }
+        if (permission === deviceAccess.system.net) {
+          if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
+            || (request.method ?? "GET") !== "GET" || !("redirect" in request) || request.redirect !== "manual"
+            || !isOfficialRelease(request.url)) throw closed();
+          if (!this.#active.has(permission) && !checkedRelease) {
+            take(who);
+            checkedRelease = true;
+          }
+          return this.#scope(who, stop);
         }
         if (permission === deviceAccess.cite.net) {
           const url = new URL(request.url);

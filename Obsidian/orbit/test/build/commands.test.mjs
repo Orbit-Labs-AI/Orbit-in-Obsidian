@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
-import { fixture } from "./fixture.ts";
+import { fixture, pluginManifest } from "./fixture.ts";
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -16,10 +16,15 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
     "Obsidian/orbit/manifest.json": JSON.stringify({ name: "x".repeat(6000) }),
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
+    "Obsidian/orbit/src/modules/index.ts": "export declare const modules: readonly unknown[];",
+    "Obsidian/orbit/src/modules/usage.ts": "export declare function usageBuild(parts: readonly unknown[], version: string): { version: string };",
+    "Obsidian/orbit/src/modules/config/finds.ts": "export const FINDS: readonly unknown[] = [];",
+    "Obsidian/orbit/src/modules/config/pages.ts": "export const PAGES: readonly unknown[] = [];",
     "Obsidian/orbit/src/ui/styles.css": ".orbit {color: red}",
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
     "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
+    "Obsidian/orbit/src/shared/guide/book.ts": readFileSync(new URL("../../src/shared/guide/book.ts", import.meta.url)),
     "Obsidian/orbit/src/kernel/brand.ts": readFileSync(new URL("../../src/kernel/brand.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/day.ts": readFileSync(new URL("../../src/shared/day.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
@@ -27,11 +32,14 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/day-of-work.ts": readFileSync(new URL("../kit/two-host/day-of-work.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/journeys.ts": readFileSync(new URL("../kit/two-host/journeys.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/seed.ts": readFileSync(new URL("../kit/two-host/seed.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/types.ts": readFileSync(new URL("../kit/two-host/types.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/app.ts": readFileSync(new URL("../e2e/app.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/hand.ts": readFileSync(new URL("../e2e/hand.ts", import.meta.url)),
-    "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
+    "Obsidian/orbit-collab-core/e2e/host.mjs": readFileSync(new URL("../../../orbit-collab-core/e2e/host.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
@@ -76,7 +84,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   const all = npm("test", /first batch failed/);
   assert.match(all, /ℹ tests 1\n[^]*ℹ 2 files in \d+ s: 1 red, 0 slow, 0 not judged/);
 
-  writeFileSync(join(dir, "manifest.json"), "{}");
+  writeFileSync(join(dir, "manifest.json"), pluginManifest);
   npm("build");
   const css = join(dir, "dist/styles.css");
   assert.match(readFileSync(css, "utf8"), /\.orbit/);

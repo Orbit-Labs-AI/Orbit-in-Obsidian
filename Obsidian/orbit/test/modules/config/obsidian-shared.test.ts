@@ -21,7 +21,7 @@ import {
   scrubSharedObject,
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
-import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
+import { drawRevertAppearancePart, drawSharedPart, mayChangeSharedObsidian, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -29,6 +29,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const apiToken = setting({
   id: "probe.apiToken",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("API token"),
   what: words("API token"),
@@ -40,6 +41,7 @@ const apiToken = setting({
 
 const gitPath = setting({
   id: "probe.gitPath",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Git path"),
   what: words("Git path"),
@@ -51,6 +53,7 @@ const gitPath = setting({
 
 const folderSetting = setting({
   id: "probe.folder",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Folder"),
   what: words("Folder"),
@@ -62,6 +65,7 @@ const folderSetting = setting({
 
 const localBinary = setting({
   id: "probe.binary",
+  agent: "may",
   feature: "config.no-secrets",
   name: words("Binary"),
   what: words("Binary"),
@@ -327,6 +331,11 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
   assert.equal(member.orbit.me.setting(keepOwnAppearance), false);
   assert.equal(JSON.parse(memberFiles.data.get(".obsidian/appearance.json")!).cssTheme, "TeamTheme");
   assert.equal(member.orbit.me.get(appearanceState, "here")?.overrides ?? null, null);
+  const dummyChange = { is: "create", key: "app.json", set: { kind: "config", content: "{}" }, other: () => null } as Parameters<typeof mayChangeSharedObsidian>[0];
+  assert.deepEqual(mayChangeSharedObsidian(dummyChange, { person: "lin", device: "d1", maintains: true, solo: false, now: 0, restores: false }), { yes: true });
+  assert.equal(mayChangeSharedObsidian(dummyChange, { person: "ann", device: "d2", maintains: false, solo: false, now: 0, restores: false }).yes, false);
+  assert.equal(mayChangeSharedObsidian(dummyChange, { person: "me", device: "d3", maintains: true, solo: true, now: 0, restores: false }).yes, false);
+
   stopMaint();
   stopMember();
   await maint.close();

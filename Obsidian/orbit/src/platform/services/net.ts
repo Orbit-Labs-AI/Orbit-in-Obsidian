@@ -235,7 +235,7 @@ export function createNetController(options: {
       return !switchStop.signal.aborted && isOnline();
     },
     async fetch(request, signal) {
-      const { status, headers, out } = await start(request, signal, true);
+      const { status, headers, out } = await start(request, signal, request.redirect !== "manual");
       return { status, headers, body: await collect(out) };
     },
     async open(request, signal) {
@@ -282,8 +282,9 @@ const phoneTransport: NetTransport = async (request, signal, follow) => {
     credentials: "omit",
     signal,
   });
-  if (guarded && (response.type === "opaqueredirect" || REDIRECT_CODES.has(response.status))) {
+  if (guarded && (response.type === "opaqueredirect" || request.redirect !== "manual" && REDIRECT_CODES.has(response.status))) {
     await response.body?.cancel();
+    if (request.redirect === "manual") throw new Refusal("invalid", { en: "The redirect destination is hidden.", zh: "无法查看跳转目标。" });
     if (!follow) throw elsewhereRefusal();
     throw new Refusal("failed", {
       en: "This address leads to another address. On a phone, Orbit does not follow it with a key or other private headers.",

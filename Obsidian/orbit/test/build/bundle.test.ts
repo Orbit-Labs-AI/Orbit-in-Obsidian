@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { partCaps } from "../../scripts/bundle-caps.ts";
-import { fixture, linkDependencies } from "./fixture.ts";
+import { fixture, linkDependencies, pluginManifest } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
 test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
@@ -43,6 +43,64 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
   assert.ok(main.length < 12_000, "repeated static text should be packed once");
 });
 
+test("packing saves bytes on short repeated values and preserves nested copies, keys, receivers and literal text", { tags: ["runtime.staged-startup"] }, async t => {
+  const special = "𠮷\u2028\u2029\u0000$& \` \\\\ \"\n离线同步\ud800";
+  const data = { nested: [{ text: special, list: ["first", "second"] }], truth: true, none: null };
+  const steps = Array.from({ length: 700 }, (_, i) =>
+    `x.longCounter += x?.readCounter("small value", ${i}) ?? 0;`).join("\n");
+  const input = {
+    "manifest.json": "{}",
+    "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
+      export function add(x) { ${steps} return x.longCounter; }
+      export function classify(x) {
+        switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
+      }
+      export function unusual() { return [{__proto__: {value: 2}}, [-0], [1,,3], {"a long property name": 1}]; }`,
+  };
+  const raw = fixture(t, input);
+  const root = fixture(t, {
+    ...input,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+  });
+  linkDependencies(root);
+  const baseline = (await compileBundle(raw)).files.get("main.js")!.length;
+  const { files, metafiles } = await compileBundle(root);
+  const main = files.get("main.js")!;
+  const charged = [...measureParts(metafiles[0]!).values()].reduce((total, part) => total + part.bytes, 0);
+  assert.ok(charged <= main.length && main.length - charged < 1_000, `charged ${charged} for ${main.length} emitted bytes`);
+  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const exports = {} as {
+    read(id: number): { id: number; data: typeof data; other: string };
+    add(x: unknown): number;
+    classify(x: unknown): string;
+    unusual(): [{ value: number }, [number], number[], Record<string, number>];
+  };
+  const module = { exports };
+  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const api = module.exports;
+  const first = api.read(1);
+  first.data.nested[0]!.list.push("changed");
+  first.data.nested[0]!.text = "changed";
+  assert.equal(JSON.stringify(api.read(2)), JSON.stringify({ id: 2, data, other: JSON.stringify(data) }));
+  const counter = { longCounter: 0, readCounter(key: string, i: number) {
+    assert.ok(this === counter);
+    assert.equal(key, "small value");
+    assert.equal(this.longCounter, i);
+    return 1;
+  } };
+  assert.equal(api.add(counter), 700);
+  assert.equal(api.classify("small value"), "untagged text with \\ and 𠮷");
+  assert.equal(api.classify(null), "");
+  const [proto, negative, hole, key] = api.unusual();
+  assert.equal(proto.value, 2);
+  assert.equal(Object.hasOwn(proto, "__proto__"), false);
+  assert.ok(Object.is(negative[0], -0));
+  assert.equal(1 in hole, false);
+  assert.equal(key["a long property name"], 1);
+  assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
+});
+
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
   assert.equal(isEntryPoint({ filename }, filename), true);
@@ -52,7 +110,18 @@ test("a script runs as the entry point even on Node without import.meta.main", (
   assert.equal(isEntryPoint({ filename, main: true }, ""), true);
 });
 
-test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
+test("a default bundle rejects the wrong plugin identity and malformed release versions", { tags: ["system.bundle-build"] }, async t => {
+  const manifest = JSON.parse(pluginManifest);
+  for (const change of [{ id: "orbit-personal" }, { name: "Other" }, { version: "" }, { version: "0.1.0-dev.01" }, { version: "0.2.0" }]) {
+    const dir = fixture(t, {
+      "manifest.json": JSON.stringify({ ...manifest, ...change }),
+      "src/main.ts": "export default 1",
+    });
+    await assert.rejects(buildPlugin(dir), /manifest\.json/, JSON.stringify(change));
+  }
+});
+
+test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", { tags: ["system.bundle-build"] }, async t => {
   const dir = fixture(t, {});
   const first = await buildPlugin();
   writePlugin(dir, first);
@@ -87,7 +156,7 @@ test("bundling the shared matcher stays within budget and carries verbatim third
     if (name.endsWith(".ts")) matchFiles[`src/shared/match/${name}`] = readFileSync(new URL(name, matchDir), "utf8");
   }
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "THIRD_PARTY_NOTICES.txt": readFileSync(new URL("../../THIRD_PARTY_NOTICES.txt", import.meta.url), "utf8"),
     "src/main.ts": 'export { createMatchIndex } from "./shared/match/index.ts";',
     ...matchFiles,
@@ -102,7 +171,7 @@ test("bundling the shared matcher stays within budget and carries verbatim third
 
 test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
       export { desktop } from "./platform/host.ts";`,
     "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
@@ -159,7 +228,7 @@ test("a desktop adapter and a worker that imports shared code need no extra file
 
 test("desktop imports use the host loader only when requested, not native import() in the plugin window", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'export { desktop } from "./platform/host.ts"',
     "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts")',
     "src/platform/desktop/os.ts": 'export const os = async () => (await import("node:os")).platform()',
@@ -177,7 +246,7 @@ test("desktop imports use the host loader only when requested, not native import
 
 test("the editor uses the host copies of CodeMirror and Lezer, not bundled copies", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'import "@codemirror/view"; import "@lezer/common"',
     "node_modules/@codemirror/view/index.js": 'throw new Error("duplicate view")',
     "node_modules/@lezer/common/index.js": 'throw new Error("duplicate parser")',
@@ -190,7 +259,7 @@ test("the editor uses the host copies of CodeMirror and Lezer, not bundled copie
 
 test("an optional UI stylesheet and its local imports become one syncable stylesheet", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'export default class Plugin {}',
     "src/ui/styles.css": '@import "./parts/button.css"; .orbit-tab { padding: 4px; }',
     "src/ui/parts/button.css": ".orbit-button { color: red; }",
@@ -206,7 +275,7 @@ test("an optional UI stylesheet and its local imports become one syncable styles
 test("an npm dependency cannot smuggle a Node or Electron import into the phone bundle", async t => {
   for (const name of ["node:fs", "fs/promises", "electron"]) {
     const root = fixture(t, {
-      "manifest.json": "{}",
+      "manifest.json": pluginManifest,
       "src/main.ts": 'import "outer";',
       "node_modules/outer/index.js": 'require("inner");',
       "node_modules/inner/index.js": `require("${name}");`,
@@ -267,7 +336,7 @@ test("worker shims verify pinned package versions and fail closed on missing fil
   }
 
   const baseFixture = (files: Record<string, string>) => fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": "export default class {}",
     ...files,
   });

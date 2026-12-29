@@ -142,7 +142,7 @@ export const places = {
   github: ["connection"],
   identity: [],
   team: ["rules", "team-ways"],
-  maintenance: ["usage"],
+  maintenance: ["usage", "tools"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type PageId = keyof typeof places;
@@ -153,7 +153,7 @@ export type As = "sentences" | "lines" | "checks";
 
 export interface GroupPartRef {
   readonly part: string;
-  readonly after: string;
+  readonly after?: string;
 }
 
 export interface Group {
@@ -297,6 +297,7 @@ export interface PartData {
   /** Its state in a few words, for the list of pages. */
   readonly tells?: (here: Workspace) => Name;
   readonly warns?: () => boolean;
+  readonly warnsWhenWaiting?: true;
   readonly when?: When;
 }
 
@@ -427,6 +428,7 @@ export interface TabPage {
 export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
+  readonly features?: readonly string[];
   readonly rows: readonly (TabRow | TabPage)[];
 }
 

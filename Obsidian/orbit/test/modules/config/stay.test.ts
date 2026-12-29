@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, pageIds, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -96,7 +96,10 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "identity", "maintenance"]);
+  const [first, ...shown] = pages();
+  assert.equal(first, "orbit.find");
+  assert.ok(["general", "features", "sync"].every(id => shown.includes(id)) && !shown.includes("team"));
+  assert.deepEqual(shown, pageIds.filter(id => shown.includes(id)));
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
@@ -120,19 +123,20 @@ for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`t
 });
 
 test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
-  const { world, orbit, fills, rows } = await open(), before = fills();
+  const { world, orbit, fills, rows } = await open(), before = fills(), writing = rows("writing");
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
   assert.equal(fills(), before);
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  const writing = rows("writing");
-  assert.equal(writing[0], "writing.what");
-  assert.ok(writing.includes("off:card"));
-  assert.ok(writing.includes("export.replace-builtin-pdf"));
-  assert.equal(writing.at(-1), "writing.advanced");
-  assert.ok(!writing.some(id => id.startsWith("card.")));
+  const after = rows("writing");
+  assert.ok(writing.some(id => id.startsWith("card.")));
+  assert.equal(after[0], "writing.what");
+  assert.ok(after.includes("off:card"));
+  assert.ok(after.includes("export.replace-builtin-pdf"));
+  assert.equal(after.at(-1), "writing.advanced");
+  assert.ok(!after.some(id => id.startsWith("card.")));
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };

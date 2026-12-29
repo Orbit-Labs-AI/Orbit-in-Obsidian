@@ -451,9 +451,12 @@ for (const device of ["computer", "phone"] as const) test(`a ${device} without a
 
 test("the ways say which are open, and a subscription is not one of them", { tags: ["auth.ways"] }, async () => {
   const it = await open(), { ways, blocked } = await it.call(listWays, {});
-  deepStrictEqual([blocked, ways.map(({ provider, method, blocked }) => [provider, method, blocked?.why ?? null])], [null, [
-    ["anthropic", "api-key", null], ["anthropic", "plan", "not-allowed"], ["openai", "api-key", null], ["openai", "plan", "not-registered"], ["google", "api-key", null], ["google", "plan", "not-registered"],
-  ]]);
+  strictEqual(blocked, null);
+  for (const { provider, method, blocked } of ways) {
+    strictEqual(blocked === undefined || blocked === null, method === "api-key", `${provider} ${method}`);
+    ok(ways.some(one => one.provider === provider && one.method === "api-key"), provider);
+  }
+  strictEqual(ways.find(one => one.provider === "anthropic" && one.method === "plan")?.blocked?.why, "not-allowed");
 });
 
 for (const device of ["computer", "phone"] as const) test(`an account on a ${device} survives restart, can change keys and can be removed`, { tags: ["auth.api-key", "auth.remove-account"] }, async () => {

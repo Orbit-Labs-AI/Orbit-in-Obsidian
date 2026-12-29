@@ -117,6 +117,9 @@ class Live {
   }
 }
 
+const needsUpdate = (reason: string) => reason.includes("newer");
+const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
+
 export class Unopened extends Refusal {
   readonly collection: string;
   constructor(collection: string) {
@@ -126,6 +129,9 @@ export class Unopened extends Refusal {
 }
 
 export class Store {
+  readonly #onAside: ((count: number, newer: boolean) => void) | undefined;
+  #aside = 0;
+  #newer = false;
   readonly #host: Host;
   readonly #work: Work;
   readonly #news: News;
@@ -245,12 +251,13 @@ export class Store {
   #isHeld: (id: string) => boolean = () => false;
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number, newer: boolean) => void) {
     this.person = person;
     this.#host = host;
     this.#work = work;
     this.#news = news;
     this.#stop = stop;
+    this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined);
   }
@@ -383,6 +390,18 @@ export class Store {
       }
       this.#began = this.ready = true;
       this.#tell();
+      if (this.#onAside) {
+        let count = 0, newer = false;
+        for (const [, reason] of this.log.reported) {
+          count += asideLines(reason).length;
+          newer ||= needsUpdate(reason);
+        }
+        if (count !== this.#aside || newer !== this.#newer) {
+          this.#aside = count;
+          this.#newer = newer;
+          void this.#work.watch("store.aside", () => this.#onAside?.(count, newer));
+        }
+      }
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
       if (startup) this.#schedulePrivateFileSweep();
     });
@@ -912,11 +931,10 @@ export class Store {
   async health(): Promise<Health> {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = [...unread, ...this.#deviceUnread].flatMap(([path, reason]) => {
-      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : needsUpdate(reason) ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
       const mine = path.startsWith("private/");
-      const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
       const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
-      return lines.map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
+      return asideLines(reason).map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
     });
     const absent = [...new Set(missing)].map(act => {
       const waiting = this.#order.waiting.get(act);

@@ -481,6 +481,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly holdDraft?: () => () => void;
   readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;

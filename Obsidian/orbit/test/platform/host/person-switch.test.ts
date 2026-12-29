@@ -331,6 +331,7 @@ async function openSeat(
       if (previous) await previous.close();
       if (closed || serial !== myTurn) return;
       currentWindow = start(app, coreModules, {}, words => { said.push(words.en); }, {
+        version: "0.1.0-dev.24",
         language: () => "en",
         device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, clock: createFakeClock(),
         restart: () => { startOnce(); },
