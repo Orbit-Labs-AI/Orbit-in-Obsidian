@@ -53,9 +53,11 @@ export class Tx {
   #private: boolean | undefined;
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
+  readonly #saved: (() => void)[];
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, via = "window") {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], via = "window") {
     this.#shared = shared;
+    this.#saved = saved;
     this.#store = store;
     this.by = by;
     this.via = via;
@@ -68,6 +70,7 @@ export class Tx {
     this.#read = read;
   }
 
+  onSaved(fn: () => void): void { this.#check(); this.#saved.push(fn); }
   readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();

@@ -444,7 +444,7 @@ export class Store {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false): Promise<Act> {
+  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: () => void): Promise<Act> {
     if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
       throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
     const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
@@ -466,9 +466,9 @@ export class Store {
     const solo = mine && this.log.privacy.owner === undefined;
     const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(solo && { solo: this.log.soloGroup() }),
       ...(solo && this.log.groups.size > 1 && { link: { author: this.person, groups: [...this.log.groups] } }) };
-    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
+    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal, onSaved) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
-      if (!local) { this.#receive(act, false, mine); this.#tell(); }
+      if (!local) { onSaved?.(); this.#receive(act, false, mine); this.#tell(); }
       else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
       return act;
     }).finally(() => {
@@ -477,7 +477,7 @@ export class Store {
     for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
     return saved;
   }
-  async #draft(act: Act, name: string, signal?: AbortSignal): Promise<Act> {
+  async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: () => void): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
       if (this.#unavailable.has(name)) throw new Refusal("failed", {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
@@ -493,6 +493,7 @@ export class Store {
       const isSettings = name === "config.device-settings";
       const written = isSettings ? body.slice(0, -1) + `,"sum":"${(await this.#host.hash(body)).slice(0, 20)}"}` : body;
       await writeWhole(this.#host.local, "kernel/device." + name, written);
+      onSaved?.();
       if (isSettings) {
         const backup = "kernel/backup/device." + name;
         await writeWhole(this.#host.local, backup, written).catch(error => this.#work.report(backup, error));

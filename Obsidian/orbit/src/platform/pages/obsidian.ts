@@ -7,6 +7,7 @@ import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
 import { deviceClashes, pagesModule } from "./clash.ts";
 import { pages, type PageChange, type Pages, type pageChanged } from "./contract.ts";
+import { deviceJournal } from "./journal.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];
@@ -43,12 +44,14 @@ export function createObsidianPages(options: {
   const { storage, ...rest } = options;
   const lifetime = new AbortController();
   const clashes = deviceClashes(storage);
+  const journal = deviceJournal(storage);
   const controller = createPagesAdapter({
     ...rest,
     mobile: Platform.isMobile,
     clock: clock(window, document, lifetime.signal, Platform.isMobile),
     signal: lifetime.signal,
     clashes,
+    journal,
     keptAside: tellKept,
     outlived: tellOutlived,
     markdownViewClass: MarkdownView as unknown as abstract new (...args: never[]) => unknown,
