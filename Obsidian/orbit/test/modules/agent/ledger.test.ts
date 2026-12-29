@@ -184,6 +184,21 @@ for (const how of ["below", "instead"] as const) for (const pane of [false, true
   assert.equal(await undo(), null);
 });
 
+test("an existing paragraph cannot stand in for the last block of a longer answer", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.words = "Approved.\n\nNo objections.";
+  desk.notes.files.set(NOTE, NOW + "\n## Another\n\nNo objections.\n\nThe other record.\n");
+  const sent = await desk.askNote();
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.ok(undo);
+  const changed = desk.text.replace("No objections.\n\nNobody has paid yet.\n\n## Another\n\n", "");
+  assert.notEqual(changed, desk.text);
+  desk.notes.files.set(NOTE, changed);
+  await assert.rejects(desk.soon(undo(desk.orbit.press())), refused("changed"));
+  assert.equal(desk.text, changed);
+});
+
 test("a private replacement interrupted during a press always has just one warning", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const outcomes = new Set<string>();
   for (let left = 0; left < 60; left++) {

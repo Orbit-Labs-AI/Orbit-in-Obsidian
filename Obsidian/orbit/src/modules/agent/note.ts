@@ -78,9 +78,16 @@ const inWords = (error: unknown, moved?: Words): unknown => {
 };
 
 type Block = Passage["parts"][number];
-const matches = (blocks: readonly Block[], texts: readonly string[]): number[] =>
-  blocks.flatMap((_, i) => texts.every((text, j) => blocks[i + j]?.text === text) ? [i] : []);
-const side = (blocks: readonly Block[]) => blocks.length && digest(JSON.stringify(blocks.map(block => block.text)));
+function uniqueRun(blocks: readonly Block[], texts: readonly string[]): number | undefined {
+  const own = new Set(texts), first = blocks.findIndex(block => own.has(block.text));
+  if (first < 0 || blocks.slice(first + texts.length).some(block => own.has(block.text))) return;
+  return texts.every((text, i) => blocks[first + i]?.text === text) ? first : undefined;
+}
+function edges(blocks: readonly Block[], at: number | undefined, count: number) {
+  if (at === undefined) return null;
+  const words = blocks.map(block => block.text), last = at + count;
+  return { left: digest(JSON.stringify(words.slice(0, at || last + 1))), right: digest(JSON.stringify(words.slice(last < words.length ? last : Math.max(0, at - 1)))) };
+}
 
 async function undoing(run: Speaker, file: string, { version: since, back }: NoteWritten): Promise<Undo> {
   const full = async (caller: Speaker) => {
@@ -89,17 +96,17 @@ async function undoing(run: Speaker, file: string, { version: since, back }: Not
   };
   const [only, more] = back, own = only?.at && !more && await reading(run, file, only.at, since), original = await full(run);
   const texts = own && own.version === since ? own.parts.map(part => part.text) : [];
-  const [first, twin] = texts.length && original.version === since ? matches(original.blocks, texts) : [];
-  const left = side(original.blocks.slice(0, first)), right = side(original.blocks.slice((first ?? 0) + texts.length));
+  const first = original.version === since ? uniqueRun(original.blocks, texts) : undefined;
+  const was = edges(original.blocks, first, texts.length);
   return async caller => {
     const check = async (since: string, edits: NoteEdit[]) => {
       await caller.call(patchNote, { file, since, edits, dryRun: true });
-      return { file, since, edits, original: twin === undefined ? texts : [] };
+      return { file, since, edits, original: first === undefined ? [] : texts };
     };
     try { return await check(since, [...back]); }
     catch (error) { if (!(error instanceof Refusal && error.code === "unsure")) throw inWords(error, stays); }
-    const { version, blocks } = await full(caller), [at, other] = first !== undefined && twin === undefined ? matches(blocks, texts) : [];
-    if (at === undefined || other !== undefined || !((left && side(blocks.slice(0, at)) === left) || (right && side(blocks.slice(at + texts.length)) === right))) throw new Refusal("changed", stays);
+    const { version, blocks } = await full(caller), at = uniqueRun(blocks, texts), now = edges(blocks, at, texts.length);
+    if (!was || !now || at === undefined || was.left !== now.left && was.right !== now.right) throw new Refusal("changed", stays);
     return check(version, blocks.slice(at, at + texts.length).map(({ at }, i) => i || only!.do === "remove" ? { do: "remove", at } : { ...only!, at }));
   };
 }
@@ -120,7 +127,8 @@ export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, 
     const { out } = await run.call(getBlocks, { file, budget: MOST });
     if (out.version === to.since) return false;
     if (!to.original.length || out.next || out.blocks.some(part => part.cut)) return null;
-    return matches(out.blocks, to.original).length === 0;
+    if (uniqueRun(out.blocks, to.original) !== undefined) return false;
+    return out.blocks.some(block => to.original.includes(block.text)) ? null : true;
   };
   return {
     allows: [getBlocks, keepIntent, patchNote],
