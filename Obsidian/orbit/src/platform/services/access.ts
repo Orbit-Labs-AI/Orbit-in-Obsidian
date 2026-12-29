@@ -203,6 +203,7 @@ export class DeviceAccess {
   processes(service: Processes): Bound<Processes> {
     return { for: who => {
       const permission = rule(who).processes;
+      let firstProbe = true, gitOnly = false;
       const scope = (path: string, stop: AbortSignal, scan: boolean) => {
         if (!permission || permission === deviceAccess.forge.processes) throw closed();
         if (scan && who.pressed && who.operation === "agent.scan-programs") return this.#scope(who, stop);
@@ -212,11 +213,15 @@ export class DeviceAccess {
         ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
           if (permission === deviceAccess.forge.processes) {
-            if (!isForgeCredentialProbe(command)) throw closed();
-            if (!this.#forgeBlocked && !who.by.agent && who.pressed && who.operation === "forge.change-account") {
-              return service.run(command, AbortSignal.any([this.#scope(who, stop), this.#forgeSignIn.signal]));
-            }
-            return service.run(command, this.#scope(who, stop, permission));
+            if (who.by.agent || this.#forgeBlocked || !isForgeCredentialProbe(command)) throw closed();
+            if (this.#active.has(permission)) return service.run(command, this.#scope(who, stop, permission));
+            const signal = this.#scope(who, stop);
+            if (!who.pressed || who.operation !== "forge.change-account") throw closed();
+            const gh = command.program === "gh" || command.program === "gh.exe";
+            if (firstProbe ? !who.takePress() : !gitOnly || gh) throw closed();
+            firstProbe = false;
+            gitOnly = gh;
+            return service.run(command, AbortSignal.any([signal, this.#forgeSignIn.signal]));
           }
           const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
             && !command.env && !command.input && !command.cwd;

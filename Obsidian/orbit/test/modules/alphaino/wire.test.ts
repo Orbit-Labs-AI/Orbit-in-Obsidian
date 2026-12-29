@@ -25,7 +25,7 @@ const forbid = operation({
   what: { zh: "不许某人使用一个操作，或不让 Agent 看到一条记录。", en: "Keeps an operation from somebody, or a record from the agent." },
   input: shape({ who, what: text(400) }), writes: [writes(rules, { create: true })], says: () => "rule",
 });
-const guarded = contract({ id: "access", guards: true, collections: [rules], operations: { forbid } });
+const guarded = contract({ id: "test-access", guards: true, collections: [rules], operations: { forbid } });
 const access: Module = { of: guarded, load: async () => ({ default: implement(guarded, context => {
   const isKept = (from: "agent" | "person", what: string): boolean => [...context.all(rules)].some(rule => rule.who === from && rule.what === what);
   return {
