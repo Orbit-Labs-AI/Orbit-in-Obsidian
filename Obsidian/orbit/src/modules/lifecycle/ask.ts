@@ -1,10 +1,9 @@
 import { impact, openPreview, ownWays, type OwnWay } from "../../contracts/lifecycle.ts";
 import type { Context, Stop } from "../../kernel/index.ts";
 
-let seq = 0;
-
 export function watchOwnWays(context: Context): Stop {
   if (!context.has(ownWays)) return () => {};
+  let seq = 0;
   return context.use(ownWays).watch((way: OwnWay, signal: AbortSignal): Promise<"mine" | "go on"> => {
     if (signal.aborted || !way.paths.length) return Promise.resolve("go on");
     return new Promise<"mine" | "go on">(resolve => {
