@@ -23,6 +23,7 @@ type DecisionChange =
 export function mayChangeDecision(change: DecisionChange, by: By & { solo?: boolean; maintains?: boolean }): May {
   const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
   const yes = { yes: true } as const;
+  if (!by.solo && (!by.person.trim() || by.person === "unknown")) return denied("unknown-person");
   if (change.is === "create") {
     const { set } = change;
     if (set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
@@ -31,6 +32,11 @@ export function mayChangeDecision(change: DecisionChange, by: By & { solo?: bool
     const personal = field === "ballots" || field === "objections";
     if (by.agent && field !== "archived" && (personal || field === "applied" || field === "same" || field === "outcome" || row.outcome ||
       row.asked && !["points", "background", "related", "follows", "priority"].includes(field))) return denied("decided");
+    if (change.is === "change" && field === "outcome" && change.new && !by.solo) {
+      const tie = typeof change.new === "object" && "tie" in change.new && change.new.tie;
+      if (tie) return breakerOf(row) === by.person ? yes : denied("tied");
+      if (ownerOf(row) !== by.person && !by.maintains) return denied("not-owner");
+    }
     if (personal) {
       if (field === "ballots" && !eligible(row, by.person)) return denied("not-a-voter");
       if (change.is === "change" && change.new && typeof change.new === "object") {
@@ -124,6 +130,10 @@ function checkRules(row: Decision, team: boolean) {
     row.voters.length && row.quorum && row.quorum > row.voters.length) refuse("voting-rules");
 }
 
+function ruleChanges(row: Decision, { voters, ...config }: Change["rules"] = {}) {
+  return { ...config, ...voters && { voters: { remove: row.voters, add: voters } } };
+}
+
 function ready(row: Decision, now: string) {
   if (row.options.length < 2) refuse("two-options");
   if (row.closes && Date.parse(row.closes) <= Date.parse(now)) refuse("past");
@@ -132,6 +142,7 @@ function ready(row: Decision, now: string) {
 
 function active(tx: Tx, key: DecisionKey, wording?: string) {
   const row = tx.need(decisions, key);
+  if (!tx.by.person.trim() || tx.by.person === "unknown") refuse("unknown-person");
   if (row.archived) refuse("archived");
   if (blocked(row)) refuse("competing");
   if (wording !== undefined && wordingOf(row) !== wording) refuse("reworded");
@@ -177,10 +188,11 @@ export function writes(device: string, team: boolean): Writes {
       tx.change(decisions, decision, { objections: words.trim() ? { words: words.trim(), answer: answerId(row, current.outcome) } : null });
       return said(decision);
     },
-    startVote(tx, { decision, closes }) {
+    startVote(tx, { decision, closes, rules, review }) {
       const row = owned(tx, active(tx, decision));
       if (row.asked || row.outcome) refuse("not-voting");
-      tx.change(decisions, decision, { asked: tx.now, ...closes !== undefined && { closes: until(closes) } });
+      if (review !== undefined && row.$.revision !== review) refuse("changed");
+      tx.change(decisions, decision, { ...ruleChanges(row, rules), asked: tx.now, ...closes !== undefined && { closes: until(closes) } });
       ready(tx.need(decisions, decision), tx.now);
       return said(decision);
     },
@@ -218,9 +230,8 @@ export function writes(device: string, team: boolean): Writes {
     updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
       const row = owned(tx, editable(tx, key, team));
       if (team && row.asked && (set?.question !== undefined || set?.reason !== undefined || options || rules || closes !== undefined)) refuse("not-voting");
-      const { voters, ...config } = rules ?? {};
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
-      const patch = { ...set, ...config, ...voters && { voters: { remove: row.voters, add: voters } }, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
+      const patch = { ...set, ...ruleChanges(row, rules), ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
       authorize(tx, next, team, { before: row, patch });

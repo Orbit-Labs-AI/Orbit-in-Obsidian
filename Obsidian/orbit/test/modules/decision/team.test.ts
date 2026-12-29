@@ -4,9 +4,11 @@ import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, getDecision, objectToDecision, reopenDecision, reword,
   startVote, turned, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
+import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import type { Of, Operation, Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { ballotWriter } from "../../../src/modules/decision/team.ts";
 import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -124,6 +126,26 @@ test("voters, owners and agents do not inherit each other's rights, including in
   await assert.rejects(world.finish(agent.call(vote, { decision, wording: shown.wording, options: [shown.options[0]!.id] }, { expect: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(conclude, { decision, wording: shown.wording, review: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(updateDecision, { decision, closes: "2028-01-01" }, { expect: shown.revision })), only("decided|not-voting"));
+});
+
+test("undo cannot substitute another voter or let a maintainer decide for the tie-breaker", { tags: ["decision.rights","decision.tie-breaker"] }, async () => {
+  const { a, b, start, meet, decision } = await desk({ tieBreaker: "bob" });
+  await start();
+  await a.cast(0);
+  await b.cast(1);
+  await meet();
+  const before = a.me.get(decisions, decision)!;
+  const may = (person: string, field: "ballots" | "objections" | "outcome", value: unknown, maintains = false) =>
+    mayChangeDecision({ is: "change", before, field, new: value, other: () => null }, { person, maintains }).yes;
+  assert.equal(may("ann", "ballots", { ann: before.ballots.ann }), false);
+  assert.equal(may("bob", "ballots", { ann: before.ballots.ann }), true);
+  assert.equal(may("bob", "objections", { ann: { words: "No", answer: "a" } }), false);
+  const answer = { tie: true, options: [before.options[0]!.id], wording: (await a.get()).wording };
+  assert.equal(may("bob", "outcome", answer), true);
+  assert.equal(may("ann", "outcome", answer), false);
+  assert.equal(may("carol", "outcome", answer, true), false);
+  assert.equal(may("bob", "outcome", { ...answer, tie: false }), false);
+  assert.equal(may("unknown", "objections", {}), false);
 });
 
 test("several choices and own words count once per voter; the owner settles an open answer and can reopen it", { tags: ["decision.own-answer","decision.outcome"] }, async () => {
@@ -277,6 +299,87 @@ test("the owner can record a reason and day after an automatic result but cannot
   assert.equal(done.reason, "Faster");
   assert.equal(done.again, "2027-12-31");
   assert.equal(done.earlier, null);
+});
+
+test("starting from the draft applies only the rules and wording the owner saw", { tags: ["decision.start-end","decision.voters"] }, async () => {
+  const { a, decision } = await desk();
+  const initial = await a.get();
+  await a.call(updateDecision, { decision, set: { question: "Different press?" } });
+  await assert.rejects(a.call(startVote, { decision, review: initial.revision }), only("changed"));
+  const seen = await a.get();
+  await a.call(startVote, { decision, review: seen.revision, rules: { voters: ["bob"], quorum: 1, several: true, own: true, tieBreaker: "bob" } });
+  const info = (await a.get()).poll!;
+  assert.equal(info.canVote, false);
+  assert.equal(info.tieBreaker, "bob");
+  assert.equal(info.several, true);
+  assert.deepEqual(info.missing, ["bob"]);
+});
+
+test("quick choices during a save keep the last change, and do not replay it over a different vote from sync", { tags: ["decision.vote","decision.conflict"] }, async () => {
+  const { a, start, open, meet, decision } = await desk();
+  await start();
+  const remote = await open("ann");
+  await meet(a, remote);
+  let confirm = Promise.withResolvers<void>();
+  const cast = ballotWriter(a.me, async (step, event) => {
+    await confirm.promise;
+    return a.call(step.by, step.input, { ...step.expect && { expect: step.expect }, press: event as ReturnType<typeof a.orbit.press> });
+  });
+  const row = () => a.me.get(decisions, decision)!;
+  const pick = (n: number) => cast(row(), [row().options[n]!.id], "", a.orbit.press());
+  const first = pick(1);
+  await pick(0);
+  await pick(1);
+  confirm.resolve();
+  await first;
+  assert.equal(row().ballots.ann!.length, 1);
+  confirm = Promise.withResolvers<void>();
+  const second = pick(0);
+  await pick(1);
+  confirm.resolve();
+  await second;
+  assert.equal(row().ballots.ann!.length, 3);
+  assert.equal(row().ballots.ann!.at(-1)!.options[0], row().options[1]!.id);
+  await meet(a, remote);
+  confirm = Promise.withResolvers<void>();
+  const third = pick(0);
+  await pick(1);
+  await remote.cast(0);
+  await meet(a, remote);
+  confirm.resolve();
+  await assert.rejects(third, only("changed"));
+  assert.equal(row().ballots.ann!.at(-1)!.options[0], row().options[0]!.id);
+});
+
+test("the team dialog names the phase, shows automatic outcomes and reserves management for the owner", { tags: ["decision.details","decision.state"] }, async () => {
+  const { a, b, decision, world, start } = await desk({ closes: "2026-12-30T00:00:00.000Z" });
+  const watch = async (member: typeof a) => {
+    let page: ItemCode | undefined;
+    member.me.items(items, all => { page = all.find(item => item.id === "decision.item")?.code; });
+    await world.run();
+    const frames: ItemNow[] = [];
+    page!.watch(decision, member.me, frame => frames.push(frame));
+    await world.run();
+    return () => {
+      const shown = frames.at(-1)!;
+      assert.ok(shown.fate === "here");
+      return shown;
+    };
+  };
+  const owner = await watch(a), voter = await watch(b);
+  assert.equal(owner().state.words.en, "Draft");
+  assert.equal(voter().steps.length, 0);
+  assert.ok(voter().mayNot.includes("question"));
+  await start();
+  assert.equal(voter().state.words.en, "Voting");
+  assert.ok(owner().mayNot.includes("question"));
+  await a.cast(0);
+  await world.run(Date.parse("2026-12-30T00:00:00.000Z") + 30);
+  assert.equal(owner().state.words.en, "Counting");
+  await world.run(world.now + 120_000);
+  assert.equal(owner().state.words.en, "Decided");
+  assert.equal(owner().lines[0]!.with?.["words"], "A");
+  assert.ok(owner().steps.some(s => s.id === "reopen"));
 });
 
 test("quorum extends three times with a counting interval, then the owner is asked", { tags: ["decision.more-time","decision.counted"] }, async () => {

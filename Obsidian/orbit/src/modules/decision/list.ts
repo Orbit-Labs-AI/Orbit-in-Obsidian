@@ -1,4 +1,4 @@
-import { createDecision, decisionStates, listDecisions } from "../../contracts/decision.ts";
+import { createDecision, decisionStates, listDecisions, turned } from "../../contracts/decision.ts";
 import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
 import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -10,6 +10,10 @@ const title: Words = ["决策", "Decisions"];
 const tabs = [
   { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
 ] as const;
+const teamGroups = [
+  { id: "draft", name: pair(decisionStates.draft) }, { id: "open", name: ["投票中", "Voting"] },
+  ...(["counting", "tie", "unanswered", "incomplete"] as const).map(id => ({ id, name: pair(decisionStates[id]) })),
+] as const;
 const groups = [
   { id: "open", name: pair(decisionStates.open) }, { id: "due", name: ["该再看一次", "Look again"] },
   { id: "decided", name: pair(decisionStates.decided) }, { id: "replaced", name: pair(decisionStates.replaced) },
@@ -18,6 +22,8 @@ const groups = [
 export const listView: Draw = (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(title);
+    const tick = state(0);
+    stay.on(turned, () => { tick.value++; });
     const search = state(""), tab = state("current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
     const create = async ({ event }: From) => {
@@ -25,9 +31,10 @@ export const listView: Draw = (screen, stay) => {
       catch (error) { failure.value = why(error); }
     };
     surface.life.effect(() => { search.value; tab.value; after.value = ""; });
-    const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => ({
-      search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value },
-    }));
+    const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => {
+      tick.value;
+      return { search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value } };
+    });
     return () => {
       const page = result.value.value, rows = page?.decisions ?? [];
       const error = result.error.value ? why(result.error.value) : failure.value;
@@ -36,7 +43,8 @@ export const listView: Draw = (screen, stay) => {
         controls: [h(Segmented, { label: title, options: tabs, value: tab }), h(TextField, { label: ["查找决策", "Find decisions"], value: search })],
       }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
-        group: row => row.due ? "due" : row.state, groups,
+        group: row => row.due ? "due" : row.state,
+        groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
         more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : null,
         facts: [{ id: "when", name: ["日期", "Date"], width: 120, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;

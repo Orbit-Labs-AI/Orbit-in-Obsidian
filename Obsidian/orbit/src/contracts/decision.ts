@@ -112,6 +112,7 @@ export const decisionRefusals = {
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
+  "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
   changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Review it before confirming." },
   "clock-ahead": { zh: "一张选票的时间过早，请检查设备时间。", en: "A voter's clock is too far ahead. Check the time before closing." },
@@ -137,6 +138,7 @@ const newOption = shape({
 const rules = {
   several: maybe(f.several), own: maybe(f.own), majority: maybe(f.majority), quorum: f.quorum, voters: maybe(f.voters), tieBreaker: f.tieBreaker,
 };
+const draftRules = maybe(shape({ ...rules, quorum: maybe(orNull(whole(1, 1_000))), tieBreaker: maybe(orNull(person)) }), { zh: "草稿的投票规则", en: "The voting rules for a draft" });
 export const createDecision = operation({
   id: "decision.create", feature: "decision.create", does: "write", agent: "may",
   name: { zh: "记录问题", en: "Record a question" },
@@ -165,7 +167,7 @@ export const updateDecision = operation({
   },
   input: shape({
     decision: it,
-    rules: maybe(shape({ ...rules, quorum: maybe(orNull(whole(1, 1_000))), tieBreaker: maybe(orNull(person)) }), { zh: "草稿的投票规则", en: "The voting rules for a draft" }),
+    rules: draftRules,
     set: maybe(patch(decisions, ["question", "background", "reason", "again", "priority", "related", "follows", "replaces"])),
     closes: maybe(orNull(until), { zh: "日期或时刻；null 去掉截止时间", en: "A day or a moment; null takes the deadline away" }),
     options: maybe(shape({
@@ -210,8 +212,8 @@ export const reword = operation({
 export const startVote = operation({
   id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "asks",
   name: { zh: "开始投票", en: "Start the vote" }, what: { zh: "把草稿交给大家投票，投票人随即看到。", en: "Opens a draft for votes. The voters see it at once." },
-  input: shape({ decision: it, closes: maybe(orNull(either(day(), moment()))) }), output: written,
-  writes: [writes(decisions, { fields: ["asked", "closes"] })],
+  input: shape({ decision: it, review: maybe(review), rules: draftRules, closes: maybe(orNull(either(day(), moment()))) }), output: written,
+  writes: [writes(decisions, { fields: ["asked", "closes", "voters", "quorum", "tieBreaker", "several", "own", "majority"] })],
   refuses: refuses("two-options", "past"), says: saysOf({ zh: "开始投票", en: "Start the vote" }),
 });
 export const vote = operation({

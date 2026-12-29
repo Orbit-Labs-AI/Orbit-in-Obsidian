@@ -1,5 +1,5 @@
 import {
-  archiveDecision, decisionFields, decisionStates, decisions, deleteDecision, reopenDecision, restoreDecision, standing, updateDecision,
+  archiveDecision, decisionFields, decisionStates, decisions, deleteDecision, reopenDecision, restoreDecision, standing, turned, updateDecision,
   type Decision, type DecisionKey,
 } from "../../contracts/decision.ts";
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step } from "../../contracts/detail.ts";
@@ -8,6 +8,7 @@ import { screens } from "../../ui/index.ts";
 import type { Context, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
+import { ownerOf, poll, type Poll } from "./poll.ts";
 import { options } from "./options.ts";
 import { answer, links, stateOf, waiting } from "./read.ts";
 
@@ -16,15 +17,17 @@ const remove = { zh: "移除关联", en: "Remove link" };
 const restore = { zh: "恢复", en: "Restore" };
 const restored = { zh: "已恢复", en: "Restored" };
 
-function steps(row: Decision, deleted: boolean, stay: Stay): Step[] {
+function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null): Step[] {
+  if (current && current.owner !== stay.me) return [];
+  const decided = !!(current ? current.outcome : standing(row));
   const { key, $: { revision } } = row, item = seen(row), which = { decisions: [key] }, steps: Step[] = [];
   if (deleted || row.archived) steps.push({ id: "restore", name: restore, after: restored, item, icon: "archive-restore", act: () => act(restoreDecision, which, [revision]) });
   if (deleted) return steps;
   if (!row.archived) {
-    if (standing(row)) steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key }, [revision]) });
+    if (decided || current?.state === "tie" || current?.state === "unanswered") steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key }, [revision]) });
     steps.push({ id: "archive", name: { zh: "归档", en: "Archive" }, item, icon: "archive", after: decisionFields.archived, rare: true, act: () => act(archiveDecision, which, [revision]) });
   }
-  const frees = row.archived || standing(row) ? [] : waiting(stay, key).filter(one => !one.archived && !closed(one));
+  const frees = row.archived || decided ? [] : waiting(stay, key).filter(one => !one.archived && !closed(one));
   steps.push({
     id: "delete", name: { zh: "删除", en: "Delete" }, item, icon: "trash-2", rare: true, destroys: true,
     after: { zh: "已移到回收站", en: "Moved to the trash" },
@@ -41,6 +44,10 @@ function follow(stay: Stay, tell: () => void) {
 }
 
 export function page(context: Context): ItemCode {
+  const team = context.workspace.kind === "team";
+  const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
+  const watchers = new Map<DecisionKey, Set<() => void>>();
+  context.hear(turned, ({ decision }) => { for (const tell of watchers.get(decision) ?? []) tell(); });
   const rows = (make: (row: Decision, stay: Stay) => Row[]): PartCode => ({
     rows: (item, stay, show) => follow(stay, () => {
       const row = stay.get(decisions, item as DecisionKey);
@@ -55,48 +62,60 @@ export function page(context: Context): ItemCode {
         const at = ++generation, fate = stay.fate(decisions, key), gone = fate === "deleted";
         const row = gone ? context.deleted(decisions, key) : stay.get(decisions, key);
         if (!row) { show({ fate: fate === "on-its-way" ? fate : "unknown" }); return; }
-        const { question, priority, closes, again, archived, $: { open, revision } } = row;
-        const after = links(stay.all(decisions)).get(key) ?? [], state = stateOf(row, !!after.length);
-        const words = archived ? decisionFields.archived : decisionStates[state], mark = state === "open" ? "todo" : "done";
+        const { question, priority, again, archived, $: { open, revision } } = row;
+        const current = team ? poll(row, stay, context.now()) : null;
+        const after = links(stay.all(decisions)).get(key) ?? [], state = !after.length && current ? current.state : stateOf(row, !!after.length);
+        const outcome = current ? current.outcome : standing(row);
+        const words = archived ? decisionFields.archived : current && state === "open" ? { zh: "投票中", en: "Voting" } : decisionStates[state];
+        const mark = state === "replaced" ? "canceled" : outcome ? "done" : state === "counting" ? "waiting" : "todo";
+        const closes = current?.closes ?? row.closes;
         const values = { question, priority: priority === "none" ? null : priority, closes: closes && localDay(closes), again, options: row.options, reason: row.reason.length, background: row.background.length };
         const read = async (name: "reason" | "background") => row[name].length ? (gone ? context : stay).text(decisions, key, name) : { text: "", revision };
         const [reason, background] = await Promise.all([state === "open" && !gone && !archived ? { text: "", revision } : read("reason"), read("background")]);
         if (at !== generation || stay.signal.aborted || stay.fate(decisions, key) !== fate) return;
         const base = { item: seen(row), texts: { reason, background }, path: [], values, state: { words, mark } } as const;
-        const actions = steps(row, gone, stay);
+        const actions = steps(row, gone, stay, current);
         if (gone) { show({ ...base, fate: "deleted", lines: [], steps: actions }); return; }
         if (open.some(one => one.is === "unreadable" || one.is === "incomplete")) {
           show({ ...base, fate: "damaged", lines: [{ tone: "warn", words: { zh: "内容不完整，暂时不能修改。", en: "This decision is incomplete. Wait for the missing parts before editing." } }] });
           return;
         }
         const lines: Line[] = [];
-        if (row.outcome) lines.push({
-          words: standing(row) ? { zh: "决定：{words}", en: "Decision: {words}" } : { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." },
-          with: { words: answer(row, row.outcome).join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" }) },
+        if (outcome || row.outcome) lines.push({
+          words: outcome ? { zh: "决定：{words}", en: "Decision: {words}" } : { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." },
+          with: { words: answer(row, outcome ?? row.outcome).join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" }) },
         });
         for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: one.question } } });
-        const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot: archived ? [...Object.keys(decisionFields), "waiting"] : [] };
+        if (current && outcome && row.outcome && outcome !== row.outcome) lines.push({
+          tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" },
+          with: { words: answer(row, row.outcome).join(", ") },
+        });
+        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && row.asked ? ["question", "closes", "reason"] : [];
+        const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot };
         show(now);
       };
-      const stop = follow(stay, () => {
+      const refresh = () => {
         void tell().catch(error => {
           if (stay.signal.aborted) return;
           show({ fate: "unknown" });
           const ui = context.use(screens);
           ui.host.report(error, ui.here);
         });
-      });
-      return () => { generation++; stop(); };
+      };
+      const stop = follow(stay, refresh), listeners = watchers.get(key) ?? new Set<() => void>();
+      watchers.set(key, listeners);
+      listeners.add(refresh);
+      return () => { generation++; stop(); listeners.delete(refresh); if (!listeners.size) watchers.delete(key); };
     },
     parts: {
       options: { draw: options(context) },
       waiting: rows((row, stay) => waiting(stay, row.key).map(task => ({
         key: task.key, title: task.title, item: seen(task), mark: task.status,
-        ...!row.archived && { remove: { name: remove, act: act(updateTask, { tasks: [task.key], set: { prerequisites: { remove: [row.key] } } }, [task.$.revision]) } },
+        ...manages(row, stay) && { remove: { name: remove, act: act(updateTask, { tasks: [task.key], set: { prerequisites: { remove: [row.key] } } }, [task.$.revision]) } },
       }))),
       ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => row[field].map(key => ({
         key, title: stay.nameOf(key),
-        ...!row.archived && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
+        ...manages(row, stay) && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
       })))])),
     },
     choices(name, item, stay) {
