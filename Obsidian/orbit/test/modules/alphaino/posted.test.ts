@@ -1,6 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, isActive } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
 import { TRIGGER, noWish, type Sending } from "../../../src/contracts/mention.ts";
@@ -45,8 +45,8 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
   }) };
   const pick = { id: "p", trigger: TRIGGER, text: "@AlphainO", from: 0, to: 9, value: JSON.stringify({ target: { to: "agent", person: me.me, agent: BUILT_IN }, wish: { model: null, thinking: null }, ask: true }) };
   const out = await lab.soon((thread ? replyIn(me, thread, asks) : startOn(me, task, () => {}, asks)).send(WORDS, { key: KEY, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
-  deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 2, 0]);
-  await lab.until("the end", () => lab.rows().every(({ state }) => state !== "working" && state !== "publishing"));
+  deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 3, 0]);
+  await lab.until("the end", () => lab.rows().every(({ state }) => !isActive(state)));
   await lab.pass();
   const [row] = lab.rows();
   return { lab, is: [row!.state, row!.why ?? null, row!.unread ?? 0] };

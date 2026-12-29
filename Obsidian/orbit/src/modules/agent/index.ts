@@ -22,7 +22,8 @@ import { rpc } from "./rpc.ts";
 import { drawRequests, undoBeside } from "./view.ts";
 
 export default implement(agentModule, async context => {
-  const runs = new Runs(context, crypto.randomUUID());
+  const runs: Runs = new Runs(context, crypto.randomUUID(), request => answers.resumePlacement(request));
+  const answers = new Answers(context, runs);
   await runs.open();
   let allowed: ((request: NewRequest) => Permit | undefined) | undefined;
   context.defer(context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; }));
@@ -45,7 +46,6 @@ export default implement(agentModule, async context => {
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
     },
   });
-  const answers = new Answers(context, runs);
   let identity: IdentityReads | undefined;
   let identityItem: Item<Record<never, never>, IdentityReads> | undefined;
   context.defer(context.items(identityReads, items => {

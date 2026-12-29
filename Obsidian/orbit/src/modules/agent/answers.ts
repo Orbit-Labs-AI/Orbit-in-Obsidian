@@ -64,11 +64,6 @@ export class Answers implements Answering {
     context.hear(leaving, async () => {
       for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
     });
-    context.live(requests, { where: row => row.state === "stopped" || row.state === "failed" }, (rows, diff) => {
-      for (const key of diff.all ? rows.map(row => row.request) : diff.came) {
-        if (!this.#drafts.has(key) && context.get(answers, key)?.why === "broken") this.#resumePlacement(key);
-      }
-    });
     context.items(privacy, all => { this.#classifiers = all; });
     const changed = () => {
       for (const request of this.#unsettled) this.#changed.add(request);
@@ -77,7 +72,10 @@ export class Answers implements Answering {
     context.hear(filesChanged, changed);
     context.defer(onNoteEditor(changed, changed));
     context.work.once("answers", "soon", async () => {
-      for (const row of context.all(answers)) if (row.session !== runs.session && pending(row)) await this.#ready(row.request);
+      for (const row of context.all(answers)) if (row.session !== runs.session) {
+        if (pending(row)) await this.#ready(row.request);
+        else if (row.why === "broken") this.resumePlacement(row.request);
+      }
     });
   }
 
@@ -124,7 +122,7 @@ export class Answers implements Answering {
       finally {
         this.#drafts.delete(request);
         this.#tell(request, null);
-        if (!draft.finishing) this.#resumePlacement(request);
+        if (!draft.finishing) this.resumePlacement(request);
         if (this.#changed.has(request) && !this.#context.signal.aborted) this.#retry();
       }
     }).catch(error => this.#report(error));
@@ -226,12 +224,12 @@ export class Answers implements Answering {
     if (draft.text !== text) this.#queuePreview(draft);
   }
 
-  #resumePlacement(request: RequestKey): void {
-    if (this.#context.signal.aborted) return;
+  resumePlacement(request: RequestKey): void {
+    if (this.#context.signal.aborted || this.#drafts.has(request) || this.#context.get(answers, request)?.why !== "broken") return;
     this.#context.work.once(`partial:${request}`, "now", async from => {
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
-        row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+        asked.from || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
       let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
       if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
       if (isNote(ready.to)) {
