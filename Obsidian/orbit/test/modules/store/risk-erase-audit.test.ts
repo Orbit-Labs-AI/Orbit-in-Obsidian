@@ -135,7 +135,7 @@ test("shared agent run cannot read historical private versions of a note moved o
   assert.deepEqual(sharedListed.versions.map(v => v.path), ["Public/note.md"]);
   const old = { path: "Public/note.md", version: realPrivate.id };
   assert.equal((await orbit.me.call(getVersion, old)).out.text, secretText);
-  await assert.rejects(sharedRun.call(getVersion, old), { code: "gone" });
+  await assert.rejects(async () => sharedRun.call(getVersion, old), { code: "gone" });
   const batch = (await sharedRun.call(getVersions, {
     requests: [{ file: "Public/note.md", from: textVersionOf(secretText), to: textVersionOf(publicText), most: 10 }],
   })).out;
@@ -235,11 +235,11 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     signal: new AbortController().signal,
     bounds: () => ({ yes: true }),
   });
-  await assert.rejects(ownRun.call(updateMemo, { id, title: secretPhrase }, {
+  await assert.rejects(async () => ownRun.call(updateMemo, { id, title: secretPhrase }, {
     key: "ask-key-1", expect: beforeRev,
   }), { code: "ask-first" });
   const { out: { id: other } } = await orbit.me.call(createMemo, { title: "Keep" });
-  await assert.rejects(ownRun.call(updateMemo, { id: other, title: "Keep this question" }, {
+  await assert.rejects(async () => ownRun.call(updateMemo, { id: other, title: "Keep this question" }, {
     key: "ask-key-2", expect: orbit.me.get(memos, other)!.$.revision,
   }), { code: "ask-first" });
   const path = "kernel/device." + questions.id;

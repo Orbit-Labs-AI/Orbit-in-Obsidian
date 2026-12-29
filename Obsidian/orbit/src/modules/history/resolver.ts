@@ -94,14 +94,14 @@ export class NoteResolver {
     if (!disk) return { is: "missing" };
     const info = disk.get(path);
     if (!info || info.folder) return { is: "missing" };
-    if (!this.#sees(info.path, eye)) return { is: "missing" };
+    if (!this.sees(info.path, eye)) return { is: "missing" };
     let raw: string;
     try {
       raw = await disk.read(info.path);
     } catch {
       return disk.get(info.path) ? { is: "unreadable" } : { is: "missing" };
     }
-    if (!this.#sees(info.path, eye)) return { is: "missing" };
+    if (!this.sees(info.path, eye)) return { is: "missing" };
     return { is: "ok", raw };
   }
 
