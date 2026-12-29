@@ -13,6 +13,7 @@ export const hourOf = (at: string, day: Day) => { const time = new Date(at); ret
 export const datedDecisions = (context: Context): DatedSource => ({
   read(look, { from, to, today, late, visibility }) {
     const now = context.now(), team = context.workspace.kind === "team", me = look.by.person, rows = [...look.all(decisions, visibility)], replaced = links(rows), found: Dated[] = [];
+    if (visibility && !look.by.agent) for (const row of look.all(decisions)) if (row.$.private) rows.push(row);
     for (const row of rows) {
       const current = team ? poll(row, look, now) : null, closes = current?.closes ?? row.closes;
       const isDecided = settled(row, look, now, team) !== null, day = isDecided ? row.again : closes && localDay(closes) as Day;
