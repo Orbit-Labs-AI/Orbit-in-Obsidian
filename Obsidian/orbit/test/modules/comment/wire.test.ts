@@ -40,11 +40,15 @@ import {
   type FieldsService,
 } from "../../../src/contracts/editor.ts";
 import {
+  agentEntry,
+  contract,
+  implement,
   offer,
   Refusal,
   switchModule,
   undo,
   updateSettings,
+  type AgentEntry,
   type Json,
   type Key,
   type Module,
@@ -166,6 +170,7 @@ interface HarnessOptions {
   readonly initialNote?: OpenNote | null;
   readonly withAnchors?: boolean;
   readonly withGuard?: boolean;
+  readonly extra?: readonly Module[];
   readonly onOpen?: (input: Json | undefined) => void;
 }
 
@@ -277,7 +282,7 @@ async function createHarness(options: HarnessOptions = {}) {
   });
 
   const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
-  const modules: Module[] = [...servicesKit.modules, ...options.withGuard ? [guard] : [], docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
+  const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -425,6 +430,35 @@ for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregi
     assert.ok(h.device.local.names("private/log/").length > 0);
   }
   for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
+});
+
+test("a shared agent cannot open or register a private page through the owner’s window", { tags: ["comment.agent-read", "comment.write"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const path = "Private/Window.md", stop = new AbortController();
+  const h = await createHarness({ withGuard: true, extra: [client], initialNote: { path, selected: false } });
+  h.services.files.put(path, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(async () => { stop.abort(); await h.dispose(); });
+  const { orbit } = h.device, register = await h.getRegister();
+  await h.world.finish(orbit.part("agent").start());
+  const agentRun = entry.open({ from: orbit.me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+  await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "private" });
+  assert.equal(register.keyOf(path), undefined);
+  assert.equal(h.openedDialogs.length, 0);
+  await h.world.finish(orbit.me.call(openNew, {}));
+  const item = register.keyOf(path);
+  assert.ok(item);
+  await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "private" });
+  await assert.rejects(h.world.finish(agentRun.call(openNew, { on: item })), { code: "private" });
+  await assert.rejects(h.world.finish(agentRun.call(createComment, { on: { item }, text: "Not here" })), { code: "private" });
+  assert.equal(h.openedDialogs.length, 1);
+  assert.equal([...orbit.me.all(comments)].length, 0);
 });
 
 test("after moving a note into Private only deletion, restoration and their undo may touch the earlier shared discussion", { tags: ["comment.delete", "comment.follow-note"] }, async t => {
@@ -739,7 +773,7 @@ test("a workspace of one person writes the key on opening and one comment on sen
   }
 });
 
-test("reply, resolve, and reopen refuse private once a note is deleted and write nothing to the log", async () => {
+test("a deleted note permits key-only deletion, restoration and undo, never new words or resolutions", async () => {
   const h = await createHarness({ seed: 27 });
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.flush();
@@ -772,6 +806,19 @@ test("reply, resolve, and reopen refuse private once a note is deleted and write
     );
     assert.equal([...h.device.orbit.me.all(comments)].length, 1);
     assert.equal(h.device.orbit.me.get(threads, threadId)!.resolved, null);
+    const { me } = h.device.orbit, { comment } = made.out;
+    const hide = () => h.world.finish(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, threadId)!.$.revision] }));
+    const before = new Set(Object.values(await h.commonLog()).join("\n").split("\n"));
+    const hidden = await hide();
+    await h.world.finish(me.call(undo, { act: hidden.act! }));
+    await hide();
+    await h.world.finish(me.call(restoreComment, { comment }, { expect: h.device.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+    await h.world.finish(me.call(deleteThread, { thread: threadId }, { expect: me.get(threads, threadId)!.$.revision }));
+    await h.world.finish(me.call(restoreThread, { thread: threadId }, { expect: me.get(threads, threadId)!.$.revision }));
+    const changed = Object.values(await h.commonLog()).join("\n").split("\n").filter(line => !before.has(line)).join("\n");
+    assert.ok(changed.includes(comment) && changed.includes(threadId));
+    assert.ok(!changed.includes(NOTE_A) && !changed.includes("Before delete"));
+    assert.equal(readThread(h.device.orbit.store.lookUp, threadId).visible[0]?.said.text, "Before delete");
   } finally {
     await h.dispose();
   }

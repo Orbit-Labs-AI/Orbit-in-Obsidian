@@ -2,7 +2,7 @@ import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../cont
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
@@ -94,36 +94,39 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const currentPrivacy: CurrentPrivacy = (target, change) => {
+  const currentPrivacy: CurrentPrivacy = (target, change, eye) => {
     void registerTick.value;
-    const scope = classifyTarget(context.workspace, register.now, target);
-    if (scope === "unknown" || !target.startsWith("file:")) return scope;
-    const row = context.get(registeredFiles, target as FileKey);
-    return row && (change === "visibility" || row.$.private === (scope === "private")) ? scope : "unknown";
+    const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
+    if (!target.startsWith("file:")) return scope;
+    const key = target as FileKey;
+    const row = (eye ?? context).get(registeredFiles, key);
+    if (!row) return "unknown";
+    if (change === "visibility" && register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
+    return change === "visibility" || row.$.private === (scope === "private") ? scope : "unknown";
   };
-  const privacy: PrivacyCheck = (target, _, change) => register.known ? currentPrivacy(target, change) : register.ready.then(() => currentPrivacy(target, change));
+  const privacy: PrivacyCheck = (target, eye, change) => register.known ? currentPrivacy(target, change, eye) : register.ready.then(() => currentPrivacy(target, change, eye));
 
-  const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
+  const keyFor = async (path: string, ui: Screens, eye: Look): Promise<FileKey> => {
     await register.ready;
-    if (!register.now || register.now.privacy(path) === "unknown") throw new Refusal("private", commentRefusals.private);
-    const existing = register.now.keyOf(path);
+    if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", commentRefusals.private);
+    const existing = register.now.keyOf(path, eye);
     if (existing) return existing;
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
-  const about = (on: Key): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[] } | null => {
+  const about = (on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[] } | null => {
     void registerTick.value;
     if (!register.now || !on.startsWith("file:")) return null;
-    const info = register.now.about(on as FileKey);
+    const info = register.now.about(on as FileKey, eye);
     if (info.is === "unknown" || !info.path) return null;
     return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys };
   };
 
-  const same = (one: Key, other: Key): boolean => {
+  const same = (one: Key, other: Key, eye?: Look): boolean => {
     void registerTick.value;
     if (one === other) return true;
     if (!register.now || !one.startsWith("file:") || !other.startsWith("file:")) return false;
-    return register.now.same(one as FileKey, other as FileKey);
+    return register.now.same(one as FileKey, other as FileKey, eye);
   };
 
   const textOf = async (on: Key): Promise<string | null> => {
@@ -181,11 +184,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const pane = commentWindow({
     about,
-    async here() {
+    async here(eye) {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
-      const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && asking?.open && same(meant.on, on) ? meant : null;
-      if (!picked || currentPrivacy(on) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
+      const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
+      if (!picked || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();
       if (!engine || !picked.spans.length) return { on, selected: true };
       const { version } = engine.see(on, picked.text);
@@ -256,7 +259,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on) { await register.ready; return about(on)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

@@ -11,12 +11,13 @@ export function classifyTarget(
   register: Pick<FileRegister, "about" | "privacy"> | undefined,
   target: string,
   record?: (target: string) => { readonly $: { readonly private: boolean } } | undefined,
+  eye?: Parameters<FileRegister["about"]>[1],
 ): TargetPrivacy {
   if (!workspace) return "unknown";
   if (target.startsWith("file:")) {
     if (!register) return "unknown";
-    const info = register.about(target as FileKey);
-    return info.is === "here" && info.path ? register.privacy(info.path) : "unknown";
+    const info = register.about(target as FileKey, eye);
+    return info.is === "here" && info.path ? register.privacy(info.path, eye) : "unknown";
   }
   const colon = target.indexOf(":");
   if (colon <= 0 || colon === target.length - 1) return "unknown";

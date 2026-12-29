@@ -5,7 +5,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
-import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
@@ -45,7 +45,7 @@ export interface Around {
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
-  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
+  about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
   readonly privacy: CurrentPrivacy;
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
@@ -60,7 +60,7 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
-const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
+const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
   { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
@@ -457,13 +457,13 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 export interface Shell {
   readonly about: Around["about"];
   /** The open note and what is selected in it, taken at the moment of asking. */
-  here(): Promise<WindowInput | null>;
+  here(eye: Look): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
 export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }) {
-    const about = on ? { on: writeKey(locate, on) } : await here();
+  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
     if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(about);
     return { shown: "here" } as const;

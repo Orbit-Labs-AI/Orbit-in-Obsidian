@@ -1,10 +1,10 @@
 import { commentRefusals, comments, readThread, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import { Refusal, type Act, type By, type Eye, type Key, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Act, type By, type Eye, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
 
 export type DiscussionChange = "content" | "visibility";
-export type CurrentPrivacy = (target: Key, change?: DiscussionChange) => TargetPrivacy;
+export type CurrentPrivacy = (target: Key, change?: DiscussionChange, eye?: Look) => TargetPrivacy;
 export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
 export type Destination = { readonly on: Key; readonly private: boolean };
 
@@ -30,16 +30,14 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
     const scope = await privacy?.(on, eye, change);
     if (!scope || scope === "unknown" || row && !matchesScope(scope, row, change)) refused();
-    if (current && row && row.$.private !== (scope === "private") && current(on, change) !== scope) refused();
     return { on, private: scope === "private" };
   };
 
-  const verify = (plan: Destination | null, on: Key, row?: Thread): Destination => {
+  const verify = (plan: Destination | null, on: Key, eye: Look, row?: Thread): Destination => {
     if (!plan || plan.on !== on) refused();
     const scope = plan.private ? "private" : "shared";
     if (row && !matchesScope(scope, row, change)) refused();
-    const sharedKeysOnly = row && row.$.private !== plan.private;
-    if (!sharedKeysOnly && current && current(on, change) !== scope) refused();
+    if (current && current(on, change, eye) !== scope) refused();
     return plan;
   };
 
@@ -52,7 +50,7 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
     const row = thread && (eye.get(threads, thread) ?? eye.deleted(threads, thread));
     if (!row || id && (!comment || comment.thread !== row.thread || comment.$.private !== row.$.private)) refused();
     const on = destinationOf(row);
-    verify(await check(on, eye, row), on, row);
+    verify(await check(on, eye, row), on, eye, row);
     const credit = creditOf(eye.by);
     if (live) allowDelete(checkDeleteRight(live, eye.by, credit));
     else if (comment && !canRestoreComment(comment, eye.by, credit)) throw new Refusal("not-yours", commentRefusals["not-yours"]);
@@ -77,7 +75,7 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
         onMissing?.(tx, input);
         throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
       }
-      verify(plan, destinationOf(live), live);
+      verify(plan, destinationOf(live), tx.visible, live);
       return work(tx, input, live);
     },
   });
