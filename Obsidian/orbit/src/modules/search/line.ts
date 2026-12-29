@@ -18,6 +18,7 @@ interface Lifetime {
 interface Hooks {
   started(send: (message: Update) => void): void;
   receive(message: Report): void;
+  ended?(): void;
 }
 
 const timer = "search:silent";
@@ -62,8 +63,11 @@ export class SearchLine {
     this.#life.work.forget(timer);
     for (const reader of this.#readers.values()) reader.fail(reason);
     this.#readers.clear();
-    this.#active?.stop.abort();
-    this.#active = undefined;
+    if (this.#active) {
+      this.#active.stop.abort();
+      this.#active = undefined;
+      this.#hooks.ended?.();
+    }
   }
 
   #worker() {

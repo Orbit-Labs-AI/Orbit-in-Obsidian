@@ -253,6 +253,23 @@ export const excludedFolders = setting({
   replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
 });
 
+export const unread = {
+  hidden: { zh: "它在隐藏文件夹里。", en: "It lies in a hidden folder." },
+  archive: { zh: "它在归档中。", en: "It lies in the archive." },
+  excluded: { zh: "它在排除的文件夹里。", en: "It lies in an excluded folder." },
+  outside: { zh: "它不在 Orbit 扫描的文件夹里。", en: "It lies outside the folders that Orbit scans." },
+} as const;
+export type Unread = keyof typeof unread;
+
+export interface NoteScope {
+  why(path: string): Unread | null;
+  watch(listener: () => void): () => void;
+}
+
+export const noteScope = point<Record<never, never>, NoteScope>({
+  id: "document.scope", feature: "document.scan-scope", name: { zh: "扫描哪些笔记", en: "Notes that Orbit reads" }, eager: true,
+});
+
 export const documentModule = contract({
   id: "document",
   fixed: true,

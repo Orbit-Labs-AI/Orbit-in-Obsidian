@@ -1,6 +1,7 @@
 import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex } from "../../shared/search/types.ts";
 import { atOnce } from "../../shared/search/types.ts";
-import { Cursors, fold, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { foldPath as fold } from "../../shared/search/closed.ts";
+import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
 
 export type { Engine };
 
@@ -25,13 +26,15 @@ class Shelf {
   #last = -1;
   #ahead = 0;
   #notes = 0;
+  #untried = 0;
   #read = 0;
   #characters = 0;
   #room = 0;
   #eager = false;
 
   status(): FromIndex {
-    return { is: "holds", notes: { read: this.#read, all: this.#notes }, characters: this.#characters };
+    const readingAhead = this.#eager && this.#untried > 0 && this.#characters < this.#room;
+    return { is: "holds", readingAhead, notes: { read: this.#read, all: this.#notes }, characters: this.#characters };
   }
 
   get ordered() {
@@ -88,7 +91,10 @@ class Shelf {
       const file = this.#files.get(path);
       if (!file) continue;
       this.#drop(file);
-      if (isNote(path)) this.#notes--;
+      if (isNote(path)) {
+        this.#notes--;
+        if (!file.tried) this.#untried--;
+      }
       this.#files.delete(path);
       changed = true;
     }
@@ -96,7 +102,10 @@ class Shelf {
       const old = this.#files.get(meta.path);
       if (old && old.meta.changed === meta.changed && old.meta.bytes === meta.bytes && old.meta.created === meta.created) continue;
       if (old) this.#drop(old);
-      else if (isNote(meta.path)) this.#notes++;
+      if (isNote(meta.path)) {
+        if (!old) this.#notes++;
+        if (!old || old.tried) this.#untried++;
+      }
       this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, rank: 0 });
       changed = true;
     }
@@ -110,6 +119,7 @@ class Shelf {
     if (!file || file.meta.changed !== changed || file.meta.bytes !== bytes || !isNote(path)) return;
     this.ordered;
     file.loading = false;
+    if (!file.tried) this.#untried--;
     file.tried = true;
     const sheet = engine.sheetOf(path, text ?? "", this.resolve);
     this.#drop(file);
