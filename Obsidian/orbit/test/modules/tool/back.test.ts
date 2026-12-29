@@ -72,8 +72,8 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, and re
     assert.equal(undoneAgain.out.back, 1);
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta");
 
-    const alphainoPart = modules.find(({ of }) => of === alphainoModule)!;
-    assert.ok(alphainoPart.of.operations?.undoRun === undoRun);
+    const alphainoPart = modules.find(({ of }) => of.id === alphainoModule.id);
+    assert.ok(alphainoPart?.of.operations?.undoRun === undoRun);
   } finally {
     await device.close();
   }
