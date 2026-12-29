@@ -181,7 +181,7 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
   const formats = module.canPrint ? FORMATS : FORMATS.slice(1);
   const layer = openDialog(here, host.life, {
-    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "wide",
+    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "wide", surface: "export.open",
     draw: () => {
       const narrow = session.narrow.value, blocked = session.mobileBatchBlocked;
       if (narrow) return [

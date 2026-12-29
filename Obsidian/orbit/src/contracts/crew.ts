@@ -3,7 +3,7 @@ import {
   type Look, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import type { RunKey } from "./agent.ts";
-import { reasons, states, type State, type Why } from "./agent-state.ts";
+import { reasons, states } from "./agent-state.ts";
 import type { RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 

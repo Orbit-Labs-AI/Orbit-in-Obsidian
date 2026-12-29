@@ -24,6 +24,59 @@ export function oldNamesOf(operation: AnyOperation): readonly string[] {
   return out;
 }
 
+type OperationNameHit =
+  | { readonly kind: "found"; readonly operation: AnyOperation }
+  | { readonly kind: "ambiguous" }
+  | { readonly kind: "unknown" };
+
+function putAlias(map: Map<string, AnyOperation | null>, key: string, operation: AnyOperation): void {
+  if (!map.has(key)) map.set(key, operation);
+  else if (map.get(key) !== operation) map.set(key, null);
+}
+
+export class OperationNames {
+  readonly #ids = new Map<string, AnyOperation>();
+  readonly #foldedIds = new Map<string, AnyOperation>();
+  readonly #aliases = new Map<string, AnyOperation | null>();
+  readonly #foldedAliases = new Map<string, AnyOperation | null>();
+
+  constructor(operations: Iterable<AnyOperation>) {
+    for (const operation of operations) {
+      this.#ids.set(operation.id, operation);
+      this.#foldedIds.set(operation.id.toLowerCase(), operation);
+      for (const raw of operation.replaces ?? []) {
+        if (typeof raw !== "string") continue;
+        const full = raw.trim();
+        if (full && (!full.includes("/") || full.includes("/operation/"))) {
+          putAlias(this.#aliases, full, operation);
+          putAlias(this.#foldedAliases, full.toLowerCase(), operation);
+        }
+      }
+      for (const name of oldNamesOf(operation)) {
+        putAlias(this.#aliases, name, operation);
+        putAlias(this.#foldedAliases, name.toLowerCase(), operation);
+      }
+    }
+  }
+
+  find(query: string): OperationNameHit {
+    const key = query.trim();
+    if (!key) return { kind: "unknown" };
+    const byId = this.#ids.get(key);
+    if (byId) return { kind: "found", operation: byId };
+    const byAlias = this.#aliases.get(key);
+    if (byAlias === null) return { kind: "ambiguous" };
+    if (byAlias) return { kind: "found", operation: byAlias };
+    const folded = key.toLowerCase();
+    const byFoldedId = this.#foldedIds.get(folded);
+    if (byFoldedId) return { kind: "found", operation: byFoldedId };
+    const byFoldedAlias = this.#foldedAliases.get(folded);
+    if (byFoldedAlias === null) return { kind: "ambiguous" };
+    if (byFoldedAlias) return { kind: "found", operation: byFoldedAlias };
+    return { kind: "unknown" };
+  }
+}
+
 function whenMatches(when: When | undefined, workspace: "solo" | "team", device: "computer" | "phone", role: When["role"]): boolean {
   if (!when) return true;
   if (when.workspace && when.workspace !== workspace) return false;
@@ -51,7 +104,7 @@ export class Catalogue {
   }
 
   get deviceKind(): "computer" | "phone" {
-    return this.#context.device === "phone" ? "phone" : "computer";
+    return this.#context.deviceKind;
   }
 
   activeModules(): readonly Contract[] {

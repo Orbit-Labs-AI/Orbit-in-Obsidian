@@ -13,16 +13,31 @@ export interface EraseStatusCounts {
   readonly scheduled: number;
 }
 
+function pendingSince(since: string): string {
+  const time = new Date(since);
+  if (Number.isNaN(time.getTime())) return since;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${time.getUTCFullYear()}-${pad(time.getUTCMonth() + 1)}-${pad(time.getUTCDate())} ${pad(time.getUTCHours())}:${pad(time.getUTCMinutes())} UTC`;
+}
+
+function pendingSays({ device, scope, files, since }: PendingEraseDevice, language: "en" | "zh"): string {
+  const at = pendingSince(since);
+  if (language === "zh") {
+    return `设备 ${device} 尚未跟上：${files} 个${scope === "shared" ? "共享" : "私密"}记录文件自 ${at} 起仍保留旧副本`;
+  }
+  const kind = scope === "shared" ? "shared" : "private";
+  return `device ${device} has not followed yet: ${files} ${kind} log file${files === 1 ? "" : "s"} still hold${files === 1 ? "s" : ""} old copies since ${at}`;
+}
+
+const sentenceCase = (text: string): string => text ? text[0]!.toUpperCase() + text.slice(1) : text;
+
 export function formatEraseStatusSays(counts: EraseStatusCounts): Name | null {
   const en: string[] = [];
   const zh: string[] = [];
   const devices = counts.pendingDevices.length;
-  if (devices === 1) {
-    en.push("Erased on this device. 1 other device will clear its copy when it syncs.");
-    zh.push("已在这台设备上彻底抹除。另有 1 台设备会在同步时清除它的副本。");
-  } else if (devices > 1) {
-    en.push(`Erased on this device. ${devices} other devices will clear their copies when they sync.`);
-    zh.push(`已在这台设备上彻底抹除。另有 ${devices} 台设备会在同步时清除它们的副本。`);
+  if (devices > 0) {
+    en.push("Erased on this device. " + counts.pendingDevices.map(device => sentenceCase(pendingSays(device, "en"))).join("; ") + ".");
+    zh.push("已在这台设备上彻底抹除。" + counts.pendingDevices.map(device => pendingSays(device, "zh")).join("；") + "。");
   }
   const restored = counts.restoredBackupFiles;
   if (restored > 0) {

@@ -27,7 +27,7 @@ export { dayWords }
 const LONG = 60
 export const short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
 
-export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready" | "failed"; readonly label: Words } | null {
+export function lineOf(board: Board, item: Item, weekday = true): { readonly state: "in-review" | "waiting" | "ready" | "failed"; readonly label: Words } | null {
   const torn = (is: "unreadable" | "other-value") => item.row.$.open.flatMap(one => one.is === is ? [one.field.split("/", 1)[0]!] : []), broken = torn("unreadable"), twice = torn("other-value")
   if (broken.length || twice.length) return { state: "failed", label: fill(broken.length ? words.broken : words.twice, { fields: namesOf(broken.length ? broken : twice) }) }
   if (item.acceptance === "again") return { state: "in-review", label: words.again }
@@ -35,7 +35,7 @@ export function lineOf(board: Board, item: Item): { readonly state: "in-review" 
   const on = item.waiting.filter(one => one.on === "prerequisite"), first = on[0], [other] = item.waiting
   if (first?.on === "prerequisite") return { state: "waiting", label: on.length > 1 ? fill(words.more, { title: short(first.title), n: on.length - 1 }) : fill(words.waits, { title: short(first.title) }) }
   if (!other) return null
-  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day, board.today.value) }) : other.on === "circle" ? words.circle : words.away }
+  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day, board.today.value, weekday) }) : other.on === "circle" ? words.circle : words.away }
 }
 
 export function dueOf(item: Item, today: string, dense = false): { readonly said: Words | undefined; readonly late: boolean } {

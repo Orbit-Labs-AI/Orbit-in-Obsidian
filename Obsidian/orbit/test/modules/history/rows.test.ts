@@ -125,7 +125,7 @@ test("groups versions by local day, derives safe new-note titles, and identifies
   assert.deepEqual(groups.map(g => g.name), [
     ["今天", "Today"],
     ["昨天", "Yesterday"],
-    [dayKeyOf(olderIso), dayKeyOf(olderIso)],
+    ["12月20日", "20 Dec"],
   ]);
 
   assert.equal(folderOf("Projects/Delta.md"), "Projects");

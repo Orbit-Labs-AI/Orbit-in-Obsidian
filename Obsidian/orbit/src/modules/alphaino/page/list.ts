@@ -3,7 +3,7 @@ import { chats, deleteChat, inChat, memberChat, restoreChat, turns, type Chat, t
 import { Refusal, undo } from "../../../kernel/index.ts";
 import { createMatchIndex } from "../../../shared/match/index.ts";
 import {
-  asWritten, counted, derived, EmptyState, fill, h, list, pair, state, StateMark, Time, toast,
+  asWritten, counted, derived, EmptyState, fill, h, list, pair, state, Time, toast,
   type Fact, type Group, type ToolbarAction,
 } from "../../../ui/index.ts";
 import type { DrawList } from "./parts.ts";
@@ -117,7 +117,7 @@ const FACTS: readonly Fact<ListedChat>[] = [
   },
 ];
 
-export const drawList: DrawList = ({ context, surface: { stay, screen, ground, live } }, open) => {
+export const drawList: DrawList = ({ context, screens, surface: { stay, screen, ground, live } }, open) => {
   const query = state(""), tick = state(0);
   const active = live<Chat>(chats, { where: (row: Chat) => row.$.private || context.workspace.kind === "team" && memberChat(row) });
   const allTurns = live<Turn>(turns, {});
@@ -190,14 +190,21 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
     }
   };
 
+  const contributed = (row: ListedChat): readonly ToolbarAction[] => screens.lines("alphaino.chat", { item: row.chat }).map(line => ({
+    id: line.id, icon: line.icon ?? "trash-2", label: line.label,
+    ...(line.section === "danger" && { tone: "danger" as const }),
+    ...(line.blocked && { blocked: line.blocked }),
+    onPress: line.onPress,
+  }));
+
   const rowActions = (row: ListedChat): readonly ToolbarAction[] => row.member ? [] : row.group === "deleted"
     ? [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restore(row) }]
     : [
       { id: "rename", icon: "pencil", label: words.renameAct, onPress: renaming(stay, row.chat, row.title) },
+      ...contributed(row),
       { id: "delete", icon: "trash-2", label: words.deleteAct, tone: "danger", onPress: () => remove(row) },
     ];
 
-  const sign = (row: ListedChat) => row.group === "now" ? h(StateMark, { state: "running", label: words.working, words: "hidden" }) : null;
   const groups = derived(() => query.value.trim() ? GROUPS.map(g => ({ ...g, folded: false })) : GROUPS);
 
   return {
@@ -209,17 +216,13 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
           reason: fill(words.noChatsFound, { words: asWritten(q) }),
           exits: [{ label: words.clearFind, onPress: () => { query.value = ""; } }],
         })
-        : h(EmptyState, {
-          reason: words.noChatsYet,
-          exits: [{ label: words.fresh, onPress: () => open(null) }],
-        });
+        : h(EmptyState, { reason: words.noChatsYet });
       return list<ListedChat>({
         label: words.all,
         place: "alphaino.chats",
         rows: shown.value,
         id: row => row.chat,
         name: label,
-        sign,
         facts: FACTS,
         group: row => row.group,
         groups: groups.value,

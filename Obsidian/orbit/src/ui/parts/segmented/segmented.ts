@@ -72,7 +72,7 @@ export const Segmented = component({
     return createElement("div", { ...ui.at(undefined, { along }), ref: group, role: "radiogroup", "aria-labelledby": ui.id("label"), onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { had = event.target as HTMLElement; } },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       options.map((option, index) => createElement("button", {
-        ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, type: "button", role: "radio", "aria-checked": index === chosen,
+        ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, "data-orbit-option": option.id, type: "button", role: "radio", "aria-checked": index === chosen,
         "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
         onClick: (event: Event) => pick(option.id, event),
       },
