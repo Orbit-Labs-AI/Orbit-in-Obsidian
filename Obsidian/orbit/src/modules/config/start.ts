@@ -133,18 +133,17 @@ const HOST_MODAL = ".modal, .prompt";
 
 async function waitForHostModal(ui: Screens, signal: AbortSignal): Promise<boolean> {
   if (!covered(ui)) return true;
-  const win = ui.host.home.win.peek();
-  const doc = win?.document;
-  if (!doc?.body || !doc.querySelector(HOST_MODAL) || typeof win.MutationObserver !== "function") return false;
+  const doc = ui.host.home.win.peek()?.document;
+  if (!doc?.body || !doc.querySelector(HOST_MODAL)) return false;
+  const watch = ui.host.life.child();
   return await new Promise<boolean>(resolve => {
-    const done = (ok: boolean) => { observer.disconnect(); signal.removeEventListener("abort", onAbort); resolve(ok); };
-    const onAbort = () => done(false);
-    const observer = new win.MutationObserver(() => {
-      if (signal.aborted) return done(false);
+    let settled = false;
+    const done = (ok: boolean) => { if (settled) return; settled = true; watch.end(); resolve(ok); };
+    watch.on(signal as EventTarget, "abort", () => done(false));
+    watch.own(() => done(false));
+    watch.observe(doc.body, { childList: true, subtree: true }, () => {
       if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
     });
-    signal.addEventListener("abort", onAbort, { once: true });
-    observer.observe(doc.body, { childList: true, subtree: true });
     if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
   });
 }
