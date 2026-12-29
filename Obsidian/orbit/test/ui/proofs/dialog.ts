@@ -394,6 +394,18 @@ export const dialog: readonly Proof[] = [
       await screen.click(await screen.at("#thread-dlg .orbit-unfolding-action"));
       await screen.rest(120);
       await check(`${width}x${height}`);
+      if (touch) {
+        const composerAt = await screen.at(".orbit-thread-foot textarea");
+        await screen.touch("touchStart", composerAt);
+        await screen.touch("touchEnd");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: finger tap reaches pinned composer`);
+      } else {
+        await screen.run(() => { document.querySelector<HTMLElement>(".orbit-thread-stream [data-entry]")!.focus(); });
+        await screen.key("r");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: keyboard r reaches pinned composer`);
+      }
       await screen.key("Escape");
       await screen.rest(50);
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
@@ -466,6 +478,7 @@ export const dialog: readonly Proof[] = [
       await screen.rest(50);
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
+    await screen.size(1100, 800, false);
   } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
