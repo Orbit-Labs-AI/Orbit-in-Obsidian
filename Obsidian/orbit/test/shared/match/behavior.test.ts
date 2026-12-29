@@ -20,6 +20,27 @@ describe("matcher folding, highlighting, ranking, recency, and live updates", ()
     assert.ok(chongZhong.includes("chong") && chongZhong.includes("zhong"));
   });
 
+  it("transposes across an adjacent word boundary, not across two separators", () => {
+    const names = ["workflow", "workFlow", "work flow", "work-flow", "work  flow"];
+    const index = createMatchIndex(names.map(name => ({ id: name, name })));
+    const hits = index.search("worfklow");
+    assert.deepEqual(hits.map(hit => [hit.id, hit.score, hit.ranges]), [
+      ["workflow", 607, [{ start: 0, end: 8 }]], ["workFlow", 607, [{ start: 0, end: 8 }]],
+      ["work flow", 604, [{ start: 0, end: 9 }]], ["work-flow", 604, [{ start: 0, end: 9 }]],
+    ]);
+  });
+
+  it("allows separators between initials, but only full readings can bridge up to three other characters", () => {
+    const names = ["重庆银行", "重 庆 银 行", "重庆人民银行", "重庆市中国银行", "重庆市中国的银行"];
+    const index = createMatchIndex(names.map(name => ({ id: name, name })));
+    assert.deepEqual(index.search("cqyh").map(hit => hit.id), names.slice(0, 2));
+    for (const query of ["chongqingyinhang", "zhongqingyinxing"]) {
+      const hits = index.search(query);
+      assert.deepEqual(hits.map(hit => hit.id), names.slice(0, 4));
+      assert.deepEqual(hits[3]!.ranges, [{ start: 0, end: 2 }, { start: 5, end: 7 }]);
+    }
+  });
+
   it("produces exact UTF-16 ranges for pinyin, accents, NFKC ligatures, and non-BMP characters", () => {
     const entries: MatchEntry[] = [
       { id: "emoji", name: "🚀 发布清单", altName: "Release checklist" },

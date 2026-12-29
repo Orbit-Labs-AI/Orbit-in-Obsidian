@@ -103,6 +103,8 @@ test("a hidden record, a correct guess and an absent record give the same refusa
   const agent = orbit.as(helper, "agent"), row = me.get(notes, hidden)!;
   for (const id of [hidden, "absent"]) {
     const missing = { code: "missing", message: "The record is not here.", detail: null };
+    for (const saw of [{}, { title: "secret" }])
+      await assert.rejects(world.finish(agent.call(add, { title: "visible" }, { expect: { [notes.id + "/" + id]: saw } })), missing);
     for (const title of ["secret", "wrong"])
       await assert.rejects(world.finish(agent.call(rename, { id, title })), missing);
     const act = id === hidden ? row.$.made.act : "absentrecord.1";

@@ -15,7 +15,7 @@ import { stem, stemming, stems } from "../../stem.ts";
 import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Language, type Words } from "../../words.ts";
 import { list, type ListProps } from "../list/list.ts";
-import { TITLE_LEAST, goodTitle, shares, titleCap } from "./widths.ts";
+import { TITLE_LEAST, shares, titleCap } from "./widths.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 /** By which column the rows are ordered; the title is "". Its owner orders the rows. */
@@ -38,8 +38,8 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   const { at } = doing, language = doing.language.value, say = (words: Words) => inLanguage(words, language), { kind, row } = line;
   const title = (words: unknown[], extra?: Child) => createElement("div", { ...stemming(at("title"), "orbit-stem"), role: "gridcell" }, stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign }), createElement("span", at("words"), ...words as Child[]), extra);
   if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done })))]);
-  if (kind === "rest") return title([say(fill(WORDS.rest, { count: line.count }))]);
-  const belongs = line.apart ? how.belongs?.(row) : null, after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
+  if (kind === "rest") return title([say(fill(line.said ?? WORDS.rest, { count: line.count }))]);
+  const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
     title(
       [how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
@@ -54,7 +54,7 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
 function LineView({ index, away, stop, ...inside }: Inside & { readonly index: number; readonly away: number | null; readonly stop: boolean }) {
   const { line, chosen, how, doing } = inside, row = line.kind === "row";
   return createElement("div", {
-    ...doing.at("line", { kind: line.kind, away: away !== null, unread: row && how.unread?.(line.row) === true, done: row && line.done > 0, chosen: chosen === true }), role: "row", tabIndex: stop ? 0 : -1, "data-id": line.id,
+    ...doing.at("line", { kind: line.kind, away: away !== null, unread: row && how.unread?.(line.row) === true, done: line.quiet, chosen: chosen === true }), role: "row", tabIndex: stop ? 0 : -1, "data-id": line.id,
     "aria-level": line.level + 1, "aria-posinset": line.position, "aria-setsize": line.of, "aria-rowindex": index + 2, "aria-expanded": line.open ?? undefined, "aria-selected": chosen ?? undefined,
     style: { "--orbit-level": line.depth, insetBlockStart: away === null ? null : `${away}px` },
   }, createElement(Cells, inside));
@@ -87,14 +87,14 @@ const DenseTable = component({
 }, ui => {
   const { life, ground, host } = ui, { outer, at, idOfUi, say, em, room, high, look, edges, stay, keep } = ui.props.peek();
   const dense = createRef<HTMLElement>(), view = createRef<HTMLElement>(), head = createRef<HTMLElement>();
-  const column = state(0), place = state<number | null>(null);
-  const facts = steady(() => { const { facts } = outer.value, { order } = look.value, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
+  const column = state(0), place = state<number | null>(null), held = state(0);
+  const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
   const needs = needing(ui, dense, em, () => facts.peek(), 1);
   const space = derived(() => room.value - (outer.value.actions ? HIGH : 0));
-  /** What a person has given a column stays as it is; the others share the place, and the sticky title always leaves room for facts. */
+  /** Until a person sets a width, the columns share the place; from then on each keeps its own. */
   const shared = derived(() => shares(facts.value.map(fact => {
     const own = look.value.widths[fact.id], need = own === undefined ? needs.widthOf(fact) : own / TEXT_PX;
-    return { need, least: own !== undefined || fact.end && fact.least === undefined ? need : Math.min(need, fact.least === undefined ? READABLE : fact.least / TEXT_PX) };
+    return { need, least: fact.end && fact.least === undefined ? need : Math.min(need, fact.least === undefined ? READABLE : fact.least / TEXT_PX) };
   }), space.value, { fixed: Object.keys(look.value.widths).length > 0, title: (look.value.widths[TITLE] ?? 0) / TEXT_PX }));
   const widthOf = (fact: Fact<Row>) => shared.value.facts[facts.value.indexOf(fact)] ?? fact.width / TEXT_PX, titleWidth = derived(() => shared.value.title);
   const up = () => name(column.peek())?.focus();
@@ -110,7 +110,7 @@ const DenseTable = component({
   const idOf = (index: number) => index === 0 ? TITLE : facts.peek()[index - 1]?.id;
   const capTitle = () => Math.min(MOST, titleCap(space.peek(), facts.peek().reduce((sum, fact) => sum + widthOf(fact), 0)));
   /** From the first width that a person sets on, all of them stay as they stand now, so that nothing but his column moves. */
-  const settled = () => { const { widths } = look.peek(); return Object.keys(widths).length ? widths : Object.fromEntries([[TITLE, Math.min(titleWidth.peek(), goodTitle(room.peek()))] as const, ...facts.peek().map(fact => [fact.id, widthOf(fact)] as const)].map(([id, width]) => [id, Math.round(width * TEXT_PX)])); };
+  const settled = () => { const { widths } = look.peek(); return Object.keys(widths).length ? widths : Object.fromEntries([[TITLE, titleWidth.peek()] as const, ...facts.peek().map(fact => [fact.id, widthOf(fact)] as const)].map(([id, width]) => [id, Math.round(width * TEXT_PX)])); };
   const pull = (id: string, width: number) => {
     const most = id === TITLE ? capTitle() : MOST;
     look.value = { ...look.peek(), widths: { ...settled(), [id]: Math.round(Math.max(id === TITLE ? TITLE_LEAST : LEAST, Math.min(width, most)) * TEXT_PX) } };
@@ -132,12 +132,18 @@ const DenseTable = component({
     keep();
   };
   const shift = (index: number, to: number) => {
-    const order = facts.peek().map(fact => fact.id), [id] = order.splice(index - 1, 1), target = Math.max(0, Math.min(to - 1, order.length));
+    const visible = facts.peek().map(fact => fact.id), [id] = visible.splice(index - 1, 1), target = Math.max(0, Math.min(to - 1, visible.length));
     if (id === undefined || target === index - 1) return;
-    order.splice(target, 0, id);
-    look.value = { ...look.peek(), order };
+    visible.splice(target, 0, id);
+    const bound = outer.peek().order;
+    if (bound) {
+      const shown = new Set(visible), merged: string[] = [];
+      let at = 0;
+      for (const one of bound.peek()) { if (!shown.has(one)) merged.push(one); else if (at < visible.length) merged.push(visible[at++]!); }
+      while (at < visible.length) merged.push(visible[at++]!);
+      bound.value = merged;
+    } else { look.value = { ...look.peek(), order: visible }; keep(); }
     column.value = target + 1;
-    keep();
   };
   const order = (index: number) => { const { sort } = outer.peek(), id = idOf(index); if (!sort || id === undefined) return fit(index); const was = sort.peek(); sort.value = was?.id !== id ? { id, down: false } : was.down ? null : { id, down: true }; };
   const show = (index: number) => { const col = name(index), box = col?.getBoundingClientRect(), frame = view.current!.getBoundingClientRect(), pinned = titleWidth.peek() * em.peek(); if (!box || index === 0) return; if (box.left < frame.left + pinned) view.current!.scrollLeft -= frame.left + pinned - box.left; else if (box.right > frame.right) view.current!.scrollLeft += box.right - frame.right; };
@@ -155,11 +161,10 @@ const DenseTable = component({
   const onKeyDown = (event: KeyboardEvent) => { const col = (event.target as HTMLElement).dataset.column; if (col === undefined) set.on.onKeyDown(event); else if (!composing(event)) onName(event, Number(col)); };
 
   /**
-   * One gesture on the names. The line before a column is its handle: to the left the column gets wider and the title narrower, and when the title
-   * can give no more the table scrolls by as much, so the line always stays under the pointer. The first line gives the title a width of its own.
+   * One gesture on the names. The line after a column is its handle: it goes with the pointer in both directions, and every other column stays as wide as it is.
+   * While a column gets narrower the table keeps its whole width, or a table scrolled to its end would slip away under the pointer.
    * On a name the gesture moves the column. The click that is left of a gesture given up with Escape orders nothing.
    */
-  let turned: number | null = null;
   let carried = false;
   const carry = (down: PointerEvent) => {
     carried = true;
@@ -167,13 +172,9 @@ const DenseTable = component({
     if (!col) return null;
     const index = Number(col.dataset.column), before = look.peek(), id = idOf(index)!;
     if (edge) {
-      const from = now(index), title = titleWidth.peek(), scrolled = view.current!.scrollLeft, cancel = () => { look.value = before; };
-      look.value = { ...before, widths: settled() };
-      if (index === 1) return { drop: keep, cancel, move(dx: number) {
-        const line = Math.max(TITLE_LEAST, Math.min(capTitle(), title + dx / em.peek()));
-        look.value = { ...look.peek(), widths: { ...look.peek().widths, [TITLE]: Math.round(line * TEXT_PX), [id]: Math.round(Math.max(LEAST, Math.min(MOST, from + Math.max(0, title - line))) * TEXT_PX) } };
-      } };
-      return { drop: keep, cancel, move(dx: number) { pull(id, from - dx / em.peek()); turned = scrolled + (now(index) - from - title + titleWidth.peek()) * em.peek(); } };
+      const from = now(index), done = () => { held.value = 0; };
+      held.value = view.current!.scrollWidth;
+      return { drop() { done(); keep(); }, cancel() { done(); look.value = before; }, move(dx: number) { pull(id, from + dx / em.peek()); } };
     }
     if (index === 0) return null;
     const under = (x: number) => { let to = 1; for (let next = 1; next <= facts.peek().length; next += 1) { const box = name(next)!.getBoundingClientRect(); if (x > box.left + box.width / 2) to = next + 1; } return to; };
@@ -189,7 +190,7 @@ const DenseTable = component({
       life.on(head.current, "pointerdown", () => { carried = false; }, { capture: true });
       drag(ground, life, head.current, carry);
       hint(ground, life, view.current, {
-        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name"),
+        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name") ?? (target.matches(".orbit-table-line:focus-visible") ? target.querySelector<HTMLElement>(".orbit-table-title") : null),
         text: cell => {
           const words = cell.querySelector<HTMLElement>(".orbit-table-words") ?? cell;
           const belongs = cell.querySelector<HTMLElement>(".orbit-table-belongs");
@@ -199,7 +200,6 @@ const DenseTable = component({
       });
     }
     if (view.current) {
-      if (turned !== null) { view.current.scrollLeft = turned; turned = null; }
       set.settle(); needs.measure(); sides();
     }
   });
@@ -222,13 +222,14 @@ const DenseTable = component({
           ...at("name", { end: one.end === true, first: index === 0 }), key: one.id, role: "columnheader", tabIndex: -1, "data-column": index, "aria-sort": sort?.value?.id === one.id ? sort.value.down ? "descending" : "ascending" : undefined, onClick: () => { column.value = index; if (sort && !carried) order(index); }, onFocus: () => { column.value = index; },
         },
         createElement("span", { ...at("words"), ...index > 0 ? { "data-fact": one.id } : {} }, say(one.name), sort?.value?.id === one.id && createElement(Icon, { name: sort.value.down ? "arrow-down" : "arrow-up" })),
-        index > 0 && createElement("i", { ...at("edge"), onClick: (event: Event) => event.stopPropagation(), onDblClick: () => fit(index) }))),
+        createElement("i", { ...at("edge"), onClick: (event: Event) => event.stopPropagation(), onDblClick: () => fit(index) }))),
         line !== null && createElement("i", { ...at("place"), key: "\nplace", style: { insetInlineStart: `${line}em` } })),
       createElement("div", { ...at("body"), ref: rows.body, role: "rowgroup" },
         createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { blockSize: `${above}px` } }),
         set.drawn().map(({ index, away }) => { const line = list_[index]!; return createElement(LineView, { key: line.id, line, index, away, stop: index === here, chosen: chosen && line.row !== null ? chosen.value.has(line.id) : null, asked: set.asked.value === line.id, how: how.value, doing }); }),
         createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } })),
-      !list_.length && createElement("div", at("empty"), drawCell(say, empty))),
+      !list_.length && createElement("div", at("empty"), drawCell(say, empty)),
+      held.value > 0 && createElement("i", { ...at("fill"), key: "\nheld", "aria-hidden": "true", style: { inlineSize: `${held.value}px` } })),
       createElement("div", { ...at("path"), style: { insetBlockStart: `${head.current?.offsetHeight ?? 0}px` } }, whereabouts(set, props.name, say)),
       guard(steps.after));
   };
@@ -243,6 +244,7 @@ export const Table = component({
     chosen: s.optional(s.bound(s.own<ReadonlySet<string>>())),
     /** With it a press on the name of a column orders by it; whoever owns the rows orders them. */
     sort: s.optional(s.bound(s.own<Sort>())),
+    order: s.optional(s.bound(s.own<readonly string[]>())),
   },
   words: WORDS,
   role: "treegrid",
@@ -266,7 +268,7 @@ export const Table = component({
     const narrow = room.value > 0 && room.value < NARROW;
     return createElement("div", { ...ui.at(undefined, { narrow, edges: narrow ? undefined : edges.value, opens: props.onOpen !== undefined }), ref: root },
       narrow
-        ? list({ ...props, sort: undefined, stay } as unknown as ListProps<Row>)
+        ? list({ ...props, sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
         : [
             createElement(DenseTable, { key: "dense", outer: ui.props as Live<DenseGiven>, at: ui.at, idOfUi: ui.id, say: ui.say, em, room, high, look, edges, stay, keep }),
             createElement("i", { ...ui.at("more"), key: "more", "aria-hidden": "true" }),
@@ -274,6 +276,6 @@ export const Table = component({
   };
 });
 
-export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined };
+export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined; readonly order?: State<readonly string[]> | undefined };
 /** The table with the type of its rows. */
 export const table = <T>(props: TableProps<T>): Child => createElement(Table, props as unknown as TableProps<Row>);
