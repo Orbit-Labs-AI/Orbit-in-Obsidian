@@ -65,7 +65,15 @@ export class DeviceAccess {
       const settings = orbit.part(usage.module).of.settings;
       const option = Array.isArray(settings) && settings.find((s: Setting) => s.id === usage.setting);
       if (option) {
-        const refresh = () => this.preference(usage.setting, me.get(start, "here")?.told.includes(usage.setting) === true && me.setting(option) === true);
+        const refresh = () => {
+          const choice = me.explain(option);
+          this.preference(
+            usage.setting,
+            me.get(start, "here")?.told.includes(usage.setting) === true
+              && choice.value === true && !choice.locked
+              && (choice.from === "person" || choice.from === "device"),
+          );
+        };
         this.#stops.push(me.live(start, {}, refresh), me.settings([option], refresh));
       }
     }

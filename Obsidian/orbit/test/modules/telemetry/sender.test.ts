@@ -34,7 +34,7 @@ const parts: Module[] = [
 ];
 type Pending = { request: NetOpening; signal: AbortSignal; answer(status: number): void };
 
-async function device(t: TestContext, endpoint = server(t), network?: Net) {
+async function device(t: TestContext, endpoint = server(t), network?: Net, workspaceKind: "solo" | "team" = "solo") {
   const remote = await endpoint, to = "http://127.0.0.1:" + remote.port;
   const world = new World();
   const mac = new Device(world, [], mark);
@@ -56,7 +56,7 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
     const enabled = withUsage(installed, { version: v, to });
     if (!(await remote.store.builds()).has(v)) await remote.store.addBuild(JSON.stringify(usageBuild(installed, v)), map);
     orbit = await run(Orbit.open(mac.host(), enabled, {
-      workspace: { kind: "solo", name: mark }, person: mark, services: [
+      workspace: { kind: workspaceKind, name: mark }, person: mark, services: [
         ...mac.setup().services ?? [],
         offer(surroundings, env),
         offer(net, network ?? {
@@ -138,6 +138,28 @@ test("telemetry is strictly opt-in and neither counts nor sends without actual d
   await d.run(d.orbit.me.call(read, {}));
   await d.advance();
   strictEqual(d.calls.length, 1);
+
+  const team = await device(t, server(t), undefined, "team");
+  await team.run(team.orbit.me.call(beginStart, { settings: [send.id] }));
+  await team.run(team.orbit.me.call(finishStart, { settings: [send.id] }));
+  await team.run(team.orbit.me.call(updateSettings, { for: "team", set: { [send.id]: true } }));
+  strictEqual(team.orbit.me.explain(send).from, "team");
+  strictEqual(team.orbit.me.explain(send).value, true);
+  await team.run(team.orbit.me.call(read, {}));
+  await team.advance();
+  await team.advance();
+  strictEqual(team.calls.length, 0);
+  deepStrictEqual(team.saved()?.days ?? [], []);
+
+  await team.run(team.orbit.me.call(updateSettings, { for: "person", set: { [send.id]: true } }));
+  await team.run(team.orbit.me.call(read, {}));
+  await team.advance();
+  strictEqual(team.calls.length, 1);
+
+  await team.run(team.orbit.me.call(updateSettings, { for: "team", lock: true, set: { [send.id]: false } }));
+  ok(team.calls[0]!.signal.aborted);
+  await team.advance();
+  strictEqual(team.calls.length, 1);
 });
 
 test("only the page that showed this switch permits a request, and switching off aborts it for good", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {

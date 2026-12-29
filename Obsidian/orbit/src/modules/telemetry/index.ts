@@ -57,8 +57,8 @@ class Sender {
 
   #enabled() {
     if (!this.#disclosed()) return false;
-    const choice = this.#context.setting(send);
-    return isOn(typeof choice === "boolean" ? { value: choice, locked: false } : choice);
+    const choice = this.#context.explain(send);
+    return isOn(choice) && (choice.from === "person" || choice.from === "device");
   }
 
   #canSend() {

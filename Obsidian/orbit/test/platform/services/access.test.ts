@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { beginStart, config, finishStart } from "../../../src/contracts/config.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
+import { send as telemetrySend, telemetryModule } from "../../../src/contracts/telemetry.ts";
+import { begun, finished } from "../../../src/modules/config/start.ts";
 import { contract, flag, implement, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -147,6 +150,30 @@ test("usage has one receiver and method, and loses its one route the moment repo
   assert.ok(sent[0]?.aborted);
   await assert.rejects(sender.open(report, signal), denied);
   assert.equal(sent.length, 1);
+});
+
+test("usage network access ignores inherited team defaults and requires personal or device opt-in after disclosure", { tags: ["host.offline-default", "telemetry.send"] }, async () => {
+  const usage = { module: "telemetry", setting: telemetrySend.id, url: "https://receiver.example/v1/days" };
+  const { access, network, sent } = device(usage), sender = network.for(call("telemetry"));
+  const report = { ...request, why: usage.setting, url: usage.url, method: "POST" };
+  const world = new World(18), mac = new Device(world, []);
+  const cfgPart: Module = { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) };
+  const telPart: Module = { of: telemetryModule, load: async () => ({ default: implement(telemetryModule, () => ({ alarms: () => {}, operations: { save: () => {}, listMessages: () => [] }, gives: { "telemetry.sent": () => {}, "telemetry.messages": () => {} } })) }) };
+  const orbit = await world.finish(Orbit.open(mac.host(), [cfgPart, telPart], { person: "alice", workspace: { kind: "team", name: "Team" } }));
+  access.attach(orbit);
+  await world.finish(orbit.me.call(beginStart, { settings: [telemetrySend.id] }));
+  await world.finish(orbit.me.call(finishStart, { settings: [telemetrySend.id] }));
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [telemetrySend.id]: true } }));
+  await assert.rejects(sender.open(report, signal), denied);
+  assert.equal(sent.length, 0);
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [telemetrySend.id]: true } }));
+  await sender.open(report, signal);
+  assert.equal(sent.length, 1);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", lock: true, set: { [telemetrySend.id]: false } }));
+  assert.ok(sent[0]?.aborted);
+  await assert.rejects(sender.open(report, signal), denied);
+  access.dispose();
+  await world.finish(orbit.close());
 });
 
 test("the chosen program check can probe versions but cannot start an agent", { tags: ["host.offline-default", "agent.programs"] }, async () => {
