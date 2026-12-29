@@ -32,7 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { DeviceWords } from "./unsent.ts";
+import { DeviceWords, finishWrites } from "./unsent.ts";
 import { vaultKeep } from "./obsidian.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
@@ -280,9 +280,9 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         focusPanel: () => noteHost.focusPanel(),
-        flush: async () => { await Promise.all([writings.flush(), drafts.flush()]); },
+        flush: () => finishWrites([writings.flush(), drafts.flush()]),
         forgetDraft: key => drafts.forget(key),
-        syncDrafts: () => drafts.sync(),
+        syncDrafts: () => drafts.sync().catch(error => report("editor.drafts", error, "editor")),
         isOpen: key => writings.isOpen(key) || drafts.writing(key),
         status: () => {
           const found = look(app, calls.language);

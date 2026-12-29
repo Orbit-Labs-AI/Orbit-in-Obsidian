@@ -164,9 +164,9 @@ export default implement(editorModule, context => {
       keys.delete(id);
     }
   };
-  context.index(drafts, () => ({ rebuild: update, apply: update }), notifyDraftViews);
-  context.hear(draftChanged, ({ kind }) => {
-    if (kind === "saved") void mounted?.syncDrafts?.();
+  context.index(drafts, () => ({ rebuild: update, apply: update }), () => {
+    notifyDraftViews();
+    void mounted?.syncDrafts?.();
   });
 
   context.hear(leaving, async ({ until }, from) => {
@@ -312,7 +312,6 @@ export default implement(editorModule, context => {
                 const row = context.get(drafts, entry.key);
                 if (!row) { refresh(); return; }
                 await me.call(deleteDraft, { draft: entry.key }, { expect: row.$.revision });
-                mounted?.forgetDraft?.(entry.parts as unknown as DraftKey);
                 if (!context.signal.aborted) context.emit(draftChanged, { draft: entry.key, module: entry.module, kind: "deleted" });
                 refresh();
               },

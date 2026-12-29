@@ -29,26 +29,26 @@ export function deviceWords(app: object): Unsent | undefined {
   return registry.get(app);
 }
 
+export async function finishWrites(writes: Iterable<Promise<void>>) {
+  const results = await Promise.allSettled(writes);
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export class DeviceWords implements Unsent {
   readonly ready: Promise<void>;
   readonly #port: EditorDraftPort;
   readonly #clock: Clock;
   readonly #latest = new Map<string, DraftRecord>();
   readonly #writing = new Map<string, Promise<void>>();
-  readonly #pending = new Set<string>();
+  readonly #before = new Map<string, DraftRecord | undefined>();
   #refresh: Set<string> | undefined;
   #loaded = false;
 
   constructor(port: EditorDraftPort, clock: Clock) {
     this.#port = port;
     this.#clock = clock;
-    this.ready = port.list().then(rows => {
-      for (const row of rows) {
-        const id = JSON.stringify(row.key);
-        if (!this.#pending.has(id)) this.#latest.set(id, row);
-      }
-      this.#loaded = true;
-    });
+    this.ready = this.#refreshFromStore().then(() => { this.#loaded = true; });
   }
 
   attach(app: object) {
@@ -61,20 +61,43 @@ export class DeviceWords implements Unsent {
   forget(key: DraftKey) {
     const id = JSON.stringify(key);
     this.#refresh?.add(id);
-    if (!this.#pending.has(id)) this.#latest.delete(id);
+    if (!this.#writing.has(id)) this.#forget(id);
+  }
+
+  #forget(id: string) {
+    this.#latest.delete(id);
+    this.#before.delete(id);
+    const states = registry.existingReceipts(this);
+    const receipt = states?.get(id);
+    if (!receipt) return;
+    states!.delete(id);
+    receipt.waiting = Promise.resolve();
+    delete receipt.flight;
+    receipt.pending = null;
+    receipt.state.value = "kept";
   }
 
   async sync() {
     if (!this.#loaded) await this.ready;
-    const local = this.#refresh = new Set(this.#pending);
+    await this.#refreshFromStore();
+  }
+
+  async #refreshFromStore() {
+    const local = this.#refresh = new Set(this.#writing.keys());
     try {
       const rows = await this.#port.list();
       if (this.#refresh !== local) return;
-      for (const id of this.#latest.keys()) if (!local.has(id)) this.#latest.delete(id);
-      for (const row of rows) {
-        const id = JSON.stringify(row.key);
-        if (!local.has(id)) this.#latest.set(id, row);
+      const incoming = new Map(rows.map(row => [JSON.stringify(row.key), row]));
+      for (const [id, before] of this.#before) {
+        const next = incoming.get(id);
+        if (!this.#loaded) this.#before.set(id, next);
+        if (local.has(id)) continue;
+        if (before?.at === next?.at && before?.text === next?.text
+          && before?.base?.text === next?.base?.text && before?.base?.revision === next?.base?.revision) local.add(id);
+        else this.#forget(id);
       }
+      for (const id of this.#latest.keys()) if (!local.has(id)) this.#latest.delete(id);
+      for (const [id, row] of incoming) if (!local.has(id)) this.#latest.set(id, row);
     } finally {
       if (this.#refresh === local) this.#refresh = undefined;
     }
@@ -82,7 +105,7 @@ export class DeviceWords implements Unsent {
 
   write(key: DraftKey, words: Content | null): Promise<void> {
     const id = JSON.stringify(key);
-    this.#pending.add(id);
+    if (!this.#before.has(id)) this.#before.set(id, this.#latest.get(id));
     this.#refresh?.add(id);
     if (words) this.#latest.set(id, { ...words, key, at: new Date(this.#clock.now()).toISOString() });
     else this.#latest.delete(id);
@@ -101,11 +124,12 @@ export class DeviceWords implements Unsent {
         try {
           if (sent) await this.#port.put(sent, { replace: false });
           else await this.#port.delete(key);
+          this.#before.set(id, sent);
         } catch (error) {
           if (this.#latest.get(id) === sent) throw error;
         }
         if (this.#latest.get(id) === sent) {
-          this.#pending.delete(id);
+          this.#before.delete(id);
           return;
         }
       }
@@ -115,7 +139,7 @@ export class DeviceWords implements Unsent {
   async flush() {
     await this.ready;
     for (const receipt of registry.existingReceipts(this)?.values() ?? []) receipt.retry();
-    while (this.#writing.size) await Promise.all(this.#writing.values());
+    while (this.#writing.size) await finishWrites(this.#writing.values());
   }
 }
 

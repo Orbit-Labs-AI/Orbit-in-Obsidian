@@ -84,6 +84,47 @@ async function discardAndClose(env: ReturnType<typeof domHost>) {
 }
 
 describe("what survives the end of a field", () => {
+  it("kept drafts: deleting a refused draft clears the retry as well as the words", async () => {
+    const disk = await slowDevice();
+    const draft = new Draft("account:home", { title: "" }, disk.keep, fakeClock());
+    draft.fields.title.value = "before";
+    await disk.answer();
+    draft.fields.title.value = "refused";
+    await disk.answer(new Error("full"));
+    assert.equal(draft.receipt!.state.peek(), "failed");
+    disk.durable.delete(JSON.stringify(dialogKey));
+    disk.unsent.forget(dialogKey);
+    const visible = disk.unsent.read(dialogKey)?.text;
+    const closing = disk.unsent.flush();
+    await turn();
+    if (disk.waiting.length) await disk.answer();
+    await closing;
+    assert.equal(visible, undefined);
+    assert.equal(disk.durable.size, 0);
+    assert.equal(disk.writes.length, 2);
+    assert.equal(draft.receipt!.state.peek(), "kept");
+  });
+
+  it("kept drafts: a refusal is reported only after the other draft reaches disk", async () => {
+    const disk = await slowDevice();
+    const a = new Draft("account:home", { title: "" }, disk.keep, fakeClock());
+    const other = keepWords({ unsent: disk.unsent, keep: fakeKeep() }, listKey);
+    const b = new Draft("list", { value: "" }, other, fakeClock());
+    a.fields.title.value = "refused";
+    b.fields.value.value = "safe";
+    let finished = false;
+    const closing = disk.unsent.flush().catch(error => { finished = true; return error; });
+    await turn();
+    const failure = new Error("full");
+    await disk.answer(failure);
+    await turn();
+    const premature = finished;
+    await disk.answer();
+    assert.equal(await closing, failure);
+    assert.equal(premature, false);
+    assert.equal(disk.durable.get(JSON.stringify(listKey))?.text, "safe");
+  });
+
   it("the first key is on its way without a timer; after an answer only the latest edit follows", async () => {
     const clock = fakeClock(), disk = await slowDevice(), start = { body: "" };
     const draft = new Draft("decision:option", start, disk.keep, clock);
