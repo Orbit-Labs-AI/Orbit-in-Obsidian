@@ -44,7 +44,7 @@ The last two commands need Obsidian Desktop. The second one takes one of the par
 
 ## Sync and backup
 
-[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs and leaves the checked-out branch alone. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
+[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
 ## Where code goes
 
