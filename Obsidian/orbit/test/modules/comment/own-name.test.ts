@@ -43,7 +43,7 @@ import type { Ground } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
-import { fakeClock, fakeKeep } from "../../ui/fakes.ts";
+import { fakeClock, fakeKeep, fakeFrame } from "../../ui/fakes.ts";
 
 let seq = 0;
 
@@ -205,6 +205,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
   const aroundLife = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(aroundLife);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,
@@ -540,6 +541,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   const aroundLife = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(aroundLife);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,
@@ -702,7 +704,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   const namedAgentEn = enRows.find(r => r.id === namedAgentId)!;
   const unlistedAgentEn = enRows.find(r => r.id === unlistedAgentId)!;
   assert.ok(humanEn.who.includes("Alice") && !humanEn.text.includes(alice.person), JSON.stringify(humanEn));
-  assert.ok(namedAgentEn.who.includes("Alice") && namedAgentEn.who.includes("Alice’s helper"), JSON.stringify(namedAgentEn));
+  assert.ok(namedAgentEn.who.includes("Alice’s helper") && !namedAgentEn.who.includes("Alice’s Alice"), JSON.stringify(namedAgentEn));
   assert.equal(namedAgentEn.who.includes("Bob’s helper"), false, JSON.stringify(namedAgentEn));
   assert.equal(namedAgentEn.text.includes(alice.person), false, JSON.stringify(namedAgentEn));
   assert.ok(unlistedAgentEn.who.includes("Alice") && unlistedAgentEn.who.includes("Agent"), JSON.stringify(unlistedAgentEn));
@@ -712,7 +714,8 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   language.value = "zh";
   await new Promise(r => setTimeout(r, 20));
   const zhRows = readAuthors();
-  assert.ok(zhRows.find(r => r.id === namedAgentId)!.who.includes("Alice的 Alice’s helper"), JSON.stringify(zhRows));
+  const namedAgentZh = zhRows.find(r => r.id === namedAgentId)!;
+  assert.ok(namedAgentZh.who.includes("Alice’s helper") && !namedAgentZh.who.includes("Alice的 Alice"), JSON.stringify(namedAgentZh));
   assert.equal(zhRows.find(r => r.id === unlistedAgentId)!.who.includes("Bob’s scout"), false, JSON.stringify(zhRows));
 
   const sameIdAsName = nameAuthor(
@@ -728,6 +731,6 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   );
   assert.deepEqual(sameIdAsName.name, ["Alice’s helper", "Alice’s helper"]);
   assert.deepEqual(sameIdAsName.behalf, ["Alice", "Alice"]);
-  assert.deepEqual(authorLabel(sameIdAsName), ["Alice的 Alice’s helper", "Alice’s Alice’s helper"]);
+  assert.deepEqual(authorLabel(sameIdAsName), ["Alice’s helper", "Alice’s helper"]);
   assert.equal("agentNameFrom" in wireModule, false, "agentNameFrom must be removed from comment/wire.ts");
 });

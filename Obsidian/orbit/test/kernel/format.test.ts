@@ -89,7 +89,7 @@ test("a copied Mac, a restored backup and a vault set back lose nothing and writ
   deepStrictEqual((await world.finish(old.orbit.store.check())).missing, []);
 });
 
-test("an older Orbit leaves what it does not know, says so, and reads it after its update", async () => {
+test("an older Orbit leaves what it does not know, says so, and reads it after its update", { tags: ["store.held-records"] }, async () => {
   const state = one("open", "closed"), said = { in: "x", y: 1 };
   const base = { id: "things", key: { id: text(40) }, feature: "things.add" } as const;
   const first = collection({ ...base, fields: { title: text(20) } }), second = collection({ ...base, fields: { title: text(20), state } });
@@ -121,7 +121,7 @@ test("an older Orbit leaves what it does not know, says so, and reads it after i
   deepStrictEqual(rows(updated, second), rows(young, second));
 });
 
-test("who made an act can be proven, also after files were joined; a borrowed name cannot", async () => {
+test("who made an act can be proven, also after files were joined; a borrowed name cannot", { tags: ["ops.audit-writes"] }, async () => {
   const world = new World(5), [ada, eve] = [await newKeys(), await newKeys()], owners = new Map([[ada.id, { person: "ada", open: ada.open }], [eve.id, { person: "eve", open: eve.open }]]);
   const vouched = (key: string, act: { by: { person: string } }) => { const owner = owners.get(key); return owner?.person === act.by.person ? owner : undefined; };
   const mac = new Device(world, modules, "ada", { keys: keysOf(ada, vouched), carrier: carrier(() => true) }), forger = new Device(world, modules, "ada", { keys: keysOf(eve, vouched) });
@@ -143,7 +143,7 @@ async function real<T>(world: World, work: PromiseLike<T>): Promise<T> {
   return work;
 }
 
-test("small files go only when the file that joins them is whole and has gone out", { tags: ["store.task-event-log"] }, async () => {
+test("small files go only when the file that joins them is whole and has gone out", { tags: ["store.task-event-log", "store.task-history-pack", "store.intentional-removals"] }, async () => {
   const world = new World(7), out = new Set<string>(), mac = new Device(world, modules, "me", { carrier: carrier(name => out.has(name)) });
   await mac.open();
   const small = (): number => mac.disk.names("log").filter(name => !name.includes("/joined.")).length, joined = (): string => mac.disk.names("log").find(name => name.includes("/joined."))!;
@@ -160,7 +160,7 @@ test("small files go only when the file that joins them is whole and has gone ou
   deepStrictEqual([small(), mac.disk.names("log").length], [0, 1]);
 });
 
-test("a year of work stays a small number of files, and joining them loses nothing", async context => {
+test("a year of work stays a small number of files, and joining them loses nothing", { tags: ["store.task-history-pack", "store.event-packs"] }, async context => {
   const world = new World(6), mac = new Device(world, modules, "me", { carrier: carrier(() => true) }), DAY = 86_400_000;
   await mac.open();
   const ids: string[] = [];

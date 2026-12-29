@@ -4,7 +4,6 @@ export const VOTE_GRACE_MS = 120_000;
 export const DAY_MS = 86_400_000;
 export const MAX_CLOCK_AHEAD_MS = DAY_MS;
 export const DEFAULT_WAKE_CAP_MS = 15 * 60_000;
-export const LEGACY_DECISION_FORMAT = 2;
 
 export interface AgentRef {
   readonly id: string;
@@ -26,7 +25,6 @@ export interface DecisionOption {
 }
 
 export type VoteMode = "single" | "multiple";
-export type WorkspaceKind = "team" | "solo";
 export type DecisionStatus = "draft" | "open" | "closed";
 export type WordingChangeKind = "initial" | "substantive" | "typo";
 export type WordingPolicy = "strict" | "legacy-recheck";
@@ -88,24 +86,8 @@ export interface ExtensionAct {
   readonly since: string;
 }
 
-export interface ApplyAct {
-  readonly id: string;
-  readonly at: string;
-  readonly by: Actor;
-  readonly note?: string | undefined;
-  readonly targetIds?: readonly string[] | undefined;
-}
-
-export interface RevisitAct {
-  readonly id: string;
-  readonly at: string;
-  readonly by: Actor;
-  readonly note?: string | undefined;
-}
-
 export interface DecisionInput {
   readonly id: string;
-  readonly workspace?: WorkspaceKind | undefined;
   readonly owner: string;
   readonly decider?: string | undefined;
   readonly status: DecisionStatus;
@@ -122,7 +104,6 @@ export interface DecisionInput {
   readonly outcome?: string | undefined;
   readonly outcomeOtherText?: string | undefined;
   readonly rationale?: string | undefined;
-  readonly revisitAt?: string | undefined;
   readonly wordings?: readonly WordingRevision[] | undefined;
   readonly wordingPolicy?: WordingPolicy | undefined;
   readonly openedAt?: string | undefined;
@@ -133,8 +114,6 @@ export interface DecisionInput {
   readonly lifecycle?: readonly LifecycleEvent[] | undefined;
   readonly tiebreaks?: readonly TiebreakAct[] | undefined;
   readonly extensions?: readonly ExtensionAct[] | undefined;
-  readonly applications?: readonly ApplyAct[] | undefined;
-  readonly revisits?: readonly RevisitAct[] | undefined;
 }
 
 export interface CountOptions {
@@ -146,7 +125,6 @@ export interface CountOptions {
   readonly maxExtensions?: number | undefined;
   readonly allowExtensions?: boolean | undefined;
   readonly tiebreakAfterGrace?: boolean | undefined;
-  readonly revisitLeadMs?: number | undefined;
 }
 
 export type DecisionPhase =
@@ -154,19 +132,16 @@ export type DecisionPhase =
   | "open"
   | "counting"
   | "ended"
-  | "closed"
-  | "chosen"
-  | "applied";
+  | "closed";
 
 export type WaitingFor =
   | "conflict"
   | "held"
   | "tiebreak"
   | "owner"
-  | "revisit"
   | null;
 
-export type DecidedByKind = "votes" | "tiebreak" | "owner" | "person" | null;
+export type DecidedByKind = "votes" | "tiebreak" | "owner" | null;
 
 export type VoidReason =
   | "agent"
@@ -183,23 +158,7 @@ export type NextChangeReason =
   | "deadline"
   | "grace-end"
   | "tiebreak-unlock"
-  | "revisit-soon"
-  | "revisit-due"
   | null;
-
-export type ProposalKind = "end" | "conclude" | "tiebreak" | "apply";
-
-export interface DecisionProposal {
-  readonly kind: ProposalKind;
-  readonly id: string;
-  readonly at: string;
-  readonly by: Actor;
-  readonly outcome?: string | undefined;
-  readonly outcomeOtherText?: string | undefined;
-  readonly choice?: string | undefined;
-  readonly rationale?: string | undefined;
-  readonly note?: string | undefined;
-}
 
 export interface LateBallotChange {
   readonly choices: readonly string[];
@@ -268,59 +227,8 @@ export interface WordingState {
   readonly conflicted: boolean;
 }
 
-export interface AppliedState {
-  readonly id: string;
-  readonly at: string;
-  readonly by: Actor;
-  readonly note?: string | undefined;
-  readonly targetIds?: readonly string[] | undefined;
-}
-
-export interface RevisitState {
-  readonly at: string | null;
-  readonly atMs: number | null;
-  readonly status: "none" | "scheduled" | "soon" | "due" | "reviewed";
-  readonly due: boolean;
-  readonly reviewedAt: string | null;
-  readonly reviewedBy: Actor | null;
-}
-
-export interface VotePermission {
-  readonly allowed: boolean;
-  readonly scope: "none" | "eligible" | "any-member";
-  readonly eligible: readonly string[];
-  readonly reason?: string | undefined;
-}
-
-export interface PersonActionPermission {
-  readonly allowed: boolean;
-  readonly people: readonly string[];
-  readonly adminsAllowed: boolean;
-  readonly reason?: string | undefined;
-}
-
-export interface AllowedActions {
-  readonly vote: VotePermission;
-  readonly end: PersonActionPermission;
-  readonly tiebreak: PersonActionPermission;
-  readonly conclude: PersonActionPermission;
-  readonly apply: PersonActionPermission;
-  readonly reopen: PersonActionPermission;
-  readonly revisit: PersonActionPermission;
-  readonly resolveConflict: PersonActionPermission;
-}
-
-export type ActionName = keyof AllowedActions;
-
-export interface ActionCheck {
-  readonly allowed: boolean;
-  readonly asProposal: boolean;
-  readonly reason?: string | undefined;
-}
-
 export interface CountedDecision {
   readonly id: string;
-  readonly workspace: WorkspaceKind;
   readonly phase: DecisionPhase;
   readonly counting: boolean;
   readonly conflicted: boolean;
@@ -338,29 +246,8 @@ export interface CountedDecision {
   readonly decidedByActor: Actor | null;
   readonly waiting: WaitingFor;
   readonly needsRevote: readonly string[];
-  readonly applied: AppliedState | null;
-  readonly revisit: RevisitState;
-  readonly proposals: readonly DecisionProposal[];
-  readonly allowed: AllowedActions;
   readonly nextChangeAt: number | null;
   readonly nextChangeReason: NextChangeReason;
-}
-
-export interface BallotValidationInput {
-  readonly decisionId: string;
-  readonly voter: string;
-  readonly by: Actor;
-  readonly at: string | number | Date;
-  readonly wordingId?: string | undefined;
-  readonly choices: readonly string[];
-  readonly otherText?: string | undefined;
-  readonly withdrawn?: boolean | undefined;
-}
-
-export interface BallotValidationResult {
-  readonly valid: boolean;
-  readonly code?: string | undefined;
-  readonly reason?: string | undefined;
 }
 
 export interface EarlyCloseClockCheck {

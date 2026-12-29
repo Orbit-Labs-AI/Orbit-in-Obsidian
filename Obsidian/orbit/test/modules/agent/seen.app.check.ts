@@ -69,6 +69,8 @@ const reads = async (what: string, test: (text: string) => boolean, path = "Note
   for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (test(text = await note(path))) return;
   assert.fail(`${what}: ${text}`);
 };
+const requestButton = (label: string) => hand.reach(label, (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === name), label);
 let count = 0;
 /** No page lets a person write @ in a task yet, so the request comes from here; all after it is the product. */
 const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly path?: string; readonly at?: string; readonly words: string }) => {
@@ -82,6 +84,7 @@ const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly 
     const { plan } = await orbit.me.call(by, request, { dry: true });
     await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
   }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
+  if (count === 1) await requestButton("AlphainO 1");
   await said("AlphainO · Working").catch(async error => {
     const rows = await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify([...orbit.me.all(orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state, why, on }: any) => ({ state, why, on }))); });
     throw new Error(`${rows} ${String(error).slice(0, 300)}`);
@@ -191,16 +194,16 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await askOnTask(task, "instead");
     await standIn("say", "The other boats");
     await said("The other boats");
-    await hand.press("stop", "Stop");
+    await requestButton("Stop");
     await said("AlphainO · Stopped");
     await said("Replace the passage with partial answer");
     const buttons = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].map(one => one.innerText.trim()));
     assert.equal((await buttons()).includes("Replace the passage"), false);
     await looks("6-stop-replace", { en: ["Replace the passage with partial answer"], zh: ["用未完成的回答替换原文"] });
     await edit("nine of them pay", "ten of them pay");
-    await hand.press("replace", "Replace the passage with partial answer");
+    await requestButton("Replace the passage with partial answer");
     await said("Review partial replacement");
-    await hand.press("review", "Review partial replacement");
+    await requestButton("Review partial replacement");
     await said("Replace what stands there with partial answer");
     await looks("6-stop-replace-reviewed", { en: ["Replace what stands there with partial answer"], zh: ["用未完成的回答替换现在的文字"] });
   }],
@@ -234,7 +237,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Undo the answer");
     await looks("8-task-answered");
     await edit("# Harbour fees", "# Harbour fees of May");
-    await hand.press("undo", "Undo the answer");
+    await requestButton("Undo the answer");
     await said("The answer was taken back");
     await reads("only the answer is gone", text => text.trim() === "# Harbour fees of May\n\n" + LINE);
   }],
@@ -245,9 +248,10 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await reads("the answer", text => text.includes("All of them pay. Nine berth here."));
     await said("Undo the answer");
     await edit("All of them pay. Nine berth here.", "Nine berth here.");
-    await hand.press("undo", "Undo the answer");
-    await said("it or the text around it was changed since");
-    assert.ok((await note()).includes("\n\nNine berth here."));
+    await requestButton("Undo the answer");
+    await said("Orbit can no longer identify the exact answer. The note was not changed.");
+    await gone("Undo the answer");
+    assert.equal((await note()).trim(), "# Harbour fees of May\n\n" + LINE + "\n\nNine berth here.");
     await hand.picture("9-task-undo-refused");
   }],
 ], decide: [
@@ -265,7 +269,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
   }],
   ["when the passage has changed since, the press writes nothing and what stands there now is in sight; only after a look at it can it be replaced", async () => {
     await edit("nine of them pay", "ten of them pay");
-    await hand.press("replace", "Replace the passage");
+    await requestButton("Replace the passage");
     await said("The passage or the answer has changed since you looked");
     await inDialog("and ten of them pay.");
     await said("Review replacement");
@@ -279,24 +283,24 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await edit("ten of them pay", "the last has not paid");
     await call("detail.open", { item: task });
     await inDialog("and the last has not paid.");
-    await hand.press("review", "Review replacement");
+    await requestButton("Review replacement");
     await said("Replace what stands there now");
     assert.ok((await note()).includes("the last has not paid"));
     await looks("12-decide-reviewed");
     await edit("the last has not paid", "two have not paid");
-    await hand.press("replace", "Replace what stands there now");
+    await requestButton("Replace what stands there now");
     await inDialog("and two have not paid.");
     await said("Review replacement");
     assert.ok((await note()).includes("two have not paid"));
   }],
   ["what a person has just looked at is replaced by one press, and Undo stands there without another look", async () => {
-    await hand.press("review", "Review replacement");
-    await hand.press("replace", "Replace what stands there now");
+    await requestButton("Review replacement");
+    await requestButton("Replace what stands there now");
     await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nNine of twelve boats pay.");
     await said("AlphainO · Answered");
     await said("Undo the answer");
     await looks("13-decide-replaced");
-    await hand.press("undo", "Undo the answer");
+    await requestButton("Undo the answer");
     await said("The answer was taken back");
     await reads("the passage is back", text => text.includes("and two have not paid."));
   }],
@@ -306,7 +310,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("say", "None pays.");
     await standIn("finish");
     await said("Waits for your decision");
-    await hand.press("drop", "Throw it away");
+    await requestButton("Throw it away");
     await gone("Waits for your decision");
     await said("The answer was thrown away");
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
@@ -324,7 +328,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
     await edit(LINE, LINE + HIDDEN);
     await call("detail.open", { item: task });
-    await hand.press("review", "Review replacement");
+    await requestButton("Review replacement");
     await said("Replace what stands there now");
     const showing = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
     for (const one of HIDDEN.trim().split(/ (?=<|\[|%|\^)/)) assert.ok(showing.includes(one), `not in sight: ${one}`);
@@ -336,7 +340,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Replace what stands there now")!.focus(); });
     await hand.key("Enter", "Enter", 13);
     await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nTwelve boats lie in the harbour, and **ten** of them pay.");
-    await hand.press("undo", "Undo the answer");
+    await requestButton("Undo the answer");
     await reads("all of it is back", text => text.trim() === "# Harbour fees\n\n" + LINE + HIDDEN);
   }],
   ["a long passage and a long answer are shown whole, with the few words that differ marked", async () => {
@@ -347,8 +351,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("say", long.replace("Boat 30 has paid", "Boat 30 owes"));
     await standIn("finish");
     await said("Review replacement");
-    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Review replacement")!.scrollIntoView({ block: "center" }));
-    await hand.press("review", "Review replacement");
+    await requestButton("Review replacement");
     await said("Replace what stands there now");
     const [goes, comes] = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => [one.textContent!, [...one.querySelectorAll("del, ins")].map(mark => mark.textContent!)] as const));
     assert.deepEqual([goes, comes], [[long, ["has paid"]], [long.replace("Boat 30 has paid", "Boat 30 owes"), ["owes"]]]);
@@ -367,7 +370,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     const panels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => one.textContent!));
     assert.deepEqual(panels, [proposal]);
     await looks("17-empty-cell", { en: ["This place is empty", "This will be written there", proposal, "Replace the passage"], zh: ["原处现在是空的", "将写入的文字", proposal, "替换原文"] });
-    await hand.press("replace", "Replace the passage");
+    await requestButton("Replace the passage");
     await reads("cell populated", text => text.includes(proposal), "Notes/Table.md");
     const saved = await note("Notes/Table.md"), savedTree = parse(saved);
     assert.equal(ownText(savedTree, unitsOf(savedTree).all.at(-1)!.block.children[2]!), proposal);
@@ -381,9 +384,9 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("finish");
     await said("This will stand there instead");
     await looks("18-number");
-    await hand.press("replace", "Replace the passage");
+    await requestButton("Replace the passage");
     await reads("the answer as it was shown", text => text === "# Harbour fees\n\n10 boats pay\n");
-    await hand.press("undo", "Undo the answer");
+    await requestButton("Undo the answer");
     await reads("the numbered line is back", text => text === "# Harbour fees\n\n2. Boats pay\n");
   }],
 ] };

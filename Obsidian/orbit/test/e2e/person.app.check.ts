@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { addDays, localDay } from "../../src/shared/day.ts";
 import { formatDay } from "../../src/ui/parts/date-field/calendar.ts";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
@@ -97,9 +98,8 @@ const step = async (name: string, { needs = [], writes = false }: { needs?: stri
   const without = needs.find(one => !passed.has(one));
   if (without) { failed.push(name); console.log(`– ${name}: not tried, it needs “${without}”`); return; }
   wrong = [];
-  const began = Date.now(), check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); } };
+  const began = Date.now(), check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); await hand.failure(name, error); } };
   await check(async () => { if (runs) await leave(); await work(); passed.add(name); });
-  if (wrong.length) await hand.picture("wrong-" + name.replaceAll(" ", "-")).catch(() => {});
   if (runs) await check(async () => {
     const is = await holds(), errors = session.host.consoleErrors.splice(0);
     if (!writes) wrong.push(...lost(kept, is));
@@ -207,6 +207,7 @@ try {
     await openBoard();
     await into("the field of the empty board", ".orbit-page-body input");
     await hand.type(FIRST);
+    const defaultDue = addDays(localDay(Date.now()), 7);
     await hand.key(...ENTER);
     await until("the first task", async () => (await holds()).tasks.length === 1);
     await press("List", ".orbit-page");
@@ -224,7 +225,10 @@ try {
     await hand.type(TEXT);
     await hand.key(...ESCAPE);
     await until("the description", async () => (await holds()).tasks[0]!["description"] === TEXT);
-    await press("no due date");
+    assert.equal(await field("due"), defaultDue);
+    const shown = formatDay(defaultDue, "en");
+    await hand.until("the new task is due in seven days", shownDue, shown);
+    await press(shown);
     await hand.reach("the 15th", () => [...document.querySelectorAll("[role=grid] [data-day$='-15']")].at(-1));
     due = await until("the due day", async () => { const day = await field("due"); return typeof day === "string" && /-15$/.test(day) ? day : ""; });
     await hand.until("the due day on screen", shownDue, formatDay(due, "en"));

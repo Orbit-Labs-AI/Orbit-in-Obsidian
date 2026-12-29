@@ -242,6 +242,30 @@ test("a private comment has its own replay, receipt, history and writer; no comm
   await other.orbit.close();
 });
 
+test("a device marker may reuse a private note ID but a shared marker may not", { tags: ["ops.check-access"] }, async t => {
+  const spec = { key: { id: key("note") }, fields: { seen: flag() }, feature } as const;
+  const local = collection({ ...spec, id: "marks.local", place: "device" });
+  const shared = collection({ ...spec, id: "marks.shared" });
+  const mark = operation({
+    id: "marks.add", name, what: name, feature, does: "write", agent: "may", says: () => "Mark as seen",
+    input: shape({ id: key("note"), device: flag() }), writes: [writes(local, { create: true }), writes(shared, { create: true })],
+  });
+  const marks = contract({ id: "marks", name, collections: [local, shared], operations: { mark } });
+  const extra: Module = { of: marks, load: async () => ({ default: implement(marks, () => ({ operations: {
+    mark(tx, { id, device }) { tx.create(device ? local : shared, { seen: true }, { key: id }); },
+  } })) }) };
+  const { me, disk, orbit } = await start({ privacy: { tell() {} } }, true, "ann", [extra]);
+  t.after(() => orbit.close());
+  const { out: id } = await me.call(write, secret);
+  const before = contents(disk, "log/");
+  await me.call(mark, { id, device: true });
+  assert.equal(me.get(local, id)?.seen, true);
+  await assert.rejects(Promise.resolve(me.call(mark, { id, device: false })), { code: "private", message: /separate/i });
+  assert.equal(me.get(shared, id), undefined);
+  assert.equal(contents(disk, "log/"), before);
+  assert.ok(!before.includes(id));
+});
+
 test("a reply can name a teammate's task privately; no public parent, reply, or half of a mixed operation is written", async () => {
   const { me, disk, orbit } = await start();
   const shared = await me.call(write, common);
@@ -611,7 +635,7 @@ test("solo devices witness each other only in private acts and an unknown profil
   await stranger.orbit.close();
 });
 
-for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, async () => {
+for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, { tags: ["store.device-caches"] }, async () => {
   const { me, orbit, local, disk } = await start();
   const item = await me.call(write, secret);
   await orbit.close();

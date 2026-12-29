@@ -12,16 +12,20 @@
   "scripts": {
     "typecheck": "tsc -p Obsidian/orbit && node Obsidian/orbit/scripts/mobile.ts",
     "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
+    "check:craft": "node Obsidian/orbit/scripts/craft.ts",
     "check:settings": "node Obsidian/orbit/scripts/check-settings.ts",
     "check:look": "node Obsidian/orbit/scripts/look/build.ts --check",
     "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
     "check:notices": "node Obsidian/orbit/scripts/notices.ts --check",
+    "check:public": "node scripts/public-readiness.mjs --check-public",
     "notices": "node Obsidian/orbit/scripts/notices.ts",
     "build": "node Obsidian/orbit/scripts/build.ts",
+    "measure": "node Obsidian/orbit/scripts/measure.ts",
     "test": "node Obsidian/orbit/scripts/test.ts",
     "test:apps": "node Obsidian/orbit/scripts/test.ts --apps",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
-    "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\"",
+    "docs": "node Obsidian/orbit/scripts/docs.ts",
+    "check:docs": "node Obsidian/orbit/scripts/docs.ts --check",
     "check:registry": "node Obsidian/orbit/scripts/registry.ts"
   },
   "devDependencies": {
@@ -43,6 +47,7 @@
     "@earendil-works/pi-schema": "1.12.0",
     "@preact/signals": "2.12.0",
     "docx": "9.21.0",
+    "fflate": "0.8.4",
     "preact": "11.3.0",
     "yaml": "2.9.1"
   }

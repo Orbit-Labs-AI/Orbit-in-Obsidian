@@ -1,9 +1,10 @@
+import { watchPoint } from "../../shared/points.ts";
 import {
   passages, seen,
   type AnchorKey, type EditStep, type FileKey, type PassageRow, type SeenRow, type Target, type Version,
 } from "../../contracts/anchor.ts";
 import { fileRegister, registerChanged, registeredFiles, type FileRegister, type FileState } from "../../contracts/document.ts";
-import { files, filesChanged, type Context, type Files, type Look, type Point, type Stop } from "../../kernel/index.ts";
+import { files, filesChanged, type Context, type Files, type Look, type Stop } from "../../kernel/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
 import { follow, Moves, type Step as PlaceStep } from "../../shared/markdown/place.ts";
 import { minimalChange, type MarkdownTree } from "../../shared/markdown/tree.ts";
@@ -50,27 +51,6 @@ interface FileResolutionCache {
 const textDigest = (text: string): string => `${text.length}:${hash(text, 10)}:${hash(text, 10, 1)}`;
 const followedCost = (step: EngineStep): number => 128 + step.place.length + (step.around?.length ?? 0) + step.version.length + step.of.length + step.blocks.length;
 const headTag = (stamp: ReturnType<Context["newest"]>): string => stamp ? `${stamp.act}|${stamp.device}|${stamp.n}|${stamp.read ?? ""}` : "";
-
-export function watchLatest<Code>(
-  context: Context,
-  point: Point<Record<string, never>, Code>,
-  onChange: (code: Code | undefined) => void,
-) {
-  let turn = 0, settled = false, done: (() => void) | undefined;
-  const ready = new Promise<void>(resolve => { done = resolve; });
-  const finish = () => { if (!settled) { settled = true; done?.(); done = undefined; } };
-  if (context.signal.aborted) finish();
-  const stop = context.items(point, items => {
-    const mine = ++turn, item = items[0];
-    if (!item || item.code) { onChange(item?.code); finish(); return; }
-    onChange(undefined);
-    void item.load().then(
-      code => { if (mine === turn && !context.signal.aborted) onChange(code); finish(); },
-      () => finish(),
-    );
-  });
-  return { ready, dispose() { turn += 1; stop(); finish(); } };
-}
 
 export interface AnchorNoteManager {
   readonly ready: Promise<void>;
@@ -412,7 +392,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     return built;
   };
 
-  const regWatch = watchLatest(context, fileRegister, next => {
+  const regWatch = watchPoint(context, fileRegister, next => {
     if (register === next) return;
     stopRegisterWatch?.();
     stopRegisterWatch = undefined;

@@ -1,0 +1,41 @@
+# Make Orbit fit you
+
+English | [简体中文](settings.zh-CN.md)
+
+Open Orbit in Obsidian inside Obsidian's settings to adjust how Orbit behaves, turn off features you do not need, and manage your devices. Every setting is written as a plain sentence whose underlined word saves as soon as you change it.
+
+## Say what is wrong, or find a setting
+
+When something looks wrong or you are not sure where a setting lives, open **Find in settings** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) and type into **Find**.
+
+You can search by name in English or Chinese, by pinyin, by a former name or a typo, or by describing the problem in your own words. Matching settings appear first and can be changed right in the result; for a text field, leave the box to save what you typed. When you ask about a problem, Orbit checks possible causes in order and offers a fix for the first one it finds.
+
+## Change a setting
+
+Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
+
+Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. A single setting appears there directly. To go back to Orbit's normal value, press **Remove my choice**.
+
+## Switch a feature off
+
+Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
+
+Open Features in Orbit's settings and toggle the feature off. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
+
+## Your name and your devices
+
+Use **Open identity and devices** to see **My devices** and **Agents here**, and to rename this device or a local agent. Press **Rename**, enter 1 to 40 characters, then press Enter or click outside to save (Escape cancels).
+
+When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: it is out for good, and what it wrote stays. Press it on your other devices too if they haven't synced since. **Start this device anew** under **Advanced** gives this device a new code.
+
+## What opens at the start, and what stands around
+
+Use **Places** at the top of each Orbit page to switch between Orbit views in the same tab; when the window is narrow, extra places fold into **More**.
+
+On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are in the **Places** menu.
+
+## Language, look and text width
+
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian.
+
+For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.

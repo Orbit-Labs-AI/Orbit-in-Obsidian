@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collection, patch, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
+import { Table } from "../../../src/kernel/store/table.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { writes, operation } from "../../../src/kernel/declare.ts";
 import { tasks } from "../../kit/world/contracts/tasks.ts";
-import { open, type Device } from "./adapter.ts";
+import { open, privateProof, type Device } from "./adapter.ts";
 
 const article = collection({ id: "article.notes", feature: "article.write", shownAs: "title", key: { key: key("note") },
   fields: { title: text(80), approved: maybe(flag()), tags: each(text(40), 20), choices: byPerson(flag()), refs: named(text(100), 20),
@@ -28,21 +29,20 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
 
 test("only the owner can check visible old sums by record and source, even after deletion", { tags: ["transfer.import-records"] }, async () => {
   const a = await open(1);
-  const first = await decide(a, tx => tx.takeOver(article, id, { from: "team", place: "Tasks", values: { title: "one", stage: "draft" } }));
-  const read = (owner: boolean, hidden = false, mine = false) => new Tx(a.store, { person: a.person }, 0, undefined, () => "fixed", () => owner,
-    () => assert.fail(), () => ({ ...a.store.lookUp, by: { person: a.person }, get: (of, key) => {
-      const row = a.store.lookUp.get(of, key);
-      return hidden || !row ? undefined : { ...row, $: { ...row.$, private: mine } };
-    } }));
+  const first = await decide(a, tx => tx.takeOver(article, id, { from: "team", place: "Tasks", values: { title: "one", stage: "draft" } }, undefined, privateProof));
+  const read = (owner: boolean, hidden = false) => new Tx(a.store, { person: a.person }, 0, undefined, () => "fixed", () => owner,
+    () => assert.fail(), () => ({ ...a.store.lookUp, by: { person: a.person }, get: (of, key) => hidden ? undefined : a.store.lookUp.get(of, key) }));
   const sums = [first!.do[0]!.old!.sum];
-  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
-  assert.deepEqual(read(true).oldSums(article, id, "personal"), []);
-  assert.deepEqual(read(true).oldSums(article, "note:two", "team"), []);
-  assert.deepEqual(read(false).oldSums(article, id, "team"), []);
-  assert.deepEqual(read(true, true).oldSums(article, id, "team"), []);
-  assert.deepEqual(read(true, false, true).oldSums(article, id, "team"), []);
+  assert.equal(a.store.privateRecord(id), privateProof);
+  assert.deepEqual(read(true).oldSums(article, id, "team", privateProof), sums);
+  assert.deepEqual(read(true).oldSums(article, id, "personal", privateProof), []);
+  assert.deepEqual(read(true).oldSums(article, "note:two", "team", privateProof), []);
+  assert.deepEqual(read(false).oldSums(article, id, "team", privateProof), []);
+  assert.deepEqual(read(true, true).oldSums(article, id, "team", privateProof), []);
+  assert.deepEqual(read(true).oldSums(article, id, "team", !privateProof), []);
   await decide(a, tx => tx.delete(article, id));
-  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
+  assert.deepEqual(read(true).oldSums(article, id, "team", privateProof), sums);
+  assert.deepEqual(read(true).oldSums(article, id, "team", !privateProof), []);
 });
 
 test("a claim never accepts a version the reviewer did not see; confirming the new version resolves it", async () => {
@@ -79,6 +79,37 @@ test("two people who add a tag while apart have no conflict, and a third can go 
   assert.deepEqual(Object.keys(left!.do[0]!.set), ["tags/red"]);
   await decide(a, tx => tx.change(article, id, { tags: { add: ["green"] } }));
   assert.equal(a.store.lookUp.get(article, id)!.tags.at(-1), "green");
+});
+
+test("concurrent marks of one person use the later clock before n, even after a reload; a change that saw both wins", { tags: ["store.field-merge"] }, async () => {
+  const busy = await open(1), ahead = await open(2);
+  try {
+    await decide(busy, tx => tx.create(article, { title: "Harbour", stage: "draft" }, { key: id }));
+    await ahead.receive(busy.files());
+    await decide(busy, tx => tx.change(article, id, { title: "Harbour dues" }));
+    const earlier = await decide(busy, tx => tx.change(article, id, { choices: true }));
+    ahead.clock.advance(3_600_000);
+    const later = await decide(ahead, tx => tx.change(article, id, { choices: false }));
+    assert.ok(earlier!.n > later!.n && earlier!.at < later!.at);
+    await busy.receive(ahead.files());
+    await ahead.receive(busy.files());
+    const restored = new Table(article);
+    restored.overlay(busy.store.table(article).toText());
+    for (const table of [busy.store.table(article), ahead.store.table(article), restored]) {
+      assert.deepEqual(table.heads(id, "choices/ann").map(head => head.stamp.act), [later!.act, earlier!.act]);
+      assert.deepEqual(table.get(id)!.choices, { ann: false });
+    }
+    const third = await decide(busy, tx => tx.change(article, id, { choices: null }));
+    assert.ok(third!.at < later!.at);
+    await ahead.receive(busy.files());
+    for (const device of [busy, ahead]) {
+      assert.deepEqual(device.store.table(article).heads(id, "choices/ann").map(head => head.stamp.act), [third!.act]);
+      assert.deepEqual(device.store.lookUp.get(article, id)!.choices, {});
+    }
+  } finally {
+    await busy.close();
+    await ahead.close();
+  }
 });
 
 test("a patch names only touched entries; by-person writes cannot change somebody else's answer", async () => {
@@ -120,7 +151,7 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.equal(a.store.lookUp.get(article, id)!.$.open.length, 0);
 });
 
-test("trash lists the last whole record even while an edit waits for its parent", async () => {
+test("trash lists the last whole record even while an edit waits for its parent", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -155,7 +186,7 @@ test("a restore that also clears the parent writes nothing under the one-field d
   assert.equal(a.store.lookUp.deleted(tasks, child)?.parent, parent);
 });
 
-test("withdrawing a deletion does not withdraw another deletion or replace the original author", async () => {
+test("withdrawing a deletion does not withdraw another deletion or replace the original author", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -196,7 +227,7 @@ test("live updates name exactly the changed rows and long text stays out of the 
     [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
-test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", async () => {
+test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", { tags: ["store.record-flags"] }, async () => {
   const a = await open(69), b = await open(70);
   const name = { en: "Withdraw", zh: "撤销" };
   const withdraw = operation({ id: "article.withdraw", name, what: name, feature: "article.write", does: "write", agent: "may", input: text(50),
@@ -262,7 +293,7 @@ test("going on without a missing reply cannot resolve or approve it, even at the
 test("an old source may know the original date and only the last author, neither fact is invented", { tags: ["store.late-files"] }, async () => {
   const a = await open(86), b = await open(87);
   const source = { from: "team/articles", place: "a.md", by: { person: "bo" }, made: { at: "2025-01-04T10:00:00Z" } };
-  const taken = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "first", stage: "draft" } }));
+  const taken = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "first", stage: "draft" } }, undefined, privateProof));
   await b.receive(a.files());
   const origin = (await b.act(taken!.act))!.do[0]!.old!;
   const { sum, ...given } = origin;
@@ -287,7 +318,7 @@ test("only a declared ordinary state can arrive already in effect, with its actu
     countsFor: { resolved: ["words"], approved: ["words"] }, oldRights: { approved: [] }, oldStates: ["resolved"],
   });
   const old = { from: "older", place: "Comments", by: { person: "maya" }, at: "2026-09-02T00:00:00Z" };
-  await decide(d, tx => tx.takeOver(of, id, { ...old, values: { words: "One", resolved: true, approved: true } }), of);
+  await decide(d, tx => tx.takeOver(of, id, { ...old, values: { words: "One", resolved: true, approved: true } }, undefined, privateProof), of);
   const row = d.store.lookUp.get(of, id)!;
   assert.deepEqual([row.resolved, row.approved], [true, null]);
   const stamp = d.store.lookUp.wrote(of, id, "resolved")!;
@@ -297,10 +328,10 @@ test("only a declared ordinary state can arrive already in effect, with its actu
 
 test("a second old snapshot is still not a verified judgement", { tags: ["transfer.import-records"] }, async () => {
   const d = await open(821), source = { from: "older", place: "Articles" };
-  const first = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "Print", stage: "draft" } }));
+  const first = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "Print", stage: "draft" } }, undefined, privateProof));
   await decide(d, tx => tx.takeOver(article, id, {
     ...source, previous: first!.do[0]!.old!.sum, values: { title: "Print", stage: "ready", approved: true },
-  }));
+  }, undefined, privateProof));
   assert.equal(d.store.lookUp.get(article, id)?.approved, null);
   assert.ok(d.store.lookUp.get(article, id)?.$.open.some(one => one.is === "in-question" && one.field === "approved"));
 });
@@ -308,25 +339,25 @@ test("a second old snapshot is still not a verified judgement", { tags: ["transf
 test("a proven old predecessor can replace its own fields but not an unrelated branch, and an unproven deletion hides nothing", async () => {
   const a = await open(88), b = await open(89);
   const source = { from: "team/articles", place: "a.md" };
-  const first = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "initial", stage: "draft", point: "old", approved: true } }));
+  const first = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "initial", stage: "draft", point: "old", approved: true } }, undefined, privateProof));
   assert.equal(a.store.lookUp.get(article, id)?.approved, null);
-  const other = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "another source head", stage: "ready" } }));
+  const other = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "another source head", stage: "ready" } }, undefined, privateProof));
   await b.receive(a.files());
   const previous = first!.do[0]!.old!.sum;
-  const next = await decide(b, tx => tx.takeOver(article, id, { ...source, previous, values: { title: "next", stage: "draft" } }));
+  const next = await decide(b, tx => tx.takeOver(article, id, { ...source, previous, values: { title: "next", stage: "draft" } }, undefined, privateProof));
   const change = next!.do[0]!;
   assert.deepEqual(change.seen, [first!.act]);
   assert.deepEqual(change.over?.title, [first!.act]);
   assert.equal(change.set.point, null);
   assert.ok(!("previous" in change.old!));
   assert.deepEqual(b.store.table(article).heads(id, "title").map(h => h.stamp.act).sort(), [next!.act, other!.act].sort());
-  assert.equal(await decide(b, tx => { assert.equal(tx.takeOver(article, id, { ...source, values: null }), "nothing-new"); }), undefined);
-  await decide(b, tx => tx.takeOver(article, id, { ...source, previous: next!.do[0]!.old!.sum, values: null }));
+  assert.equal(await decide(b, tx => { assert.equal(tx.takeOver(article, id, { ...source, values: null }, undefined, privateProof), "nothing-new"); }), undefined);
+  await decide(b, tx => tx.takeOver(article, id, { ...source, previous: next!.do[0]!.old!.sum, values: null }, undefined, privateProof));
   assert.equal(b.store.lookUp.fate(article, id), "here");
   assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
-test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts"] }, async () => {
+test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts", "store.device-caches"] }, async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
   for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);

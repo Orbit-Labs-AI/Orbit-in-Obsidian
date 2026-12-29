@@ -1,6 +1,6 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { OldPlace } from "../../../src/contracts/transfer.ts";
+import { stop, updateRemark, type OldPlace } from "../../../src/contracts/transfer.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { oldPlaces, placesOf } from "../../../src/modules/transfer/places.ts";
 
@@ -28,7 +28,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
 /** Readers that are still to be built, each in its piece of library/core/design/transfer.md. Whoever declares one takes it off this list. */
 const toBuild = new Set([
   "decision.old", "review.old", "board.old-views", "graph.old", "identity.old", "access.old", "guard.old", "message.old", "inbox.take-over",
-  "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "forge.old", "sync.old-conflicts", "split.take-over", "card.take-over", "forge", "split",
+  "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "forge.old", "sync.old-conflicts", "split.take-over", "card.take-over", "split",
   "transfer.start", "transfer.retry", "transfer.list-devices", "transfer.set-device",
 ]);
 
@@ -50,6 +50,11 @@ function namesOf(store: ReturnType<typeof kit.readStore>): [OldPlace["in"], stri
 }
 
 const inStores = kit.listAvailableStores().flatMap(name => namesOf(kit.readStore(name)).map(([where, thing]) => ({ name, where, thing })));
+
+test("agents can pause a transfer and settle a device remark without changing the old records", { tags: ["transfer.import-records", "transfer.quarantine-unreadable-note"] }, () => {
+  deepStrictEqual([stop.agent, updateRemark.agent], ["may", "may"]);
+  deepStrictEqual(updateRemark.writes.map(rule => [rule.place, rule.fields]), [["device", ["settled"]]]);
+});
 
 test("whatever an old build has kept is taken over by somebody or stays for a reason", { tags: ["transfer.import-records"] }, () => {
   const all = [...inStores, ...inSourcesOnly.map(([where, thing]) => ({ name: "sources", where, thing }))];

@@ -65,6 +65,7 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
@@ -90,7 +91,7 @@ export interface Handlers {
   readonly guard?: Guard;
 }
 export type Read<I, O, P> = (input: I, eye: Eye) => O | Promise<O> | AsyncGenerator<P, O, void>;
-export type Write<I, O, P> = ((tx: Tx, input: I) => O) | (Doing<I, O, P> & Required<Pick<Doing<I, O, P>, "look">>);
+export type Write<I, O, P> = ((tx: Tx, input: I) => O) | (Doing<I, O, P> & Required<Pick<Doing<I, O, P>, "look">>) | (Doing<I, O, P> & Required<Pick<Doing<I, O, P>, "checkUndo">>);
 export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker & { readonly key: string }): Promise<O> | AsyncGenerator<P, O, void> }
 type Does<Op> = Op extends Operation<infer I, infer O, infer P> ? Op extends { legacy: true } ? Doing<I, O, P>
   : Op["does"] extends "read" ? Read<I, O, P> : Op["does"] extends "write" ? Write<I, O, P> : Reach<I, O, P> : never;
@@ -114,7 +115,7 @@ interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, for
 export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
-export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
+export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -212,6 +213,8 @@ export class Orbit {
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
       const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const baseSwitch = handlers.get(own.operations.switchModule.id)!;
+      handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
     } }) };
     let depth = 1;
@@ -235,6 +238,7 @@ export class Orbit {
       this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
+    this.store.watchPrivateFiles([...collections.values()], id => this.#holds.has(id));
     const seen = new Map<Part, number>(), checking = new Set<Part>();
     const visit = (part: Part): number => {
       if (seen.has(part)) return seen.get(part)!;
@@ -356,7 +360,7 @@ export class Orbit {
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (service !== agentEntry && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
-    return service === agentEntry && !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
+    return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -464,6 +468,27 @@ export class Orbit {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+  }
+
+  #switched(tx: Tx, id: string, on: boolean): { readonly along: readonly string[]; readonly says: Words } {
+    const target = this.#parts.get(id), solo = this.#workspace.kind === "solo", mine = personSettings("orbit", solo, this.person);
+    const val = (key: string) => tx.get(deviceSettings, "orbit")?.values[key] ?? (mine ? tx.get(settings, mine)?.values[key] : undefined)
+      ?? (!solo && this.#soloPerson === this.person ? tx.get(settings, "orbit@me")?.values[key] : undefined) ?? tx.get(settings, "orbit")?.values[key];
+    const next = new Map<string, boolean>(), deps = new Set<Part>();
+    if (target) {
+      const walk = (p: Part) => { for (const d of p.dependants) if (!deps.has(d)) { deps.add(d); walk(d); } };
+      walk(target);
+      for (const p of this.#parentsFirst) next.set(p.id, this.#when(p.of.when) && (p.of.fixed === true || val(`on.${p.id}`) !== false) && (p.of.needs ?? []).every(n => next.get(n.id) === true));
+    }
+    const along = this.#parentsFirst.filter(p => deps.has(p) && next.get(p.id) !== p.on);
+    const label = (p: Part | undefined, fallback: string): Words => p?.of.name ?? p?.of.words ?? { en: fallback, zh: fallback };
+    const main = label(target, id), enMore = along.map(p => label(p, p.id).en).join(", "), zhMore = along.map(p => label(p, p.id).zh).join("、");
+    const says: Words = on
+      ? { en: (along.length ? `Switched on ${main.en} (and ${enMore}).` : `Switched on ${main.en}.`).slice(0, 1000),
+          zh: (along.length ? `已启用“${main.zh}”（${zhMore} 也已启用）。` : `已启用“${main.zh}”。`).slice(0, 1000) }
+      : { en: (along.length ? `Switched off ${main.en} (and ${enMore}). Notes and records stay.` : `Switched off ${main.en}. Notes and records stay.`).slice(0, 1000),
+          zh: (along.length ? `已停用“${main.zh}”（${zhMore} 也已停用）。笔记和记录都会留着。` : `已停用“${main.zh}”。笔记和记录都会留着。`).slice(0, 1000) };
+    return { along: along.map(p => p.id), says };
   }
 
   #value(module: string, name: string): unknown {
@@ -756,6 +781,10 @@ export class Orbit {
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      receiveLog: async paths => {
+        await Promise.all(paths.map(path => this.store.look(path)));
+        if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
+      },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named, "job");
@@ -800,8 +829,13 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
-        const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
-          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life })) : provider as T;
+        const given = (turn: Caller, life: AbortSignal): T => {
+          if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
+          const live = from ? undefined : this.#turns.get(signal);
+          const who = from ? turn : this.#handling.get(signal) ?? (live?.size === 1 ? live.values().next().value! : turn);
+          const readPrivate = this.#gate.look(who.by, life, from ? this.#gate.moduleReads(() => [who]).observe : reads.observe).readPrivate;
+          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate }));
+        };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
           const turn = from ? source(from) : caller, life = both(turn);
@@ -898,9 +932,9 @@ export class Orbit {
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
 
   async leaving(): Promise<void> {
-    const value = Object.freeze({ until: new Date(this.host.clock.now() + 2000).toISOString() });
+    const value = Object.freeze({ until: new Date(this.host.clock.now() + 3000).toISOString() });
     try {
-      await this.work.limit(2000, this.#stop.signal, async signal => {
+      await this.work.limit(3000, this.#stop.signal, async signal => {
         const from = { by: { person: this.person }, via: "automatic", signal };
         await Promise.all([...this.#hears.get(leaving) ?? []].map(hear => this.work.watch(leaving.id, () => hear(value, from))));
         await this.store.log.settle();

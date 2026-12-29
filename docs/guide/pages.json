@@ -1,0 +1,4801 @@
+{
+  "groups": [
+    {
+      "id": "begin",
+      "for": "everybody",
+      "en": "Begin and set up",
+      "zh": "开始和设置"
+    },
+    {
+      "id": "write",
+      "for": "everybody",
+      "en": "Write",
+      "zh": "写笔记"
+    },
+    {
+      "id": "work",
+      "for": "everybody",
+      "en": "Tasks and decisions",
+      "zh": "任务和决策"
+    },
+    {
+      "id": "agents",
+      "for": "everybody",
+      "en": "Agents",
+      "zh": "Agent"
+    },
+    {
+      "id": "see",
+      "for": "everybody",
+      "en": "Find and look back",
+      "zh": "查找和回顾"
+    },
+    {
+      "id": "keep",
+      "for": "everybody",
+      "en": "Files and devices",
+      "zh": "文件和设备"
+    },
+    {
+      "id": "github",
+      "for": "everybody",
+      "en": "GitHub",
+      "zh": "GitHub"
+    },
+    {
+      "id": "team",
+      "for": "team",
+      "en": "In a team space",
+      "zh": "在团队空间里"
+    },
+    {
+      "id": "lead",
+      "for": "maintainer",
+      "en": "For maintainers",
+      "zh": "维护者"
+    }
+  ],
+  "top": {
+    "everybody": [
+      "tasks",
+      "ask-agent",
+      "devices"
+    ],
+    "team": [
+      "waiting",
+      "share-tasks",
+      "talk"
+    ],
+    "maintainer": [
+      "lead-start",
+      "lead-rules",
+      "lead-care"
+    ]
+  },
+  "pages": [
+    {
+      "id": "start",
+      "group": "begin",
+      "en": "Start with Orbit",
+      "zh": "开始使用 Orbit",
+      "question": {
+        "en": "How do I install it, and what do I try first?",
+        "zh": "怎么安装，先试什么？"
+      },
+      "lines": 60,
+      "old": [
+        "index"
+      ],
+      "sections": [
+        {
+          "id": "before",
+          "en": "Before you begin",
+          "zh": "开始之前",
+          "for": "everybody",
+          "from": [],
+          "owns": [],
+          "says": "The warning stands first: begin in a new, empty test vault, never in one with real notes. Then what one needs on each platform."
+        },
+        {
+          "id": "install",
+          "en": "Install Orbit",
+          "zh": "安装 Orbit",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "system.install-launcher"
+          ],
+          "says": "The only place that tells how to install. Numbered steps for each platform that somebody has walked, with what one should see at the end.",
+          "platforms": "Windows, macOS and Linux differ in the hidden folder and the launcher. For tablet and phone only a way that was tried; until then one sentence: it is installed on a computer."
+        },
+        {
+          "id": "first-window",
+          "en": "The first window",
+          "zh": "第一个窗口",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "config.first-start",
+            "system.getting-started-guide",
+            "system.interface-tour"
+          ],
+          "says": "What its sentences mean, that each can be changed later, and that it comes once."
+        },
+        {
+          "id": "try",
+          "en": "Five things to try",
+          "zh": "先试这五件事",
+          "for": "everybody",
+          "from": [],
+          "owns": [],
+          "says": "One sentence and one link for each. The steps stand there and are not repeated.",
+          "see": [
+            "tasks#write",
+            "comment#write",
+            "decide#write",
+            "export#format",
+            "settings#find"
+          ]
+        },
+        {
+          "id": "update",
+          "en": "Update Orbit",
+          "zh": "更新 Orbit",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "system.release-announcements",
+            "system.build-rollback"
+          ],
+          "says": "The only place that tells how to update safely: quit, replace the files, open again; what stays, and what happens if the new version doesn't start.",
+          "platforms": "One order of steps for each platform, as in Install Orbit."
+        },
+        {
+          "id": "remove",
+          "en": "Pause or remove it",
+          "zh": "暂停或移除",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "system.uninstall-retain"
+          ],
+          "says": "What stays when it is switched off, what goes when it is removed, in which folder the records lie and that nobody changes them by hand."
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "group": "begin",
+      "en": "Make Orbit fit you",
+      "zh": "按你的习惯设置 Orbit",
+      "question": {
+        "en": "How do I change how it behaves, and switch off what I don't need?",
+        "zh": "怎么改变它的行为，停用不需要的功能？"
+      },
+      "lines": 60,
+      "old": [
+        "pages"
+      ],
+      "sections": [
+        {
+          "id": "find",
+          "en": "Say what is wrong, or find a setting",
+          "zh": "说出问题，或者查找设置",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "config.complaints",
+            "config.search"
+          ],
+          "says": "The only place for the search by complaint; other pages link here."
+        },
+        {
+          "id": "change",
+          "en": "Change a setting",
+          "zh": "修改设置",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "config.unified-settings",
+            "config.explain"
+          ],
+          "says": "Press the word in the sentence, it is saved at once. For you on all devices or for this one; why it has this value and how to take it back. No list: the page of the settings shows them."
+        },
+        {
+          "id": "off",
+          "en": "Switch a feature off",
+          "zh": "停用功能",
+          "for": "everybody",
+          "from": [
+            "config"
+          ],
+          "owns": [
+            "runtime.switch-modules"
+          ],
+          "says": "What stops, what goes with it, that the records stay, and how it comes back."
+        },
+        {
+          "id": "you",
+          "en": "Your name and your devices",
+          "zh": "你的名字和设备",
+          "for": "everybody",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.me",
+            "identity.alias",
+            "identity.overview",
+            "identity.status",
+            "identity.devices",
+            "identity.trust",
+            "identity.remove-device"
+          ],
+          "says": "What the name is used for; name this device, say that another one is yours after comparing its code, take a lost one off."
+        },
+        {
+          "id": "opens",
+          "en": "What opens at the start, and what stands around",
+          "zh": "启动时打开什么，界面上放什么",
+          "for": "everybody",
+          "from": [
+            "layout"
+          ],
+          "owns": [
+            "layout.startup-views",
+            "layout.account-tabs",
+            "layout.ribbon",
+            "layout.status-bar",
+            "ui.places"
+          ],
+          "says": "Which notes and views open, tabs taken over from another device, the signs in ribbon and status bar.",
+          "platforms": "Ribbon and status bar look different on a phone: say where the same things stand there."
+        },
+        {
+          "id": "look",
+          "en": "Language, look and text width",
+          "zh": "语言、外观和正文宽度",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "ui.language",
+            "layout.text-width"
+          ],
+          "says": "What follows Obsidian and what one chooses here."
+        },
+        {
+          "id": "usage-data",
+          "en": "What usage data is sent",
+          "zh": "发送哪些使用数据",
+          "for": "everybody",
+          "from": [
+            "telemetry"
+          ],
+          "owns": [
+            "telemetry.send",
+            "telemetry.sent"
+          ],
+          "says": "In one honest sentence what is sent and that it never holds content, where each message can be read, and how to stop it."
+        }
+      ]
+    },
+    {
+      "id": "earlier",
+      "group": "begin",
+      "en": "Come from an earlier Orbit",
+      "zh": "从旧版本换过来",
+      "question": {
+        "en": "What becomes of my tasks, comments and settings?",
+        "zh": "原来的任务、评论和设置会怎样？"
+      },
+      "lines": 50,
+      "old": [
+        "updates"
+      ],
+      "sections": [
+        {
+          "id": "before",
+          "en": "Before you change over",
+          "zh": "换之前",
+          "for": "everybody",
+          "from": [
+            "transfer"
+          ],
+          "owns": [
+            "transfer.plugin-takeover",
+            "system.install-legacy-single-archive"
+          ],
+          "says": "Which versions can come over, what to look at first, and that all devices of one vault change on the same day."
+        },
+        {
+          "id": "comes",
+          "en": "What comes along",
+          "zh": "哪些会带过来",
+          "for": "everybody",
+          "from": [
+            "transfer"
+          ],
+          "owns": ["transfer.legacy-task-fields","component.old-blocks","config.project-root","task.legacy-records","project.legacy-records"],
+          "says": "What one finds again and where; that notes and old blocks are not rewritten."
+        },
+        {
+          "id": "stays",
+          "en": "What needs you",
+          "zh": "哪些需要你处理",
+          "for": "everybody",
+          "from": [
+            "transfer"
+          ],
+          "owns": [
+            "transfer.quarantine-unreadable-note",
+            "transfer.keep-both-tasks",
+            "identity.writer"
+          ],
+          "says": "Damaged notes are named with line and reason, hotkeys of commands that are gone are listed, old records that carry no name can be marked as yours: what to do with each."
+        },
+        {
+          "id": "names",
+          "en": "What is called differently",
+          "zh": "名称有什么变化",
+          "for": "everybody",
+          "from": [
+            "transfer"
+          ],
+          "owns": [],
+          "says": "One sentence and the link to the generated page; no list by hand."
+        },
+        {
+          "id": "copy",
+          "en": "The copy from before",
+          "zh": "换之前的备份",
+          "for": "everybody",
+          "from": [
+            "transfer"
+          ],
+          "owns": [],
+          "says": "Where the copy lies that Orbit makes before the change, and how one gets a note or a setting out of it. Old versions don't work beside the new one, so every device updates soon."
+        }
+      ]
+    },
+    {
+      "id": "trouble",
+      "group": "begin",
+      "en": "When something is wrong",
+      "zh": "出了问题",
+      "question": {
+        "en": "It doesn't do what it should: what now?",
+        "zh": "不对劲的时候怎么办？"
+      },
+      "lines": 50,
+      "old": [
+        "sync",
+        "notifications"
+      ],
+      "sections": [
+        {
+          "id": "look",
+          "en": "Let Orbit look for it",
+          "zh": "让 Orbit 自己找原因",
+          "for": "everybody",
+          "from": [
+            "system"
+          ],
+          "owns": [
+            "system.health-indicator",
+            "lifecycle.health-check",
+            "lifecycle.settle-and-retry"
+          ],
+          "says": "Where the sign stands and what its list offers. For a setting or feature that seems dead, and for two versions of one thing, only the links.",
+          "see": [
+            "settings#find",
+            "two-versions#choose"
+          ]
+        },
+        {
+          "id": "undo",
+          "en": "Take a change back",
+          "zh": "撤销修改",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "ops.undo"
+          ],
+          "says": "From the message and later; also what an agent did; what Orbit says when something was changed since."
+        },
+        {
+          "id": "held",
+          "en": "When a change is held back",
+          "zh": "修改被暂缓时",
+          "for": "everybody",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "access.held-actions"
+          ],
+          "says": "Save a copy, read the reason, then send it on or give it up. Nothing is lost while it waits."
+        },
+        {
+          "id": "safe",
+          "en": "What you can always do",
+          "zh": "什么时候都可以放心做的事",
+          "for": "everybody",
+          "from": [],
+          "owns": [],
+          "says": "Restart, switch a feature off and on, replace the files of the plugin; and the one thing never to do: change or delete the folder with the records."
+        },
+        {
+          "id": "report",
+          "en": "Report a problem",
+          "zh": "报告问题",
+          "for": "everybody",
+          "from": [
+            "system"
+          ],
+          "owns": [
+            "system.diagnostics-log"
+          ],
+          "says": "What a report holds, that no text of a note is in it, how to read it before it is sent, and where it goes."
+        }
+      ]
+    },
+    {
+      "id": "write",
+      "group": "write",
+      "en": "Write and rearrange",
+      "zh": "写作和调整内容",
+      "question": {
+        "en": "How do I insert, paste, move and reuse things while I write?",
+        "zh": "写作时怎样插入、粘贴、移动和复用内容？"
+      },
+      "lines": 60,
+      "old": [],
+      "sections": [
+        {
+          "id": "slash",
+          "en": "Insert something with /",
+          "zh": "用 / 插入内容",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "editor.insert-menu"
+          ],
+          "says": "What the menu offers in a note and in a field, and where it doesn't open."
+        },
+        {
+          "id": "paste",
+          "en": "Paste pictures and text",
+          "zh": "粘贴图片和文字",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "editor.paste-in-field"
+          ],
+          "says": "Where the picture goes, and what becomes of text from a web page."
+        },
+        {
+          "id": "fields",
+          "en": "Write in a task or comment as in a note",
+          "zh": "在任务和评论里像写笔记一样写",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "editor.live-field",
+            "editor.line-field",
+            "editor.edit-in-place",
+            "editor.submit-keys",
+            "editor.composer"
+          ],
+          "says": "What works in every field, how one sends and leaves, and that unsent words stay.",
+          "platforms": "Sending by a button, not only by keys."
+        },
+        {
+          "id": "blocks",
+          "en": "Move, split and reuse blocks",
+          "zh": "移动、拆分和复用块",
+          "for": "everybody",
+          "from": [
+            "compose"
+          ],
+          "owns": [],
+          "says": "With their footnotes, citations, links and comments; when a copy and when the same block in two notes; the order of steps, and Undo."
+        },
+        {
+          "id": "items",
+          "en": "Show a task, decision or message in the text",
+          "zh": "在正文里显示任务、决策或消息",
+          "for": "everybody",
+          "from": [
+            "embed"
+          ],
+          "owns": [],
+          "says": "Link, card or live block, and which to take when."
+        },
+        {
+          "id": "meanwhile",
+          "en": "When the note changes while you write",
+          "zh": "正在写的时候笔记被修改",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "editor.join-changes"
+          ],
+          "says": "What is joined without a word, and what Orbit asks."
+        }
+      ]
+    },
+    {
+      "id": "comment",
+      "group": "write",
+      "en": "Comment on a note",
+      "zh": "给笔记写评论",
+      "question": {
+        "en": "How do I write something beside a text without changing it?",
+        "zh": "怎样在文字旁边写下想法，而不修改正文？"
+      },
+      "lines": 60,
+      "old": [
+        "comments"
+      ],
+      "sections": [
+        {
+          "id": "write",
+          "en": "Write a comment",
+          "zh": "写评论",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "comment.write",
+            "comment.in-item",
+            "comment.send-once"
+          ],
+          "says": "On a note, a passage, a task or a decision, as far as each works in the package.",
+          "platforms": "Shortcuts by the name of their command; for tablet and phone the way that was tried."
+        },
+        {
+          "id": "find",
+          "en": "Find your comments again",
+          "zh": "找回评论",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "comment.all-threads",
+            "comment.jump",
+            "comment.side-view",
+            "comment.margin",
+            "comment.marks",
+            "comment.find"
+          ],
+          "says": "All threads in one list, the threads of this note, and the way back to the place in the note."
+        },
+        {
+          "id": "answer",
+          "en": "Answer, change and react",
+          "zh": "回复、修改和回应",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "comment.reply",
+            "comment.edit",
+            "comment.react"
+          ],
+          "says": "A reply opens a resolved thread again."
+        },
+        {
+          "id": "close",
+          "en": "Resolve, reopen or delete",
+          "zh": "解决、重新打开或删除",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "comment.resolve",
+            "comment.delete"
+          ],
+          "says": "What the difference is, what stays visible, and how each is taken back."
+        },
+        {
+          "id": "drafts",
+          "en": "What you haven't sent yet",
+          "zh": "还没有发送的内容",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "comment.drafts"
+          ],
+          "says": "Where it is found again, also after a restart."
+        },
+        {
+          "id": "moved",
+          "en": "When the passage changes",
+          "zh": "原文变了以后",
+          "for": "everybody",
+          "from": [
+            "anchor"
+          ],
+          "owns": [
+            "comment.passage-state",
+            "anchor.find",
+            "anchor.choose-again",
+            "anchor.compare",
+            "anchor.not-found",
+            "anchor.around-changed"
+          ],
+          "says": "What Orbit finds again by itself, what it only offers, and how one chooses the passage anew."
+        }
+      ]
+    },
+    {
+      "id": "live-parts",
+      "group": "write",
+      "en": "Put live parts into a note",
+      "zh": "在笔记里放交互块",
+      "question": {
+        "en": "How do I get buttons, forms and charts into a note?",
+        "zh": "怎样在笔记里放按钮、表单和统计图？"
+      },
+      "lines": 60,
+      "old": [],
+      "sections": [
+        {
+          "id": "insert",
+          "en": "Insert a block",
+          "zh": "插入一个块",
+          "for": "everybody",
+          "from": [
+            "genui"
+          ],
+          "owns": [
+            "genui.insert",
+            "component.block"
+          ],
+          "says": "From the menu, with an example that works at once."
+        },
+        {
+          "id": "chart",
+          "en": "Show numbers and charts",
+          "zh": "显示数字和统计图",
+          "for": "everybody",
+          "from": [
+            "genui"
+          ],
+          "owns": [
+            "genui.chart",
+            "genui.numbers",
+            "genui.contents"
+          ],
+          "says": "From a table in the note; when a table says more than a chart."
+        },
+        {
+          "id": "form",
+          "en": "Fill a table or make a task with a form",
+          "zh": "用表单填表或新建任务",
+          "for": "everybody",
+          "from": [
+            "genui"
+          ],
+          "owns": [
+            "genui.form",
+            "component.add-row",
+            "component.drafts"
+          ],
+          "says": "What one press writes, and where half-filled forms stay."
+        },
+        {
+          "id": "button",
+          "en": "Let a button do something",
+          "zh": "用按钮做一件事",
+          "for": "everybody",
+          "from": [
+            "genui"
+          ],
+          "owns": [
+            "genui.button"
+          ],
+          "says": "It says beforehand what it will do, and only a person can press it."
+        },
+        {
+          "id": "change",
+          "en": "Change or repair a block",
+          "zh": "修改或修好一个块",
+          "for": "everybody",
+          "from": [
+            "genui"
+          ],
+          "owns": [
+            "genui.edit",
+            "genui.complete",
+            "component.check",
+            "component.to-text"
+          ],
+          "says": "With the panel instead of the lines; what the mark on a broken line means; how a block becomes plain text."
+        },
+        {
+          "id": "without",
+          "en": "How it looks without Orbit",
+          "zh": "没有 Orbit 时的样子",
+          "for": "everybody",
+          "from": [
+            "component"
+          ],
+          "owns": [],
+          "says": "What somebody reads who opens the file elsewhere."
+        }
+      ]
+    },
+    {
+      "id": "cards",
+      "group": "write",
+      "en": "Show links as cards",
+      "zh": "把链接显示成卡片",
+      "question": {
+        "en": "How do I show a link as a card, and what does Orbit fetch for it?",
+        "zh": "怎样把链接显示成卡片，Orbit 会为它读取什么？"
+      },
+      "lines": 45,
+      "old": [
+        "cards-and-diagrams"
+      ],
+      "sections": [
+        {
+          "id": "make",
+          "en": "Make a card",
+          "zh": "做一张卡片",
+          "for": "everybody",
+          "from": [
+            "card"
+          ],
+          "owns": [
+            "card.link-rule",
+            "card.paste"
+          ],
+          "says": "By pasting and in a line that is there already; the text of the note stays an ordinary link."
+        },
+        {
+          "id": "kinds",
+          "en": "Which links can be cards",
+          "zh": "哪些链接可以显示成卡片",
+          "for": "everybody",
+          "from": [
+            "card"
+          ],
+          "owns": [
+            "card.web",
+            "card.x-post",
+            "card.x-article",
+            "card.x-fetch",
+            "card.github",
+            "card.github-private"
+          ],
+          "says": "What each shows, whom Orbit asks for it, and what a private repository needs.",
+          "see": [
+            "github#connect"
+          ]
+        },
+        {
+          "id": "change",
+          "en": "Change its size, or make it a link again",
+          "zh": "调整大小，或者变回链接",
+          "for": "everybody",
+          "from": [
+            "card"
+          ],
+          "owns": [
+            "card.menu",
+            "card.width"
+          ],
+          "platforms": "The menu appears under the pointer on a computer: name the way by finger that was tried."
+        },
+        {
+          "id": "look",
+          "en": "Choose how cards look",
+          "zh": "选择卡片的外观",
+          "for": "everybody",
+          "from": [
+            "card"
+          ],
+          "owns": [
+            "card.look"
+          ],
+          "says": "Only what one weighs; the settings show the rest with a sample."
+        },
+        {
+          "id": "empty",
+          "en": "When a card stays empty",
+          "zh": "卡片没有内容时",
+          "for": "everybody",
+          "from": [
+            "card"
+          ],
+          "owns": [
+            "card.refresh",
+            "card.refused-reason",
+            "card.offline"
+          ],
+          "says": "Read the reason, then try again; addresses that are refused on purpose."
+        }
+      ]
+    },
+    {
+      "id": "diagrams",
+      "group": "write",
+      "en": "Draw diagrams and maps",
+      "zh": "绘制示意图、热力图和文件夹图",
+      "question": {
+        "en": "How do I draw a diagram, a heatmap or a map of my folders?",
+        "zh": "怎样画示意图、热力图或文件夹图？"
+      },
+      "lines": 45,
+      "old": [
+        "cards-and-diagrams"
+      ],
+      "sections": [
+        {
+          "id": "draw",
+          "en": "Draw a diagram",
+          "zh": "画一张示意图",
+          "for": "everybody",
+          "from": [
+            "diagram"
+          ],
+          "owns": [
+            "diagram.classes",
+            "diagram.theme",
+            "diagram.settings"
+          ],
+          "says": "A small example with the ready-made classes; colours follow the theme."
+        },
+        {
+          "id": "heatmap",
+          "en": "Draw a heatmap",
+          "zh": "画热力图",
+          "for": "everybody",
+          "from": [
+            "diagram"
+          ],
+          "owns": [
+            "diagram.heatmap"
+          ],
+          "says": "The lines of an example, and what an empty value means."
+        },
+        {
+          "id": "folders",
+          "en": "Show a map of folders",
+          "zh": "显示文件夹图",
+          "for": "everybody",
+          "from": [
+            "diagram"
+          ],
+          "owns": [
+            "diagram.folders"
+          ],
+          "says": "The block and what it leaves out."
+        },
+        {
+          "id": "use",
+          "en": "Enlarge and copy",
+          "zh": "放大和复制",
+          "for": "everybody",
+          "from": [
+            "diagram"
+          ],
+          "owns": [
+            "diagram.full-view",
+            "diagram.buttons",
+            "diagram.copy-image",
+            "diagram.copy-any-image"
+          ],
+          "platforms": "The buttons appear under the pointer on a computer: name the way by finger that was tried."
+        },
+        {
+          "id": "wrong",
+          "en": "When nothing is drawn",
+          "zh": "没有画出来时",
+          "for": "everybody",
+          "from": [
+            "diagram"
+          ],
+          "owns": [
+            "diagram.check"
+          ],
+          "says": "Line and column of the mistake, and where one sees them."
+        }
+      ]
+    },
+    {
+      "id": "cite",
+      "group": "write",
+      "en": "Cite sources",
+      "zh": "引用文献",
+      "question": {
+        "en": "How do I cite a work correctly, and how do I know that it exists?",
+        "zh": "怎样正确引用一篇文献，并确认它确实存在？"
+      },
+      "lines": 70,
+      "old": [],
+      "sections": [
+        {
+          "id": "while",
+          "en": "Cite while you write",
+          "zh": "边写边引用",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.find",
+            "cite.paste",
+            "cite.set",
+            "cite.look-up"
+          ],
+          "says": "What leaves this device when a number is looked up."
+        },
+        {
+          "id": "check",
+          "en": "Check a reference",
+          "zh": "核对文献",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.check-online",
+            "cite.on-screen",
+            "cite.correct",
+            "cite.rules"
+          ],
+          "says": "What the sign at a citation means, and what to do about a work that was retracted or isn't found."
+        },
+        {
+          "id": "keep",
+          "en": "Keep your references",
+          "zh": "保管文献",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.library",
+            "cite.same-work",
+            "cite.where-cited"
+          ],
+          "says": "One place for each work; two entries become one."
+        },
+        {
+          "id": "sources",
+          "en": "Use Zotero and reference files",
+          "zh": "使用 Zotero 和文献文件",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.zotero",
+            "cite.files"
+          ],
+          "platforms": "Zotero only on the computer on which it runs; elsewhere the file with the references."
+        },
+        {
+          "id": "style",
+          "en": "Choose a style and tidy the list",
+          "zh": "选择样式，整理文献列表",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.styles",
+            "cite.bibliography",
+            "cite.in-files"
+          ],
+          "says": "For the vault or one folder; what becomes of words that one wrote behind an entry; how it looks in PDF and Word."
+        },
+        {
+          "id": "adopt",
+          "en": "Turn old footnotes into citations",
+          "zh": "把旧脚注变成引用",
+          "for": "everybody",
+          "from": [
+            "cite"
+          ],
+          "owns": [
+            "cite.adopt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "templates",
+      "group": "write",
+      "en": "Begin notes from a template",
+      "zh": "从模板开始写笔记",
+      "question": {
+        "en": "How do I stop writing the same kind of note from nothing?",
+        "zh": "怎样不用每次都从头写同一类笔记？"
+      },
+      "lines": 50,
+      "old": [],
+      "sections": [
+        {
+          "id": "use",
+          "en": "Make a note from a template",
+          "zh": "用模板新建笔记",
+          "for": "everybody",
+          "from": [
+            "template"
+          ],
+          "owns": [
+            "template.choose",
+            "template.note",
+            "template.insert",
+            "template.questions",
+            "template.dates",
+            "template.undo"
+          ],
+          "says": "A new note, or into the open one; fill in the blanks; take all of it back."
+        },
+        {
+          "id": "make",
+          "en": "Make a template of your own",
+          "zh": "做自己的模板",
+          "for": "everybody",
+          "from": [
+            "template"
+          ],
+          "owns": [
+            "template.save",
+            "template.examples",
+            "template.folder"
+          ],
+          "says": "From a note that is there, or from an example."
+        },
+        {
+          "id": "tasks",
+          "en": "Let it make tasks or hold a form",
+          "zh": "让它带上任务和表单",
+          "for": "everybody",
+          "from": [
+            "template"
+          ],
+          "owns": [
+            "template.tasks",
+            "template.form"
+          ],
+          "says": "Each task can be left out first."
+        },
+        {
+          "id": "folder",
+          "en": "Give a folder its template",
+          "zh": "给文件夹指定模板",
+          "for": "everybody",
+          "from": [
+            "template"
+          ],
+          "owns": [
+            "template.for-folder"
+          ]
+        },
+        {
+          "id": "templater",
+          "en": "Use templates written for Templater",
+          "zh": "使用为 Templater 写的模板",
+          "for": "everybody",
+          "from": [
+            "template"
+          ],
+          "owns": [
+            "template.templater"
+          ],
+          "says": "What is read, and that its programs are never run."
+        }
+      ]
+    },
+    {
+      "id": "check-note",
+      "group": "write",
+      "en": "Check a note",
+      "zh": "检查笔记",
+      "question": {
+        "en": "Is anything broken in this note, and how do I mend it?",
+        "zh": "这篇笔记有没有问题，怎样修好？"
+      },
+      "lines": 40,
+      "old": [],
+      "sections": [
+        {
+          "id": "see",
+          "en": "See what is broken",
+          "zh": "查看问题",
+          "for": "everybody",
+          "from": [
+            "lint"
+          ],
+          "owns": [
+            "lint.check",
+            "lint.in-text",
+            "lint.list",
+            "lint.links",
+            "lint.structure"
+          ],
+          "says": "In the text and as a list; one press leads to the place."
+        },
+        {
+          "id": "mend",
+          "en": "Mend it, or leave it so",
+          "zh": "修正，或者保持原样",
+          "for": "everybody",
+          "from": [
+            "lint"
+          ],
+          "owns": [
+            "lint.repair",
+            "lint.set-aside",
+            "lint.rules"
+          ],
+          "says": "One finding or all of a kind, never without being asked."
+        },
+        {
+          "id": "many",
+          "en": "Check a folder or the whole vault",
+          "zh": "检查文件夹或整个仓库",
+          "for": "everybody",
+          "from": [
+            "lint"
+          ],
+          "owns": [
+            "lint.vault"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "properties",
+      "group": "write",
+      "en": "Keep properties tidy",
+      "zh": "整理笔记属性",
+      "question": {
+        "en": "What does Orbit write at the top of my notes, and how do I tidy old properties?",
+        "zh": "Orbit 会在笔记顶部写什么，旧属性怎样整理？"
+      },
+      "lines": 40,
+      "old": [
+        "pages"
+      ],
+      "sections": [
+        {
+          "id": "writes",
+          "en": "What Orbit writes, and when",
+          "zh": "Orbit 会写什么，什么时候写",
+          "for": "everybody",
+          "from": [
+            "property"
+          ],
+          "owns": [
+            "property.model",
+            "property.edit-credit"
+          ],
+          "says": "The few properties, what sets them, how to keep a folder out of it."
+        },
+        {
+          "id": "agent",
+          "en": "Correct which agent is named",
+          "zh": "更正记下的 Agent",
+          "for": "everybody",
+          "from": [
+            "property"
+          ],
+          "owns": [
+            "property.change-authors",
+            "property.people-fields"
+          ]
+        },
+        {
+          "id": "tidy",
+          "en": "Tidy one note",
+          "zh": "整理一篇笔记",
+          "for": "everybody",
+          "from": [
+            "property"
+          ],
+          "owns": [
+            "property.normalize-note"
+          ],
+          "says": "Preview first: what gets another name, what stays, what is left because it isn't certain."
+        },
+        {
+          "id": "many",
+          "en": "Tidy all notes",
+          "zh": "整理所有笔记",
+          "for": "everybody",
+          "from": [
+            "property"
+          ],
+          "owns": [
+            "property.normalize-all",
+            "property.tidy-choices",
+            "property.undo"
+          ],
+          "says": "Preview, choose, run, take back."
+        }
+      ]
+    },
+    {
+      "id": "export",
+      "group": "write",
+      "en": "Make a PDF or Word document",
+      "zh": "导出 PDF 和 Word",
+      "question": {
+        "en": "How do I turn a note into a good-looking file?",
+        "zh": "怎样把一篇笔记变成好看的文件？"
+      },
+      "lines": 60,
+      "old": [],
+      "sections": [
+        {
+          "id": "format",
+          "en": "Choose the format",
+          "zh": "选择格式",
+          "for": "everybody",
+          "from": [],
+          "owns": ["export.word"],
+          "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
+          "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
+        },
+        {
+          "id": "page",
+          "en": "Set the page",
+          "zh": "设置页面",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "export.pdf-dialog",
+            "export.pdf-paper",
+            "export.pdf-fonts",
+            "export.pdf-header",
+            "export.pdf-properties",
+            "export.pdf-css"
+          ],
+          "says": "The choices that change the result most, with the reason; the window shows the rest."
+        },
+        {
+          "id": "links",
+          "en": "What links become",
+          "zh": "链接会变成什么",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "export.pdf-links"
+          ],
+          "says": "Bookmarks and jumps inside the file; the warning when the name of the vault and paths would stand in it."
+        },
+        {
+          "id": "live",
+          "en": "What live parts become",
+          "zh": "交互块会变成什么",
+          "for": "everybody",
+          "from": [
+            "component"
+          ],
+          "owns": [
+            "component.frozen"
+          ],
+          "says": "Their content of that day, without controls."
+        },
+        {
+          "id": "where",
+          "en": "Choose where the file goes",
+          "zh": "选择文件保存在哪里",
+          "for": "everybody",
+          "from": [],
+          "owns": [],
+          "says": "The destination on this device, what a file of the same name means, and where it is found afterwards.",
+          "platforms": "A tablet or phone has no window for saving: name the place that was tried."
+        },
+        {
+          "id": "again",
+          "en": "Export again, or several notes at once",
+          "zh": "再次导出，或一次导出多篇",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "export.pdf-quick",
+            "export.pdf-batch",
+            "export.pdf-replace"
+          ],
+          "says": "With the last choices; one file for all or one for each."
+        },
+        {
+          "id": "wrong",
+          "en": "When something looks wrong",
+          "zh": "看起来不对时",
+          "for": "everybody",
+          "from": [],
+          "owns": [],
+          "says": "The three commonest causes and what to change."
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "group": "work",
+      "en": "Keep track of tasks",
+      "zh": "管理任务",
+      "question": {
+        "en": "How do I write down what has to be done, and see what comes next?",
+        "zh": "怎样记下要做的事，看清接下来做什么？"
+      },
+      "lines": 80,
+      "old": [
+        "tasks"
+      ],
+      "sections": [
+        {
+          "id": "write",
+          "en": "Write a task down",
+          "zh": "写下一项任务",
+          "for": "everybody",
+          "from": [],
+          "owns": ["board.open","task.create","task.description","detail.new","detail.draft","task.default-due"],
+          "says": "Say each press that creates something: typed words alone create nothing."
+        },
+        {
+          "id": "next",
+          "en": "See what comes next",
+          "zh": "看接下来做什么",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.today",
+            "board.waiting",
+            "board.layout-list",
+            "board.layout-lanes",
+            "board.drag-groups",
+            "task.acceptance"
+          ],
+          "says": "The three views, the states, and that a person accepts what an agent has done.",
+          "platforms": "Dragging has another way: the state in the row or in the task."
+        },
+        {
+          "id": "change",
+          "en": "Change a task",
+          "zh": "修改任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.in-place",
+            "task.status",
+            "task.due",
+            "task.start",
+            "task.priority",
+            "task.tags",
+            "task.estimate",
+            "detail.item",
+            "task.edit"
+          ]
+        },
+        {
+          "id": "divide",
+          "en": "Divide a task, or let it wait",
+          "zh": "拆分任务，或者让它等待",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "detail.subtasks",
+            "task.parent",
+            "task.split",
+            "task.prerequisites",
+            "task.project"
+          ],
+          "says": "A part and a prerequisite are not the same; finishing the parts doesn't finish the task."
+        },
+        {
+          "id": "repeat",
+          "en": "Repeat a task",
+          "zh": "重复任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.repeat"
+          ],
+          "says": "Finish or skip one occurrence, end the rule."
+        },
+        {
+          "id": "find",
+          "en": "Find a task, put it away, get it back",
+          "zh": "查找、收起和取回任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.search",
+            "board.filter",
+            "board.hidden-said",
+            "task.archive",
+            "task.delete",
+            "board.show-closed"
+          ],
+          "says": "Archive doesn't change the state; Delete asks first."
+        }
+      ],
+      "walked": "a9fef3178"
+    },
+    {
+      "id": "board",
+      "group": "work",
+      "en": "Arrange the board",
+      "zh": "安排看板的显示方式",
+      "question": {
+        "en": "How do I get the view that I need, and keep it?",
+        "zh": "怎样得到需要的视图，并把它保存下来？"
+      },
+      "lines": 60,
+      "old": [
+        "tasks"
+      ],
+      "sections": [
+        {
+          "id": "table",
+          "en": "Use the table",
+          "zh": "使用表格",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.layout-table",
+            "board.fields",
+            "board.narrow"
+          ],
+          "says": "Choose the fields, change the width of a column and its place.",
+          "platforms": "Without room the list takes its place: say so. Width by finger only if it was tried."
+        },
+        {
+          "id": "group",
+          "en": "Group, sort and order by hand",
+          "zh": "分组、排序和手动排列",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.group-by",
+            "board.fold-groups",
+            "board.sort",
+            "board.order",
+            "board.nest"
+          ],
+          "says": "When the order by hand counts and when it doesn't.",
+          "platforms": "Dragging has another way: the menu of the row."
+        },
+        {
+          "id": "many",
+          "en": "Change several at once",
+          "zh": "一次修改多项",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.many"
+          ]
+        },
+        {
+          "id": "kinds",
+          "en": "See decisions and reviews beside tasks",
+          "zh": "把决策和审阅放在一起看",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.kinds"
+          ]
+        },
+        {
+          "id": "save",
+          "en": "Save a view",
+          "zh": "保存视图",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.shared-views",
+            "board.device-view"
+          ],
+          "says": "What this device remembers by itself, and what a saved view keeps on all of them."
+        },
+        {
+          "id": "keys",
+          "en": "Use the keyboard",
+          "zh": "用键盘操作",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.keyboard"
+          ],
+          "platforms": "Also a tablet with a keyboard, once tried."
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "group": "work",
+      "en": "See what holds up what",
+      "zh": "看清任务之间的先后",
+      "question": {
+        "en": "What has to happen first, and when can all of it be finished?",
+        "zh": "先要做什么，全部什么时候能完成？"
+      },
+      "lines": 60,
+      "old": [
+        "tasks"
+      ],
+      "sections": [
+        {
+          "id": "map",
+          "en": "Read the map",
+          "zh": "看懂依赖图",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.map",
+            "graph.collapse",
+            "graph.walk",
+            "graph.path-rows"
+          ],
+          "says": "From left to right; what stands above one another can go on at the same time. A drawing.",
+          "platforms": "Upright on a phone the way to a goal stands as rows."
+        },
+        {
+          "id": "now",
+          "en": "Find what to do now",
+          "zh": "找出现在该做的事",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.next"
+          ],
+          "says": "Each with its reason."
+        },
+        {
+          "id": "around",
+          "en": "See what a task holds up",
+          "zh": "查看一项任务影响什么",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.explain",
+            "task.followers"
+          ]
+        },
+        {
+          "id": "chain",
+          "en": "See which chain decides the end",
+          "zh": "查看决定完成时间的那条链",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.deciding-chain"
+          ],
+          "says": "In working days only if every task on it has an estimate.",
+          "see": [
+            "tasks#change",
+            "calendar#free"
+          ]
+        },
+        {
+          "id": "draw",
+          "en": "Connect tasks",
+          "zh": "连接任务",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.connect-by-line",
+            "graph.remove-line"
+          ],
+          "platforms": "On a phone one chooses from a list at the task, because there is no room to draw."
+        },
+        {
+          "id": "wrong",
+          "en": "When something contradicts itself",
+          "zh": "出现矛盾时",
+          "for": "everybody",
+          "from": [
+            "graph"
+          ],
+          "owns": [
+            "graph.contradictions",
+            "graph.cycle-mark"
+          ],
+          "says": "What settles each."
+        }
+      ]
+    },
+    {
+      "id": "calendar",
+      "group": "work",
+      "en": "See your days",
+      "zh": "按日期安排",
+      "question": {
+        "en": "What falls on which day, and how do I move it?",
+        "zh": "哪一天有什么事，怎样改到另一天？"
+      },
+      "lines": 45,
+      "old": [],
+      "sections": [
+        {
+          "id": "open",
+          "en": "Open the calendar",
+          "zh": "打开日历",
+          "for": "everybody",
+          "from": [
+            "calendar"
+          ],
+          "owns": [
+            "calendar.page"
+          ],
+          "says": "Month, week, what is late, and what has no day.",
+          "platforms": "On a phone it is a list by day."
+        },
+        {
+          "id": "move",
+          "en": "Move something to another day",
+          "zh": "改到另一天",
+          "for": "everybody",
+          "from": [
+            "calendar"
+          ],
+          "owns": [
+            "calendar.move"
+          ],
+          "says": "One step back; what can't be moved says why.",
+          "platforms": "Dragging has another way: the menu."
+        },
+        {
+          "id": "free",
+          "en": "Days off and working days",
+          "zh": "休息日和工作日",
+          "for": "everybody",
+          "from": [
+            "calendar"
+          ],
+          "owns": [
+            "calendar.holidays"
+          ],
+          "says": "Which days count for an estimate."
+        },
+        {
+          "id": "elsewhere",
+          "en": "Take it to another calendar",
+          "zh": "放到别的日历里",
+          "for": "everybody",
+          "from": [
+            "calendar"
+          ],
+          "owns": [
+            "calendar.file"
+          ],
+          "says": "It is a file and no connection: later changes don't follow. Private tasks stay out."
+        }
+      ]
+    },
+    {
+      "id": "note-tasks",
+      "group": "work",
+      "en": "Tasks in your notes",
+      "zh": "笔记里的任务",
+      "question": {
+        "en": "How do I turn a line of a note into a task, and keep both in step?",
+        "zh": "怎样把笔记里的一行变成任务，并让两边保持一致？"
+      },
+      "lines": 45,
+      "old": [
+        "tasks"
+      ],
+      "sections": [
+        {
+          "id": "turn",
+          "en": "Make a task of a checkbox",
+          "zh": "把复选框变成任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.checkbox",
+            "task.open-source"
+          ],
+          "says": "When a tick is enough and when it becomes a task; the line stays in the note."
+        },
+        {
+          "id": "signs",
+          "en": "Write day, priority and agent into the line",
+          "zh": "在这一行里写日期、优先级和 Agent",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.checkbox-signs",
+            "task.note-assignment",
+            "task.checkbox-repeat"
+          ]
+        },
+        {
+          "id": "hand",
+          "en": "Tick or change it in the note",
+          "zh": "在笔记里勾选或修改",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.hand-edit",
+            "task.follows-page"
+          ],
+          "says": "What Orbit takes over and what it asks."
+        },
+        {
+          "id": "tie",
+          "en": "Tie notes and files to a task",
+          "zh": "把笔记和附件关联到任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.documents",
+            "board.about-note"
+          ]
+        },
+        {
+          "id": "readable",
+          "en": "Read your tasks without Orbit",
+          "zh": "不用 Orbit 也能读任务",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.readable-copy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "group": "work",
+      "en": "Keep a project together",
+      "zh": "把一个项目放在一起",
+      "question": {
+        "en": "How do I gather the notes, folders and tasks of one goal?",
+        "zh": "怎样把同一个目标的笔记、文件夹和任务归到一起？"
+      },
+      "lines": 40,
+      "old": [
+        "projects"
+      ],
+      "sections": [
+        {
+          "id": "make",
+          "en": "Make a project",
+          "zh": "新建项目",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "project.record"
+          ],
+          "says": "A name is enough."
+        },
+        {
+          "id": "folders",
+          "en": "Give it folders and a repository",
+          "zh": "关联文件夹和 Git 仓库",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "project.binding",
+            "project.open-from-folder",
+            "project.of-file",
+            "project.safe-folders"
+          ],
+          "says": "Which project a note belongs to when folders lie in one another."
+        },
+        {
+          "id": "see",
+          "en": "See what belongs to it",
+          "zh": "查看项目里有什么",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "board.belongs",
+            "project.page"
+          ]
+        },
+        {
+          "id": "end",
+          "en": "End a project",
+          "zh": "结束项目",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "project.end"
+          ],
+          "says": "Its tasks stay."
+        }
+      ]
+    },
+    {
+      "id": "decide",
+      "group": "work",
+      "en": "Settle a question",
+      "zh": "做决定",
+      "question": {
+        "en": "How do I weigh options and later know why I chose one?",
+        "zh": "怎样比较几个办法，以后还知道当初为什么这样选？"
+      },
+      "lines": 60,
+      "old": [
+        "decisions"
+      ],
+      "sections": [
+        {
+          "id": "write",
+          "en": "Write the question down",
+          "zh": "写下问题",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.create",
+            "decision.background",
+            "decision.unsaved"
+          ],
+          "says": "Question, options, and what speaks for and against each."
+        },
+        {
+          "id": "settle",
+          "en": "Decide, with a reason",
+          "zh": "作出决定，写明理由",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.outcome",
+            "decision.own-answer"
+          ],
+          "says": "Only a person decides, an agent prepares."
+        },
+        {
+          "id": "change",
+          "en": "Correct it, or ask anew",
+          "zh": "更正，或者重新提出",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.edit",
+            "decision.wording"
+          ],
+          "says": "When the outcome stays and when it falls."
+        },
+        {
+          "id": "again",
+          "en": "Look at it again",
+          "zh": "到时候再看",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.again",
+            "decision.reminders"
+          ],
+          "says": "The day, and the three ways on."
+        },
+        {
+          "id": "tasks",
+          "en": "Let tasks wait for it, and carry it out",
+          "zh": "让任务等它，并落实结果",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.waits",
+            "decision.apply"
+          ],
+          "says": "Every change is listed before it is written."
+        },
+        {
+          "id": "note",
+          "en": "Put it into a note",
+          "zh": "放进笔记里",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.place",
+            "decision.places",
+            "decision.card",
+            "decision.quick",
+            "decision.request",
+            "component.decision-block"
+          ],
+          "says": "The block, the quick form at the cursor, and a paragraph that asks for a decision."
+        },
+        {
+          "id": "find",
+          "en": "Find it again, put it away",
+          "zh": "找回和收起",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "decision.browse",
+            "decision.query",
+            "decision.archive",
+            "decision.delete"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "automate",
+      "group": "work",
+      "en": "Let something happen by itself",
+      "zh": "让事情自动进行",
+      "question": {
+        "en": "How do I set up steps or a rule that runs by itself, and how do I stop it?",
+        "zh": "怎样设置自动进行的步骤或规则，怎样停下来？"
+      },
+      "lines": 50,
+      "old": [],
+      "sections": [
+        {
+          "id": "rule",
+          "en": "Make a rule",
+          "zh": "建立规则",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [],
+          "says": "When this happens, do that; one example from beginning to end."
+        },
+        {
+          "id": "steps",
+          "en": "Let work go through fixed steps",
+          "zh": "让工作按固定步骤进行",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": []
+        },
+        {
+          "id": "yes",
+          "en": "Keep a yes for yourself",
+          "zh": "把关键一步留给自己",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [],
+          "says": "Which steps always ask."
+        },
+        {
+          "id": "stop",
+          "en": "Stop it, and see what it did",
+          "zh": "停下来，查看它做过什么",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [],
+          "says": "What is taken back and what isn't."
+        }
+      ]
+    },
+    {
+      "id": "ask-agent",
+      "group": "agents",
+      "en": "Ask an agent from a note",
+      "zh": "在笔记里叫 Agent",
+      "question": {
+        "en": "How do I let an agent do something where I am writing?",
+        "zh": "怎样在写作的地方让 Agent 做事？"
+      },
+      "lines": 80,
+      "old": [],
+      "sections": [
+        {
+          "id": "ask",
+          "en": "Ask where you write",
+          "zh": "在写作的地方叫 Agent",
+          "for": "everybody",
+          "from": [
+            "alphaino",
+            "mention",
+            "agent"
+          ],
+          "owns": [
+            "mention.ask-here",
+            "mention.ask",
+            "agent.request"
+          ],
+          "says": "In a note, a comment and a task; a name alone asks nobody."
+        },
+        {
+          "id": "point",
+          "en": "Say exactly what you mean",
+          "zh": "说清楚指的是什么",
+          "for": "everybody",
+          "from": [
+            "mention"
+          ],
+          "owns": ["mention.choose","mention.reference","mention.tool","mention.wish","alphaino.kept-passage"],
+          "says": "A passage, a note, a tool; model and thinking level for this request."
+        },
+        {
+          "id": "before",
+          "en": "See beforehand what it reads and what it costs",
+          "zh": "先看它会读什么、要花多少",
+          "for": "everybody",
+          "from": [
+            "agent",
+            "context"
+          ],
+          "owns": [
+            "agent.offer",
+            "mention.recipients",
+            "mention.question",
+            "context.pack",
+            "context.privacy"
+          ]
+        },
+        {
+          "id": "task",
+          "en": "Give it a task",
+          "zh": "把任务交给它",
+          "for": "everybody",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "task.people"
+          ],
+          "says": "The same task, only somebody else does it; you accept it.",
+          "see": [
+            "tasks#next"
+          ]
+        },
+        {
+          "id": "watch",
+          "en": "Follow it, correct it, stop it",
+          "zh": "查看进度，纠正，停止",
+          "for": "everybody",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "agent.progress",
+            "agent.ask-back",
+            "agent.stop",
+            "alphaino.live-answer",
+            "tool.changes"
+          ],
+          "says": "It goes on when the note is closed."
+        },
+        {
+          "id": "yes",
+          "en": "Say yes or no to a change",
+          "zh": "同意或拒绝一处修改",
+          "for": "everybody",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "agent.approval",
+            "agent.proposals"
+          ],
+          "says": "A yes holds for exactly what was shown."
+        },
+        {
+          "id": "answer",
+          "en": "Put the answer into a note, or take it back",
+          "zh": "把回答放进笔记，或者撤回",
+          "for": "everybody",
+          "from": [
+            "agent",
+            "alphaino"
+          ],
+          "owns": [
+            "agent.answer-in-note",
+            "alphaino.use-answer",
+            "alphaino.undo-run"
+          ],
+          "says": "At the place, as a comment or as a new note; one press takes all of it back."
+        },
+        {
+          "id": "broken",
+          "en": "When it broke off",
+          "zh": "中断之后",
+          "for": "everybody",
+          "from": [
+            "agent",
+            "mention"
+          ],
+          "owns": [
+            "agent.go-on",
+            "agent.ask-again",
+            "mention.unasked"
+          ],
+          "says": "Nothing is sent or paid twice."
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "group": "agents",
+      "en": "Talk with AlphainO",
+      "zh": "和 AlphainO 对话",
+      "question": {
+        "en": "How do I talk something through with my agent, with my notes at hand?",
+        "zh": "怎样带着自己的笔记，和 Agent 把一件事谈清楚？"
+      },
+      "lines": 50,
+      "old": [],
+      "sections": [
+        {
+          "id": "begin",
+          "en": "Begin a chat",
+          "zh": "开始对话",
+          "for": "everybody",
+          "from": [
+            "alphaino"
+          ],
+          "owns": [
+            "alphaino.chat",
+            "alphaino.model-choice",
+            "alphaino.instructions"
+          ],
+          "platforms": "Works on a phone too, over the web."
+        },
+        {
+          "id": "give",
+          "en": "Give it files and passages",
+          "zh": "给它文件和原文",
+          "for": "everybody",
+          "from": [
+            "alphaino"
+          ],
+          "owns": [
+            "alphaino.attach"
+          ]
+        },
+        {
+          "id": "rests",
+          "en": "See what an answer rests on",
+          "zh": "查看回答的依据",
+          "for": "everybody",
+          "from": [
+            "alphaino"
+          ],
+          "owns": [
+            "alphaino.answer-sources"
+          ]
+        },
+        {
+          "id": "steer",
+          "en": "Correct it, and keep what is unfinished",
+          "zh": "中途纠正，保留没写完的回答",
+          "for": "everybody",
+          "from": [
+            "alphaino"
+          ],
+          "owns": [
+            "alphaino.correct",
+            "alphaino.keep-unfinished"
+          ]
+        },
+        {
+          "id": "back",
+          "en": "Find a chat again, also on another device",
+          "zh": "找回对话，在别的设备上继续",
+          "for": "everybody",
+          "from": [
+            "alphaino"
+          ],
+          "owns": [
+            "alphaino.chat-list",
+            "alphaino.follow-devices"
+          ],
+          "says": "Which way of keeping in step carries it."
+        }
+      ]
+    },
+    {
+      "id": "agent-notes",
+      "group": "agents",
+      "en": "Review what an agent wrote",
+      "zh": "审阅 Agent 写的笔记",
+      "question": {
+        "en": "An agent has finished a note: how do I approve it or send it back?",
+        "zh": "Agent 写完了一篇笔记，怎样通过或退回？"
+      },
+      "lines": 40,
+      "old": [
+        "decisions"
+      ],
+      "sections": [
+        {
+          "id": "find",
+          "en": "Find what waits for your review",
+          "zh": "找到等你审阅的笔记",
+          "for": "everybody",
+          "from": ["inbox"],
+          "owns": [
+            "review.explorer-list",
+            "review.agent-notice",
+            "review.request",
+            "review.copy-link",
+            "review.withdraw"
+          ]
+        },
+        {
+          "id": "answer",
+          "en": "Approve it, or send it back",
+          "zh": "通过，或者退回",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "review.approve",
+            "review.changes",
+            "review.line",
+            "review.people-decide"
+          ],
+          "says": "With a reason, so that the agent knows what to do."
+        },
+        {
+          "id": "later",
+          "en": "When it was changed afterwards",
+          "zh": "后来又被修改时",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "review.revised",
+            "review.reopen",
+            "review.flow",
+            "review.trajectory",
+            "review.what-changed"
+          ],
+          "says": "The next round, and what an approval still says about a changed note."
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "group": "agents",
+      "en": "Exchange messages with your agents",
+      "zh": "和你的 Agent 互通消息",
+      "question": {
+        "en": "How do I leave my agents a message, and where do I read their reports?",
+        "zh": "怎样给 Agent 留消息，在哪里看它们的报告？"
+      },
+      "lines": 40,
+      "old": [
+        "notifications"
+      ],
+      "sections": [
+        {
+          "id": "read",
+          "en": "Read messages and reports",
+          "zh": "阅读消息和报告",
+          "for": "everybody",
+          "from": [
+            "message"
+          ],
+          "owns": [
+            "message.board",
+            "message.report",
+            "message.waiting",
+            "message.find",
+            "message.archive"
+          ]
+        },
+        {
+          "id": "write",
+          "en": "Write a message",
+          "zh": "写消息",
+          "for": "everybody",
+          "from": [
+            "message"
+          ],
+          "owns": [
+            "message.write",
+            "message.recipients",
+            "message.for-agents",
+            "message.outcome"
+          ],
+          "says": "A message starts no agent; a request does."
+        },
+        {
+          "id": "back",
+          "en": "Take a message back",
+          "zh": "撤回消息",
+          "for": "everybody",
+          "from": [
+            "message"
+          ],
+          "owns": [
+            "message.withdraw"
+          ]
+        },
+        {
+          "id": "note",
+          "en": "Show messages in a note",
+          "zh": "在笔记里显示消息",
+          "for": "everybody",
+          "from": [
+            "message"
+          ],
+          "owns": [
+            "message.block"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "group": "agents",
+      "en": "Choose models and limit the cost",
+      "zh": "选择模型，控制费用",
+      "question": {
+        "en": "Which model works for me, what does it cost, and what is sent to it?",
+        "zh": "用哪个模型，要花多少钱，会把什么发给它？"
+      },
+      "lines": 60,
+      "old": [],
+      "sections": [
+        {
+          "id": "connect",
+          "en": "Connect an account",
+          "zh": "连接账号",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "auth.ways",
+            "auth.api-key",
+            "auth.key-check",
+            "model.own-server"
+          ],
+          "says": "What a subscription and what a key can do; where the key lies; how one knows that it works."
+        },
+        {
+          "id": "choose",
+          "en": "Choose model and thinking level",
+          "zh": "选择模型和思考档位",
+          "for": "everybody",
+          "from": [
+            "model"
+          ],
+          "owns": [
+            "model.choose",
+            "model.thinking",
+            "model.search-models",
+            "model.longest-answer"
+          ],
+          "says": "For everything, for a chat, for one request."
+        },
+        {
+          "id": "leaves",
+          "en": "Know what leaves this device",
+          "zh": "了解哪些内容会离开这台设备",
+          "for": "everybody",
+          "from": [
+            "model"
+          ],
+          "owns": [
+            "model.disclosure"
+          ],
+          "says": "Who receives what; when Orbit asks again."
+        },
+        {
+          "id": "limit",
+          "en": "Limit the cost",
+          "zh": "限制费用",
+          "for": "everybody",
+          "from": [
+            "model"
+          ],
+          "owns": [
+            "model.cost-limit",
+            "model.account-in-use",
+            "model.usage"
+          ],
+          "says": "It is an estimate of Orbit's, and what happens at the limit."
+        },
+        {
+          "id": "not",
+          "en": "When a model can't be used",
+          "zh": "模型不能用时",
+          "for": "everybody",
+          "from": [
+            "model"
+          ],
+          "owns": [
+            "model.why-not"
+          ]
+        },
+        {
+          "id": "remove",
+          "en": "Remove an account and its key",
+          "zh": "移除账号和密钥",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "auth.remove-account"
+          ],
+          "says": "How one sees that no key remains."
+        }
+      ]
+    },
+    {
+      "id": "agents",
+      "group": "agents",
+      "en": "Decide what agents may do",
+      "zh": "决定 Agent 能做什么",
+      "question": {
+        "en": "Which agents work here, with which tools, and what may they do without asking me?",
+        "zh": "这里有哪些 Agent，能用什么工具，哪些事不用问我就能做？"
+      },
+      "lines": 60,
+      "old": [],
+      "sections": [
+        {
+          "id": "mine",
+          "en": "See your agents",
+          "zh": "查看你的 Agent",
+          "for": "everybody",
+          "from": [
+            "identity",
+            "agent"
+          ],
+          "owns": [
+            "identity.agents",
+            "alphaino.program"
+          ],
+          "says": "On which device each one runs, and which answers your other devices."
+        },
+        {
+          "id": "may",
+          "en": "Say what an agent may do alone",
+          "zh": "规定 Agent 可以自己做什么",
+          "for": "everybody",
+          "from": [
+            "access",
+            "agent"
+          ],
+          "owns": [
+            "agent.limits",
+            "tool.without-asking",
+            "tool.rewrite-warning"
+          ],
+          "says": "Alone, only after a yes, never; and what always stays with you."
+        },
+        {
+          "id": "tools",
+          "en": "Add or remove tools and skills",
+          "zh": "添加或移除工具和技能",
+          "for": "everybody",
+          "from": [
+            "tool"
+          ],
+          "owns": [
+            "tool.help",
+            "tool.skills"
+          ],
+          "says": "What a tool from outside may read; how to try a skill and take it out again."
+        },
+        {
+          "id": "programs",
+          "en": "Let Claude Code, Codex, Pi or Antigravity work here",
+          "zh": "让 Claude Code、Codex、Pi 或 Antigravity 在这里工作",
+          "for": "everybody",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "agent.programs",
+            "tool.programs"
+          ],
+          "platforms": "Only on a computer. A phone can ask a computer of yours and shows how far it is."
+        },
+        {
+          "id": "several",
+          "en": "Let several work at once",
+          "zh": "让几个 Agent 同时工作",
+          "for": "everybody",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "agent.swarm"
+          ],
+          "says": "When it pays, and what it costs."
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "group": "agents",
+      "en": "See what agents remember",
+      "zh": "查看 Agent 记住了什么",
+      "question": {
+        "en": "What does Orbit remember about me and my projects, and how do I correct it?",
+        "zh": "关于我和我的项目，Orbit 记住了什么，怎样更正？"
+      },
+      "lines": 35,
+      "old": [],
+      "sections": [
+        {
+          "id": "look",
+          "en": "Look at a memory and its source",
+          "zh": "查看记忆和它的来源",
+          "for": "everybody",
+          "from": [
+            "memory"
+          ],
+          "owns": [],
+          "says": "By person, project, time and further dimensions."
+        },
+        {
+          "id": "correct",
+          "en": "Correct it, or let it be forgotten",
+          "zh": "更正，或者让它忘掉",
+          "for": "everybody",
+          "from": [
+            "memory"
+          ],
+          "owns": [],
+          "says": "What happens to what was drawn from it."
+        },
+        {
+          "id": "sort",
+          "en": "Add a dimension of your own",
+          "zh": "添加自己的维度",
+          "for": "everybody",
+          "from": [
+            "memory"
+          ],
+          "owns": []
+        }
+      ]
+    },
+    {
+      "id": "find",
+      "group": "see",
+      "en": "Find something again",
+      "zh": "找回以前写的内容",
+      "question": {
+        "en": "Where did I write that?",
+        "zh": "我把它写在哪里了？"
+      },
+      "lines": 70,
+      "old": [],
+      "sections": [
+        {
+          "id": "type",
+          "en": "Search while you type",
+          "zh": "边输入边搜索",
+          "for": "everybody",
+          "from": [
+            "search"
+          ],
+          "owns": [
+            "search.magnifier",
+            "search.find",
+            "search.names",
+            "search.items"
+          ],
+          "says": "Notes, tasks, comments and decisions in one place; pinyin and small typing mistakes."
+        },
+        {
+          "id": "narrow",
+          "en": "Narrow and order the results",
+          "zh": "缩小范围，排序",
+          "for": "everybody",
+          "from": [
+            "search"
+          ],
+          "owns": [
+            "search.filters",
+            "search.operators",
+            "search.order"
+          ]
+        },
+        {
+          "id": "meaning",
+          "en": "Find what means the same",
+          "zh": "按意思查找",
+          "for": "everybody",
+          "from": [
+            "search",
+            "semantic"
+          ],
+          "owns": [
+            "search.meaning",
+            "search.rerank"
+          ],
+          "says": "Which model reads what, and what stays on the device."
+        },
+        {
+          "id": "files",
+          "en": "Search PDF, pictures and tables",
+          "zh": "搜索 PDF、图片和表格",
+          "for": "everybody",
+          "from": [
+            "search",
+            "semantic"
+          ],
+          "owns": [
+            "search.files"
+          ]
+        },
+        {
+          "id": "open",
+          "en": "Open the place",
+          "zh": "打开所在位置",
+          "for": "everybody",
+          "from": [
+            "search"
+          ],
+          "owns": [
+            "search.open-place",
+            "search.obsidian"
+          ],
+          "says": "What it says if the words have changed since."
+        },
+        {
+          "id": "again",
+          "en": "Use a search again",
+          "zh": "再次使用搜索",
+          "for": "everybody",
+          "from": [
+            "search"
+          ],
+          "owns": [
+            "search.recent",
+            "search.saved"
+          ]
+        },
+        {
+          "id": "missing",
+          "en": "When something isn't found",
+          "zh": "找不到时",
+          "for": "everybody",
+          "from": [
+            "search"
+          ],
+          "owns": [
+            "search.left-out",
+            "search.closed-folders",
+            "search.status"
+          ],
+          "says": "What was not searched and why; folders that are left out on purpose."
+        }
+      ]
+    },
+    {
+      "id": "waiting",
+      "group": "see",
+      "en": "See what waits for you",
+      "zh": "查看等你处理的事",
+      "question": {
+        "en": "What do I have to look at?",
+        "zh": "有哪些事等我处理？"
+      },
+      "lines": 60,
+      "old": [
+        "notifications"
+      ],
+      "sections": [
+        {
+          "id": "open",
+          "en": "Open the inbox",
+          "zh": "打开收件箱",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "inbox.open",
+            "inbox.badge"
+          ],
+          "platforms": "Where its sign stands on a phone, which has no status bar."
+        },
+        {
+          "id": "what",
+          "en": "What stands there, and when it goes",
+          "zh": "里面有什么，什么时候消失",
+          "for": "everybody",
+          "from": ["review"],
+          "owns": ["inbox.task-card","inbox.comment-relevance","inbox.agent-report","inbox.mentions-view","inbox.auto-settle","inbox.progress","inbox.board-counts"]
+        },
+        {
+          "id": "act",
+          "en": "Do it right there",
+          "zh": "直接在那里处理",
+          "for": "everybody",
+          "from": ["task", "review"],
+          "owns": ["inbox.reply","inbox.review-actions","inbox.task-deadline"],
+          "see": [
+            "tasks#next",
+            "agent-notes#answer",
+            "comment#answer"
+          ]
+        },
+        {
+          "id": "later",
+          "en": "Put it off, or put it away",
+          "zh": "稍后处理，或者收起",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "inbox.snooze",
+            "inbox.todo-archive",
+            "inbox.todo-read"
+          ],
+          "says": "The matter itself stays as it is."
+        },
+        {
+          "id": "unclear",
+          "en": "When an entry can't be shown",
+          "zh": "条目无法显示时",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "inbox.held-rows"
+          ],
+          "says": "Not here yet, not readable, or finished: how to tell them apart, and what to do."
+        },
+        {
+          "id": "remind",
+          "en": "Be reminded in time",
+          "zh": "按时提醒",
+          "for": "everybody",
+          "from": [
+            "calendar"
+          ],
+          "owns": [
+            "calendar.due",
+            "calendar.reminders",
+            "calendar.acknowledge",
+            "calendar.returns",
+            "calendar.choice-revisit",
+            "calendar.dialog"
+          ],
+          "says": "What reminds, from when on, and until when."
+        }
+      ]
+    },
+    {
+      "id": "notices",
+      "group": "see",
+      "en": "Be told without being disturbed",
+      "zh": "收到通知，又不被打扰",
+      "question": {
+        "en": "When does Orbit show a banner, and how do I stop it?",
+        "zh": "Orbit 什么时候弹出横幅，怎样关掉？"
+      },
+      "lines": 35,
+      "old": [
+        "notifications"
+      ],
+      "sections": [
+        {
+          "id": "on",
+          "en": "Switch banners on, and test them",
+          "zh": "启用横幅，并且测试",
+          "for": "everybody",
+          "from": [
+            "notify"
+          ],
+          "owns": [
+            "notify.system-banners",
+            "notify.enable-native",
+            "notify.banner-test"
+          ],
+          "platforms": "One way for each system; none is promised on a phone before it was seen there."
+        },
+        {
+          "id": "which",
+          "en": "Choose what may disturb you",
+          "zh": "选择哪些事可以打扰你",
+          "for": "everybody",
+          "from": [
+            "notify"
+          ],
+          "owns": [
+            "notify.kind-settings",
+            "notify.news",
+            "notify.banner-preview"
+          ],
+          "says": "What it shows on a locked screen."
+        },
+        {
+          "id": "none",
+          "en": "When no banner comes",
+          "zh": "没有横幅时",
+          "for": "everybody",
+          "from": [
+            "notify"
+          ],
+          "owns": [
+            "notify.retry-native"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "group": "see",
+      "en": "See what was done",
+      "zh": "回看做过的事",
+      "question": {
+        "en": "What did I and my agents do last week?",
+        "zh": "上周我和我的 Agent 做了什么？"
+      },
+      "lines": 45,
+      "old": [
+        "activity"
+      ],
+      "sections": [
+        {
+          "id": "open",
+          "en": "Read what happened",
+          "zh": "查看发生过的事",
+          "for": "everybody",
+          "from": [
+            "activity"
+          ],
+          "owns": [
+            "activity.timeline",
+            "activity.filters"
+          ]
+        },
+        {
+          "id": "since",
+          "en": "See what is new since your last visit",
+          "zh": "查看上次之后的新内容",
+          "for": "everybody",
+          "from": [
+            "activity"
+          ],
+          "owns": [
+            "activity.visit"
+          ]
+        },
+        {
+          "id": "from",
+          "en": "Where the entries come from",
+          "zh": "这些条目从哪里来",
+          "for": "everybody",
+          "from": [
+            "activity"
+          ],
+          "owns": [
+            "activity.personal-log",
+            "activity.outside-feed",
+            "activity.personal-source"
+          ],
+          "says": "What Orbit saw itself and what it concluded."
+        },
+        {
+          "id": "agents",
+          "en": "Follow an agent's work step by step",
+          "zh": "逐步查看 Agent 做过什么",
+          "for": "everybody",
+          "from": [
+            "logs"
+          ],
+          "owns": [
+            "agent.activity-credit",
+            "logs.acts",
+            "logs.report",
+            "logs.runs",
+            "logs.state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "numbers",
+      "group": "see",
+      "en": "Read your numbers",
+      "zh": "看懂统计数字",
+      "question": {
+        "en": "How much did I write and finish, and what does each number count?",
+        "zh": "我写了多少、完成了多少，每个数字是怎么算的？"
+      },
+      "lines": 45,
+      "old": [
+        "activity"
+      ],
+      "sections": [
+        {
+          "id": "open",
+          "en": "Open the statistics",
+          "zh": "打开统计",
+          "for": "everybody",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.statistics",
+            "metrics.layout"
+          ]
+        },
+        {
+          "id": "read",
+          "en": "Read a chart",
+          "zh": "看懂统计图",
+          "for": "everybody",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.trend",
+            "metrics.heatmap",
+            "metrics.day-focus",
+            "metrics.chart-table",
+            "metrics.daily"
+          ],
+          "says": "A day without a number is not a zero."
+        },
+        {
+          "id": "counts",
+          "en": "What is counted, and what isn't",
+          "zh": "哪些内容会计入，哪些不会",
+          "for": "everybody",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.words",
+            "metrics.sources",
+            "metrics.agent-writing",
+            "metrics.outside-words",
+            "metrics.personal-changes",
+            "metrics.keywords"
+          ],
+          "says": "The rules that change how one reads the number; each definition stands in the reference."
+        },
+        {
+          "id": "where",
+          "en": "See where you work most",
+          "zh": "查看哪里写得最多",
+          "for": "everybody",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.active-folders"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "group": "keep",
+      "en": "Keep files in order",
+      "zh": "整理文件",
+      "question": {
+        "en": "How do I move, archive or delete notes without breaking anything?",
+        "zh": "怎样移动、归档或删除笔记，又不弄坏别的内容？"
+      },
+      "lines": 45,
+      "old": [
+        "files"
+      ],
+      "sections": [
+        {
+          "id": "move",
+          "en": "Move files",
+          "zh": "移动文件",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "document.links-follow",
+            "split.drag-drop",
+            "split.move-to-folder",
+            "split.paste-and-import"
+          ],
+          "says": "Links, comments and tasks go along.",
+          "platforms": "Dragging has another way: the menu of the file."
+        },
+        {
+          "id": "away",
+          "en": "Archive or delete",
+          "zh": "归档或删除",
+          "for": "everybody",
+          "from": [
+            "lifecycle"
+          ],
+          "owns": [
+            "lifecycle.archive",
+            "lifecycle.delete",
+            "lifecycle.link-marks",
+            "lifecycle.preview-impact"
+          ],
+          "says": "Which to take; what goes along is shown first."
+        },
+        {
+          "id": "back",
+          "en": "Bring something back",
+          "zh": "取回内容",
+          "for": "everybody",
+          "from": [
+            "lifecycle"
+          ],
+          "owns": [
+            "lifecycle.restore"
+          ],
+          "says": "Also what was deleted outside of Orbit."
+        }
+      ]
+    },
+    {
+      "id": "panes",
+      "group": "keep",
+      "en": "Arrange the file list",
+      "zh": "整理文件列表",
+      "question": {
+        "en": "How do I keep my files and my agents' files apart, and make the list my own?",
+        "zh": "怎样把自己的文件和 Agent 的文件分开，并按习惯排列？"
+      },
+      "lines": 50,
+      "old": [
+        "files"
+      ],
+      "sections": [
+        {
+          "id": "sides",
+          "en": "Keep your files and the agents' files apart",
+          "zh": "把自己的文件和 Agent 的文件分开",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "split.sections",
+            "split.move-section",
+            "split.mark-logs-and-agent-notes",
+            "split.logs-and-agent-notes"
+          ],
+          "says": "Nothing moves on the disk."
+        },
+        {
+          "id": "own",
+          "en": "Make your own panes",
+          "zh": "设置自己的栏",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "split.manage-panes",
+            "split.three-panes"
+          ]
+        },
+        {
+          "id": "arrange",
+          "en": "Set heights, order and what is shown",
+          "zh": "调整高度、顺序和显示内容",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "split.collapse-panes",
+            "split.pane-options",
+            "split.hidden-extensions-and-sort",
+            "split.folder-switcher",
+            "split.keyboard-resize"
+          ]
+        },
+        {
+          "id": "new",
+          "en": "Make new notes in the right place",
+          "zh": "在合适的位置新建笔记",
+          "for": "everybody",
+          "from": [
+            "document",
+            "split"
+          ],
+          "owns": [
+            "document.agent-create-update",
+            "document.create-attributed",
+            "split.new-item-routing",
+            "split.reveal-in-pane"
+          ]
+        },
+        {
+          "id": "many",
+          "en": "Handle several files at once",
+          "zh": "一次处理多个文件",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "split.batch-actions"
+          ]
+        },
+        {
+          "id": "one",
+          "en": "Go back to one list",
+          "zh": "换回一个列表",
+          "for": "everybody",
+          "from": [
+            "split"
+          ],
+          "owns": [
+            "split.unified-view"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "versions",
+      "group": "keep",
+      "en": "Get an earlier version back",
+      "zh": "找回以前的版本",
+      "question": {
+        "en": "What did this note say before, and how do I get it back?",
+        "zh": "这篇笔记以前怎么写的，怎样找回来？"
+      },
+      "lines": 50,
+      "old": [
+        "comments"
+      ],
+      "sections": [
+        {
+          "id": "open",
+          "en": "Open the edit history",
+          "zh": "打开修改记录",
+          "for": "everybody",
+          "from": [
+            "history"
+          ],
+          "owns": [
+            "history.note-timeline",
+            "history.comment-versions"
+          ]
+        },
+        {
+          "id": "compare",
+          "en": "Compare, and take something back",
+          "zh": "比较，并且取回内容",
+          "for": "everybody",
+          "from": [
+            "history"
+          ],
+          "owns": [
+            "history.highlight-diff"
+          ],
+          "says": "One passage or all of it; what was written since stays findable."
+        },
+        {
+          "id": "from",
+          "en": "Where versions come from",
+          "zh": "版本从哪里来",
+          "for": "everybody",
+          "from": [
+            "history"
+          ],
+          "owns": [
+            "history.sync-and-recovery-source",
+            "history.git-source",
+            "obsidian-sync.versions"
+          ],
+          "says": "With each way of keeping devices in step, and how far back.",
+          "see": [
+            "devices#backup"
+          ]
+        },
+        {
+          "id": "new",
+          "en": "See what changed since you last looked",
+          "zh": "查看上次看过之后的修改",
+          "for": "everybody",
+          "from": [
+            "history"
+          ],
+          "owns": [
+            "history.since-last-look"
+          ]
+        },
+        {
+          "id": "who",
+          "en": "See whether you or an agent changed it",
+          "zh": "查看是你还是 Agent 改的",
+          "for": "everybody",
+          "from": [
+            "history",
+            "access"
+          ],
+          "owns": [
+            "access.history"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "devices",
+      "group": "keep",
+      "en": "Keep your computers in step",
+      "zh": "让几台设备保持同步",
+      "question": {
+        "en": "How do my notes and tasks reach my other computer or phone?",
+        "zh": "笔记和任务怎样到另一台电脑或手机上？"
+      },
+      "lines": 80,
+      "old": [
+        "sync"
+      ],
+      "sections": [
+        {
+          "id": "choose",
+          "en": "Choose what carries your vault",
+          "zh": "选择用什么同步仓库",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.method-choice"
+          ],
+          "says": "Obsidian Sync, Git, or neither: one carries the vault, never two. Then, if you like, Git beside it as a backup. A small table that says which to take.",
+          "platforms": "Git runs on a computer only. Whoever has a phone or tablet takes Obsidian Sync."
+        },
+        {
+          "id": "obsidian-sync",
+          "en": "Set up Obsidian Sync",
+          "zh": "设置 Obsidian Sync",
+          "for": "everybody",
+          "from": [
+            "obsidian-sync"
+          ],
+          "owns": [
+            "obsidian-sync.first-start-wait",
+            "obsidian-sync.settings-status"
+          ],
+          "says": "The switch that each device needs so that tasks and comments come along; wait for the first download."
+        },
+        {
+          "id": "git",
+          "en": "Let Git carry the vault",
+          "zh": "用 Git 同步仓库",
+          "for": "everybody",
+          "from": [
+            "git"
+          ],
+          "owns": [
+            "git.auto-cycle",
+            "git.first-push"
+          ],
+          "says": "From an empty repository to the second computer."
+        },
+        {
+          "id": "backup",
+          "en": "Add Git as a backup with history",
+          "zh": "用 Git 作备份，保留历史",
+          "for": "everybody",
+          "from": [
+            "git"
+          ],
+          "owns": [
+            "git.commit-message",
+            "git.repository-forms"
+          ],
+          "says": "Beside Obsidian Sync: what goes to GitHub and how soon, what one finds there, worktrees, and that it never writes into the vault.",
+          "platforms": "One computer that is on does it for all devices."
+        },
+        {
+          "id": "arrived",
+          "en": "See whether a change has arrived",
+          "zh": "查看修改是否已经送到",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.status-bar",
+            "sync.panel",
+            "sync.delivery-status",
+            "sync.presence-editing"
+          ]
+        },
+        {
+          "id": "stays",
+          "en": "What stays on this device",
+          "zh": "哪些内容只留在这台设备上",
+          "for": "everybody",
+          "from": [
+            "sync",
+            "guard"
+          ],
+          "owns": [
+            "guard.private-folder",
+            "sync.skipped-files"
+          ],
+          "says": "The private folder, and files that can't travel, each with its reason."
+        },
+        {
+          "id": "pause",
+          "en": "Pause, and work offline",
+          "zh": "暂停同步，离线工作",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.control-commands",
+            "sync.long-pause-reminder",
+            "sync.offline-retry",
+            "sync.holds"
+          ]
+        },
+        {
+          "id": "stops",
+          "en": "When syncing stops",
+          "zh": "同步停下来时",
+          "for": "everybody",
+          "from": [
+            "sync",
+            "git"
+          ],
+          "owns": [
+            "git.safe-stops",
+            "git.name-clash"
+          ],
+          "says": "Read the reason; what to do in Git and what never."
+        }
+      ]
+    },
+    {
+      "id": "two-versions",
+      "group": "keep",
+      "en": "When two devices changed the same thing",
+      "zh": "两台设备改了同一处时",
+      "question": {
+        "en": "Both of my devices changed it: is anything lost, and which version counts?",
+        "zh": "两台设备都改过，会不会丢内容，以哪个为准？"
+      },
+      "lines": 60,
+      "old": [
+        "sync"
+      ],
+      "sections": [
+        {
+          "id": "joined",
+          "en": "What is joined by itself",
+          "zh": "哪些内容会自动合并",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.merge-text",
+            "sync.merge-lists",
+            "sync.merge-properties",
+            "sync.conflict-records"
+          ],
+          "says": "The only place that explains how copies are joined."
+        },
+        {
+          "id": "choose",
+          "en": "Choose between two versions",
+          "zh": "在两个版本之间选择",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.conflict-card",
+            "sync.conflict-safe-choice",
+            "sync.conflict-todo",
+            "decision.conflict",
+            "store.field-merge"
+          ],
+          "says": "Keep one, the other or both; the version not chosen can still be found. The same for a task, a comment and a decision."
+        },
+        {
+          "id": "files",
+          "en": "When a picture, PDF or canvas was changed twice",
+          "zh": "图片、PDF 或白板被改了两次",
+          "for": "everybody",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.conflict-copies",
+            "git.set-aside-copies",
+            "guard.kept-versions"
+          ],
+          "says": "Where the copy lies and for how long."
+        },
+        {
+          "id": "gone",
+          "en": "When many files are gone, or a note is empty",
+          "zh": "大量文件不见了，或者笔记变空了",
+          "for": "everybody",
+          "from": [
+            "sync",
+            "guard"
+          ],
+          "owns": [
+            "guard.mass-deletion",
+            "sync.emptied-files"
+          ],
+          "says": "Look first, then confirm or bring back."
+        },
+        {
+          "id": "never",
+          "en": "When a change never arrives",
+          "zh": "修改一直没有到达",
+          "for": "everybody",
+          "from": [
+            "store"
+          ],
+          "owns": [
+            "store.stop-waiting"
+          ],
+          "says": "The device is lost: go on without it."
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "group": "github",
+      "en": "Work with GitHub",
+      "zh": "使用 GitHub",
+      "question": {
+        "en": "How do I see and answer issues and pull requests beside my notes?",
+        "zh": "怎样在笔记旁边查看和回复议题、拉取请求？"
+      },
+      "lines": 70,
+      "old": [
+        "projects"
+      ],
+      "sections": [
+        {
+          "id": "connect",
+          "en": "Connect your account",
+          "zh": "连接账号",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.settings"
+          ],
+          "says": "Where the token lies, how one knows which account is used, and how to end it."
+        },
+        {
+          "id": "find",
+          "en": "Find an issue or a pull request",
+          "zh": "查找议题或拉取请求",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.view",
+            "forge.lists",
+            "forge.scope",
+            "forge.switch-project"
+          ]
+        },
+        {
+          "id": "read",
+          "en": "Read it, and tie it to a task",
+          "zh": "阅读，并关联到任务",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.item",
+            "forge.threads",
+            "forge.back-links",
+            "forge.create-task"
+          ]
+        },
+        {
+          "id": "answer",
+          "en": "Answer, and open a new one",
+          "zh": "回复和新建",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.comment",
+            "forge.new-item",
+            "forge.actions",
+            "forge.no-agent-posts"
+          ],
+          "says": "Under your own account; agents never write there."
+        },
+        {
+          "id": "merge",
+          "en": "Review and merge",
+          "zh": "审阅和合并",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.review",
+            "forge.merge",
+            "forge.commit-pinned"
+          ],
+          "says": "What was shown is what is merged."
+        },
+        {
+          "id": "waits",
+          "en": "See what waits for you there",
+          "zh": "查看那里有什么等你处理",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.alerts",
+            "review.pull-requests"
+          ]
+        },
+        {
+          "id": "silent",
+          "en": "When GitHub doesn't answer",
+          "zh": "GitHub 没有回应时",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.offline",
+            "forge.outbox",
+            "forge.partial-lists"
+          ],
+          "says": "Look before sending twice."
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "group": "github",
+      "en": "Put a note on GitHub",
+      "zh": "把笔记发布到 GitHub",
+      "question": {
+        "en": "How do I publish a note, and what doesn't go along?",
+        "zh": "怎样发布一篇笔记，哪些内容不会一起发出去？"
+      },
+      "lines": 40,
+      "old": [
+        "projects"
+      ],
+      "sections": [
+        {
+          "id": "before",
+          "en": "Before you publish",
+          "zh": "发布之前",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.publish-guard",
+            "export.redact"
+          ],
+          "says": "The list of what is taken out; read the preview.",
+          "see": [
+            "projects#folders",
+            "github#connect"
+          ]
+        },
+        {
+          "id": "pull-request",
+          "en": "Publish as a pull request",
+          "zh": "以拉取请求发布",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.publish-pr"
+          ]
+        },
+        {
+          "id": "issue",
+          "en": "Publish as an issue",
+          "zh": "以议题发布",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.publish-issue"
+          ]
+        },
+        {
+          "id": "again",
+          "en": "Publish changes later",
+          "zh": "之后再发布修改",
+          "for": "everybody",
+          "from": [
+            "forge"
+          ],
+          "owns": [
+            "forge.published-list",
+            "forge.publish-resume"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "share-tasks",
+      "group": "team",
+      "adds": [
+        "tasks",
+        "board",
+        "note-tasks",
+        "projects",
+        "ask-agent"
+      ],
+      "en": "Share tasks",
+      "zh": "和别人分担任务",
+      "question": {
+        "en": "How do I give somebody a task, and who says that it is done?",
+        "zh": "怎样把任务交给别人，由谁说它做完了？"
+      },
+      "lines": 60,
+      "old": [
+        "tasks"
+      ],
+      "sections": [
+        {
+          "id": "give",
+          "en": "Give a task to somebody, or give it back",
+          "zh": "把任务交给别人，或者退回",
+          "for": "team",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "task.people",
+            "task.create",
+            "task.note-assignment"
+          ],
+          "says": "Several people, a group's work, a person who isn't registered yet."
+        },
+        {
+          "id": "accept",
+          "en": "Hand in, accept, send back",
+          "zh": "提交、验收、退回",
+          "for": "team",
+          "from": [],
+          "owns": [
+            "task.acceptance",
+            "board.accepts"
+          ],
+          "says": "Who accepts, and what changes when the task is changed afterwards."
+        },
+        {
+          "id": "mention",
+          "en": "Make a task of a mention",
+          "zh": "把提及变成任务",
+          "for": "team",
+          "from": [
+            "mention"
+          ],
+          "owns": [
+            "mention.convert"
+          ],
+          "says": "Two people who do it at the same time get one task."
+        },
+        {
+          "id": "see",
+          "en": "See who does what",
+          "zh": "查看谁在做什么",
+          "for": "team",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "board.filter",
+            "board.group-by",
+            "board.shared-views"
+          ],
+          "says": "A view that you share, and who can change it."
+        },
+        {
+          "id": "may",
+          "en": "Know who may change a task",
+          "zh": "了解谁可以修改任务",
+          "for": "team",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "task.permission",
+            "access.task-guards",
+            "access.previous-assignments"
+          ]
+        },
+        {
+          "id": "project",
+          "en": "Know whom to ask about a project",
+          "zh": "了解项目的事该问谁",
+          "for": "team",
+          "from": [],
+          "owns": [
+            "project.people"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "talk",
+      "group": "team",
+      "adds": [
+        "comment",
+        "messages",
+        "waiting",
+        "ask-agent"
+      ],
+      "en": "Talk with the others",
+      "zh": "和其他人讨论",
+      "question": {
+        "en": "How do I reach somebody, and where do I read the answer?",
+        "zh": "怎样找到某个人，在哪里看到回答？"
+      },
+      "lines": 60,
+      "old": [
+        "comments",
+        "notifications"
+      ],
+      "sections": [
+        {
+          "id": "name",
+          "en": "Name somebody with @",
+          "zh": "用 @ 提到某个人",
+          "for": "team",
+          "from": [
+            "mention",
+            "identity"
+          ],
+          "owns": [
+            "mention.choose",
+            "mention.everyone",
+            "mention.recipients"
+          ],
+          "says": "People, groups, everyone; two people with one name."
+        },
+        {
+          "id": "told",
+          "en": "Know who is told, and when",
+          "zh": "了解谁会收到、什么时候收到",
+          "for": "team",
+          "from": [
+            "mention",
+            "inbox"
+          ],
+          "owns": [
+            "mention.called",
+            "mention.resend",
+            "inbox.include-all"
+          ],
+          "says": "What each way does in the other's inbox. A table."
+        },
+        {
+          "id": "threads",
+          "en": "Discuss in a thread",
+          "zh": "在讨论里交流",
+          "for": "team",
+          "from": [],
+          "owns": [
+            "comment.resolve",
+            "comment.react",
+            "comment.find"
+          ],
+          "says": "Who may resolve it, and what others see."
+        },
+        {
+          "id": "board",
+          "en": "Write to several at once",
+          "zh": "一次写给几个人",
+          "for": "team",
+          "from": [
+            "message"
+          ],
+          "owns": [
+            "message.write",
+            "message.recipients",
+            "message.board",
+            "message.ask-people",
+            "message.got-it",
+            "message.for-agents"
+          ],
+          "says": "Message, announcement, a reply you wait for."
+        }
+      ]
+    },
+    {
+      "id": "join",
+      "group": "team",
+      "adds": [
+        "start",
+        "settings"
+      ],
+      "en": "Join a team",
+      "zh": "加入团队",
+      "question": {
+        "en": "How do I get in, and what do the others see of me?",
+        "zh": "怎样加入，别人会看到我的什么？"
+      },
+      "lines": 50,
+      "old": [
+        "index",
+        "pages"
+      ],
+      "sections": [
+        {
+          "id": "enter",
+          "en": "Enter the vault",
+          "zh": "进入仓库",
+          "for": "team",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.join",
+            "config.first-start"
+          ],
+          "says": "From the invitation to the first page; what you have already in your own vault stays yours."
+        },
+        {
+          "id": "device",
+          "en": "Have your device confirmed",
+          "zh": "让别人确认你的设备",
+          "for": "team",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.devices",
+            "identity.trust"
+          ],
+          "says": "What works before it is confirmed and what waits."
+        },
+        {
+          "id": "card",
+          "en": "What the others see of you",
+          "zh": "别人看到你的什么",
+          "for": "team",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.alias",
+            "identity.member-card"
+          ],
+          "says": "Name, card, and that everybody in the vault can read everything in it."
+        },
+        {
+          "id": "yours",
+          "en": "What the team sets, and what stays yours",
+          "zh": "哪些由团队设置，哪些由你决定",
+          "for": "team",
+          "from": [],
+          "owns": [
+            "config.explain",
+            "config.own-appearance"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "together",
+      "group": "team",
+      "adds": [
+        "devices",
+        "two-versions",
+        "files",
+        "properties",
+        "versions",
+        "trouble",
+        "cards"
+      ],
+      "en": "Write in one vault",
+      "zh": "在同一个仓库里写作",
+      "question": {
+        "en": "What happens when two of us change the same note, and why may I not edit this one?",
+        "zh": "两个人改了同一篇笔记会怎样，为什么这一篇我不能改？"
+      },
+      "lines": 70,
+      "old": [
+        "sync",
+        "pages"
+      ],
+      "sections": [
+        {
+          "id": "who",
+          "en": "See who is at work, and how soon you see it",
+          "zh": "查看谁在写，多久能看到",
+          "for": "team",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.presence-editing",
+            "git.fast-records"
+          ]
+        },
+        {
+          "id": "both",
+          "en": "When both of you changed a passage",
+          "zh": "两个人改了同一处",
+          "for": "team",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.conflict-card"
+          ],
+          "says": "Only what differs from two devices of one person: whose words stand there, and who may choose."
+        },
+        {
+          "id": "charge",
+          "en": "Know who is in charge of a note",
+          "zh": "了解一篇笔记由谁负责",
+          "for": "team",
+          "from": [
+            "property",
+            "access"
+          ],
+          "owns": [
+            "property.change-authors",
+            "property.transfer-owner",
+            "access.note-policy"
+          ]
+        },
+        {
+          "id": "may-not",
+          "en": "When you may not edit",
+          "zh": "不能编辑的时候",
+          "for": "team",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "access.rules",
+            "access.lock",
+            "access.explorer-hints",
+            "card.respect-rules"
+          ]
+        },
+        {
+          "id": "ask",
+          "en": "Ask for the right, or offer your change",
+          "zh": "请求权限，或者提出你的修改",
+          "for": "team",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "access.ask",
+            "access.held-actions",
+            "access.wait-together"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vote",
+      "group": "team",
+      "adds": [
+        "decide",
+        "waiting",
+        "notices"
+      ],
+      "en": "Decide together",
+      "zh": "共同决定",
+      "question": {
+        "en": "How does the team vote, and when does a vote count?",
+        "zh": "团队怎样投票，什么时候算数？"
+      },
+      "lines": 60,
+      "old": [
+        "decisions"
+      ],
+      "sections": [
+        {
+          "id": "start",
+          "en": "Start a vote",
+          "zh": "开始投票",
+          "for": "team",
+          "from": [
+            "decision",
+            "identity"
+          ],
+          "owns": [
+            "decision.start-end",
+            "decision.voters",
+            "access.vote-block"
+          ],
+          "says": "Who may vote, how many it needs, until when; an agent never starts one."
+        },
+        {
+          "id": "cast",
+          "en": "Vote, change it, take it back",
+          "zh": "投票、改票、撤回",
+          "for": "team",
+          "from": [
+            "decision"
+          ],
+          "owns": [
+            "decision.vote",
+            "decision.withdraw",
+            "decision.counted",
+            "inbox.vote-inline",
+            "inbox.vote-open"
+          ]
+        },
+        {
+          "id": "ends",
+          "en": "How a vote ends",
+          "zh": "投票怎样结束",
+          "for": "team",
+          "from": [
+            "decision"
+          ],
+          "owns": [
+            "decision.more-time",
+            "decision.tie",
+            "decision.tie-breaker",
+            "notify.vote-end"
+          ],
+          "says": "Too few, a tie, a ballot that arrives late. A drawing."
+        },
+        {
+          "id": "changed",
+          "en": "When the question is changed",
+          "zh": "问题修改之后",
+          "for": "team",
+          "from": [
+            "decision"
+          ],
+          "owns": [
+            "decision.wording"
+          ],
+          "says": "Which ballots stay."
+        },
+        {
+          "id": "may",
+          "en": "Know who may change it",
+          "zh": "了解谁可以修改",
+          "for": "team",
+          "from": [
+            "decision"
+          ],
+          "owns": [
+            "decision.rights",
+            "decision.discussion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "group": "team",
+      "adds": [
+        "agent-notes",
+        "properties"
+      ],
+      "en": "Have a note approved",
+      "zh": "请人审阅笔记",
+      "question": {
+        "en": "How does a note get its approval, and what ends it?",
+        "zh": "一篇笔记怎样获得通过，什么会让它失效？"
+      },
+      "lines": 50,
+      "old": [
+        "decisions"
+      ],
+      "sections": [
+        {
+          "id": "ask",
+          "en": "Ask for a review",
+          "zh": "请人审阅",
+          "for": "team",
+          "from": [
+            "review",
+            "identity"
+          ],
+          "owns": [
+            "review.request",
+            "review.new-reviewer",
+            "property.change-reviewers",
+            "review.ask",
+            "review.several"
+          ]
+        },
+        {
+          "id": "answer",
+          "en": "Answer as a reviewer",
+          "zh": "作为审阅人回复",
+          "for": "team",
+          "from": [
+            "review"
+          ],
+          "owns": [
+            "review.approve",
+            "review.changes",
+            "sync.merge-reviews",
+            "review.give-back"
+          ],
+          "says": "Two answers at the same time: the one that asks for changes counts."
+        },
+        {
+          "id": "rounds",
+          "en": "Revise, and what a later change does",
+          "zh": "修改后再审，通过后又被修改",
+          "for": "team",
+          "from": [
+            "review"
+          ],
+          "owns": [
+            "review.flow",
+            "review.reminders"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "others-agents",
+      "group": "team",
+      "adds": [
+        "ask-agent",
+        "agents"
+      ],
+      "en": "Ask somebody else's agent",
+      "zh": "请别人的 Agent 做事",
+      "question": {
+        "en": "How do I give work to an agent on another person's computer?",
+        "zh": "怎样请另一个人电脑上的 Agent 做事？"
+      },
+      "lines": 50,
+      "old": [],
+      "sections": [
+        {
+          "id": "allow",
+          "en": "Say who may ask your agents",
+          "zh": "规定谁可以叫你的 Agent",
+          "for": "team",
+          "from": [
+            "agent"
+          ],
+          "owns": [
+            "agent.rules"
+          ],
+          "says": "What each may have changed, and how often."
+        },
+        {
+          "id": "ask",
+          "en": "Ask, and see who pays",
+          "zh": "发出请求，看清由谁付费",
+          "for": "team",
+          "from": [
+            "agent",
+            "delivery"
+          ],
+          "owns": [
+            "agent.request",
+            "agent.offer",
+            "mention.question"
+          ],
+          "says": "What is sent along, who can read it."
+        },
+        {
+          "id": "way",
+          "en": "See how far it has come",
+          "zh": "查看进行到哪一步",
+          "for": "team",
+          "from": [
+            "delivery"
+          ],
+          "owns": [
+            "delivery.reach",
+            "delivery.catch-up",
+            "delivery.send"
+          ],
+          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
+        },
+        {
+          "id": "refused",
+          "en": "When it is refused",
+          "zh": "被拒绝的时候",
+          "for": "team",
+          "from": [
+            "delivery",
+            "agent"
+          ],
+          "owns": [
+            "delivery.proof",
+            "agent.approval"
+          ],
+          "says": "Why nobody gets an answer who isn't known."
+        }
+      ]
+    },
+    {
+      "id": "team-done",
+      "group": "team",
+      "adds": [
+        "done",
+        "numbers"
+      ],
+      "en": "See what the team did",
+      "zh": "查看团队做了什么",
+      "question": {
+        "en": "What happened while I was away?",
+        "zh": "我不在的时候发生了什么？"
+      },
+      "lines": 40,
+      "old": [
+        "activity"
+      ],
+      "sections": [
+        {
+          "id": "away",
+          "en": "Read what happened while you were away",
+          "zh": "查看你不在时发生的事",
+          "for": "team",
+          "from": [
+            "activity"
+          ],
+          "owns": [
+            "activity.timeline",
+            "activity.filters",
+            "activity.visit"
+          ],
+          "says": "By person, project and time."
+        },
+        {
+          "id": "numbers",
+          "en": "Read the team's numbers",
+          "zh": "看懂团队的数字",
+          "for": "team",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.statistics",
+            "metrics.member-scope",
+            "metrics.decisions"
+          ]
+        },
+        {
+          "id": "score",
+          "en": "What the score doesn't say",
+          "zh": "分数没有说明什么",
+          "for": "team",
+          "from": [
+            "metrics"
+          ],
+          "owns": [
+            "metrics.period-score",
+            "metrics.ranking"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lead-start",
+      "group": "lead",
+      "adds": [
+        "join",
+        "devices"
+      ],
+      "en": "Set up a team space",
+      "zh": "建立团队空间",
+      "question": {
+        "en": "How do I make a vault for a team and get everybody in?",
+        "zh": "怎样为团队建立仓库，并让大家加入？"
+      },
+      "lines": 60,
+      "old": [
+        "maintainers",
+        "index"
+      ],
+      "sections": [
+        {
+          "id": "way",
+          "en": "Choose how the vault is shared",
+          "zh": "选择怎样共享仓库",
+          "for": "maintainer",
+          "from": [
+            "sync"
+          ],
+          "owns": [
+            "sync.method-choice"
+          ],
+          "says": "What each way means for a team: private records, phones, history, cost."
+        },
+        {
+          "id": "make",
+          "en": "Make the space",
+          "zh": "建立空间",
+          "for": "maintainer",
+          "from": [
+            "identity",
+            "sync"
+          ],
+          "owns": [],
+          "says": "From a vault that is there or an empty one."
+        },
+        {
+          "id": "invite",
+          "en": "Let people in",
+          "zh": "让人加入",
+          "for": "maintainer",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.invite",
+            "identity.members"
+          ],
+          "says": "The invitation is no key: the way of sharing decides who can read."
+        },
+        {
+          "id": "devices",
+          "en": "Confirm their devices",
+          "zh": "确认他们的设备",
+          "for": "maintainer",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.known-devices",
+            "identity.trust"
+          ]
+        },
+        {
+          "id": "groups",
+          "en": "Make groups",
+          "zh": "建立小组",
+          "for": "maintainer",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.groups"
+          ]
+        },
+        {
+          "id": "second",
+          "en": "Have a second maintainer",
+          "zh": "再请一位维护者",
+          "for": "maintainer",
+          "from": [
+            "access",
+            "guard"
+          ],
+          "owns": [
+            "access.maintainers",
+            "guard.hand-over-maintainers"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lead-rules",
+      "group": "lead",
+      "adds": [
+        "together",
+        "files"
+      ],
+      "en": "Say who may change what",
+      "zh": "规定谁可以修改什么",
+      "question": {
+        "en": "How do I protect folders and files, and what can't be prevented?",
+        "zh": "怎样保护文件夹和文件，哪些事防不住？"
+      },
+      "lines": 60,
+      "old": [
+        "maintainers",
+        "pages"
+      ],
+      "sections": [
+        {
+          "id": "folders",
+          "en": "Say who looks after a folder",
+          "zh": "规定文件夹由谁照看",
+          "for": "maintainer",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "access.change-rule",
+            "access.enforce",
+            "access.explorer-changes"
+          ],
+          "says": "Advice first, then binding."
+        },
+        {
+          "id": "protect",
+          "en": "Protect files and the top folders",
+          "zh": "保护文件和顶层文件夹",
+          "for": "maintainer",
+          "from": [
+            "guard"
+          ],
+          "owns": [
+            "guard.protected-paths",
+            "guard.top-level-folders"
+          ]
+        },
+        {
+          "id": "show",
+          "en": "Show the rules in a note",
+          "zh": "在笔记里显示规则",
+          "for": "maintainer",
+          "from": [
+            "access"
+          ],
+          "owns": [
+            "access.rules-block"
+          ]
+        },
+        {
+          "id": "signed",
+          "en": "Count only signed changes",
+          "zh": "只认签名的修改",
+          "for": "maintainer",
+          "from": [
+            "guard"
+          ],
+          "owns": [
+            "guard.maintainer-chain",
+            "guard.maintainer-signatures"
+          ]
+        },
+        {
+          "id": "limits",
+          "en": "What rules can't prevent",
+          "zh": "规则防不住什么",
+          "for": "maintainer",
+          "from": [
+            "access",
+            "guard"
+          ],
+          "owns": [],
+          "says": "Whoever can write into the folder can delete it; how one gets it back."
+        }
+      ]
+    },
+    {
+      "id": "lead-settings",
+      "group": "lead",
+      "adds": [
+        "settings",
+        "join",
+        "share-tasks"
+      ],
+      "en": "Set something for everybody",
+      "zh": "为所有人统一设置",
+      "question": {
+        "en": "How do I share settings, looks and plugins with the team, or lock them?",
+        "zh": "怎样把设置、外观和插件分享给团队，或者锁定？"
+      },
+      "lines": 50,
+      "old": [
+        "maintainers"
+      ],
+      "sections": [
+        {
+          "id": "share",
+          "en": "Suggest a setting, or lock it",
+          "zh": "建议一项设置，或者锁定",
+          "for": "maintainer",
+          "from": [],
+          "owns": [
+            "config.team-policy",
+            "notify.managed-settings",
+            "card.team-settings",
+            "diagram.team-settings"
+          ],
+          "says": "A suggestion lets each decide; a lock doesn't."
+        },
+        {
+          "id": "look",
+          "en": "Share the look, the plugins and Obsidian's settings",
+          "zh": "分享外观、插件和 Obsidian 的设置",
+          "for": "maintainer",
+          "from": [
+            "guard"
+          ],
+          "owns": [
+            "config.obsidian-shared",
+            "guard.unapproved-plugins"
+          ]
+        },
+        {
+          "id": "opens",
+          "en": "Say what everybody sees first",
+          "zh": "规定大家先看到什么",
+          "for": "maintainer",
+          "from": [
+            "layout"
+          ],
+          "owns": [
+            "layout.startup-views",
+            "layout.team-sidebars",
+            "board.shared-views"
+          ]
+        },
+        {
+          "id": "held",
+          "en": "When a change isn't taken over",
+          "zh": "修改没有生效时",
+          "for": "maintainer",
+          "from": [
+            "guard"
+          ],
+          "owns": [
+            "guard.hold-unverified-config"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lead-care",
+      "group": "lead",
+      "adds": [
+        "trouble",
+        "start",
+        "earlier",
+        "two-versions",
+        "lead-start"
+      ],
+      "en": "Keep the team space healthy",
+      "zh": "维护团队空间",
+      "question": {
+        "en": "How do I update everybody, and repair what broke?",
+        "zh": "怎样让所有人更新，怎样修好出问题的地方？"
+      },
+      "lines": 60,
+      "old": [
+        "maintainers",
+        "updates"
+      ],
+      "sections": [
+        {
+          "id": "update",
+          "en": "Bring a new version to everybody",
+          "zh": "让所有人用上新版本",
+          "for": "maintainer",
+          "from": [
+            "system",
+            "transfer"
+          ],
+          "owns": [
+            "system.release-announcements",
+            "system.verified-build-delivery",
+            "transfer.device-readiness"
+          ],
+          "says": "Who has which version, and why all change on one day."
+        },
+        {
+          "id": "clean",
+          "en": "Clean up",
+          "zh": "清理",
+          "for": "maintainer",
+          "from": [
+            "system"
+          ],
+          "owns": [
+            "system.clean-shared",
+            "lifecycle.notice-digest"
+          ]
+        },
+        {
+          "id": "back",
+          "en": "Bring back what was deleted",
+          "zh": "恢复被删除的内容",
+          "for": "maintainer",
+          "from": [
+            "guard",
+            "sync"
+          ],
+          "owns": [
+            "guard.mass-deletion"
+          ]
+        },
+        {
+          "id": "leave",
+          "en": "When somebody leaves",
+          "zh": "有人离开时",
+          "for": "maintainer",
+          "from": [
+            "identity"
+          ],
+          "owns": [
+            "identity.remove-device"
+          ],
+          "says": "What stays, what to take from him, whose tasks need somebody."
+        }
+      ]
+    }
+  ],
+  "plain": [
+    {
+      "why": "It works by itself and asks nothing of anybody.",
+      "features": [
+        "activity.aggregate",
+        "activity.edit-notifications",
+        "agent.once",
+        "board.day-change",
+        "board.fast-start",
+        "board.layouts",
+        "board.long-lists",
+        "board.unsaved-guard",
+        "calendar.exact-moment",
+        "card.load-policy",
+        "card.show",
+        "comment.follow-note",
+        "decision.state",
+        "diagram.cache",
+        "diagram.fit",
+        "diagram.language",
+        "diagram.lazy",
+        "diagram.pele",
+        "export.pdf-engine",
+        "forge.publish-record",
+        "forge.cards",
+        "forge.lazy-start",
+        "forge.snapshots",
+        "git.busy-files",
+        "git.fast-records",
+        "git.half-moves",
+        "git.idle-cost",
+        "git.interrupted-pull",
+        "git.letter-case-rename",
+        "git.linked-folder",
+        "git.own-repository",
+        "git.quiet-state",
+        "git.renames-known",
+        "graph.engine",
+        "history.task-changes",
+        "inbox.account-marks",
+        "inbox.mention-read-when-done",
+        "mention.names",
+        "notify.mention-delivery",
+        "notify.native-open-focus",
+        "project.follow-folder",
+        "property.type-names",
+        "review.follows-page",
+        "review.reminders",
+        "search.keep-up",
+        "split.member-folders",
+        "sync.conflict-follows-note",
+        "sync.merge-json",
+        "sync.merge-store",
+        "sync.open-canvas-merge",
+        "sync.second-window-lock",
+        "sync.settled-check",
+        "sync.wake",
+        "task.change-queue",
+        "task.close-fence",
+        "task.documents-follow",
+        "task.optimistic",
+        "obsidian-sync.adapter"
+      ]
+    },
+    {
+      "why": "A control, a mark or a number that says what it does where it stands; there is no order of steps, no choice between two ways and nothing to put right.",
+      "features": [
+        "access.lock",
+        "access.note-policy",
+        "agent.notification-attribution",
+        "board.faults",
+        "board.menu",
+        "board.progress",
+        "board.visit-view",
+        "calendar.open",
+        "comment.authorship",
+        "comment.copy",
+        "comment.long-text",
+        "decision.details",
+        "decision.discussion",
+        "decision.history",
+        "decision.priority",
+        "decision.record",
+        "decision.relations",
+        "detail.beside",
+        "detail.link",
+        "detail.next",
+        "detail.order",
+        "detail.place",
+        "detail.thread",
+        "detail.trail",
+        "editor.live-field-fallback",
+        "identity.avatar",
+        "identity.member-card",
+        "inbox.action-error",
+        "inbox.excerpts",
+        "layout.context-menus",
+        "mention.name-button",
+        "message.in-inbox",
+        "message.with-context",
+        "metrics.comment-count",
+        "metrics.completed",
+        "metrics.decisions",
+        "metrics.overview",
+        "metrics.pages",
+        "metrics.personal-reviews",
+        "notify.commands",
+        "search.copy",
+        "search.excerpts",
+        "task.copy-link",
+        "task.create-in-group",
+        "task.history",
+        "task.many-at-once",
+        "task.progress",
+        "task.record",
+        "task.refusal-reasons",
+        "task.refusals",
+        "task.related"
+      ]
+    },
+    {
+      "why": "A promise that nothing is lost, mixed up or sent by mistake. Tests keep it, and one would only notice it if it failed.",
+      "features": [
+        "access.card-publish",
+        "access.explorer-changes",
+        "access.lifecycle-right",
+        "access.task-guards",
+        "card.safe-fetch",
+        "config.corrupt-guard",
+        "config.no-secrets",
+        "diagram.no-trace",
+        "forge.account-pinned",
+        "forge.safe-text",
+        "guard.maintainer-chain",
+        "guard.protected-paths",
+        "lint.conflict-guard",
+        "notify.held-vote",
+        "project.fresh-table",
+        "property.safe-edit",
+        "review.in-order",
+        "sync.exact-commit",
+        "system.verified-build-delivery",
+        "task.author-stays",
+        "task.list-merge",
+        "task.minimal-rewrite",
+        "task.safe-write"
+      ]
+    },
+    {
+      "why": "Only agents and scripts call it: help and the reference describe it.",
+      "features": [
+        "board.list",
+        "card.agent",
+        "comment.agent-read",
+        "comment.agent-write",
+        "editor.find-drafts",
+        "genui.skill",
+        "logs.agent-read",
+        "mention.places",
+        "review.list",
+        "search.agent-find",
+        "sync.status-op",
+        "task.profile",
+        "task.query"
+      ]
+    },
+    {
+      "why": "It concerns only records of an earlier Orbit and ends with them.",
+      "features": [
+        "diagram.old-crop",
+        "sync.merge-tasks"
+      ]
+    }
+  ]
+}

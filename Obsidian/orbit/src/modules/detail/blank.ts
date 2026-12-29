@@ -1,10 +1,10 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
+import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew, takesNull } from "./rules.ts";
 
-const KEEP_AFTER_MS = 250;
 const said = {
   maybe: { zh: "上次按下“新建”后中断了，不能确定是否已经建好。请先在列表里找一找，再决定要不要新建。", en: "It was interrupted after you pressed Create, and may exist already. Look for it in your list before you create it." },
 } satisfies Record<string, Name>;
@@ -28,16 +28,19 @@ export class Blank {
   readonly #end = new AbortController();
   readonly #takes: ReadonlySet<string>;
   readonly #first: string;
-  readonly #wait: Wait;
-  #timer: (() => void) | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
+  #dirty = false;
+  #pending = 0;
+  #pumping = false;
+  #dropped = false;
   #making: Promise<Name | null> = Promise.resolve(null);
   #creating: Promise<Key | null> | null = null;
   #full = false;
+  fields?: FieldDrafts;
   mayLeave = false;
 
-  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
+  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false) {
     this.#ports = ports;
     this.#send = sends(ports.stay, event => ports.pressed(event));
     this.key = key;
@@ -48,10 +51,9 @@ export class Blank {
     this.#takes = takenByNew(data, this.stay.workspace.kind);
     this.#first = kept ? "" : written(data, values);
     this.#kept = kept;
-    this.#wait = wait;
   }
 
-  get touched(): boolean { const values = this.values.peek(); return hasContent(values) && written(this.data, values) !== this.#first; }
+  get touched(): boolean { const values = this.values.peek(); return !!this.fields?.entries.peek().size || hasContent(values) && written(this.data, values) !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
   may(name: string): boolean { return this.#takes.has(name); }
@@ -65,17 +67,35 @@ export class Blank {
     const list = this.data.fields[name]?.type.merges === "each";
     this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
     this.trouble.value = null;
-    this.#timer ??= this.#wait(KEEP_AFTER_MS, () => { this.#timer = null; void this.#keep(false); });
+    this.#dirty = true;
+    this.#pending += 1;
+    this.#pump();
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  make(name: string, words: string, event?: unknown): Promise<boolean> {
+  make(name: string, words: string, event?: unknown, key?: string): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
-    const making = Promise.resolve(this.#send({ by, input }, event)).then(
-      ({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return null; },
-      (error: unknown) => this.trouble.value = reasonOf(error),
-    );
+    const making = (async (): Promise<Name | null> => {
+      try {
+        const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
+        let out: unknown;
+        if (actKey) {
+          const outcome = await this.#ports.stay.became(by, actKey);
+          if (outcome.is === "done") out = outcome.out;
+          else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
+        } else {
+          ({ out } = await this.#send({ by, input }, event));
+        }
+        const value = (made as (out: unknown) => unknown)(out);
+        const list = this.data.fields[name]?.type.merges === "each";
+        if (list || this.values.peek()[name] !== value) this.#set(name, value);
+        await this.#keep(false);
+        return null;
+      } catch (error) {
+        return this.trouble.value = reasonOf(error);
+      }
+    })();
     const chain = Promise.all([this.#making, making]).then(([before, now]) => {
       if (this.#making === chain) this.#making = Promise.resolve(null);
       return now ?? before;
@@ -118,33 +138,72 @@ export class Blank {
     return (made as (out: unknown) => Key)(outcome.out);
   }
 
-  get writing(): boolean { return !this.busy.peek() && this.touched && (this.#timer !== null || this.#full); }
-  async keeps(): Promise<boolean> { await this.#keep(false); return !this.#full; }
+  get writing(): boolean { return !this.busy.peek() && (!!this.fields?.writing || this.touched && (this.#pending > 0 || this.#full)); }
+  unsavedText(): string {
+    const values = [...Object.values(this.values.peek()), ...Array.from(this.fields?.entries.peek().values() ?? [], draft => draft.text)];
+    return [...new Set(values.filter((value): value is string => typeof value === "string" && !!value.trim()))].join("\n\n");
+  }
+  async keeps(): Promise<boolean> {
+    const fields = await this.fields?.settle();
+    await this.#keep(false);
+    return !this.#full && fields !== "only here";
+  }
   keep(): Promise<unknown> { return this.#keep(false); }
-  async drop(): Promise<void> {
-    this.#stop();
-    await this.#saving;
-    this.#full = false;
-    const row = this.#ports.stay.get(blanks, this.key), { me, workspace } = this.stay;
-    this.#kept = false;
-    if (row && sameDraft(row, me, workspace.name)) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
+  async drop(onlySeen = false): Promise<void> {
+    this.#dropped = true;
+    this.#dirty = false;
+    const expected = onlySeen && this.fields ? this.fields.revisions() : undefined;
+    await this.#remove();
+    await clearItemDrafts(this.#ports.stay, this.key, expected);
   }
 
   async leave(): Promise<"kept" | "only here" | "empty" | "made"> {
     if (await this.#creating) { this.#end.abort(); return "made"; }
-    const waits = this.#timer !== null;
-    this.#stop();
-    if ((waits || this.#full) && this.touched) await this.#keep(false);
+    const fields = await this.fields?.settle();
+    const pending = this.#dirty || this.#full;
+    this.#dirty = false;
+    if (pending && this.touched) await this.#keep(false);
     await this.#saving;
-    if (!this.touched && this.#kept) await this.drop();
+    if (!this.touched && this.#kept) await this.drop(true);
     this.#end.abort();
-    return !this.touched ? "empty" : this.#full ? "only here" : this.#kept ? "kept" : "empty";
+    return !this.touched ? "empty" : this.#full || fields === "only here" ? "only here" : this.#kept ? "kept" : "empty";
   }
 
-  #stop(): void { this.#timer?.(); this.#timer = null; }
+  #pump(): void {
+    if (this.#pumping || this.#dropped || this.#creating) return;
+    this.#pumping = true;
+    void (async () => {
+      try {
+        while (this.#dirty && !this.#dropped && !this.#creating) {
+          this.#dirty = false;
+          if (this.touched) await this.#keep(false);
+          else if (this.#kept) await this.#remove();
+        }
+      } finally {
+        this.#pumping = false;
+        if (this.#dirty && !this.#dropped && !this.#creating) this.#pump();
+      }
+    })();
+  }
+  #remove(): Promise<unknown> {
+    const seen = this.#pending;
+    return this.#saving = this.#saving.then(async () => {
+      this.#full = false;
+      const row = this.#ports.stay.get(blanks, this.key), { me, workspace } = this.stay;
+      this.#kept = false;
+      if (row && sameDraft(row, me, workspace.name)) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
+      if (this.#pending === seen) this.#pending = 0;
+    });
+  }
   #keep(sent: boolean): Promise<unknown> {
-    this.#stop();
+    this.#dirty = false;
+    const seen = this.#pending;
     const input = { blank: this.key, by: this.data.creates!.by.id, values: JSON.parse(JSON.stringify(this.values.peek())), sent };
-    return this.#saving = this.#saving.then(async () => { await this.#ports.stay.call(keepBlank, input); this.#kept = true; this.#full = false; }).catch(error => { this.#full = true; this.#ports.report(error); });
+    return this.#saving = this.#saving.then(async () => {
+      await this.#ports.stay.call(keepBlank, input);
+      this.#kept = true;
+      this.#full = false;
+      if (this.#pending === seen) this.#pending = 0;
+    }).catch(error => { this.#full = true; this.#ports.report(error); });
   }
 }
