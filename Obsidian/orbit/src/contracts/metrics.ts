@@ -101,7 +101,8 @@ const theDay = day({ zh: "哪一天，按写作设备当时的时区", en: "Whic
 const dayFields = {
   day: maybe(theDay),
   from: one(sources, { zh: "这些数字从哪里来", en: "Where these numbers come from" }),
-  since: maybe(moment({ zh: "这一天从什么时候开始统计；不写就是全天", en: "Counted from this moment of the day on; the whole day without it" })),
+  since: maybe(moment({ zh: "统计从这一刻开始或重新开始；之前到上一条记录为止，这台设备没有统计", en: "Counting began or began again at this moment; from the record before up to it this device knows nothing" })),
+  estimated: maybe(flag({ zh: "旧版按文件时间估计，没有字数", en: "Estimated by an older Orbit from the times of files, without words" })),
   notes: named(noteDay, limits.notes, noteKeyText, { zh: "每篇笔记写入和删除的字数", en: "Words written and taken away, note by note" }),
   rest: maybe(shape({ notes: count, ...noteDay.fields }, { zh: "超出 500 篇的部分合计", en: "What lies beyond 500 notes, in one sum" })),
   arrived: maybe(shape({ notes: count, words: count, cut: count }, { zh: "这天同步过来的改动；只有当天没有别的设备统计时才算作外部写入", en: "Changes that arrived by sync; they count as from outside only on days that no other device has counted" })),
@@ -111,12 +112,12 @@ const dayFields = {
 } as const;
 /**
  * What one person wrote on one day, as one device or Git knows it. Its author is that person, so nobody can write for somebody else.
- * Where several records tell of the same person, note and day, the larger one counts and never their sum.
+ * The devices of a person add up. Git, and a device that saw a note arrive, tell of the same writing once more: see `writingOf` in modules/metrics/writing.ts.
  */
 export const days = collection({
   id: "metrics.days", feature: "metrics.incremental", name: { zh: "每日统计", en: "Counts of a day" },
   key: { count: key("count") }, fields: dayFields,
-  quiet: ["day", "from", "since", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
+  quiet: ["day", "from", "since", "estimated", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
 });
 export type DayCount = Rec<typeof days>;
 export type CountKey = Key<"count">;
@@ -124,7 +125,7 @@ export type CountKey = Key<"count">;
 export const countKey = (day: Day, from: Source, person: string, device: string, apart = false): CountKey =>
   `count:${day}-${digest(JSON.stringify([from, person, from === "counted" ? device : "", apart]))}`;
 
-const { counts: _, ...told } = dayFields;
+const { counts: _, estimated: __, ...told } = dayFields;
 export const updateDays = operation({
   id: "metrics.update-days", feature: "metrics.incremental", does: "write", agent: "asks",
   name: { zh: "记下每日统计", en: "Keep the counts of days" },
