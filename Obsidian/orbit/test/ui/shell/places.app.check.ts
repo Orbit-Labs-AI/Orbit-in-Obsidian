@@ -44,11 +44,11 @@ if (scenario === "real") {
   step("in a new vault the bar below leads to every place, and the line stands above Board and Decisions", async () => {
     assert.equal(await hand.run(() => (document.querySelector(".workspace-ribbon.mod-left") as HTMLElement | null)?.offsetWidth ?? 0), 0);
     await hand.press("the bar", "Orbit");
-    await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length === 3);
+    await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length === 4);
     await hand.picture("bar");
     await hand.press("the place", "Board");
     await comes("board.main");
-    assert.deepEqual(await now().then(({ line, here, stops }) => ({ line, here, stops })), { line: ["board", "decision", "more"], here: "board.main", stops: 1 });
+    assert.deepEqual(await now().then(({ line, here, stops }) => ({ line, here, stops })), { line: ["board", "decision", "more", "inbox"], here: "board.main", stops: 1 });
     await hand.picture("board");
   });
   step("a page that cannot give its look yet stays, and Decisions change with it and come back", async () => {

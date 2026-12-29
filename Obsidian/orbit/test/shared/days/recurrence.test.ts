@@ -396,6 +396,23 @@ test("Recurrence rules format naturally in Chinese and English", () => {
     assert.equal(describeRecurrence(c.rule, "zh"), c.zh);
     assert.equal(describeRecurrence(c.rule, "en"), c.en);
   }
+
+  assert.equal(describeRecurrence({ frequency: "daily", onNonWorking: "skip" }, "zh"), "每个工作日");
+  assert.equal(describeRecurrence({ frequency: "daily", onNonWorking: "skip" }, "en"), "Every working day");
+  assert.equal(describeRecurrence({ frequency: "monthly" }, "zh", { start: "2027-03-15" }), "每月 15 日");
+  assert.equal(describeRecurrence({ frequency: "monthly" }, "en", { start: "2027-03-15" }), "Every month on day 15");
+  assert.equal(describeRecurrence({ frequency: "weekly" }, "zh", { start: "2027-03-15" }), "每周一");
+  assert.equal(describeRecurrence({ frequency: "weekly" }, "en", { start: "2027-03-15" }), "Every week on Mon");
+  assert.equal(describeRecurrence({ frequency: "yearly" }, "zh", { start: "2027-03-15" }), "每年 3 月 15 日");
+  assert.equal(describeRecurrence({ frequency: "yearly" }, "en", { start: "2027-03-15" }), "Every year on Mar 15");
+  assert.equal(
+    describeRecurrence({ frequency: "monthly", monthDay: -1, from: "completion", onNonWorking: "next-working-day" }, "zh"),
+    "每月最后一天，完成后计算（非工作日顺延）",
+  );
+  assert.equal(
+    describeRecurrence({ frequency: "monthly", monthDay: -1, from: "completion", onNonWorking: "next-working-day" }, "en"),
+    "Every month on the last day, after completion (next working day)",
+  );
 });
 
 test("Every recurrence rule matches the independent slow day-by-day oracle over ten full years", () => {
