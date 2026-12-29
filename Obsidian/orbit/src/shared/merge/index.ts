@@ -86,7 +86,7 @@ export function merge(kind: Kind, { base, ours, theirs, unrelated, tasks }: Vers
     if (!json && covers(b, a)) return done(second)
     return hold(origin)
   }
-  const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
+  const managed = !!tasks && kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
   const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
   if (!draft) return hold(managed ? "managed" : "unsafe")
   const bom = style(raw, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, s => s.includes("\r\n"))
