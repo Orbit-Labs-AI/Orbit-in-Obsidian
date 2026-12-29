@@ -8,8 +8,14 @@ type Point = { readonly code?: unknown };
 type Code<P extends Point> = Exclude<P["code"], undefined>;
 type Provider<C> = { readonly code: C | undefined; load(): Promise<C> };
 
+const deferred = () => {
+  let resolve!: Stop;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+};
+
 function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: () => Promise<T>) => T | undefined) => Stop, changed?: (value: T) => void) {
-  let waiting = Promise.withResolvers<void>();
+  let waiting = deferred();
   let turn = 0, ended = false, known = false, now: T | undefined, stop: Stop | undefined;
   const dispose = () => {
     if (ended) return;
@@ -26,7 +32,7 @@ function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: 
       const mine = ++turn, previous = now;
       const set = (next: T, settled: boolean) => {
         if (ended || mine !== turn) return;
-        if (!settled && known) waiting = Promise.withResolvers<void>();
+        if (!settled && known) waiting = deferred();
         known = settled;
         if (settled) waiting.resolve();
         if (now !== next) { now = next; changed?.(next); }

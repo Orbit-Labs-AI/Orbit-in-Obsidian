@@ -29,7 +29,7 @@ const alike = (one: Evidence, other: Evidence) => one.version === other.version 
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
-  const readers = new Set<() => void>();
+  const readers = new Set<() => void>(), waiters = new Set<() => void>();
   const registerTick = state(0);
   const identityTick = state(0);
   const asker = state<Asker | null>(null);
@@ -54,10 +54,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       if (settled) return;
       settled = true;
       stop?.();
-      context.signal.removeEventListener("abort", finish);
+      waiters.delete(finish);
       resolve();
     };
-    context.signal.addEventListener("abort", finish, { once: true });
+    waiters.add(finish);
     stop = registerTick.subscribe(() => {
       if (initial) { initial = false; return; }
       finish();
@@ -94,6 +94,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   context.defer(() => {
     stopWatch?.();
     stopWatch = undefined;
+    for (const wake of [...waiters]) wake();
+    waiters.clear();
     readers.clear();
     moduleStay = undefined;
     stopMeaning();
