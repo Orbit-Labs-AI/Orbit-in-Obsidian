@@ -3,7 +3,7 @@ import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { reference } from "./reference.ts";
-import { waiting } from "./inbox.ts";
+import { progress, waiting } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
@@ -657,6 +657,7 @@ export const decisionModule = contract({
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
