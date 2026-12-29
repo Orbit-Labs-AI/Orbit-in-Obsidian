@@ -94,7 +94,33 @@ test("A1: what comes below while the person reads the plan is not accepted with 
   await assert.rejects(alice.finish([key], { plan: plan.seal }), only("open-below"));
 });
 
-test("N1: agents can cancel, archive, restore, and delete directly with Undo; reopening finished work stays with a person", async () => {
+test("an agent can reopen a canceled task without asking, and undo only its own change", async () => {
+  const { alice, key } = await two();
+  await alice.me(cancelTask, { tasks: [key] });
+  const current = () => ({ expect: alice.get(key).$.revision });
+  const { act } = await alice.agent(reopenTask, { tasks: [key] }, current());
+  assert.equal(alice.get(key).status, "todo");
+  await alice.agent(undo, { act }, current());
+  assert.equal(alice.get(key).status, "canceled");
+});
+
+test("an agent can reopen a direct tick but cannot withdraw a person's acceptance, even after a later edit", async () => {
+  const { alice, key } = await two();
+  const current = () => ({ expect: alice.get(key).$.revision });
+  await alice.finish([key]);
+  assert.equal(alice.get(key).accepted, null);
+  await alice.agent(reopenTask, { tasks: [key] }, current());
+  assert.equal(alice.get(key).status, "todo");
+  await alice.agent(submitTask, { tasks: [key] }, current());
+  await alice.finish([key]);
+  assert.equal(alice.get(key).accepted, true);
+  await assert.rejects(alice.yes(reopenTask, { tasks: [key] }, "accepted", current()), only("person-only"));
+  await alice.me(updateTask, { tasks: [key], set: { title: "Changed" } });
+  await assert.rejects(alice.agent(reopenTask, { tasks: [key] }, current()), only("person-only"));
+  assert.equal(alice.get(key).status, "done");
+});
+
+test("agents can cancel, archive, restore, and delete directly with Undo", async () => {
   const { alice, key } = await two();
   const { act: cancelAct } = await alice.agent(cancelTask, { tasks: [key], reason: "Not this year" }, { expect: alice.get(key).$.revision });
   assert.equal(alice.get(key).status, "canceled");
@@ -109,10 +135,6 @@ test("N1: agents can cancel, archive, restore, and delete directly with Undo; re
   assert.equal(alice.get(key), undefined);
   await alice.agent(restoreTask, { tasks: [key] }, { expect: alice.orbit.store.table(tasks).revision(key) });
   assert.equal(alice.get(key).status, "todo");
-  await alice.finish([key]);
-  assert.equal(alice.get(key).status, "done");
-  await assert.rejects(alice.yes(reopenTask, { tasks: [key] }, "reopen-done", { expect: alice.get(key).$.revision }), only("person-only"));
-  assert.equal(alice.get(key).status, "done");
 });
 
 test("N1: of a person and an agent who didn't know of each other the person counts, whichever is further along", async () => {

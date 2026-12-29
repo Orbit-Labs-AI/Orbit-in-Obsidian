@@ -86,7 +86,7 @@ test("moveCard refuses what is not here, what is archived and what changes nothi
   deepStrictEqual([row(key).status, row(key).archived], ["todo", true])
 })
 
-test("an agent may move an open card with Undo, but cannot move a card to Done or reopen a finished card", async () => {
+test("an agent may move an open card with Undo, but cannot move a card to Done or reopen accepted work", async () => {
   const { orbit, world, me, make, row } = await desk(), key = await make({ title: "One" }), agent = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent")
   const { act } = await world.finish(agent.call(moveCard, { task: key, to: { status: "in-progress", priority: "high" } }, { expect: [row(key)!.$.revision] }))
   deepStrictEqual([row(key)!.status, row(key)!.priority], ["in-progress", "high"])
@@ -94,7 +94,9 @@ test("an agent may move an open card with Undo, but cannot move a card to Done o
   deepStrictEqual([row(key)!.status, row(key)!.priority], ["todo", "none"])
   await rejects(world.finish(agent.call(moveCard, { task: key, to: { status: "done" } }, { expect: [row(key)!.$.revision] })), code("person-only"))
   strictEqual(row(key)!.status, "todo")
+  await world.finish(me.call(submitTask, { tasks: [key] }))
   await world.finish(me.call(finishTask, { tasks: [key] }, { press: orbit.press(), expect: [row(key)!.$.revision] }))
+  strictEqual(row(key)!.accepted, true)
   await rejects(world.finish(agent.call(moveCard, { task: key, to: { status: "todo" } }, { expect: [row(key)!.$.revision] })), code("person-only"))
   strictEqual(row(key)!.status, "done")
 })

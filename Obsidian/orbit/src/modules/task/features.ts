@@ -51,6 +51,6 @@ export const features = [
   {"id":"task.safe-write","zh":"只比较看到的值再保存","en":"A change counts for what was seen","what":"A change is refused only when a value that it replaces is different by now; what is not touched stays and stops nothing."},
   {"id":"task.split","zh":"拆成子任务","en":"Split into subtasks","what":"Turns several titles, or steps of the checklist, into subtasks in one step, whole or not at all. Undo checks the tasks rather than asking for the steps again."},
   {"id":"task.start","zh":"任务的开始日期","en":"Start date of a task","what":"Says from which day on a task can be done; until then it says that it waits for that day."},
-  {"id":"task.status","zh":"就地改状态","en":"Change the status in place","what":"Pause work, withdraw a submission or send it back to an open column. Canceling can include a reason. Agents can cancel directly with Undo; reopening finished or accepted work stays with a person."},
+  {"id":"task.status","zh":"就地改状态","en":"Change the status in place","what":"Pause work, withdraw a submission or send it back to an open column. Canceling can include a reason. Agents can cancel and reopen unaccepted work with Undo. Only a person can reopen accepted work, even if it has changed since acceptance."},
   {"id":"task.tags","zh":"任务的标签","en":"Tags of a task","what":"Free words on a task, with those used before as suggestions."},
 ] as const satisfies readonly Feature<"task">[];

@@ -7,7 +7,7 @@ import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
-import { assignments, denied, rights, unknownPerson } from "./rights.ts";
+import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
@@ -343,7 +343,7 @@ export function writes(work: Work): Writes {
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
     reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", row => {
-      if (tx.by.agent && row.status === "done") throw new Refusal("person-only", { zh: "只有本人能重新打开已完成或已验收的任务。", en: "Only a person can reopen finished or accepted work." });
+      if (tx.by.agent && wasAccepted(row)) throw new Refusal("person-only", { zh: "只有本人能重新打开已验收的任务。", en: "Only a person can reopen accepted work." });
       return { status: "todo", accepted: null };
     }, input.reason),
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
