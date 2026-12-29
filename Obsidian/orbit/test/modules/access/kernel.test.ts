@@ -124,7 +124,7 @@ test("missing, broken and duplicate rules have distinct outcomes", async () => {
   const plain = await library(() => no, 0);
   await plain.call(create, { count: 1 });
   assert.equal(plain.row()?.title, "First");
-  for (const broken of [() => { throw new Error("unavailable"); }, () => undefined, async () => yes]) {
+  for (const broken of [() => { throw new Error("unavailable"); }, () => undefined, async () => yes, async () => { throw new Error("later"); }]) {
     const { call, row } = await library(broken as unknown as MayChange<typeof books>);
     await assert.rejects(call(create, { count: 1 }), { code: "not-ready" });
     assert.equal(row(), undefined);
@@ -152,6 +152,14 @@ test("a yes cannot stand in for the person or the press, and access cannot be sw
   await call(switchModule, { module: accessModule.id, on: false, for: "device" }, { press: orbit.press() });
   assert.equal(orbit.me.isOn(accessModule), true);
   assert.equal(row()?.title, "First");
+});
+
+test("installing the guard alone starts neither the owners nor the file register", async () => {
+  const world = new World(), device = new Device(world, modules);
+  const orbit = await device.open();
+  assert.equal(orbit.part("access").state, "running");
+  for (const owner of ["document", "task", "decision", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
+  await device.close();
 });
 
 test("one act of 10,000 changes asks exactly one question per record", async t => {

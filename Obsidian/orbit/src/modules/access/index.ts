@@ -1,6 +1,5 @@
 import { accessModule, recordRules, type Actor, type RecordChange, type RecordRule } from "../../contracts/access.ts";
-import { fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { implement, type AnyCollection, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { implement, type AnyCollection, type By, type Change, type Context, type Guard, type May, type ModuleState } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
@@ -20,7 +19,6 @@ export function guard(context: Context, mine: ReadonlySet<string> = new Set(cont
   const who = identity(context, mine);
   let owners: Map<string, ModuleState> | undefined;
   let rules: Map<string, RecordRule | null> | undefined;
-  let register: Item<unknown, FileRegister> | undefined;
   context.modules(parts => {
     owners = new Map(parts.flatMap(part => (part.of.collections ?? []).map(of => [of.id, part])));
   });
@@ -31,7 +29,6 @@ export function guard(context: Context, mine: ReadonlySet<string> = new Set(cont
       rules.set(data.of.id, rules.has(data.of.id) ? null : data);
     }
   });
-  context.items(fileRegister, items => { register = items[0]; });
 
   function check(by: By, changes: readonly Change[]): May {
     if (!owners || !rules) return waiting;
@@ -45,9 +42,9 @@ export function guard(context: Context, mine: ReadonlySet<string> = new Set(cont
       if (!owner || !rule && !owner.of.gives?.some(g => g.to === recordRules && g.id === change.in)) continue;
       if (!rule || owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
       if (rule.of.place === "device") continue;
-      ask ??= effects(context, changes, actor, { who, ...register?.code && { register: register.code } });
+      ask ??= effects(context, changes, actor, who);
       const answer = ask(rule, change);
-      if (answer instanceof Promise) context.work.once("access.rule", "soon", () => answer);
+      if (answer instanceof Promise) void answer.catch(error => context.work.once("access.rule", "soon", () => { throw error; }));
       if (answer?.yes === false) return answer;
       if (answer?.yes !== true) return waiting;
     }

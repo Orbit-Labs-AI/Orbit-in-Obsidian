@@ -202,7 +202,7 @@ test("the rule for Undo and conflict resolution reserves corrections and an exis
   for (const field of ["reason", "options", "points", "question", "replaces", "same"] as const) assert.equal(may(field), false, field);
 });
 
-test("an agent cannot undo an option after a person has answered that wording", async () => {
+test("an agent cannot undo an option after a person has answered that wording", { tags: ["decision.outcome"] }, async () => {
   const { a, decision, world } = await desk();
   const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
   const { act } = await world.finish(agent.call(updateDecision, { decision, options: { add: [{ words: "East" }] } }, { expect: a.me.get(decisions, decision)!.$.revision }));

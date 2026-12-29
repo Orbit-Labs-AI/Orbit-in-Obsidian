@@ -1,4 +1,3 @@
-import type { FileRegister } from "./document.ts";
 import { contract, give, point } from "../kernel/index.ts";
 import type { AnyCollection, By, FieldOf, KeyOf, LongText, May, Rec, Stamp } from "../kernel/index.ts";
 
@@ -18,7 +17,6 @@ declare const readsOf: unique symbol;
 export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
-  readonly register?: Pick<FileRegister, "about">;
   readonly other: <O extends C | R>(of: O, key: KeyOf<O>) => Known<O> | "new" | null;
   readonly who: (id: By["person"], written: Pick<Stamp, "device"> & { readonly old?: unknown }) => By["person"] | null;
 } & (

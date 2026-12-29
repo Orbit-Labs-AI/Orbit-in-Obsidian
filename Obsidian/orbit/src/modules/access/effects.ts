@@ -2,7 +2,6 @@ import type { Actor, Known, RecordChange, RecordRule } from "../../contracts/acc
 import type { AnyCollection, Change, Each, Look, May, Solid } from "../../kernel/index.ts";
 
 type Values = Readonly<Record<string, unknown>>;
-type Inputs = Pick<RecordChange<AnyCollection>, "who" | "register">;
 
 function values(of: AnyCollection, set: Values, before?: Values): Values {
   const result: Record<string, unknown> = Object.create(null);
@@ -43,7 +42,7 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
   return result;
 }
 
-export function effects(look: Look, changes: readonly Change[], actor: Actor, inputs: Inputs) {
+export function effects(look: Look, changes: readonly Change[], actor: Actor, who: RecordChange<AnyCollection>["who"]) {
   const created = new Map<string, Set<string>>();
   for (const change of changes) if (change.made) {
     let keys = created.get(change.in);
@@ -59,7 +58,7 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, in
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
       return created.get(collection.id)?.has(id) ? "new" as const : known(collection, id);
     };
-    const base = { key, other, ...inputs };
+    const base = { key, other, who };
     if (made) return may({ ...base, is: "create", set: values(of, set) }, actor);
     const current = known(of, key, true);
     if (!current) throw new Error("Record unavailable");

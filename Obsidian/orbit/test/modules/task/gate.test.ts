@@ -106,7 +106,7 @@ for (const [id, from, to] of [
   for (const device of [a, b]) await device.close();
 });
 
-test("undo cannot bypass the current editing policy or delete a task made by someone else", async () => {
+test("undo cannot bypass the current editing policy or delete a task made by someone else", { tags: ["task.permission"] }, async () => {
   const { alice, bob, key, meet } = await two({ editing: "asker" });
   const { act } = await alice.me(updateTask, { tasks: [key], set: { title: "New words" } });
   await meet();
