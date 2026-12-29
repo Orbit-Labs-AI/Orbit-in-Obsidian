@@ -63,6 +63,7 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.approve-incoming", gate: "asks", zone: "talk", rule: "rights", why: "Keeping a held incoming change lets all devices accept an edit that went against the edit rules." },
   { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
   { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
   { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },

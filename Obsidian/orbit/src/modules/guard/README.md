@@ -18,6 +18,8 @@ Only the super administrator appoints or removes maintainers. Verified maintaine
 
 Before applying a synced change to a roster, protected path, exception, approved build, team setting or lock, Orbit checks the device signature and the writer’s authority at the time. A verified Git roster takes precedence. If a check fails, the previous accepted value stays in effect. **Team**, under **Advanced**, shows the claimed author and the change Orbit refused, not its value.
 
+When **Enforce folder edit rules** is on in a team vault, arriving Git changes are also checked in `coming` against the rules that stood at each commit (replayed from that commit’s verified `Orbit-Ob/log/` tree, never commit timestamps) and against proven authorship (a device-signed Orbit push attestation bound to the commit parent and blob OIDs, or a verified SSH commit signature; never a raw Git email address). Unknown authors are shown as unknown and held only where a rule names people or locks the place. Unauthorized arriving edits, deletions and both ends of a restricted move stay held on disk without overwriting local text until someone who looks after the place compares them on the Sync page and takes them back or keeps them (recording a signed approval so every device converges). Solo vaults and teams with enforcement off never hold incoming changes for edit rules.
+
 ## Older builds
 
 When you switch from the earlier Team edition, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.

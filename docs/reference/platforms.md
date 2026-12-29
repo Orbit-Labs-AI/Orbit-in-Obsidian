@@ -97,7 +97,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `agent.programs` | Let other agent programs work in Orbit | Tablet, Phone | Another way | shows programs on your computer and asks them through delivery; no external program runs on a phone or tablet |
-| `agent.swarm` | Split a request among several agents | Tablet, Phone | Another way | runs AlphainO parts here or asks your computer through delivery; external-program parts run on a computer |
+| `agent.swarm` | Split a request among several agents with Swarm | Tablet, Phone | Another way | runs AlphainO subtasks here or asks your computer through delivery; external-program subtasks run on a computer |
 
 ### AlphainO (`alphaino`)
 

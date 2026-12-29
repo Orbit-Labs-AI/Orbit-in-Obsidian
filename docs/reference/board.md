@@ -421,7 +421,7 @@ Opens the board, with a view or filters if you like, for this visit only.
 
 ### Fetch now (`board.refresh`)
 
-Syncs once, then rereads the records and notes on this device and updates the board. Without sync or offline, it only rereads this device.
+Syncs once, then rereads the records and notes on this device and updates the board. When sync is off or this device is offline, only local records and notes are reread without syncing.
 
 | Property | Value |
 | --- | --- |
