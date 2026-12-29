@@ -8,7 +8,7 @@ import {
 import { digest, files, filesChanged, implement, key, Refusal, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
-import { takeoverLegacyRules } from "./legacy.ts";
+import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
 import { hiddenVisibility, revealKey } from "./hidden.ts";
@@ -96,11 +96,11 @@ export default implement(splitModule, (context, owner) => {
     }
     engine.localLegacy = [];
     const source = digest(JSON.stringify(patterns));
-    if (source === seen) return;
-    if (context.get(vaultRules, "default")?.legacy?.source !== source) {
-      await caller.call(importRules, { scope: "vault", patterns });
-    }
-    await caller.call(importRules, { scope: "device", patterns });
+    const current = context.get(vaultRules, "default");
+    const rival = current?.$.open.some(f => f.is === "other-value" && f.field === "legacy");
+    if (source === seen && !rival) return;
+    if (rival || current?.legacy?.source !== source) await caller.call(importRules, { scope: "vault", patterns });
+    if (source !== seen) await caller.call(importRules, { scope: "device", patterns });
   };
   const refreshRules = () => { if (ready) context.work.once("legacy", "soon", importLegacy); };
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
@@ -190,8 +190,15 @@ export default implement(splitModule, (context, owner) => {
       }
       if (local) patch[path] = next.section || next.kind ? next : null;
       else if (!old) tx.create(places, { ...next, prior }, { key: path });
-      else if (before.kind !== next.kind || before.section !== next.section) {
-        tx.change(places, path, { ...next, kind: next.kind ?? null, prior });
+      else {
+        const row = tx.need(places, path);
+        const field = "kind" in input ? "kind" : "section";
+        const rival = row.$.open.some(r => r.is === "other-value" && r.field === field);
+        if (!rival && !row.alternatives && before.kind === next.kind && before.section === next.section) continue;
+        tx.expect(row.$.revision);
+        if (rival) tx.resolve(places, path, field, next[field] ?? null, row.$.revision);
+        const keep = row.alternatives?.filter(r => field === "kind" ? r.section : r.kind);
+        tx.change(places, path, { ...next, kind: next.kind ?? null, prior, alternatives: keep?.length ? keep : null });
       }
     }
     if (local) {
@@ -298,11 +305,12 @@ export default implement(splitModule, (context, owner) => {
           throw new Refusal("stale", { zh: "请先完成当前的快照恢复。", en: "Finish the current snapshot restore first." });
         }
         if (stage === "vault") {
-          savePanes(tx, rec.panes);
+          savePanes(tx, rec.panes, "all");
           savePlaces(tx, rec.vaultPlaces, true);
           const old = tx.get(vaultRules, "default");
+          if (old) tx.expect(old.$.revision);
           if (old) tx.change(vaultRules, "default", {
-            patterns: rec.vaultPatterns,
+            patterns: rec.vaultPatterns, alternatives: null,
             ...(rec.vaultHidden && { hiddenExceptions: { remove: old.hiddenExceptions, add: rec.vaultHidden, order: rec.vaultHidden } }),
           });
           else tx.create(vaultRules, { patterns: rec.vaultPatterns, hiddenExceptions: rec.vaultHidden ?? [] }, { key: "default" });
@@ -398,7 +406,7 @@ export default implement(splitModule, (context, owner) => {
       importRules(tx, { patterns, scope }) {
         if (scope === "device") {
           engine.ensureDeviceState(tx);
-          tx.change(deviceState, context.device, { legacySource: digest(JSON.stringify(patterns)) });
+          tx.change(deviceState, context.device, { legacySource: digest(JSON.stringify(patterns)), legacyLines: patterns });
           return {};
         }
         checkTeam(tx);
@@ -406,15 +414,13 @@ export default implement(splitModule, (context, owner) => {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
         const rules = tx.get(vaultRules, "default");
-        const moved = new Map(rules?.legacy?.patterns.filter(r => r.original).map(r => [r.original, r.pattern]));
-        const legacy = {
-          source: digest(JSON.stringify(patterns)),
-          patterns: patterns.map(rule => {
-            const pattern = moved.get(rule.pattern);
-            return pattern ? { ...rule, original: rule.pattern, pattern } : rule;
-          }),
-        };
-        if (rules) tx.change(vaultRules, "default", { legacy });
+        const state = tx.get(deviceState, context.device);
+        const current = rules && legacyUnion(rules);
+        const before = state?.legacyLines ?? (state?.legacySource === current?.source ? current?.patterns ?? [] : []);
+        const legacy = { source: digest(JSON.stringify(patterns)), patterns: importDifference(current, before, patterns) };
+        if (rules?.$.open.some(f => f.is === "other-value" && f.field === "legacy")) {
+          tx.resolve(vaultRules, "default", "legacy", legacy, rules.$.revision);
+        } else if (rules) tx.change(vaultRules, "default", { legacy });
         else tx.create(vaultRules, { patterns: [], hiddenExceptions: [], legacy }, { key: "default" });
         engine.markDirty();
         return {};
@@ -700,7 +706,7 @@ export default implement(splitModule, (context, owner) => {
             ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
           });
         }
-        savePanes(tx, next);
+        savePanes(tx, next, pane);
         engine.markDirty();
         return { panes: next };
       },
@@ -719,8 +725,12 @@ export default implement(splitModule, (context, owner) => {
           }
           const existing = tx.get(vaultRules, "default");
           if (existing) {
+            tx.expect(existing.$.revision);
+            if (existing.$.open.some(f => f.is === "other-value" && f.field === "patterns")) {
+              tx.resolve(vaultRules, "default", "patterns", patterns, existing.$.revision);
+            }
             tx.change(vaultRules, "default", {
-              patterns: [...patterns],
+              patterns: [...patterns], alternatives: null,
               ...(hiddenExceptions !== undefined ? { hiddenExceptions: { remove: existing.hiddenExceptions, add: hiddenExceptions, order: hiddenExceptions } } : {}),
             });
           } else {

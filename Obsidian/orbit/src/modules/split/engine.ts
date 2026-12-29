@@ -11,6 +11,8 @@ import { Classifier } from "./classifier.ts";
 import { isHiddenPath, normalizeExtensions, parseShowList, visibilityOf } from "./hidden.ts";
 import { defaultPanes, resolvePanes, type ResolvedPanes } from "./panes.ts";
 import { lineToGlobRule, validateGlobRules } from "./rules.ts";
+import { legacyUnion } from "./legacy.ts";
+
 export const LEGACY_VAULT_RULES_FILE = ".split-explorer";
 
 const defaultState = shape(deviceState.fields).empty;
@@ -75,7 +77,10 @@ export class SplitEngine {
 
   readDeviceState(look: Look) { return look.get(deviceState, this.context.device) ?? defaultState; }
   readDeviceRules(look: Look) { return look.get(deviceRules, this.context.device) ?? defaultRules; }
-  readVaultRules(look: Look) { return look.get(vaultRules, "default") ?? defaultVault; }
+  readVaultRules(look: Look) {
+    const row = look.get(vaultRules, "default");
+    return row ? { ...row, legacy: legacyUnion(row) } : defaultVault;
+  }
 
   readConfiguredPanes(look: Look): readonly PaneConfig[] {
     const rec = look.get(panes, "default");

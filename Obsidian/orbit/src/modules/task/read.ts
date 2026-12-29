@@ -91,7 +91,7 @@ function facts(row: Task, index: TaskIndex<Task>, today: string) {
   };
 }
 
-function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
+export function belongs(row: Task, index: TaskIndex<Task>, eye: Pick<Eye, "get" | "nameOf">) {
   const key = index.project(row.key);
   const project = key ? eye.get(projects, key) : undefined;
   const note = project?.note;

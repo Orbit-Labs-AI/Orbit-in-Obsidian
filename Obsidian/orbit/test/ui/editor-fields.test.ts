@@ -4,6 +4,7 @@ import type { App } from "obsidian";
 import { installObsidianStub } from "./rich-field/obsidian-stub.ts";
 
 installObsidianStub();
+const { Scope } = await import("obsidian");
 
 const {
   drafts,
@@ -132,7 +133,9 @@ function fakeElement(tagName = "div", lang = "zh"): HTMLElement {
 
 function fakeApp() {
   const registered: unknown[] = [];
+  const scope = new Scope();
   const app = {
+    scope,
     vault: {
       getFileByPath: () => null,
       getAbstractFileByPath: () => null,
@@ -153,12 +156,14 @@ function fakeApp() {
       executeCommandById: () => false,
     },
   } as unknown as App;
-  return { app, registered };
+  return { app, registered, scope };
 }
 
 test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to kernel drafts and cleans up on life.end and close", async () => {
   const world = new World(17);
-  const { app, registered } = fakeApp();
+  const { app, registered, scope } = fakeApp();
+  let opened = false;
+  scope.register(["Mod"], "Enter", () => { opened = true; });
   const editor = {
     of: editorModule,
     load: () => import("../../src/modules/editor/index.ts"),
@@ -174,7 +179,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
     input: shape({}),
   });
   const atTrigger = give(triggers, {
-    id: "probe.at",
+    id: "outside.at",
     feature: "probe.at",
     data: { opens: "@", where: ["line", "short", "long"] },
   });
@@ -194,7 +199,8 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
         return {
           operations: { openProbe: () => undefined },
           gives: {
-            "probe.at": {
+            "outside.at": {
+              onPicks() { throw new Error("picks failed"); },
               find: () => ["ada"],
               show: () => {},
               text: x => "@" + String(x),
@@ -211,7 +217,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
       workspace: { kind: "solo", name: "" },
       person: "ada",
       language: "zh",
-      services: [...offerEditorServices(app)],
+      services: [...offerEditorServices(app, { report: (where, error) => device.orbit!.report(where, error) })],
     }),
   );
   await world.finish(orbit.caughtUp());
@@ -221,9 +227,23 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
   assert.ok(gotFields, "consumer module gets editor.fields from real offerEditorServices");
   assert.equal(registered.length, 1, "Triggers EditorSuggest is registered on Obsidian workspace");
 
+  const keys = (scope as unknown as { keys: { key: string | null; modifiers: string[] | null; func(event: KeyboardEvent): unknown }[] }).keys;
+  for (const binding of keys) {
+    const result = binding.func({ key: "Enter", ctrlKey: true } as KeyboardEvent);
+    if (result !== undefined || binding.key !== null || binding.modifiers !== null) break;
+  }
+  assert.ok(opened, "without a waiting name Obsidian still handles Mod+Enter");
+
   const status0 = await world.finish(orbit.me.call(editorStatus, {}));
   assert.equal(status0.out.mode, "plain", "stubbed Obsidian without internal embed reports plain fallback mode");
-  assert.ok(status0.out.triggers.includes("probe.at"), "contributed trigger is registered");
+  assert.ok(status0.out.triggers.includes("outside.at"), "contributed trigger is registered");
+  const suggestions = registered[0] as import("../../src/ui/rich-field/triggers.ts").Triggers;
+  const trigger = [...suggestions.all].find(item => item.id === "outside.at")!;
+  for (let i = 0; i < 2; i++) {
+    trigger.onPicks!({ where: "note", note: "N.md", pane: "n", picks: [], why: "picked", refresh() {} });
+  }
+  assert.deepEqual(orbit.problems.map(problem => problem.where), ["probe.outside.at.onPicks"]);
+  orbit.problems.length = 0;
 
   const life = createFakeLife();
   const bound = gotFields!(life);
