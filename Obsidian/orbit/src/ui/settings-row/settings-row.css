@@ -105,8 +105,8 @@
   .orbit-settings-heading-scope,
   .orbit-setting-part-scope {
     margin-inline-start: auto;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     font-weight: 400;
     line-height: 1.52;
   }
@@ -115,8 +115,8 @@
   .orbit-setting-part-says {
     flex: 0 0 100%;
     padding-inline-end: var(--orbit-beside);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     font-weight: 400;
     line-height: 1.52;
   }
@@ -201,7 +201,10 @@
     letter-spacing: -0.01em;
   }
 
-  .orbit-setting-head-lead,
+  .orbit-setting-head-lead {
+    color: var(--orbit-ink);
+  }
+
   .orbit-setting-select > .orbit-icon {
     color: var(--orbit-soft);
   }
@@ -227,10 +230,14 @@
     min-block-size: 20px;
   }
 
-  .orbit-setting-row-head > .orbit-unfolding-action:not([data-tone="here"]):not(:hover):not(:focus-visible),
-  .orbit-settings .setting-item.mod-navigable .setting-item-value {
+  .orbit-setting-row-head > .orbit-unfolding-action:not([data-tone="here"]):not(:hover):not(:focus-visible) {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+  }
+
+  .orbit-settings .setting-item.mod-navigable .setting-item-value {
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
   }
 
   /* Obsidian cuts the value of a page row that does not fit; here it wraps, so that the whole name is read. */
@@ -243,8 +250,12 @@
 
   .orbit-setting-row-name,
   .orbit-setting-state-name,
-  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name,
   .orbit-settings .setting-item.mod-navigable .setting-item-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name {
     font-weight: 400;
     overflow-wrap: anywhere;
   }
@@ -253,8 +264,8 @@
   .orbit-setting-state-says,
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
     margin-block-start: 4px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     font-weight: 400;
     line-height: 1.52;
     overflow-wrap: anywhere;
@@ -283,8 +294,8 @@
     align-items: center;
     gap: 4px 8px;
     margin-block-start: 8px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     line-height: 1.52;
   }
 
@@ -443,8 +454,8 @@
   .orbit-setting-fold-beside,
   .orbit-settings .setting-item.mod-navigable .setting-item-description {
     display: block;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     line-height: 1.52;
   }
 
@@ -605,7 +616,7 @@
 
   .orbit-setting-intro {
     margin: 0 0 8px;
-    color: var(--orbit-soft);
+    color: var(--orbit-ink);
     font-size: var(--orbit-text);
     line-height: 1.6;
     overflow-wrap: anywhere;
@@ -613,8 +624,8 @@
 
   .orbit-setting-list-editor-empty {
     margin: 4px 0 0;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
@@ -731,8 +742,8 @@
   }
 
   .orbit-setting-item-beside {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
@@ -790,7 +801,7 @@
   .orbit-settings .orbit-setting-item-beside {
     display: block;
     margin-block-start: 4px;
-    font-size: var(--orbit-small);
+    font-size: var(--orbit-text);
     line-height: 1.52;
   }
 
@@ -832,8 +843,8 @@
     /* Its lines end like those of an alert bar. A limit of its width would let it stand beside the words. */
     padding: 0 max(0px, 100% - 44em) 4px 0;
     margin-block-start: -4px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
@@ -867,8 +878,8 @@
 
   .orbit-setting-group-name {
     margin: 0;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
     font-weight: 500;
     line-height: 1.6;
   }
