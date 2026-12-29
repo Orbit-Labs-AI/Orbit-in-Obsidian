@@ -502,6 +502,23 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: [] } }, maintActor).yes, false);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, resolveRoster(existing)).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["me"] } }, soloActor).yes, true);
+
+    const gitFounding = resolveRoster(undefined, { verified: true, genesis: "a".repeat(40), maintainers: ["alice", "bob"], diverged: false, terms: [] });
+    const ghAlice = { person: "gh-alice", device: "d1", maintains: true, solo: false, now: 1, restores: false };
+    const ghBob = { person: "gh-bob", device: "d2", maintains: true, solo: false, now: 1, restores: false };
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, maintActor).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghAlice, gitFounding).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-bob"], written: ["gh-bob"], logins: { bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-bob", "gh-mallory"], written: ["gh-bob", "gh-mallory"], logins: { alice: "gh-mallory", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob", "gh-eve"], written: ["gh-alice", "gh-bob", "gh-eve"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { administrator: "gh-bob", members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: "b".repeat(40), source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "store" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["eve"], written: ["eve"], logins: { eve: "eve" }, genesis: null, source: "old" } }, maintActor).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, memberActor).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, { ...maintActor, agent: { id: "helper" } }).yes, false);
+    const divergedFounding = resolveRoster(undefined, { verified: true, genesis: "a".repeat(40), maintainers: ["alice", "bob"], diverged: true, terms: [] });
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghAlice, divergedFounding).yes, false);
   });
 
   test("guard.private-folder defaults to none without blocking while still holding unreadable legacy null (#8496)", { tags: ["guard.private-folder"] }, () => {

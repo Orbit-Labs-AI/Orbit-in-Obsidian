@@ -729,15 +729,36 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
   const { modules } = await import("../../../src/modules/index.ts");
   const { attachRole } = await import("../../../src/platform/host/role.ts");
+  const { contract, give, implement } = await import("../../../src/kernel/index.ts");
+  const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
-  const guard = modules.filter(m => m.of.id === "guard");
+  const idContract = contract({
+    id: "identity", fixed: true, name: { en: "Identity", zh: "身份" }, what: { en: "Verified test devices", zh: "已验证测试设备" },
+    points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
+  });
+  const verifiedIdentity = {
+    of: idContract,
+    load: async () => ({
+      default: implement(idContract, context => ({
+        gives: {
+          "identity.reads": {
+            here: () => ({ called: context.me }) as never,
+            author: (wrote: Stamp) => (wrote.device === "device-" + wrote.by?.person ? wrote.by!.person : null),
+            mine: () => [context.me],
+          } as never,
+        },
+      })),
+    }),
+  };
+  const guard = [...modules.filter(m => m.of.id === "guard"), verifiedIdentity];
   const world = new World(243), hub = new Hub(world);
   const open = async (person: string) => {
     const dev = new Device(world, guard, person);
     dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
     await dev.open();
     t.after(() => dev.close());
+    await world.finish(dev.orbit.part("identity").start());
     await world.finish(dev.orbit.part("guard").start());
     await world.finish(dev.orbit.still());
     return dev;
@@ -807,6 +828,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
       else await world.finish(orbit.still());
       assert.ok(api);
       assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
+      assert.equal(api.maintained({ ...after, device: "device-stranger" }), null);
       assert.deepEqual(api.people(), ["bob"]);
     }
     assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");
