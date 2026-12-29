@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "list"] = process.argv.slice(2), asks = which !== "list", shots = process.env["ORBIT_SHOTS_DIR"];
+const [which = "list"] = process.argv.slice(2), asks = which !== "list" && which !== "places", shots = process.env["ORBIT_SHOTS_DIR"];
 const session = await openOrbitApp({ name: `mention-${which}`, deadlineMs: 150_000, seedFiles: {
-  "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n", "旧档案/潮汐表.md": "# 潮汐\n",
+  "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n", "旧档案/潮汐表.md": "# 潮汐\n",
 } });
 if (asks) await installWith(session.pluginDir, resolve(import.meta.dirname, "asking.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/${which}-`);
@@ -73,6 +73,36 @@ const openBox = async () => {
   await look(false, "en", 1100);
   await send("Emulation.clearDeviceMetricsOverride");
 };
+
+const references: readonly (readonly [string, () => Promise<void>])[] = [
+  ["list only the named passage and drill down to its sentences", async () => {
+    await openBox();
+    const found = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("mention.list"), {})).out.places.map((row: any) => row.path);
+    });
+    assert.deepEqual(found, ["Notes/Tide.md"]);
+    await letters("See @tid");
+    await listed("note", all => all.length === 1 && all[0]!.startsWith("Tide"));
+    await key("ArrowRight");
+    await listed("heading", all => all.length === 2);
+    await key("ArrowDown");
+    await key("ArrowRight");
+    await listed("paragraph", all => all.length === 1 && all[0]!.includes("Three boats"));
+    await hand.picture("paragraph");
+    await key("ArrowRight");
+    await listed("sentence", all => all.length === 2 && all[1]!.startsWith("Three boats"));
+    await hand.picture("sentences");
+    await key("ArrowDown");
+    await key("Enter");
+    await hand.until("the sentence alone", () => document.querySelector<HTMLElement>('[role="dialog"] .cm-content')?.innerText.includes("Three boats came in."));
+    assert.equal(await hand.run(strip), "");
+    assert.equal(await hand.run(async () => {
+      const { vault } = (window as any).app;
+      return vault.read(vault.getAbstractFileByPath("Notes/Tide.md"));
+    }), "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n");
+  }],
+];
 
 const list: readonly (readonly [string, () => Promise<void>])[] = [
   ["@ shows AlphainO first, then notes, and Enter writes the name", async () => {
@@ -272,4 +302,4 @@ const sending: typeof list = [
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
 ];
-await walk(session, hand, which, async () => {}, which === "choose" ? [list[0]!, ...choosing] : which === "keys" ? [list[0]!, ...typing] : which === "send" ? [list[0]!, ...sending] : list);
+await walk(session, hand, which, async () => {}, which === "places" ? references : which === "choose" ? [list[0]!, ...choosing] : which === "keys" ? [list[0]!, ...typing] : which === "send" ? [list[0]!, ...sending] : list);
