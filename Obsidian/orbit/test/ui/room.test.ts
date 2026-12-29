@@ -267,6 +267,47 @@ test("touch toasts follow the navbar as it resizes, leaves and returns, only whi
   }
 });
 
+test("the desktop tab strip height follows into --orbit-tabbar while the host lives", async () => {
+  const clock = createClock(), dom = createDom({ clock }), leaving = new AbortController();
+  const { body, documentElement } = dom.document;
+  const containerEl = body.appendChild(dom.document.createElement("div"));
+  containerEl.className = "app-container";
+  const workspace = containerEl.appendChild(dom.document.createElement("div"));
+  workspace.className = "workspace";
+  const split = workspace.appendChild(dom.document.createElement("div"));
+  split.className = "workspace-split mod-root";
+  const tabs = split.appendChild(dom.document.createElement("div"));
+  tabs.className = "workspace-tabs mod-top";
+  const tabbar = tabs.appendChild(dom.document.createElement("div"));
+  tabbar.className = "workspace-tab-header-container";
+  tabbar.style.height = "40px";
+  const inset = () => documentElement.style.getPropertyValue("--orbit-tabbar");
+  try {
+    const app = { workspace: { containerEl, on: () => ({}), offref: () => {} } } as unknown as App;
+    obsidianHost(app, { language: signal("en"), clock: fakeClock(), leaving: leaving.signal, report: error => { throw error; } });
+    assert.equal(inset(), "40px");
+    tabbar.style.height = "52px";
+    await clock.advance(32);
+    assert.equal(inset(), "52px");
+    tabbar.remove();
+    await clock.advance(32);
+    assert.equal(inset(), "");
+    const next = tabs.appendChild(dom.document.createElement("div"));
+    next.className = "workspace-tab-header-container";
+    next.style.height = "44px";
+    await clock.advance(32);
+    assert.equal(inset(), "44px");
+    leaving.abort();
+    next.style.height = "60px";
+    await clock.advance(32);
+    assert.equal(inset(), "");
+  } finally {
+    leaving.abort();
+    dom.dispose?.();
+    clock.dispose?.();
+  }
+});
+
 test("roomOf accounts for all four safe areas, window-inset-top, keyboard, visualViewport, and visible mobile-toolbar across phone/landscape/tablet sizes", () => {
   const { roomOf } = layersMod;
   const env = setupDom();

@@ -20,7 +20,7 @@
   }
 
   .orbit-toast[data-corner^="above"] {
-    inset-block: 40px auto;
+    inset-block: calc(var(--orbit-tabbar, 0px) + 56px) auto;
     display: flex;
     flex-direction: column-reverse;
     align-items: flex-end;
