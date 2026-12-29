@@ -12,6 +12,10 @@ import { empty } from "./client.ts";
 import { doings } from "./once.ts";
 import { copiesCleared } from "../../contracts/forge-act.ts";
 import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
+import { makePlan } from "./publish/plan.ts";
+import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
+import { publishNoteReach } from "./publish/send.ts";
+import { openPublishWindow } from "./publish/window.ts";
 import { PullReader } from "./pull.ts";
 import { RepositoryReader } from "./repository.ts";
 import { Session } from "./session.ts";
@@ -28,6 +32,22 @@ export default implement(forgeModule, ctx => {
       ...doings,
       ...wordsActs(session.lineOf, afterAct),
       ...stateActs(session.lineOf, afterAct),
+      checkNote: async (input, eye) => (await makePlan(ctx, session, input, eye, { forAgent: !!eye.by.agent })).plan,
+      publishNote: publishNoteReach(ctx, session, afterAct),
+      recordPublication: recordPublicationWrite,
+      listPublished: (input, eye) => listPublishedNotes(ctx, input, eye),
+      async openPublish(input, eye) {
+        const ui = ctx.use(screens);
+        const open = () => { openPublishWindow(ctx, session, input); };
+        if (!eye.by.agent) { open(); return { shown: "here" }; }
+        toast(ui.here, {
+          key: "forge.open-publish",
+          text: ["Agent 准备好了笔记发布窗口。", "Your agent prepared the GitHub publish window."],
+          action: { label: ["打开发布窗口", "Open publish window"], onPress: open },
+          lasting: true,
+        });
+        return { shown: "offered" };
+      },
       getPull: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? pullReader.read(input, eye.signal)
         : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", head: null, files: [], commits: [], checks: [], threads: [] }),

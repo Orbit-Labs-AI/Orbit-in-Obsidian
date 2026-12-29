@@ -67,6 +67,8 @@ export { SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, 
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { stepRows, type StepRowsProps } from "./parts/step-rows/step-rows.ts";
 export type { Beside, Ties } from "./causes.ts";
+export { attachTies, type AttachTiesOptions } from "./ties.ts";
+export { clampZoom, fitTransform, Plane, plane, PLANE_CARD_HEIGHT, PLANE_CARD_WIDTH, PLANE_GRID_STEP, PLANE_ZOOM_MAX, PLANE_ZOOM_MIN, snapToGrid, TIDY_CONFIRM_MS, visibleCardIds, type PlaneLine, type PlanePoint, type PlaneProps } from "./parts/plane/plane.ts";
 export { table, type Sort, type TableProps } from "./parts/table/table.ts";
 export { Switch } from "./parts/switch/switch.ts";
 export { TextField } from "./parts/text-field/text-field.ts";

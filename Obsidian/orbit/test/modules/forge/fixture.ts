@@ -1,3 +1,4 @@
+import { documentModule } from "../../../src/contracts/document.ts";
 import { offer, Orbit, type Gesture } from "../../../src/kernel/index.ts";
 import { net, processes, secrets, type Processes, type Secrets } from "../../../src/contracts/services.ts";
 import { oldSecret } from "../../../src/contracts/transfer.ts";
@@ -8,7 +9,7 @@ import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/c
 import { FakeGitHub, repo } from "./fake-github.ts";
 
 export async function start(options: { team?: boolean; processes?: Processes; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
-  const world = new World(), modules = [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const world = new World(), modules = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub(), raw = new Map<string, string>();
   const vault: Secrets = {
