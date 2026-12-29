@@ -1,9 +1,9 @@
 import { pagePrivacy } from "../../contracts/document.ts";
-import { reviewModule, type ReviewState } from "../../contracts/review.ts";
+import { reviewModule, type ReviewRow, type ReviewState } from "../../contracts/review.ts";
 import type { Context, Implementation } from "../../kernel/index.ts";
 import { screens, toast, type Words } from "../../ui/index.ts";
 import { rowOf, type Reviews } from "./read.ts";
-import { cleanPath, refuse } from "./state.ts";
+import { cleanPath, refuse, shownHere } from "./state.ts";
 
 const rank: Record<ReviewState, number> = { waiting: 0, revised: 1, changed: 2, "sent-back": 3, approved: 4, withdrawn: 5 };
 const offered = {
@@ -11,15 +11,27 @@ const offered = {
   show: ["打开笔记", "Open note"],
 } as const satisfies Record<string, Words>;
 
+/** Plain rows for the pane filter: this person's own turn first, then the others in their state order; withdrawn notes are not under review. */
+export function inPaneOrder(rows: readonly ReviewRow[], me: string, solo = false): ReviewRow[] {
+  const mine = (row: ReviewRow) => solo ? row.waiting : row.turn.includes(me);
+  return rows.filter(row => row.fileState === "here" && row.state !== "withdrawn")
+    .toSorted((a, b) => Number(!mine(a)) - Number(!mine(b)) || rank[a.state] - rank[b.state] || (b.since ?? "").localeCompare(a.since ?? "")
+      || a.title.localeCompare(b.title) || a.review.localeCompare(b.review));
+}
+
 export function listing(context: Context, reads: Reviews): Pick<Implementation<typeof reviewModule>["operations"], "listReviews" | "openReview"> {
   return {
-    async listReviews({ states, waitingOnly, search, limit = 100, after }, eye) {
-      const query = search?.trim().toLowerCase() ?? "";
-      const rows = (await reads.all(eye)).filter(one => (!waitingOnly || one.waiting) && (states ? states.includes(one.state) : one.state !== "withdrawn")
+    async listReviews({ states, waitingOnly, askedByMe, person, search, limit = 100, after }, eye) {
+      const query = search?.trim().toLowerCase() ?? "", local = !eye.by.agent && eye.by.person === context.me;
+      const rows = (await reads.all(eye)).filter(one => (!waitingOnly || one.waiting) && (!askedByMe || one.askedBy?.person === eye.by.person)
+        && (person === undefined || one.turn.includes(person)) && (states ? states.includes(one.state) : one.state !== "withdrawn")
         && (!query || [one.title, one.path ?? "", one.reason, one.note].some(words => words.toLowerCase().includes(query))))
         .toSorted((a, b) => rank[a.state] - rank[b.state] || (b.since ?? "").localeCompare(a.since ?? "") || a.title.localeCompare(b.title) || a.review.localeCompare(b.review));
       const start = after ? rows.findIndex(one => one.review === after) + 1 : 0, page = rows.slice(start, start + limit);
-      return { reviews: page.map(rowOf), more: start + limit < rows.length ? page.at(-1)!.review : null };
+      return {
+        reviews: page.map(one => ({ ...rowOf(one), ...(local && one.version ? { seen: shownHere(eye, one.file, one.version) } : {}) })),
+        more: start + limit < rows.length ? page.at(-1)!.review : null,
+      };
     },
     async openReview(input, { by }) {
       const path = cleanPath(input.path);

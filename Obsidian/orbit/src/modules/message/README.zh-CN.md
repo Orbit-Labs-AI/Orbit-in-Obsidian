@@ -6,7 +6,9 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.withdraw`、`message.open`、`message.set-draft`）、消息板（`message.board`）、写消息弹窗（`message.new`）和详情条目（`message.item`） |
+| `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.get`、`message.list`、`message.withdraw`、`message.open`、`message.set-draft`）、消息板（`message.board`）、写消息弹窗（`message.new`）、详情条目（`message.item`）和收件箱供给（`message.waiting`） |
+| `read.ts` | 按 `concernOf` 严格过滤的分页列表与详情读取（`message.list`、`message.get`），实时解析关联项并拒绝失效游标 |
+| `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息，读过即从收件箱移出 |
 | `write.ts` | 校验收件人、私密范围与链接，在本机保存草稿选项，并处理撤回。同一个 `sending` 键或 Orbit 事件（`matter`）即使重试也只生成一条消息。 |
 | `compose.ts` | 使用 `draftOf` 打开通用 Markdown 编辑器，恢复收件人、标题和显示天数；只报告已知的送达情况，不声称对方已读 |
 | `recipients.ts` | 汇集你各台设备上的 Agent 和消息里出现过的 Agent。你也可以选自己。如果只知道一个 Agent，弹窗会自动选中它。 |
@@ -19,3 +21,18 @@
 按 Ctrl+Enter 发送（Mac 上按 Command+Enter）。关闭弹窗或重启 Obsidian 后，草稿仍留在本机。发送被拒绝时，弹窗会保留草稿供你修改。发送消息不会启动 Agent。
 
 列表中的按键：方向键移动，Enter 打开（并标为已读），E 收起或放回，U 切换已读和未读，/ 聚焦搜索。
+
+### Agent 通知示例
+
+Agent 需要通知、提醒或告诉使用者一件事时，直接调用一次 `message.create`（不填 `to` 默认发给本人）；消息会出现在收件箱中直到被阅读，读完后留在消息板：
+
+```json
+{
+  "operation": "message.create",
+  "input": {
+    "title": "Harbour links checked",
+    "text": "All 214 links resolve cleanly.",
+    "notes": ["Docs/Harbour guide.md"]
+  }
+}
+```

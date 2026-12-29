@@ -1,0 +1,182 @@
+import { decisions, type DecisionKey } from "../../contracts/decision.ts";
+import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
+import { marks, readMarkState } from "../../contracts/inbox.ts";
+import {
+  concernOf, getMessage, itemsOf, limits, listMessages, markedAs, messageRefusals, messages, standsUntil,
+  type Line, type Message, type MessageKey, type Mine,
+} from "../../contracts/message.ts";
+import { tasks, type TaskKey } from "../../contracts/task.ts";
+import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
+import { classifyTarget } from "../../shared/privacy.ts";
+import { clip, mineOf, noteTitle } from "./words.ts";
+
+export interface ReadDeps {
+  readonly context: Context;
+  readonly register: () => FileRegister | undefined;
+  readonly identity: () => IdentityReads | undefined;
+}
+
+type AboutEntry = Of<typeof getMessage.output>["about"][number];
+
+function toLine(row: Message, read: boolean): Line {
+  const author = authorOf(row.$.made);
+  const until = standsUntil(row);
+  return {
+    message: row.message,
+    title: row.title,
+    start: clip(row.said.text, limits.start),
+    length: row.said.text.length,
+    from: row.automatic ? null : author ? { person: author.person, agent: author.agent?.id ?? null } : null,
+    automatic: row.automatic,
+    to: row.to,
+    about: itemsOf(row).slice(0, limits.about),
+    at: writtenAt(row.$.made),
+    until: Number.isFinite(until) ? new Date(until).toISOString() : null,
+    read,
+  };
+}
+
+function resolveAboutEntry(
+  item: Key,
+  eye: Eye,
+  context: Context,
+  reg: FileRegister | undefined,
+  mine: Mine,
+): AboutEntry {
+  if (item.startsWith("file:")) {
+    const fileKey = item as FileKey;
+    const row = eye.get(registeredFiles, fileKey);
+    if (row?.$.private) return { item, title: null, path: null, is: "unknown" };
+    const info = reg?.about(fileKey, eye);
+    if (info?.is === "here") {
+      if (info.private || classifyTarget(context.workspace, reg, fileKey, undefined, eye) !== "shared") {
+        return { item, title: null, path: null, is: "unknown" };
+      }
+      return { item, title: noteTitle(info.path), path: info.path, is: "here" };
+    }
+    if (info?.is === "on-its-way") {
+      if (info.private) return { item, title: null, path: null, is: "unknown" };
+      return { item, title: null, path: null, is: "on-its-way" };
+    }
+    if (info?.is === "deleted") {
+      return { item, title: info.path ? noteTitle(info.path) : null, path: info.path ?? null, is: "deleted" };
+    }
+    if (row) {
+      if (pagePrivacy(context.workspace, row.path) !== "shared") {
+        return { item, title: null, path: null, is: "unknown" };
+      }
+      if (row.gone) return { item, title: noteTitle(row.path), path: row.path, is: "deleted" };
+      return { item, title: noteTitle(row.path), path: row.path, is: "here" };
+    }
+    const fate = eye.fate(registeredFiles, fileKey);
+    if (fate === "deleted") return { item, title: null, path: null, is: "deleted" };
+    if (fate === "on-its-way") return { item, title: null, path: null, is: "on-its-way" };
+    return { item, title: null, path: null, is: "unknown" };
+  }
+  if (item.startsWith("task:")) {
+    const row = eye.get(tasks, item as TaskKey);
+    if (row) {
+      if (row.$.private) return { item, title: null, path: null, is: "unknown" };
+      return { item, title: row.title, path: null, is: "here" };
+    }
+    const fate = eye.fate(tasks, item as TaskKey);
+    if (fate === "deleted") return { item, title: null, path: null, is: "deleted" };
+    if (fate === "on-its-way") return { item, title: null, path: null, is: "on-its-way" };
+    return { item, title: null, path: null, is: "unknown" };
+  }
+  if (item.startsWith("decision:")) {
+    const row = eye.get(decisions, item as DecisionKey);
+    if (row) {
+      if (row.$.private) return { item, title: null, path: null, is: "unknown" };
+      return { item, title: row.question, path: null, is: "here" };
+    }
+    const fate = eye.fate(decisions, item as DecisionKey);
+    if (fate === "deleted") return { item, title: null, path: null, is: "deleted" };
+    if (fate === "on-its-way") return { item, title: null, path: null, is: "on-its-way" };
+    return { item, title: null, path: null, is: "unknown" };
+  }
+  if (item.startsWith("message:")) {
+    const row = eye.get(messages, item as MessageKey);
+    if (row && concernOf(row, eye.by, mine) !== null) {
+      return { item, title: row.title, path: null, is: "here" };
+    }
+    return { item, title: null, path: null, is: "unknown" };
+  }
+  return { item, title: null, path: null, is: "unknown" };
+}
+
+export function readOps({ context, register, identity }: ReadDeps) {
+  return {
+    listMessages(input: Of<typeof listMessages.input>, eye: Eye): Of<typeof listMessages.output> {
+      const alone = context.workspace.kind === "solo";
+      const mine = mineOf(context.workspace.kind, eye.by.person, identity());
+      const now = context.now();
+      const needle = input.words?.trim().toLowerCase() ?? "";
+      const sinceMs = input.since ? Date.parse(input.since) : Number.NaN;
+      const hasSince = !Number.isNaN(sinceMs);
+      const hasMarks = eye.all(marks)[Symbol.iterator]().next().done !== true;
+
+      const matched: { readonly row: Message; readonly at: string; readonly read: boolean }[] = [];
+      let unreadCount = 0;
+
+      for (const row of eye.all(messages)) {
+        const concern = concernOf(row, eye.by, mine);
+        if (concern === null) continue;
+        if (input.of && concern !== input.of) continue;
+        if (!input.past && standsUntil(row) <= now) continue;
+        const at = row.$.made.at ?? "";
+        if (hasSince) {
+          const parsed = at ? Date.parse(at) : Number.NaN;
+          if (Number.isNaN(parsed) || parsed < sinceMs) continue;
+        }
+        if (input.about && !row.about.includes(input.about) && !itemsOf(row).includes(input.about)) continue;
+        if (needle && !row.title.toLowerCase().includes(needle) && !row.said.text.toLowerCase().includes(needle)) continue;
+        const read = hasMarks
+          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, Boolean(row.$.private)).read
+          : false;
+        if (input.unread && read) continue;
+        if (!read) unreadCount += 1;
+        matched.push({ row, at, read });
+      }
+
+      const direction = input.oldest ? 1 : -1;
+      matched.sort((a, b) => {
+        if (a.at !== b.at) return a.at < b.at ? -direction : direction;
+        return a.row.message < b.row.message ? -direction : a.row.message > b.row.message ? direction : 0;
+      });
+
+      let startIndex = 0;
+      if (input.after !== undefined) {
+        const idx = matched.findIndex(item => item.row.message === input.after);
+        if (idx < 0) throw new Refusal("stale", messageRefusals.stale);
+        startIndex = idx + 1;
+      }
+
+      const limit = input.most ?? 20;
+      const slice = matched.slice(startIndex, startIndex + limit);
+      const more = startIndex + slice.length < matched.length ? slice.at(-1)!.row.message : null;
+      return {
+        messages: slice.map(item => toLine(item.row, item.read)),
+        all: matched.length,
+        unread: unreadCount,
+        more,
+      };
+    },
+
+    getMessage(input: Of<typeof getMessage.input>, eye: Eye): Of<typeof getMessage.output> {
+      const row = eye.get(messages, input.message);
+      const mine = mineOf(context.workspace.kind, eye.by.person, identity());
+      if (!row || concernOf(row, eye.by, mine) === null) {
+        throw new Refusal("missing", messageRefusals.missing);
+      }
+      const alone = context.workspace.kind === "solo";
+      const { entry, round } = markedAs(row.message);
+      const { read } = readMarkState(eye, entry, round, eye.by, alone, Boolean(row.$.private));
+      const reg = register();
+      const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine));
+      return { message: toLine(row, read), text: row.said.text, about };
+    },
+  };
+}

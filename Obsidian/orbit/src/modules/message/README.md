@@ -6,7 +6,9 @@ The message board keeps what a person and their agents write to each other outsi
 
 | File | What it does |
 | --- | --- |
-| `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.withdraw`, `message.open`, `message.set-draft`), the board (`message.board`), the writing dialog (`message.new`) and the detail item (`message.item`) |
+| `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.get`, `message.list`, `message.withdraw`, `message.open`, `message.set-draft`), the board (`message.board`), the writing dialog (`message.new`), the detail item (`message.item`) and the inbox gift (`message.waiting`) |
+| `read.ts` | Scoped reading and paging (`message.list`, `message.get`) enforced strictly by `concernOf`, with live reference resolution and refusal on stale cursors |
+| `waiting.ts` | Gives unread messages addressed to the person to `inbox.waiting` so they stand in the Inbox until read and leave once marked read |
 | `write.ts` | Checks recipients, privacy and links, saves draft choices on this device, and handles withdrawal. One `sending` key or Orbit `matter` makes one message, even on retry. |
 | `compose.ts` | Opens the shared Markdown editor with `draftOf`, restores the recipients, title and days, and reports what is known about delivery without claiming anyone read the message |
 | `recipients.ts` | Combines agents on your devices with those seen in messages. You can also choose yourself. If only one agent is known, it is selected for you. |
@@ -19,3 +21,18 @@ Use “Write a message” on the board or in the command palette (`orbit:message
 Press Ctrl+Enter to send (Command+Enter on Mac). Closing the dialog or restarting Obsidian keeps the draft on this device. A refusal leaves it open for correction. Sending does not start an agent.
 
 Keys in the list: arrows move, Enter opens (and marks read), E puts away or puts back, U toggles read and unread, / focuses search.
+
+### Agent notice example
+
+An agent that wants to notify or tell its person something calls `message.create` once without `to`; the notice appears in the Inbox until read and stays on the board afterwards:
+
+```json
+{
+  "operation": "message.create",
+  "input": {
+    "title": "Harbour links checked",
+    "text": "All 214 links resolve cleanly.",
+    "notes": ["Docs/Harbour guide.md"]
+  }
+}
+```
