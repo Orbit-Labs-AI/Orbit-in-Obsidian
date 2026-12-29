@@ -29,23 +29,25 @@ function whyLeft(error: unknown): NonNullable<Step["left"]> {
 
 export const tidy: TidyPart = desk => {
   const { context, rules, notes } = desk, looks = lookingAt(desk), refuse = tidyAll.refuses;
-  const newestFirst = () => [...context.own.all(runs)].reverse();
+  const began = (run: Run) => run.original ?? run.$.made.at!;
+  const newestFirst = () => [...context.own.all(runs)].reverse().sort((a, b) => Date.parse(began(b)) - Date.parse(began(a)));
   let isBusy = false;
 
   const nameOf = (place: string | undefined, at = context.now()) => {
     const when = new Date(at), two = (part: number) => String(part).padStart(2, "0");
     return [`${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`, ...place === undefined ? [] : [place]].join(" · ");
   };
-  const keep = async (run: RunKey, { name, state, steps, stopped }: Record) => { await context.own.call(saveRun, { run, name, state, steps, stopped }); };
+  const keep = async (run: RunKey, values: Record) => { await context.own.call(saveRun, { run, ...values }); };
   const visible = (run: Run, mayRead: MayRead) => run.steps.every(({ path }) => mayRead(path));
   function kept(run: RunKey, mayRead: MayRead): Run {
     const found = context.own.get(runs, run);
     if (!found || !visible(found, mayRead)) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
     return found;
   }
-  function told({ key, $, name, state, steps }: Run, after = 0): Tidied {
+  function told(run: Run, after = 0): Tidied {
+    const { key, name, state, steps } = run;
     const left = steps.flatMap(({ path, left }) => left ? [{ path, why: left }] : []), next = after + MOST;
-    return { run: key, name, at: $.made.at!, state, notes: steps.length, left: left.length, rows: left.slice(after, next), next: next < left.length ? next : null };
+    return { run: key, name, at: began(run), state, notes: steps.length, left: left.length, rows: left.slice(after, next), next: next < left.length ? next : null };
   }
 
   function start() {

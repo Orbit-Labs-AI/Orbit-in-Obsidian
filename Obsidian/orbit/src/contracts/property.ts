@@ -6,7 +6,8 @@ import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
 import { deviceTakers, oldDevice, taken } from "./transfer.ts";
 
-const PATH = 1_100, NOTES = 1_000_000;
+const NOTES = 1_000_000;
+export const PATH = 1_100;
 /** The longest head that a run can keep, the longest list, and how many runs stay. */
 export const HEAD = 200_000, MOST = 500, RUNS = 50;
 
@@ -256,6 +257,7 @@ export const runs = collection({
   key: { key: runKey }, shownAs: "name",
   fields: {
     name: text(PATH + 30, { zh: "何时、在哪里，如 2026-12-29 10:31 · Projects", en: "When and where, such as 2026-12-29 10:31 · Projects" }),
+    original: maybe(moment({ zh: "个人版的整理时间", en: "When Personal tidied these notes" })),
     state: one({ writing: { zh: "进行中或中途停下", en: "At work, or stopped halfway" }, done: { zh: "已完成", en: "Done" }, undoing: { zh: "正在撤销，或撤销中途停下", en: "Being taken back, or stopped at it" }, undone: { zh: "已撤销", en: "Taken back" } }),
     steps: list(step, NOTES),
     stopped: flag({ zh: "由人停下，或自动继续过一次：不再自己继续", en: "Stopped by a person, or tried once by Orbit itself: it doesn't go on by itself" }),
