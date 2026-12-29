@@ -149,8 +149,22 @@ function htmlTagAt(text: string, i: number, limits: HtmlLimits, work: Work): Htm
   return null
 }
 
-function pairs(text: string, work: Work) {
-  const ends = new Map<number, number>()
+interface InlineSpans {
+  readonly code: ReadonlyMap<number, number>
+  readonly formulas: ReadonlyMap<number, number>
+  readonly comments: ReadonlyMap<number, number>
+  readonly brackets: ReadonlyMap<number, number>
+  readonly codeTags: ReadonlyMap<number, CodeTag>
+  readonly htmlTags: ReadonlyMap<number, number>
+  wikiEnd(start: number): number
+  linkAfter(after: number):
+    | { kind: "link"; end: number; value: ReturnType<typeof destination> }
+    | { kind: "reference"; end: number; reference: string | null }
+}
+
+export function spansIn(text: string, work: Work = { steps: 0, blocks: 0, characters: 0 }): InlineSpans {
+  const code = new Map<number, number>(), formulas = new Map<number, number>(), comments = new Map<number, number>()
+  const brackets = new Map<number, number>()
   const codeTags = new Map<number, CodeTag>()
   const htmlTags = new Map<number, number>()
   const btByWidth = new Map<number, number[]>()
@@ -230,7 +244,7 @@ function pairs(text: string, work: Work) {
         btCursor.set(width, cur)
         if (cur < list.length) {
           const end = list[cur]! + width
-          ends.set(i, end)
+          code.set(i, end)
           i = end - 1
           continue
         }
@@ -243,7 +257,7 @@ function pairs(text: string, work: Work) {
         while (ddCursor < ddClosers.length && ddClosers[ddCursor]! < i + 2) ddCursor++
         if (ddCursor < ddClosers.length) {
           const end = ddClosers[ddCursor]! + 2
-          ends.set(i, end)
+          formulas.set(i, end)
           i = end - 1
         }
         continue
@@ -253,7 +267,7 @@ function pairs(text: string, work: Work) {
         while (dCursor < dClosers.length && dClosers[dCursor]! <= i) dCursor++
         if (dCursor < dClosers.length) {
           const end = dClosers[dCursor]! + 1
-          ends.set(i, end)
+          formulas.set(i, end)
           i = end - 1
         }
       }
@@ -263,7 +277,7 @@ function pairs(text: string, work: Work) {
       while (pctCursor < pctClosers.length && pctClosers[pctCursor]! < i + 2) pctCursor++
       if (pctCursor < pctClosers.length) {
         const end = pctClosers[pctCursor]! + 2
-        ends.set(i, end)
+        comments.set(i, end)
         i = end - 1
       } else i++
       continue
@@ -273,7 +287,7 @@ function pairs(text: string, work: Work) {
         while (htmlCursor < htmlClosers.length && htmlClosers[htmlCursor]! < i + 4) htmlCursor++
         if (htmlCursor < htmlClosers.length) {
           const end = htmlClosers[htmlCursor]! + 3
-          ends.set(i, end)
+          comments.set(i, end)
           i = end - 1
         } else i += 3
         continue
@@ -298,10 +312,34 @@ function pairs(text: string, work: Work) {
     }
     if (c === "[") square.push(i)
     else if (c === "(") round.push(i)
-    else if (c === "]" && square.length) ends.set(square.pop()!, i + 1)
-    else if (c === ")" && round.length) ends.set(round.pop()!, i + 1)
+    else if (c === "]" && square.length) brackets.set(square.pop()!, i + 1)
+    else if (c === ")" && round.length) brackets.set(round.pop()!, i + 1)
   }
-  return { ends, codeTags, htmlTags }
+  let nextWikiClose = -2,
+    nextWikiOpen = -2,
+    nextNl = -2,
+    nextCr = -2
+  const wikiEnd = (start: number): number => {
+    const content = start + 2
+    if (nextWikiClose !== -1 && nextWikiClose < content) nextWikiClose = text.indexOf("]]", content)
+    if (nextWikiClose <= content) return 0
+    if (nextNl !== -1 && nextNl < content) nextNl = text.indexOf("\n", content)
+    if (nextNl !== -1 && nextNl < nextWikiClose) return 0
+    if (nextCr !== -1 && nextCr < content) nextCr = text.indexOf("\r", content)
+    if (nextCr !== -1 && nextCr < nextWikiClose) return 0
+    if (nextWikiOpen !== -1 && nextWikiOpen < content) nextWikiOpen = text.indexOf("[[", content)
+    if (nextWikiOpen !== -1 && nextWikiOpen < nextWikiClose) return 0
+    return nextWikiClose + 2
+  }
+  return {
+    code, formulas, comments, brackets, codeTags, htmlTags, wikiEnd,
+    linkAfter(after) {
+      const end = brackets.get(after)
+      if (end && text[after] === "(") return { kind: "link", end, value: destination(text.slice(after + 1, end - 1)) }
+      const full = end && text[after] === "[" ? end : after
+      return { kind: "reference", end: full, reference: full > after + 2 ? text.slice(after + 1, full - 1) : null }
+    },
+  }
 }
 
 export function destination(raw: string): { address: string; title: string | null } | null {
@@ -381,7 +419,7 @@ export function readInline(
   const parts: Inline[] = [],
     literals: Span[] = []
   if (!entry.skips && !/[\\`$%<\[\]#*_~=^]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text, shown: text ? [{ from: base, to: base + text.length }] : [] }
-  const { ends, codeTags, htmlTags } = pairs(text, work)
+  const { code, formulas, comments, brackets, codeTags, htmlTags, wikiEnd, linkAfter } = spansIn(text, work)
   const opened = new Map<string, number>()
   const replace = new Map<number, { end: number; value: string }>()
   const jumps = new Map<number, number>()
@@ -401,22 +439,6 @@ export function readInline(
     hide(hideAt, text.length)
   }
   const lastBracket = text.lastIndexOf("]")
-  let nextWikiClose = -2,
-    nextWikiOpen = -2,
-    nextNl = -2,
-    nextCr = -2
-  const wikiEnd = (start: number): number => {
-    const content = start + 2
-    if (nextWikiClose !== -1 && nextWikiClose < content) nextWikiClose = text.indexOf("]]", content)
-    if (nextWikiClose <= content) return 0
-    if (nextNl !== -1 && nextNl < content) nextNl = text.indexOf("\n", content)
-    if (nextNl !== -1 && nextNl < nextWikiClose) return 0
-    if (nextCr !== -1 && nextCr < content) nextCr = text.indexOf("\r", content)
-    if (nextCr !== -1 && nextCr < nextWikiClose) return 0
-    if (nextWikiOpen !== -1 && nextWikiOpen < content) nextWikiOpen = text.indexOf("[[", content)
-    if (nextWikiOpen !== -1 && nextWikiOpen < nextWikiClose) return 0
-    return nextWikiClose + 2
-  }
   for (let i = 0; i < text.length;) {
     const jump = jumps.get(i)
     if (jump !== undefined) {
@@ -437,7 +459,7 @@ export function readInline(
       else if (c === "$" && text[j] === "$") j++
       else if (c === "%") j = i + 2
       else if (c === "<") j = i + 4
-      const end = ends.get(i) ?? 0
+      const end = (kind === "code" ? code : kind === "formula" ? formulas : comments).get(i) ?? 0
       if (end > i) {
         parts.push({ kind, ...span(i, end) })
         literals.push(span(i, end))
@@ -476,7 +498,7 @@ export function readInline(
           continue
         }
       }
-      const after = ends.get(start)
+      const after = brackets.get(start)
       if (!after || start >= lastBracket) {
         i = start + 1
         continue
@@ -490,14 +512,15 @@ export function readInline(
         i = start + 1
         continue
       }
-      if (text[start + 1] === "^") {
+      const tail = text[start + 1] === "^" ? null : linkAfter(after)
+      if (!tail) {
         const label = text.slice(start + 2, after - 1)
         parts.push({ kind: "footnote", label, inline: false, ...span(i, end) })
         hide(i, end, label)
-      } else if (text[after] === "(" && ends.has(after)) {
-        end = ends.get(after)!
+      } else if (tail.kind === "link") {
+        end = tail.end
         work.steps += end - after
-        const value = destination(text.slice(after + 1, end - 1))
+        const value = tail.value
         if (!value) {
           i = end
           continue
@@ -514,7 +537,7 @@ export function readInline(
         }
         hide(i, end, label)
       } else {
-        const full = text[after] === "[" && ends.has(after)
+        const full = tail.end !== after
         const nested = text.indexOf("[", start + 1)
         if (!full && ((nested >= 0 && nested < after) || after - start > 1001)) {
           i = start + 1
@@ -525,8 +548,8 @@ export function readInline(
           i = start + 1
           continue
         }
-        if (full) end = ends.get(after)!
-        const reference = full && end > after + 2 ? text.slice(after + 1, end - 1) : label
+        end = tail.end
+        const reference = tail.reference ?? label
         parts.push({ kind: "reference", embed, label, reference, ...span(i, end) })
         if (full) literals.push(span(after + 1, end - 1))
         if (!embed) {

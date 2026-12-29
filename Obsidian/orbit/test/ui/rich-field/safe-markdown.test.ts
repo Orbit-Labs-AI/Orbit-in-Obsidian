@@ -258,6 +258,35 @@ test("escapeHtmlOutsideCode escapes raw HTML and remote beacons while preserving
   assert.ok(out.includes("remote"));
 });
 
+test("ui.safe-markdown: the source stays inert if a later renderer classifies code differently", { tags: ["ui.safe-markdown"] }, () => {
+  const sample = '<b>map</b> ![leaf](https://images.invalid/leaf)';
+  for (const code of ["\x60\x60\x60html\n" + sample + "\n\x60\x60\x60", "- ~~~\r\n  " + sample + "\r\n  ~~~", "    " + sample, "> \x60" + sample + "\x60"]) {
+    const escaped = escapeHtmlOutsideCode(code);
+    assert.equal(escaped.replaceAll(SAFE_BREAK, ""), code);
+    assert.ok(!escaped.includes("<b>") && !escaped.includes("![leaf]"));
+  }
+});
+
+test("ui.safe-markdown: nested, reference and multiline media keep the label but not a remote destination", { tags: ["ui.safe-markdown"] }, () => {
+  const url = "https&colon;//images.invalid/x";
+  for (const source of ["![leaf](" + url + ")", "![leaf](\r\n" + url + ")", "![leaf](<" + url + ">\n\"title\")", "- ![leaf](<" + url + ">)", "> [!note]\n> ![leaf](" + url + ")"]) {
+    const result = shown(source);
+    assert.ok(result.includes("leaf") && !result.includes("images.invalid"), source);
+  }
+  for (const reference of ["![leaf][REF]", "![ref][]", "![ref]"]) {
+    const result = escapeHtmlOutsideCode(reference + "\n\n[ref]: https://images.invalid/x");
+    assert.ok(!result.startsWith("!["));
+  }
+  const local = '![leaf](maps/leaf.png\n"title")';
+  assert.equal(escapeHtmlOutsideCode(local), local);
+  assert.equal(shown("![leaf][park]\n\n[park]: maps/leaf.png"), "![leaf][park]\n\n[park]: maps/leaf.png");
+});
+
+test("ui.safe-markdown: code, math and ordinary text retain their own delimiters and line endings", { tags: ["ui.safe-markdown"] }, () => {
+  assert.equal(shown("One $a < b$\r\n\r\n> \x60<i>\x60 and <em>"), "One $a \\lt  b$\r\n\r\n> \x60<i>\x60 and &lt;em>");
+  assert.equal(shown("Before ![[Map.png]] and ![map](maps/(one).png) after"), "Before ![[Map.png]] and ![map](maps/(one).png) after");
+});
+
 test("safeUrl allows https/http/mailto links and local/vault images while blocking obsidian://, javascript:, and remote media", { tags: ["ui.safe-markdown"] }, () => {
   assert.equal(safeUrl("https://example.com/a", "href", "A"), true);
   assert.equal(safeUrl("http://example.com/a", "href", "A"), true);
