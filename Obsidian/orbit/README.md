@@ -73,6 +73,14 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
 
+## Move a passage between notes
+
+Ask Orbit to move a block or section to another note (`compose.move`), or to make a new note of it (`compose.take-out`). Select blocks by the places and version returned by `docmodel.get`. For a new note, Orbit checks the title as it does for **New note**, including names Windows reserves and existing names with different capitalization. In the general settings, choose whether to leave a link, show the original text from its new location or leave nothing.
+
+Orbit writes to the destination first. It carries footnotes and link definitions, updates references to the moved heading or block, and leaves a link when another reference cannot be updated or the index is incomplete. If the source changes during the move, Orbit leaves it alone. The passage may appear in both notes.
+
+**Undo** takes the move back on this device. Orbit checks the source before removing the destination copy and reports notes changed since. An open editor also has its own undo step. On reopening, Orbit checks interrupted work against the saved changes. `compose.list` shows its state; `compose.undo` takes a work key. The recovery journal stays on this device. The shared record contains file keys, the old version and matching block positions, never note text or the paths of private notes.
+
 ## Getting around
 
 One line above each page of Orbit names the places one can go to; the present one is bold. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the line and the commands lead to the same places. What has no room goes into “More”, which also holds “Settings of Orbit”. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.

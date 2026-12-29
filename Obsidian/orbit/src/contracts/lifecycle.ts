@@ -289,6 +289,7 @@ export interface NoteLinks {
   leads(link: string, from: string): string | null;
   follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
   write(path: string, from: string): string;
+  markdown(path: string, from: string): string | null;
   watch(changed: () => void): Stop;
 }
 export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "此设备无法检查链接。" });

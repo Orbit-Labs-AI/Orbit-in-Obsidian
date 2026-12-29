@@ -33,6 +33,12 @@ Rendered titles and descriptions stay interactive where they stand: follow a lin
 
 Unsent words stay on this device until you send or discard them, so closing a window or restarting Obsidian keeps them. When you return to an unsaved field, Orbit shows **Save** and **Throw away**. Only confirmed drafts count as kept; if this device cannot store drafts, Orbit warns you to send before closing Obsidian.
 
+## Move, split and reuse blocks
+
+Ask Orbit to move a paragraph or section to another note, or to make it a note of its own. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
+
+Orbit copies the passage before removing it. If another editor changes the source in between, look in both notes: Orbit keeps the copy and leaves the changed source alone. Press **Undo** in the short notice to take the move back. Orbit will not erase the copy if it cannot first restore the original.
+
 ## When the note changes while you write
 
 When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit stops before overwriting either version so you never lose your words silently.

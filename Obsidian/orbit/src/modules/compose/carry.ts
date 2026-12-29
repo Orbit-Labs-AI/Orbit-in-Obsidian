@@ -16,6 +16,7 @@ export interface Leads {
 /** What can be linked to in the blocks that moved. An ID has its name in the new note as value. */
 export interface Parts { readonly headings: ReadonlySet<string>; readonly ids: ReadonlyMap<string, string> }
 export interface Carried {
+  readonly starts: readonly number[];
   /** The blocks as they read in the new note. */
   readonly text: string;
   /** Footnotes and link definitions for its end; empty if it needs none. */
@@ -200,7 +201,12 @@ export function carry(source: MarkdownTree, spots: readonly Spot[], target: Mark
     return undress(changed(text, span, [...inside(edits, span), ...own]), source.prefix(spot.blocks[0])).replace(/^\n+|\s+$/g, "");
   });
   const isTight = (index: number) => { const gap = text.slice(spans[index - 1]!.to, spans[index]!.from); return !gap.replace(/\n/, "").trim() && gap.split("\n").length < 3; };
-  const moved = pieces.reduce((all, piece, index) => !piece ? all : !all ? piece : `${all}${isTight(index) ? "\n" : "\n\n"}${piece}`, "");
+  const starts: number[] = [];
+  const moved = pieces.reduce((all, piece, index) => {
+    const before = !all || !piece ? all : all + (isTight(index) ? "\n" : "\n\n");
+    starts.push(before.length);
+    return before + piece;
+  }, "");
   const added = along.filter(one => !same.has(keyOf(one)));
   const definitions = together(added, one => undress(changed(text, source.locate(one), edits), source.prefix(one)).trimEnd());
 
@@ -215,7 +221,7 @@ export function carry(source: MarkdownTree, spots: readonly Spot[], target: Mark
   const told = relead(source, isTold, parts, leads.now, staying.filter(block => !isGone.some(one => within([source.locate(one)], source.locate(block)))));
   const tail = together(left, one => source.source(one).trimEnd()), rest = changed(text, { from: 0, to: text.length }, removed);
   return {
-    text: moved, definitions, parts,
+    text: moved, starts, definitions, parts,
     old: [...removed, ...told, ...tail ? [{ from: text.length, to: text.length, insert: `${!rest || rest.endsWith("\n\n") ? "" : rest.endsWith("\n") ? "\n" : "\n\n"}${tail}\n` }] : []].sort((a, b) => a.from - b.from || a.to - b.to),
     footnotes: along.filter(one => one.kind === "footnote").length, links: links + told.filter(one => !one.insert.startsWith("#^")).length,
   };

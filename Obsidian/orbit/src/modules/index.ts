@@ -13,6 +13,7 @@ import { contextModule } from "../contracts/context.ts";
 import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
+import { composeModule } from "../contracts/compose.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
@@ -64,6 +65,7 @@ export const modules: readonly Module[] = [
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
+  { of: composeModule, load: () => import("./compose/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
