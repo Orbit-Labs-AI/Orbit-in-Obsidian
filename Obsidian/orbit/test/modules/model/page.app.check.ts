@@ -26,7 +26,7 @@ const press = async (label: string, words: string) => {
   await pane.run(find, words, false);
   if (scenario !== "phone") return pane.press(label, words);
   await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
   for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
@@ -300,6 +300,7 @@ const phone: [string, () => Promise<void>][] = [
   ["on Obsidian's phone the page says in one sentence where it works, and what can be changed there can be touched", async () => {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await session.host.cdp!.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await wait(2_500);
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
