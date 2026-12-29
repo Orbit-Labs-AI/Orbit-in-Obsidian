@@ -2,6 +2,7 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile, stat, writeFile } from "node:fs/promises";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -95,4 +96,42 @@ test("the command line makes, feeds, ends, exports and deletes, and never beside
   deepStrictEqual(said, ["Deleted from " + full.day]);
   await pulse("export");
   deepStrictEqual(said, []);
+});
+
+test("deleting never hangs when a client connects to the held port", { tags: ["telemetry.send"], timeout: 10_000 }, async t => {
+  const { store, place } = await newStore(t, { now: () => at("2027-01-20") }), port = await freePort(), settings = join(await scratch(t), "settings.json");
+  await writeFile(settings, JSON.stringify({ ...place, port }));
+  for (let d = 10; d <= 20; d++) await store.take(text({ day: "2027-01-" + d }));
+  await store.refresh();
+
+  const child = spawn(process.execPath, [program, "delete", "--all", "--settings", settings], { stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => kill(child));
+  const open: Socket[] = [];
+  t.after(() => { for (const socket of open) socket.destroy(); });
+  let connected = false, probing = true;
+  const probe = (async (): Promise<void> => {
+    while (probing) {
+      await new Promise<void>(resolve => {
+        const socket = connect(port, "127.0.0.1");
+        socket.once("connect", () => {
+          connected = true;
+          probing = false;
+          open.push(socket);
+          socket.write("GET /health HTTP/1.1\r\nhost: x\r\n\r\n");
+          resolve();
+        });
+        socket.on("error", () => { socket.destroy(); resolve(); });
+      });
+      if (probing) await new Promise(resolve => { setTimeout(resolve, 2); });
+    }
+  })();
+
+  const exit = await Promise.race([
+    once(child, "exit").then(([code]) => ({ hung: false, code })),
+    new Promise<{ hung: true; code: null }>(resolve => { setTimeout(() => resolve({ hung: true, code: null }), 2_000).unref(); }),
+  ]);
+  probing = false;
+  await probe;
+  strictEqual(connected, true, "No client reached the port held by delete");
+  deepStrictEqual(exit, { hung: false, code: 0 });
 });

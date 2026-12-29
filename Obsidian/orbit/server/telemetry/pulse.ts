@@ -70,7 +70,7 @@ export async function run(args: readonly string[], print: (line: string) => void
     const from = values.from ?? "0001-01-01", to = values.to ?? "9999-12-31";
     for await (const one of values.raw ? store.messages(from, to) : store.look(from, to)) print(typeof one === "string" ? one : JSON.stringify(one));
   } else if (command === "delete" && [values.day, values.version, values.all].filter(Boolean).length === 1) {
-    const port = createServer();
+    const port = createServer(socket => socket.destroy());
     await listening(port, settings.port);
     try {
       const days = await store.delete(values.day ? { day: values.day } : values.version ? { version: values.version } : "all");
