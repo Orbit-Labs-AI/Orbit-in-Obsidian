@@ -1,22 +1,6 @@
-import type { EraseCopyScrubber, EraseRecordTarget } from "../../contracts/erase.ts";
+import { eraseRequestKeys, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import { incidentDays, runs, scrubIncidents, scrubRuns, type IncidentDay, type IncidentDayKey, type RunTrace } from "../../contracts/logs.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
-
-function collectKeys(targets: readonly EraseRecordTarget[]): {
-  readonly exact: ReadonlySet<string>;
-  readonly derivedRequests: ReadonlySet<string>;
-} {
-  const exact = new Set<string>();
-  const derivedRequests = new Set<string>();
-  for (const target of targets) {
-    if (!target.id) continue;
-    exact.add(target.id);
-    if (target.id.startsWith("request:")) derivedRequests.add(target.id);
-    else if (target.id.startsWith("turn:")) derivedRequests.add("request:" + target.id.slice("turn:".length));
-    else if (target.id.startsWith("reading:")) derivedRequests.add("request:" + target.id.slice("reading:".length));
-  }
-  return { exact, derivedRequests };
-}
 
 function runMatches(row: RunTrace, exact: ReadonlySet<string>, derivedRequests: ReadonlySet<string>): boolean {
   if (exact.has(row.run) || exact.has(row.request) || derivedRequests.has(row.request)) return true;
@@ -31,7 +15,7 @@ function runMatches(row: RunTrace, exact: ReadonlySet<string>, derivedRequests: 
 
 export function createLogsEraseCopy(context: Context): EraseCopyScrubber {
   const findMatches = (targets: readonly EraseRecordTarget[]) => {
-    const { exact, derivedRequests } = collectKeys(targets);
+    const { exact, derivedRequests } = eraseRequestKeys(targets);
     if (!exact.size) {
       return {
         runRows: [] as RunTrace[],

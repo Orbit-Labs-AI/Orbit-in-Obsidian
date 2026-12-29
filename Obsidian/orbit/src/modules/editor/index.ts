@@ -197,7 +197,7 @@ export default implement(editorModule, context => {
 
   return {
     gives: {
-      "editor.erase-copies": createEditorEraseCopy(context, notifyDraftViews),
+      "editor.erase-copies": createEditorEraseCopy(context),
     },
     alarms() {
       context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));

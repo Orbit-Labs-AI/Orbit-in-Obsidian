@@ -1,6 +1,6 @@
 import {
-  collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, whole, writes,
-  type Act, type ActId, type By, type Key, type Language, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Words,
+  Refusal, collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, whole, writes,
+  type Context, type Speaker, type Act, type ActId, type By, type Key, type Language, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Words,
 } from "../kernel/index.ts";
 import type { KeptVersions } from "./guard.ts";
 
@@ -408,6 +408,60 @@ export interface EraseCopyData {
 export interface EraseCopyScrubber {
   count?(targets: readonly EraseRecordTarget[]): Promise<number> | number;
   scrub(targets: readonly EraseRecordTarget[], signal: AbortSignal): Promise<{ readonly scrubbed: number; readonly projectionPaths?: readonly string[] }>;
+}
+
+export function eraseRequestKeys(targets: readonly EraseRecordTarget[]): {
+  readonly exact: ReadonlySet<string>;
+  readonly derivedRequests: ReadonlySet<string>;
+} {
+  const exact = new Set<string>();
+  const derivedRequests = new Set<string>();
+  for (const target of targets) {
+    if (!target.id) continue;
+    exact.add(target.id);
+    if (target.id.startsWith("request:")) derivedRequests.add(target.id);
+    else if (target.id.startsWith("turn:")) derivedRequests.add("request:" + target.id.slice("turn:".length));
+    else if (target.id.startsWith("reading:")) derivedRequests.add("request:" + target.id.slice("reading:".length));
+  }
+  return { exact, derivedRequests };
+}
+
+export function eraseRows<Row>(context: Context, spec: {
+  all(): Iterable<Row>;
+  current(row: Row): Row | undefined;
+  matches(targets: readonly EraseRecordTarget[]): (row: Row) => boolean;
+  remove(caller: Speaker, row: Row): PromiseLike<unknown>;
+  removed?(row: Row): void;
+}): EraseCopyScrubber {
+  return {
+    count: targets => [...spec.all()].filter(spec.matches(targets)).length,
+    async scrub(targets, signal) {
+      signal.throwIfAborted();
+      const matches = spec.matches(targets);
+      let scrubbed = 0;
+      for (const initial of [...spec.all()].filter(matches)) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          signal.throwIfAborted();
+          const row = spec.current(initial);
+          if (!row || !matches(row)) break;
+          try {
+            await context.work.run({ lane: "now", from: context.own }, async caller => {
+              signal.throwIfAborted();
+              await spec.remove(caller, row);
+            });
+          } catch (error) {
+            if (error instanceof Refusal && error.code === "missing") break;
+            if (error instanceof Refusal && (error.code === "changed" || error.code === "stale") && attempt < 2) continue;
+            throw error;
+          }
+          scrubbed++;
+          if (!context.signal.aborted) spec.removed?.(row);
+          break;
+        }
+      }
+      return { scrubbed };
+    },
+  };
 }
 
 export const eraseCopies = point<EraseCopyData, EraseCopyScrubber>({

@@ -8,13 +8,13 @@ import {
   turns,
   type Turn,
 } from "../../contracts/alphaino.ts";
-import type {
-  EraseCopyScrubber,
-  EraseDependentResolver,
-  EraseRecordTarget,
-  TargetRef,
+import {
+  eraseRows,
+  type EraseCopyScrubber,
+  type EraseDependentResolver,
+  type TargetRef,
 } from "../../contracts/erase.ts";
-import { Refusal, type Context, type Rec } from "../../kernel/index.ts";
+import type { Context, Rec } from "../../kernel/index.ts";
 
 function allTurns(context: Context): readonly Turn[] {
   const byKey = new Map<string, Turn>();
@@ -112,49 +112,21 @@ function nextMatches(row: Rec<typeof nexts>, chatNextKeys: ReadonlySet<string>, 
 }
 
 export function createAlphainoEraseCopy(context: Context): EraseCopyScrubber {
-  const findMatchingRows = (targets: readonly EraseRecordTarget[]): Rec<typeof nexts>[] => {
-    const targetKeys = new Set<string>();
-    const chatNextKeys = new Set<string>();
-    for (const target of targets) {
-      if (!target.id) continue;
-      targetKeys.add(target.id);
-      if (target.in === chats.id) chatNextKeys.add(nextOf(target.id));
-    }
-    if (!targetKeys.size) return [];
-    const matched: Rec<typeof nexts>[] = [];
-    for (const row of context.all(nexts)) {
-      if (nextMatches(row, chatNextKeys, targetKeys)) matched.push(row);
-    }
-    return matched;
-  };
-
-  return {
-    count(targets) {
-      return findMatchingRows(targets).length;
-    },
-    async scrub(targets, signal) {
-      signal.throwIfAborted();
-      const matched = findMatchingRows(targets);
-      let scrubbed = 0;
-      for (const initial of matched) {
-        signal.throwIfAborted();
-        const chat = initial.next.startsWith("next:") ? initial.next.slice("next:".length) : initial.next;
-        for (let tries = 0; tries < 3; tries++) {
-          const current = context.get(nexts, initial.next);
-          if (!current) break;
-          try {
-            await context.work.run({ lane: "now", from: context.own }, async caller => {
-              await caller.call(clearNext, { chat }, { expect: current.$.revision });
-            });
-            scrubbed++;
-            break;
-          } catch (error) {
-            if (error instanceof Refusal && (error.code === "changed" || error.code === "stale") && tries < 2) continue;
-            throw error;
-          }
-        }
+  return eraseRows<Rec<typeof nexts>>(context, {
+    all: () => context.all(nexts),
+    current: row => context.get(nexts, row.next),
+    matches(targets) {
+      const targetKeys = new Set<string>();
+      const chatNextKeys = new Set<string>();
+      for (const target of targets) {
+        if (!target.id) continue;
+        targetKeys.add(target.id);
+        if (target.in === chats.id) chatNextKeys.add(nextOf(target.id));
       }
-      return { scrubbed };
+      return row => nextMatches(row, chatNextKeys, targetKeys);
     },
-  };
+    remove: (caller, row) => caller.call(clearNext, {
+      chat: row.next.startsWith("next:") ? row.next.slice("next:".length) : row.next,
+    }, { expect: row.$.revision }),
+  });
 }

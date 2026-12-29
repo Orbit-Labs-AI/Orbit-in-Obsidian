@@ -20,11 +20,12 @@ import {
   type ChatKey,
 } from "../../../src/contracts/alphaino.ts";
 import { answering, answers, type Answering } from "../../../src/contracts/answer.ts";
-import { drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
+import { deleteDraft, drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
 import {
   eraseCopies,
   eraseDependents,
   keptVersionPurge,
+  type EraseCopyScrubber,
   type EraseDependentData,
   type EraseDependentResolver,
   type EraseRecordTarget,
@@ -337,6 +338,22 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
     { in: runs.id, id: indirectRun },
     ...deps.map(d => ({ in: d.of, id: d.key })),
   ];
+
+  const changed = "comment:changed";
+  const former = "comment:former";
+  const draft = { draft: changed, module: "comment", parts: ["comment", "thread:new"], preview: "edited" };
+  await world.finish(me.call(setDraft, {
+    ...draft, text: "Old reference", picks: [{ id: "p2", trigger: "@", value: former, text: "@former", from: 0, to: 7 }],
+  }));
+  let editor: EraseCopyScrubber | undefined;
+  storeCtx.items(eraseCopies, items => { editor = items.find(item => item.module === "editor")?.code; })();
+  ok(editor);
+  await world.finish(Promise.all([
+    me.call(setDraft, { ...draft, text: "Unrelated edit", picks: [] }, { expect: me.get(drafts, changed)!.$.revision }),
+    editor.scrub([{ in: "comment.comments", id: former }], new AbortController().signal),
+  ]));
+  strictEqual(me.get(drafts, changed)?.key, changed);
+  await world.finish(me.call(deleteDraft, { draft: changed }, { expect: me.get(drafts, changed)!.$.revision }));
 
   const preCount = await countLocalCopies(storeCtx, targets);
   strictEqual(preCount, 10);

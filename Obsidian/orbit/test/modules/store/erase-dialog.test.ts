@@ -1,11 +1,15 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { contract, implement } from "../../../src/kernel/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import {
-  unreachableLimits,
+  eraseNow, previewErase, unreachableLimits,
   type EraseEnvironment,
 } from "../../../src/contracts/erase.ts";
 import {
   buildEraseConfirmSpec,
+  confirmEraseTargets,
   reviewedErase,
   type ErasePreview,
 } from "../../../src/modules/store/erase/dialog.ts";
@@ -113,4 +117,45 @@ test("permanent erase sends only the reviewed scope, keys and revisions, includi
       { of: "alphaino.chats", key: "chat:2", revision: "rev-2" },
     ],
   });
+});
+
+test("Confirm sends exactly the previewed dependent revisions and only after a person acts", { tags: ["store.erase-dialog"] }, async t => {
+  const preview = makePreview({
+    scope: "private", workspace: "solo", carrier: "none", gitBackup: false,
+    privateInBackup: false, privateWasTracked: false, otherDevices: false, localOnly: true,
+  }, ["Review this chat", "And its turn"]);
+  const called: unknown[] = [];
+  const store = contract({
+    id: "store", name: { en: "Store", zh: "存储" }, what: { en: "Erase", zh: "抹除" },
+    operations: { previewErase, eraseNow },
+  });
+  const world = new World();
+  const device = new Device(world, [{ of: store, load: async () => ({ default: implement(store, () => ({
+    operations: {
+      previewErase(input) { called.push(input); return preview; },
+      eraseNow: { async run(input) {
+        called.push(input);
+        return { act: "dev.1", erased: 2, rewrittenFiles: 1, pendingRemovals: 0, scrubbedCopies: 2, purgedVersions: 1, removedAttachments: 1 };
+      } },
+    },
+  })) }) }]);
+  const ui = domHost();
+  const orbit = await device.open();
+  t.after(async () => { ui.dispose(); await device.close(); });
+  const at = ui.win.document.createElement("button");
+  ui.win.document.body.appendChild(at);
+  const targets = [{ of: "alphaino.chats", key: "chat:1" }];
+  const from = { at, ground: ui.ground, life: ui.life, event: new Event("click") };
+  const layer = await world.finish(confirmEraseTargets(orbit.me, from, targets, { press: () => orbit.press() }));
+  ui.flushFrames();
+  deepStrictEqual(called, [{ targets }]);
+  ok(layer);
+  const buttons = layer.element.querySelectorAll("button");
+  strictEqual(buttons.length, 2);
+  buttons[1]!.click();
+  await world.run();
+  ui.flushFrames();
+  strictEqual(ui.errors.length, 0, String(ui.errors[0]));
+  deepStrictEqual(called, [{ targets }, reviewedErase(preview)]);
+  strictEqual(layer.open, false);
 });
