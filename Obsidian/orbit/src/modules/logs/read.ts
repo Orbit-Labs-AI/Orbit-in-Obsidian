@@ -1,9 +1,16 @@
+import { commentModule, comments } from "../../contracts/comment.ts";
+import { decisionModule, decisions } from "../../contracts/decision.ts";
+import { documentModule, registeredFiles } from "../../contracts/document.ts";
+import { entries, memoryModule } from "../../contracts/memory.ts";
+import { projectModule, projects } from "../../contracts/project.ts";
+import { taskModule, tasks } from "../../contracts/task.ts";
 import {
   getRun, incidentDays, incidentKinds, listEntries, logLimits, runOutcomes, runs, runSources,
   type LogEntry, type Past, type RunSource, type RunTrace,
 } from "../../contracts/logs.ts";
 import { Refusal, undo, type Context, type Day, type Eye, type Item, type Key, type Moment, type Of } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
+import { fileOfPlace } from "../../shared/passage/rules.ts";
 import { clip } from "./sanitize.ts";
 
 type Filter = Of<typeof listEntries.input>;
@@ -22,9 +29,20 @@ export function journal(context: Context) {
   context.defer(context.items(runSources, items => { enrichers = items; ready.resolve(); }));
 
   const today = () => new Date(context.now()).toISOString().slice(0, 10) as Day;
+  function accessible(eye: Eye, at: string): boolean {
+    if (at.startsWith("file:") && context.isOn(documentModule)) return !!eye.get(registeredFiles, fileOfPlace(at));
+    if (at.startsWith("task:") && context.isOn(taskModule)) return !!eye.get(tasks, at as Key<"task">);
+    if (at.startsWith("memory:") && context.isOn(memoryModule)) return !!eye.get(entries, at as Key<"memory">);
+    if (at.startsWith("decision:") && context.isOn(decisionModule)) return !!eye.get(decisions, at as Key<"decision">);
+    if (at.startsWith("comment:") && context.isOn(commentModule)) return !!eye.get(comments, at as Key<"comment">);
+    if (at.startsWith("project:") && context.isOn(projectModule)) return !!eye.get(projects, at as Key<"project">);
+    return !eye.by.agent || eye.readPrivate();
+  }
+
   function visible(eye: Eye, row: RunTrace): boolean {
     return eye.by.person === context.me && row.person === context.me && row.day >= addDays(today(), 1 - logLimits.runDays)
-      && (!row.private && !row.read.some(one => one.private) || eye.readPrivate());
+      && (!row.private && !row.read.some(one => one.private) || eye.readPrivate())
+      && row.read.every(one => accessible(eye, one.at)) && row.changed.every(one => !one.item || accessible(eye, one.item));
   }
 
   async function detail({ run, request }: Of<typeof getRun.input>, eye: Eye): Promise<Trace> {
@@ -55,7 +73,7 @@ export function journal(context: Context) {
     if (eye.by.person !== context.me) return { day, entries: [], next: null, daysAvailable: [], droppedOnDay, incomplete: false, missing };
     for (const bucket of eye.all(incidentDays)) {
       for (const [key, incident] of Object.entries(bucket.entries)) {
-        if (incident.private && !eye.readPrivate() || item && incident.item !== item) continue;
+        if (incident.private && !eye.readPrivate() || item && incident.item !== item || incident.item && !accessible(eye, incident.item)) continue;
         days.add(bucket.date);
         if (bucket.date !== day) continue;
         const line: LogEntry = {

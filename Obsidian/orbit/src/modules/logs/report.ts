@@ -6,7 +6,7 @@ import type { createStateHandlers } from "./state.ts";
 
 const encoder = new TextEncoder();
 const home = /(?:[a-z]:[\\/]Users[\\/]|\/(?:Users|home)\/)[^\\/\s"']+/giu;
-const path = /(?:[a-z]:[\\/]|[~./\\]|[^\s"'/\\]+[\\/])[^\s"']+/giu;
+const path = /(?:[a-z]:[\\/]|[~.]{0,2}[\\/]|[^\s"'/\\]+[\\/])[^\s"']+/giu;
 
 export function reporter(context: Context, journal: Journal, state: ReturnType<typeof createStateHandlers>) {
   return async (input: Of<typeof exportReport.input>, eye: Eye): Promise<Of<typeof exportReport.output>> => {

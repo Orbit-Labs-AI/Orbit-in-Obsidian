@@ -1,7 +1,13 @@
 import { requests, runJournal } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { readings } from "./alphaino.ts";
+import { comments } from "./comment.ts";
+import { decisions } from "./decision.ts";
+import { registeredFiles } from "./document.ts";
+import { entries } from "./memory.ts";
 import { exchanges } from "./model.ts";
+import { projects } from "./project.ts";
+import { tasks } from "./task.ts";
 import { syncChanged } from "./sync.ts";
 import {
   collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
@@ -528,7 +534,7 @@ export const logsModule = contract({
   id: "logs",
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
-  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges],
+  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
   uses: [runtimeDiagnostics],
   gives: [
     give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
