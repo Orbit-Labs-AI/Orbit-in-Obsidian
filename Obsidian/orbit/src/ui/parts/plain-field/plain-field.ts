@@ -127,7 +127,7 @@ export const PlainField = component({
     code: ["等宽代码片段与换行复制", "Monospace code literal with wrap and copy"],
     wrong: ["输入有误，显示纠错且不移动邻居", "Invalid with proofreader wavy line"],
     locked: ["只读锁定，可复制内容", "Locked read-only, selectable for copying"],
-    changed: ["编辑期间收到他人改动", "Foreign edit while typing"],
+    changed: ["编辑期间已被他人修改", "Edited by someone else while you were typing"],
     settings: ["设置行布局", "Settings row alignment"],
     cell: ["表格单元格紧凑布局", "Compact table cell alignment"],
     slip: ["浮卡里，纠错写在字段下面", "In a slip, with what is wrong below it"],

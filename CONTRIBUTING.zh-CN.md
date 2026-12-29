@@ -55,7 +55,7 @@ Assisted-by: <agent>:<model>
 ## 审阅与合并
 
 1. 使用 [拉取请求模板](.github/pull_request_template.md) 向 `next` 提交拉取请求。
-2. 确认 `Verify` 检查通过。如需同时在 Windows 和 macOS 上验证，维护者可添加 `ci: cross-platform` 标签。
+2. 确认 `Verify` 检查通过。对于非草稿拉取请求，如需同时在 Windows 和 macOS 上验证，维护者可先添加 `state: ready` 标签，再添加 `ci: cross-platform` 标签。
 3. 等待审阅。我们的目标是在 7 天内给出首次分诊或审阅反馈；涉及存储、迁移、同步、删除、权限、隐私、外部请求或依赖项的改动需要更细致的审查，耗时可能更长。
 4. 审阅开始后不要强制推送覆盖历史。检查和审阅完成后，维护者以合并提交的方式合入，之后即可删除主题分支。
 

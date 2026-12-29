@@ -36,7 +36,8 @@ export interface Handle {
   readonly why: "here" | "chosen";
 }
 
-export interface Wish { readonly model: string | null; readonly thinking: string | null }
+export const deviceAddress = shape({ device: text(64), key: text(60) });
+export interface Wish { readonly model: string | null; readonly thinking: string | null; readonly at?: Of<typeof deviceAddress> }
 export type AnswerPlace = "reply" | "below" | "instead";
 export type RequestKey = Key<"request">;
 
@@ -74,7 +75,9 @@ export interface Runs {
   readonly account: string;
   readonly destination: string;
 }
-export interface Offer extends Runs {
+export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80), mine: flag() });
+export interface Remote { readonly remote: Of<typeof remoteTerms> }
+export type Offer = (Runs | Remote) & {
   readonly device: string | null;
   readonly pays: string;
   readonly stays: "device" | "workspace";
@@ -85,7 +88,7 @@ export type Offered = { readonly offer: Offer; readonly seal: string } | { reado
 
 export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
 /** What stands in the lines above a box at one moment, by agent and wish. The press takes it along, so that nothing runs on what came later. */
-export type TermsShown = ReadonlyMap<string, Runs | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
+export type TermsShown = ReadonlyMap<string, Runs | Remote | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
 
 export type Known = "here" | "never" | "unsure";
 
@@ -172,7 +175,7 @@ export interface Picked extends Span { readonly trigger: string; readonly value:
 export type Taken = Target | { readonly to: "file"; readonly path: string };
 export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
 export const noWish: Wish = { model: null, thinking: null };
-const isWish = ({ model, thinking }: Wish): boolean => model !== null || thinking !== null;
+const isWish = ({ model, thinking, at }: Wish): boolean => !!at || model !== null || thinking !== null;
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -197,7 +200,9 @@ export function choiceOf(value: string): Choice | null {
     const { target, wish, ask } = JSON.parse(value) as Partial<Choice>;
     if (!target || typeof target.to !== "string") return null;
     if (target.to === "agent" && !(target.person && typeof target.person === "string" && target.agent && typeof target.agent === "string")) return null;
-    return { target, wish: { model: wish?.model ?? null, thinking: wish?.thinking ?? null }, ask: ask !== false };
+    const at = wish?.at === undefined ? null : deviceAddress.check(wish.at);
+    if (at && !at.ok) return null;
+    return { target, wish: { model: wish?.model ?? null, thinking: wish?.thinking ?? null, ...at && { at: at.value } }, ask: ask !== false };
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError) return null;
     throw error;
@@ -236,7 +241,9 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
     if (choice && (choice.target.to !== "agent" || !choice.ask)) continue;
     if (choice?.target.to !== "agent") { lost.push({ pick, who: null }); continue; }
     const { person, agent } = choice.target, who = addressKey(choice.target);
-    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
+    const previous = to.get(who);
+    if (previous && canonical(previous.wish?.at ?? null) !== canonical(choice.wish.at ?? null)) lost.push({ pick, who: null });
+    else if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
     else lost.push({ pick, who });
   }
   const dropped = lost.filter(({ who }) => who === null || !to.has(who)).map(({ pick }) => pick);
@@ -359,7 +366,7 @@ export const asked = shape({
   words,
   names: list(shape({ from: offset, to: offset, target }), 10_000),
   about: list(shape({ on: either(toFile, toPlace, toItem, toTool), seen: orNull(text(4_000)), words: orNull(words), why: one(["here", "chosen"]) }), 1_000),
-  wish: shape({ model: orNull(text(400)), thinking: orNull(text(80)) }),
+  wish: shape({ model: orNull(text(400)), thinking: orNull(text(80)), at: maybe(deviceAddress) }),
   answer: one(["reply", "below", "instead"]),
 });
 export const isWhole = (ask: Of<typeof asked>): ask is Ask => ask.about.length > 0 && digestOf(ask as Ask) === ask.digest;

@@ -32,7 +32,7 @@ export type DiagramError = {
 const MIN_ZOOM = 0.25, MAX_ZOOM = 4, PAN_STEP = 36, MIN_TEXT_PX = 10.5;
 const WORDS = {
   zoomOut: ["缩小", "Zoom out"],
-  zoomReset: ["适应画布", "Fit to frame"],
+  zoomReset: ["适应窗口", "Fit to frame"],
   zoomIn: ["放大", "Zoom in"],
   fullView: ["全屏", "Open full view"],
   copyPng: ["复制图片", "Copy as PNG"],
@@ -411,7 +411,7 @@ export const Diagram = component({
   keys: [
     { press: "+", does: ["放大示意图", "Zoom in"] },
     { press: "-", does: ["缩小示意图", "Zoom out"] },
-    { press: "0", does: ["恢复适应画布", "Fit diagram to frame"] },
+    { press: "0", does: ["恢复适应窗口", "Fit diagram to frame"] },
     { press: "Escape", does: ["关闭全屏弹窗", "Close full-view dialog"] },
   ],
   states: {
