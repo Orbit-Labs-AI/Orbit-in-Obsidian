@@ -3,10 +3,10 @@ import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
+import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
-import { derived, mount, screens, state, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, toast, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { leftOn } from "./left.ts";
@@ -132,6 +132,17 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
   only(context, requestsView, code => { seen.value = code; });
+  stay.live(putAway, {}, (_, change) => {
+    if (change.all) return;
+    for (const request of change.came) {
+      const row = stay.get(putAway, request);
+      if (!row) continue;
+      toast(ui.here, {
+        key: `mention.hidden.${request}`, text: words.hidden,
+        action: { label: words.undo, onPress: () => stay.call(showRequest, { request }, { expect: row.$.revision }) },
+      });
+    }
+  });
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
@@ -148,9 +159,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
-    draw(request, el, life, hide) {
+    draw(request, el, life, hide, again) {
       const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
     },
     async fileOf(path) {
       const known = register.peek()?.keyOf(path, stay);
