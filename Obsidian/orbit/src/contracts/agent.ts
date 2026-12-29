@@ -2,6 +2,7 @@ import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
+import { crewToBuild, swarmParts, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
@@ -88,6 +89,9 @@ export const reasons = {
   cut: { zh: "回答达到了长度上限，请让模型简短回答。", en: "The answer reached its length limit. Ask for a shorter answer." },
   "no-answer": { zh: "Agent 没有给出回答，请换个问法。", en: "The agent gave no answer. Rephrase your question." },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
+  "signed-out": { zh: "这个程序还没有登录。请打开它登录，再问一次。", en: "This program isn’t signed in. Open it and sign in, then ask again." },
+  program: { zh: "这个程序没能启动，或中途出错退出。请先确认它本身能正常使用，再问一次。", en: "This program didn’t start or stopped with an error. Check that it works on its own, then ask again." },
+  tools: { zh: "这个程序没有按要求关闭自己的工具，Orbit 停止了它，没有采用它的回答。", en: "This program kept its own tools switched on, so Orbit stopped it and used none of its answer." },
 } as const satisfies Record<string, Words>;
 export type Why = keyof typeof reasons;
 
@@ -201,10 +205,12 @@ export interface Handoff {
   readonly terms: Terms;
   readonly signal: AbortSignal;
   readonly as: Reader;
+  readonly crew?: Crew;
   unread(replies: number): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
+  participants?(ask: Ask): ReadonlyMap<string, PartWorker>;
   terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
@@ -239,10 +245,11 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, requests],
+  collections: [answers, requests, swarmParts],
+  settings: crewToBuild.swarm.settings,
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  operations: { ...crewToBuild.swarm.operations, confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, requestsView],
   gives: [

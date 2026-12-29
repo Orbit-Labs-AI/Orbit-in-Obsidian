@@ -41,6 +41,7 @@ export default implement(agentModule, async context => {
     gives: { "agent.rules": drawBounds, "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
     operations: {
       ...answers.operations,
+      ...runs.swarm.operations,
       settleRequest(tx, { request, answer }) {
         if (!answers.proves(request, answer)) throw cannot("over");
         const row = tx.get(requests, request);
@@ -55,9 +56,15 @@ export default implement(agentModule, async context => {
         else if (row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
-        answers.forget(trim(tx));
+        const retired = trim(tx);
+        runs.swarm.ended(tx, request, retired);
+        answers.forget(retired);
       },
-      moveRequest(tx, input) { answers.forget(runs.move(tx, input)); },
+      moveRequest(tx, input) {
+        const retired = runs.move(tx, input);
+        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
+        answers.forget(retired);
+      },
     },
   };
 });

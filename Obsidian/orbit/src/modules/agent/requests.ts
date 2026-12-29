@@ -4,6 +4,7 @@ import {
 import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { Swarm } from "./swarm.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
 const PREVIEWS = 128, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
@@ -39,7 +40,8 @@ export class Runs {
   #drivers: readonly Item<DriverData, Driver>[] = [];
   #live: Run | undefined;
 
-  constructor(context: Context, session: string) { this.#context = context; this.session = session; }
+  readonly swarm: Swarm;
+  constructor(context: Context, session: string) { this.#context = context; this.session = session; this.swarm = new Swarm(context); }
 
   async open(): Promise<void> {
     this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
@@ -173,7 +175,9 @@ export class Runs {
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context, permit), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => !permit || permit.valid() ? { yes: true } : { yes: false, code: "rule", says: cannot("rule").says } }));
+      const participants = !permit && ask.asker === this.#context.me && ask.to.person === this.#context.me ? code.participants?.(ask) : undefined;
       const handoff: Handoff = Object.freeze({
+        ...participants?.size && { crew: this.swarm.open(request, run, outer, signal, participants) },
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, permit),
         unread: (replies: number) => { live.unread = replies; },
         publish: (write: Write) => permit && !permit.valid() ? Promise.reject(cannot("rule")) : this.#publish(live, signal, write),
