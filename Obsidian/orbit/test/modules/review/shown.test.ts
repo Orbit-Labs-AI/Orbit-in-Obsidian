@@ -90,11 +90,11 @@ test("the exact property allowlist determines standing, not the digest, the save
   assert.equal(a.me.get(reviews, approved.review)!.$.revision, before);
 });
 
-test("a note embedded by section can refer back without recursion; unrelated sections do not count", { tags: ["review.shown"] }, async t => {
+test("a note embedded by section only counts that section; unrelated sections do not count", { tags: ["review.shown"] }, async t => {
   const { a } = await desk();
   t.after(() => a.device.close());
   a.vault.seed(path, "![[Spec#Terms]]");
-  const spec = (fee: string, other: string) => "# Terms\n![[Plan]]\n" + fee + "\n# Notes\n" + other;
+  const spec = (fee: string, other: string) => "# Terms\n" + fee + "\n# Notes\n" + other;
   a.vault.seed("Notes/Spec.md", spec("20", "first"));
   await approve(a);
   a.vault.edit("Notes/Spec.md", spec("20", "second"));
@@ -105,6 +105,43 @@ test("a note embedded by section can refer back without recursion; unrelated sec
   const gone = await check(a);
   assert.equal(gone.approved, false);
   assert.deepEqual(gone.unchecked, ["Spec#Terms"]);
+});
+
+test("cyclic embeds mark the back-reference unchecked and never certify approval, while independent duplicates stay deduplicated", { tags: ["review.shown", "review.check"] }, async t => {
+  const { a, open } = await desk();
+  t.after(() => a.device.close());
+  a.vault.seed(path, "![[Left]]\n![[Right]]\n![[plan.png]]\n![[plan.png]]");
+  a.vault.seed("Notes/Left.md", "![[Shared]]\nLeft");
+  a.vault.seed("Notes/Right.md", "![[Shared]]\nRight");
+  a.vault.seed("Notes/Shared.md", "Common");
+  a.vault.seed(logo, "image-bytes");
+  await approve(a);
+  const before = { ...a.vault.counts };
+  const diamond = await check(a);
+  assert.equal(diamond.approved, true);
+  assert.equal(diamond.unchecked, undefined);
+  assert.equal(a.vault.counts.bytes - before.bytes, 1);
+  assert.equal(a.vault.counts.reads - before.reads, 4);
+  a.vault.seed(path, "![[Plan]]");
+  const selfLoop = await check(a);
+  assert.equal(selfLoop.approved, false);
+  assert.deepEqual(selfLoop.unchecked, ["Plan"]);
+  a.vault.seed(path, "![[Spec#Terms]]");
+  a.vault.seed("Notes/Spec.md", "# Terms\n![[Plan]]\n20\n# Notes\nfirst");
+  await a.call(approveReview, { path, version: (await check(a)).currentVersion! });
+  const sectionLoop = await check(a);
+  assert.equal(sectionLoop.approved, false);
+  assert.deepEqual(sectionLoop.unchecked, ["Plan"]);
+  a.vault.seed(path, "![[Left]]\n![[Right]]");
+  a.vault.seed("Notes/Left.md", "![[Right]]");
+  a.vault.seed("Notes/Right.md", "![[Left]]");
+  await a.call(approveReview, { path, version: (await check(a)).currentVersion! });
+  await a.device.close();
+  const again = await open(a);
+  t.after(() => again.device.close());
+  const mutual = await check(again);
+  assert.equal(mutual.approved, false);
+  assert.deepEqual(mutual.unchecked, ["Left"]);
 });
 
 test("a missing file and a live block without a frozen view are named but not certified; literal examples are ignored", { tags: ["review.shown"] }, async t => {

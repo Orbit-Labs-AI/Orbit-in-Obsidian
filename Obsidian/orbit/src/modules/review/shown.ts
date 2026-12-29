@@ -98,8 +98,7 @@ async function read(vault: Files, path: string, eye: Look, register: FileRegiste
 
 export async function shownIn(note: ReadNote, eye: Look, register: FileRegister | undefined, vault: Files, links?: NoteLinks, cache: PartCache = new Map()): Promise<Shown> {
   const parts: ShownPart[] = [], unchecked: string[] = [], depends = new Map<string, string | null>();
-  const queue = [sources(note.path, note.raw)], seen = new Set([note.path + "#"]);
-  const readHere = new Set<string>();
+  const seen = new Set<string>(), ancestors = new Set([note.path + "#"]), readHere = new Set<string>();
   let left = BYTE_LIMIT;
   const visible = (path: string) => notePrivacy(path, eye, register) === "shared";
   const resolve = (source: Source): FileInfo | undefined => {
@@ -110,38 +109,51 @@ export async function shownIn(note: ReadNote, eye: Look, register: FileRegister 
       if (info && !info.folder && visible(info.path)) return info;
     }
   };
-  for (const group of queue) for (const source of group) {
-    const at = source.name.slice(0, reviewLimits.path);
-    if (parts.length >= reviewLimits.parts || source.name.length > reviewLimits.path || !at) {
-      if (unchecked.length < reviewLimits.parts) unchecked.push(at || "…");
-      continue;
-    }
-    const info = resolve(source);
-    let version = "";
-    if (info) {
-      const { path, bytes } = info, key = path + "#" + source.section;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (readHere.has(path) || bytes <= left) {
-        if (!readHere.has(path)) { left -= bytes; readHere.add(path); }
-        const stamp = stampOf(info)!, prior = cache.get(path);
-        const pending = prior?.stamp === stamp ? prior.pending : read(vault, path, eye, register);
-        cache.set(path, { stamp, pending });
-        const content = await pending;
-        if (content && visible(path) && stampOf(vault.get(path)) === stamp) {
-          if ("hash" in content) version = content.hash;
-          else {
-            const text = passage(content.text, source.section);
-            if (text !== undefined) {
-              version = versionOf(text);
-              queue.push(sources(path, countedText(text)));
-            }
+  const visit = async (group: Iterable<Source>): Promise<void> => {
+    for (const source of group) {
+      const at = source.name.slice(0, reviewLimits.path);
+      if (parts.length >= reviewLimits.parts || source.name.length > reviewLimits.path || !at) {
+        if (unchecked.length < reviewLimits.parts) unchecked.push(at || "…");
+        continue;
+      }
+      const info = resolve(source);
+      let version = "", children: Iterable<Source> | null = null, childKey = "";
+      if (info) {
+        const { path, bytes } = info;
+        const section = source.section.startsWith("^") ? source.section : source.section.trim().normalize("NFC").toLowerCase();
+        const key = path + "#" + section;
+        if (!ancestors.has(key)) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (readHere.has(path) || bytes <= left) {
+            if (!readHere.has(path)) { left -= bytes; readHere.add(path); }
+            const stamp = stampOf(info)!, prior = cache.get(path);
+            const pending = prior?.stamp === stamp ? prior.pending : read(vault, path, eye, register);
+            cache.set(path, { stamp, pending });
+            const content = await pending;
+            if (content && visible(path) && stampOf(vault.get(path)) === stamp) {
+              if ("hash" in content) version = content.hash;
+              else {
+                const text = passage(content.text, source.section);
+                if (text !== undefined) {
+                  version = versionOf(text);
+                  children = sources(path, countedText(text));
+                  childKey = key;
+                }
+              }
+            } else cache.delete(path);
           }
-        } else cache.delete(path);
+        }
+      }
+      if (!version && unchecked.length < reviewLimits.parts) unchecked.push(at);
+      parts.push({ at, version });
+      if (children) {
+        ancestors.add(childKey);
+        await visit(children);
+        ancestors.delete(childKey);
       }
     }
-    if (!version && unchecked.length < reviewLimits.parts) unchecked.push(at);
-    parts.push({ at, version });
-  }
+  };
+  await visit(sources(note.path, note.raw));
   return { ...note, textVersion: note.version, version: withParts(note.version, parts), parts, unchecked, depends };
 }
