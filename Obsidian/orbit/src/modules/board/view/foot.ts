@@ -21,7 +21,6 @@ const words = {
   hideArchived: ["隐藏已归档的", "Hide archived ones"],
   today: ["{n} 项在今天的页面上", "{n} on today’s page"],
   progress: ["已完成 {done}/{all}", "{done} of {all} done"],
-  withProgress: ["{summary} · {progress}", "{summary} · {progress}"],
 } as const satisfies Record<string, Words>
 
 export const Foot = component({
@@ -67,7 +66,8 @@ export const Foot = component({
     label: fill(words.progress, { done: shown.done, all: shown.all }),
   })
   return h(FootLine, {}, [
-    progress ? sentence(words.withProgress, { summary: sentence(summary, {}), progress }) : sentence(summary, {}),
+    sentence(summary, {}),
+    progress,
     closed && (hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : lists && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) })),
     closed && (hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : lists && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) })),
     closed && (hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) })),
