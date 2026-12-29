@@ -24,7 +24,7 @@ Recognizes, fetches and caches X, GitHub and web page links as structured cards.
 
 ### Link card alignment (`card.align`)
 
-You see it only where a card is narrower than the text.
+Sets how cards are aligned within the text. It makes a difference only where a card is narrower than the text.
 
 | Property | Value |
 | --- | --- |
@@ -40,7 +40,7 @@ You see it only where a card is narrower than the text.
 
 ### Offline link card cache limit (`card.cache-limit`)
 
-With 0 nothing is kept.
+Sets how much this device keeps for showing cards offline; with 0 nothing is kept.
 
 | Property | Value |
 | --- | --- |
@@ -73,7 +73,7 @@ When they follow, cards switch between light and dark with the theme.
 
 ### Link card date format (`card.date-format`)
 
-This is the time of publication at the foot of a card.
+Sets the format of the publication time at the foot of a card.
 
 | Property | Value |
 | --- | --- |
@@ -89,7 +89,7 @@ This is the time of publication at the foot of a card.
 
 ### Link card density (`card.density`)
 
-Compact shows more cards at once.
+Sets how much room a card takes. Compact cards let more of them fit on the screen.
 
 | Property | Value |
 | --- | --- |
@@ -105,7 +105,7 @@ Compact shows more cards at once.
 
 ### Fetch link cards online (`card.fetch-online`)
 
-While a card loads, the website sees the network address of this device.
+Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device.
 
 | Property | Value |
 | --- | --- |
@@ -121,7 +121,7 @@ While a card loads, the website sees the network address of this device.
 
 ### Link card media max height (`card.media-height`)
 
-Keeps tall images from filling the screen.
+Limits how tall the image in a card may be, so that tall images don't fill the screen.
 
 | Property | Value |
 | --- | --- |
@@ -136,7 +136,7 @@ Keeps tall images from filling the screen.
 
 ### Turn named links into cards (`card.named-links`)
 
-That is a link written as [name]\(address).
+Also shows links written as [name]\(address) as cards.
 
 | Property | Value |
 | --- | --- |
@@ -152,7 +152,7 @@ That is a link written as [name]\(address).
 
 ### Paste links as cards (`card.paste-as-card`)
 
-The other forms, the plain address included, are offered beside it.
+Turns a pasted address into a link card and offers the other forms beside it, the plain address included.
 
 | Property | Value |
 | --- | --- |
@@ -168,7 +168,7 @@ The other forms, the plain address included, are offered beside it.
 
 ### Link card refresh interval (`card.refresh-hours`)
 
-A card is renewed the next time you see it after that.
+Sets how long the content of a card counts as current. After that, the card loads again the next time it is shown.
 
 | Property | Value |
 | --- | --- |
@@ -183,7 +183,7 @@ A card is renewed the next time you see it after that.
 
 ### Where link cards appear (`card.show-in`)
 
-Changes only what you see; the note still holds the link.
+Chooses the views in which links appear as cards. It changes the display only; the note still holds the link.
 
 | Property | Value |
 | --- | --- |
@@ -201,7 +201,7 @@ Changes only what you see; the note still holds the link.
 
 ### Show cards in archived notes (`card.show-in-archive`)
 
-Off at first, so that old notes don't go online again and again.
+Also shows links in archived notes as cards. It is off by default, so that old notes don't go online repeatedly.
 
 | Property | Value |
 | --- | --- |
@@ -217,7 +217,7 @@ Off at first, so that old notes don't go online again and again.
 
 ### Default link card width (`card.width`)
 
-Cards with a width of their own keep it.
+Sets the default width of link cards on this device. Cards with a width of their own keep it.
 
 | Property | Value |
 | --- | --- |
@@ -232,7 +232,7 @@ Cards with a width of their own keep it.
 
 ### Community notes on X posts (`card.x-community-notes`)
 
-What readers added about a post.
+Shows the context that readers added to a post.
 
 | Property | Value |
 | --- | --- |
@@ -248,7 +248,7 @@ What readers added about a post.
 
 ### Counts of X posts (`card.x-counts`)
 
-They are those from when the card was loaded.
+Shows the engagement counts of a post as they were when the card was loaded.
 
 | Property | Value |
 | --- | --- |
@@ -264,7 +264,7 @@ They are those from when the card was loaded.
 
 ### Cover sensitive images first (`card.x-cover-sensitive`)
 
-One press shows them.
+Covers sensitive images until you press them.
 
 | Property | Value |
 | --- | --- |
@@ -280,7 +280,7 @@ One press shows them.
 
 ### Images and videos of X posts (`card.x-media`)
 
-Without them the card holds only text.
+Shows images and videos in the cards of X posts; when off, a card holds only the text.
 
 | Property | Value |
 | --- | --- |
@@ -296,7 +296,7 @@ Without them the card holds only text.
 
 ### Play X videos in the note (`card.x-play-here`)
 
-Otherwise a video opens on X.
+Plays X videos inside the note; when off, pressing a video opens it on X.
 
 | Property | Value |
 | --- | --- |
@@ -312,7 +312,7 @@ Otherwise a video opens on X.
 
 ### Previews and articles of X posts (`card.x-previews`)
 
-This includes the results of a poll in a post.
+Shows link previews, articles and poll results of a post.
 
 | Property | Value |
 | --- | --- |
@@ -328,7 +328,7 @@ This includes the results of a poll in a post.
 
 ### Quoted posts in X posts (`card.x-quotes`)
 
-A quoted post stands in a small frame below.
+Shows a quoted post below the text of the card.
 
 | Property | Value |
 | --- | --- |
@@ -344,7 +344,7 @@ A quoted post stands in a small frame below.
 
 ### Whom an X post answers (`card.x-reply-to`)
 
-It stands above the text of the post.
+Shows above the text of a post whom it answers.
 
 | Property | Value |
 | --- | --- |
@@ -879,4 +879,4 @@ Shows a link that stands alone on its line as a link card or as a plain link, or
 | --- | --- | --- | --- |
 | `card.agent` | Control link cards from an agent | `card.update`, `card.toggle` | Shows a link that stands alone on its line as a link card or as a plain link, or sets the card's width. It changes that line only, as one step of undo. Turn a link into a card or back |
 | `card.load-policy` | Lazy link card loading with concurrency and timeout | `card.fetch`, `card.get`, `card.load` | Fetch fresh link card data over the public web channel. Load plain facts for one link card from device cache or the web on demand. Loads one link card, or one picture of it, because the person pressed it. On a phone or tablet one press makes one request. |
-| `card.show` | Display link cards across views without layout jump | `card.show-in` | Changes only what you see; the note still holds the link. |
+| `card.show` | Display link cards across views without layout jump | `card.show-in` | Chooses the views in which links appear as cards. It changes the display only; the note still holds the link. |

@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 [English](README.md) | 简体中文
 
+> 已归档 — 由 [`Obsidian/orbit/`](../orbit/README.zh-CN.md)（0.1.0-dev.24）取代。
+> 这个已退役的多插件包仅作为历史参考保留。现行文档：[Obsidian/orbit/README.md](../orbit/README.zh-CN.md)、文档 Wiki `docs/wiki/` 和[文档索引](../../docs/README.zh-CN.md)。
+
 这个包用于构建和测试 Orbit in Obsidian 团队版的 10 个插件。它本身不是 Obsidian 插件。安装时只装插件，不要复制这个文件夹。
 
 Orbit Identity 使用这里的工作区（`workspace.js`）、页面审阅（`review.js`）和提醒（`reminders.js`）服务。两个版本共用的代码放在 [Orbit Core](../orbit-core/README.zh-CN.md)。

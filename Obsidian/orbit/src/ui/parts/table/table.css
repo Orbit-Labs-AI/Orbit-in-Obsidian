@@ -182,6 +182,22 @@
     padding: 16px 0 16px var(--orbit-gutter);
   }
 
+  /* The box to choose hangs in the margin, as in a list: the rows keep the edge of the page without a column of their own. */
+  @media (hover: hover) {
+    @container orbit (inline-size >= 860px) {
+      .orbit-table-dense[data-picks] {
+        --orbit-pick: 0px;
+      }
+
+      .orbit-table-dense[data-picks] .orbit-stem-pick {
+        inset-inline-start: 0;
+        inline-size: 14px;
+        block-size: 14px;
+        inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 14px) / 2);
+      }
+    }
+  }
+
   @media (hover: none) {
     .orbit-table-edge {
       width: 28px;

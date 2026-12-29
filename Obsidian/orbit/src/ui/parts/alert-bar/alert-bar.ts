@@ -19,6 +19,8 @@ export const AlertBar = component({
     brief: s.preset(s.flag(), false),
     /** What the text names and one can go to, as its places: the name itself leads there, so no button says it again. */
     places: s.optional(s.own<Readonly<Record<string, Place>>>()),
+    /** What stands below the text, such as two versions of a value with the act that keeps each. */
+    body: s.optional(s.slot()),
     tone: s.preset(s.choice("ink", "warn", "crit", "ai"), "ink"),
     icon: s.optional(s.icon()),
     /** One or two ways out, the better one first. */
@@ -36,9 +38,10 @@ export const AlertBar = component({
     ai: ["Agent 正在做的事", "What an agent is doing"],
     dismissed: ["只是告诉一声，可以收起", "Only good to know; it can be closed"],
   },
-}, ui => ({ text, brief, places, tone, icon, exits, onDismiss }) => createElement("div", { ...ui.at(undefined, { tone }), role: tone === "crit" ? "alert" : "status" },
+}, ui => ({ text, brief, places, body, tone, icon, exits, onDismiss }) => createElement("div", { ...ui.at(undefined, { tone }), role: tone === "crit" ? "alert" : "status" },
   createElement(Icon, { name: icon ?? (tone === "ink" ? "info" : "circle-alert") }),
   createElement("div", ui.at("inside"),
     places ? createElement("div", ui.at("text"), createElement(SentencePattern, { text, places })) : createElement("p", { ...ui.at("text", { brief }), title: brief ? ui.say(text) : undefined }, ui.say(text)),
+    body && createElement("div", ui.at("body"), body),
     exits.length > 0 && createElement("div", ui.at("exits"), exits.map((exit, index) => createElement(Button, { key: index, ...exit })))),
   onDismiss && createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: onDismiss })));

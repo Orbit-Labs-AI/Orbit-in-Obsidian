@@ -2,9 +2,6 @@
 
 English | [简体中文](templates.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 A template is a note you can use again. For a reading log, keep the headings in the template and leave a blank for the book title.
 
 ## Make a note from a template

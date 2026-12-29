@@ -96,6 +96,28 @@ export function normalizeAnchorKey(text: string): string {
 
 export const stripVaultPath = (target: string) => noteTitle(target.trim());
 
+const labelFold = (value: string): string =>
+  decodeUriSafe(value.trim().replace(/^<+|>+$/g, "").trim())
+    .replace(/\\/g, "/").split(/#| > /)[0]!.trim().replace(/\.md$/i, "").normalize("NFC").toLowerCase();
+
+export function labelNamesTarget(label: string, ...targets: readonly (string | null | undefined)[]): boolean {
+  const folded = labelFold(label);
+  if (!folded) return false;
+  for (const target of targets) {
+    if (!target) continue;
+    const t = labelFold(target);
+    if (!t) continue;
+    const leaf = t.split("/").pop()!;
+    if (folded === t || folded === leaf || folded.endsWith("/" + t) || folded.endsWith("/" + leaf)) return true;
+  }
+  return false;
+}
+
+export function safePrivateLinkWords(label: string | null | undefined, ...targets: readonly (string | null | undefined)[]): string {
+  const words = (label ?? "").trim();
+  return words && !labelNamesTarget(words, ...targets) ? words : "";
+}
+
 export function pictureName(target: string): string {
   return stripVaultPath(target).replace(IMAGE_EXT_RE, "");
 }

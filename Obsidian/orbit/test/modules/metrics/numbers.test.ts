@@ -4,7 +4,7 @@ import { counted as point, days, listMetrics, metricsModule, noteKey, scores, up
 import { createTask, finishSeen, finishTask, tasks } from "../../../src/contracts/task.ts";
 import { contract, files, give, implement, offer, type Day, type Files } from "../../../src/kernel/index.ts";
 import { activity, Related, total } from "../../../src/modules/metrics/activity.ts";
-import type { Here } from "../../../src/modules/metrics/here.ts";
+import type { Here, HereDays } from "../../../src/modules/metrics/here.ts";
 import { createMetricsModule } from "../../../src/modules/metrics/index.ts";
 import { dayScoreOf, scoreOf, scoreSeries } from "../../../src/modules/metrics/score.ts";
 import { writingOf } from "../../../src/modules/metrics/writing.ts";
@@ -263,4 +263,83 @@ test("the team sees this device's unsaved shared words, not its private edits or
   const { out } = await world.finish(orbit.me.call(listMetrics, { days: 1, to: day, metrics: ["metrics.words"], also: ["hours"] }));
   assert.deepEqual([out.figures[0]?.value, out.hours], [10, undefined]);
   await device.close();
+});
+
+test("writing consent filters stored rows and local unflushed rows from everyone totals while keeping personal views", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T12:00:00.000Z"), before = "2026-12-29T11:00:00.000Z", after = "2026-12-29T13:00:00.000Z";
+  const stamped = (person: string, words: number, at?: string) => {
+    const one = row(day, person, { [person + words]: { own: words } });
+    return { ...one, $: { ...one.$, made: { by: { person }, ...(at ? { at } : {}) }, ...(at ? { last: { by: { person }, at } } : {}) } } as DayCount;
+  };
+  const records = [
+    stamped("revoked", 100, before), stamped("resumed", 40, before), stamped("resumed", 60, after), stamped("me", 5, after),
+  ];
+  const here: HereDays = {
+    hours: new Map(), terms: new Map(),
+    pending: [{ day, from: "counted", notes: { local: { own: 30 } }, apart: false }],
+    open: new Map([[day, { shared: { openDoc: { own: 20 } }, apart: {} }]]),
+    past: [], history: "none", reading: null,
+  };
+  const consent = {
+    since: new Map([["revoked", Infinity], ["resumed", cut], ["me", Infinity]]),
+    after: (person: string | null) => person ? consent.since.get(person) ?? -Infinity : Infinity,
+  };
+  const teamWriting = writingOf(records, { me: "me", device: "phone", who: "everyone", consent, here });
+  const team = teamWriting.days.get(day)!;
+  assert.equal(team.has("revoked"), false);
+  assert.deepEqual([...team.keys()].sort(), ["resumed"]);
+  assert.equal(team.get("resumed")!.values["metrics.words"], 60);
+  const own = writingOf(records, { me: "me", device: "phone", who: "me", consent, here }).days.get(day)!;
+  assert.equal(own.get("me")?.values["metrics.words"], 55);
+  assert.equal(own.has("revoked"), false);
+  const teamActivity = activity([day], teamWriting, [], { who: "everyone", me: "me", from: day, members: new Set(["me", "resumed", "revoked"]) })[0]!;
+  assert.equal(teamActivity.values["metrics.words"], 60);
+});
+
+test("consent cutoff uses a timezone-safe window so local days neither leak pre-switch nor drop post-resume words", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T17:00:00.000Z"), consent = { since: new Map([["bob", cut]]), after: (p: string | null) => p ? consent.since.get(p) ?? -Infinity : -Infinity };
+  const rec = (d: string, words: number, madeAt: string) => ({
+    ...row(d as Day, "bob", { [noteKey(`tz-${words}.md`)]: { own: words } }),
+    $: { made: { by: { person: "bob" }, at: madeAt }, last: { by: { person: "bob" }, at: "2026-12-30T06:00:00.000Z" }, private: false },
+  } as unknown as DayCount);
+  const team = writingOf([
+    rec("2026-12-30", 1000, "2026-12-29T16:30:00.000Z"),
+    rec("2026-12-29", 50, "2026-12-30T05:00:00.000Z"),
+    rec("2026-12-27", 700, "2026-12-30T05:00:00.000Z"),
+    rec("2026-12-31", 20, "2026-12-30T05:00:00.000Z"),
+  ], { me: "ann", device: "dev", who: "everyone", consent });
+  assert.equal(team.days.get("2026-12-30" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 0);
+  assert.equal(team.days.get("2026-12-29" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 50);
+  assert.equal(team.days.get("2026-12-27" as Day)?.has("bob") ?? false, false);
+  assert.equal(team.days.get("2026-12-31" as Day)?.get("bob")?.values["metrics.words"], 20);
+});
+
+test("consent cutoff uses the timezone window, post-cutoff since on switch day, and anonymous withdrawal", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T12:00:00.000Z"), d1 = "2026-12-28" as Day, d2 = day;
+  const rec = (d: Day, person: string | undefined, words: number, madeAt: string, since?: string) => ({
+    ...row(d, person ?? "", { [noteKey((person ?? "anon") + "-" + words + ".md")]: { own: words } }, { ...(since !== undefined ? { since } : {}) } as Partial<DayCount>),
+    $: { made: { by: person ? { person } : undefined, at: madeAt }, last: { by: person ? { person } : undefined, at: "2026-12-29T20:00:00.000Z" }, private: false },
+  } as unknown as DayCount);
+  const rows = [
+    rec(d1, "bob", 700, "2026-12-29T11:00:00.000Z"),
+    rec(d2, "bob", 40, "2026-12-29T11:00:00.000Z"),
+    rec(d2, "bob", 25, "2026-12-29T11:00:00.000Z", "2026-12-29T12:00:00.000Z"),
+  ];
+  const consent = { since: new Map([["bob", cut]]), after: (p: string | null) => p ? consent.since.get(p) ?? -Infinity : -Infinity };
+  const team = writingOf(rows, { me: "ann", device: "dev", who: "everyone", consent });
+  assert.equal(team.days.get(d1)?.has("bob") ?? false, false);
+  assert.equal(team.days.get(d2)?.get("bob")?.values["metrics.words"], 25);
+
+  const here: HereDays = {
+    hours: new Map(), terms: new Map(),
+    pending: [{ day: d2, from: "counted", notes: { p: { own: 400 } }, apart: false }],
+    open: new Map([[d2, { shared: { o: { own: 500 } }, apart: {} }]]),
+    past: [], history: "none", reading: null,
+  };
+  const localTeam = writingOf([], { me: "bob", device: "dev", who: "everyone", consent, here });
+  assert.equal(localTeam.days.get(d2)?.get("bob")?.values["metrics.words"] ?? 0, 0);
+
+  const revoked = { since: new Map([["bob", Infinity]]), after: (p: string | null) => p ? revoked.since.get(p) ?? -Infinity : Infinity };
+  const anon = writingOf([rec(d2, undefined, 250, "2026-12-29T10:00:00.000Z")], { me: "ann", device: "dev", who: "everyone", consent: revoked });
+  assert.equal(anon.days.get(d2)?.get("")?.values["metrics.words"] ?? 0, 0);
 });

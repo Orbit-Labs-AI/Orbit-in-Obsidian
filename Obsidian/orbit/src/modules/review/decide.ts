@@ -51,8 +51,9 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     if (reads.solo && !local.solo) refuse("not-yours");
     const team = reads.solo || !now ? undefined : reads.reviewers.team(now.held);
     const actor = { person: tx.by.person, solo: local.solo, maintains: local.maintains, writes: !reads.solo || local.solo, ...tx.by.agent && { agent: tx.by.agent } };
-    const can = mayDo(actor, now, team?.asker ?? null);
+    const author = team?.author ?? team?.asker ?? null, can = mayDo(actor, now, author);
     if (!can.includes(kind)) {
+      if (!local.solo && (kind === "approve" || kind === "send-back") && now && author !== null && author === tx.by.person) refuse("self-review");
       const own = now?.people.find(one => one.person === tx.by.person);
       if (kind === "approve" && (reads.solo ? now?.state === "approved" && now.approvedVersion !== null : own?.is === "approved" && Boolean(own.decision?.version))) refuse("already-approved");
       refuse("not-asked");

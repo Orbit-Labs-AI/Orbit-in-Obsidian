@@ -3,6 +3,7 @@ import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
 import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ModuleState, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { deletionLimit } from "../../../src/contracts/guard.ts";
 import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
@@ -14,6 +15,7 @@ import { instructions } from "../../../src/contracts/alphaino.ts";
 import { scopeWords } from "../../../src/modules/config/sentence.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
@@ -218,13 +220,14 @@ test("agents may call beginStart and finishStart without asking even when there 
   assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
-test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of settings to change only where there are some, also after an update that brings a choice in pictures", async () => {
   const setting = { first: 10, id: "telemetry.send", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
   const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
-  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
+  const changeable = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /可以直接修改|can be changed right here/.test(words));
   for (const again of [false, true]) {
-    assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
-    assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
+    assert.deepEqual([changeable(again, setting), changeable(again, setting, choice)], [[true, true], [true, true]]);
+    assert.deepEqual([changeable(again, choice), changeable(again)], [[false, false], [false, false]], "what is only marked in a picture isn't set yet");
+    assert.doesNotMatch(said(again, "computer", setting, choice).join(" "), /下划线|underlined/);
   }
   const place = (again: boolean, form: "computer" | "tablet" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|^Orbit at the bottom right/, /左侧边栏|left sidebar/, /右下角的菜单|menu at the bottom right/].findIndex(one => one.test(words)));
   assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);
@@ -411,5 +414,54 @@ test("settingsStay forwards lock and unlock for maintainers and enforces Setting
   assert.equal(member.stay.workspace.kind, "team");
   assert.equal(member.stay.workspace.role, "member");
   await assert.rejects(() => world.finish(member.stay.update("probe.any", false, "team", true)));
+  await world.finish(member.orbit.close());
+});
+
+test("a maintainer suggests, replaces and withdraws a team value for guard.deletion-limit on the real kernel; a member keeps his own and is refused", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const installed: readonly Module[] = [own.find(({ of }) => of.id === "access")!, own.find(({ of }) => of.id === "guard")!];
+  const world = new World(10), hub = new Hub(world);
+  const openRole = async (person: string, role: "maintainer" | "member") => {
+    const dev = new Device(world, installed, person);
+    const orbit = await world.finish(Orbit.open(dev.host(), installed, { ...dev.setup(), workspace: { kind: "team", name: "Team" }, ...(role === "maintainer" ? { environment: { role } } : {}) }));
+    const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+    return { dev, orbit, stay };
+  };
+  const maintainer = await openRole("lin", "maintainer"), member = await openRole("ada", "member");
+  const meet = async () => {
+    for (const one of [maintainer, member]) {
+      await world.finish(hub.meet(one.dev, "sync"));
+      await world.finish(one.orbit.still());
+    }
+  };
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, 20, "team"));
+  await meet();
+  const suggested = maintainer.stay.explain(deletionLimit as never);
+  assert.equal(suggested.value, 20);
+  assert.equal(suggested.from, "team");
+  assert.equal(suggested.locked, false);
+  assert.equal(member.stay.explain(deletionLimit as never).value, 20);
+  assert.equal(member.stay.explain(deletionLimit as never).from, "team");
+
+  await world.finish(member.stay.update(deletionLimit.id, 5, "person"));
+  const stricter = member.stay.explain(deletionLimit as never);
+  assert.equal(stricter.value, 5);
+  assert.equal(stricter.from, "person");
+  assert.equal(stricter.team, 20);
+  await assert.rejects(() => world.finish(member.stay.update(deletionLimit.id, 50, "team")), { code: "not-allowed" });
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, 30, "team"));
+  await meet();
+  assert.equal(member.stay.explain(deletionLimit as never).team, 30);
+  assert.equal(member.stay.explain(deletionLimit as never).value, 5);
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, null, "team"));
+  await meet();
+  const kept = member.stay.explain(deletionLimit as never);
+  assert.equal(kept.value, 5);
+  assert.equal(kept.from, "person");
+  assert.equal(kept.team, undefined);
+  assert.equal(maintainer.stay.explain(deletionLimit as never).from, "normal");
+  await world.finish(maintainer.orbit.close());
   await world.finish(member.orbit.close());
 });

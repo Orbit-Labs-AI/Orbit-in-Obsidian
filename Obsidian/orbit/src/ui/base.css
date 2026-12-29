@@ -1,6 +1,7 @@
 .orbit:is(.orbit, #\#),
 .orbit:is(.orbit, #\#)::before,
-.orbit:is(.orbit, #\#)::after {
+.orbit:is(.orbit, #\#)::after,
+.orbit > :is(:not(svg), #\#) {
   all: revert-layer;
   direction: revert-layer;
   unicode-bidi: revert-layer;

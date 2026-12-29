@@ -19,7 +19,14 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
   };
 
   const comment: MayChange<typeof comments, typeof threads> = (change, by) => {
-    if (change.is === "create") return yes;
+    if (change.is === "create") {
+      const parent = change.set.thread && change.other(threads, change.set.thread);
+      if (parent && parent !== "new") {
+        const expected = parent.before.on.startsWith("message:") ? parent.before.on : null;
+        if ((change.set.message ?? null) !== expected) return no("private");
+      }
+      return yes;
+    }
     const row = change.before, credit = creditOf(by);
     if (by.restores || change.is === "change" && change.field === "reactions") {
       const parent = row.thread && change.other(threads, row.thread, "restoring");
@@ -32,6 +39,7 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
     if (change.is === "change") {
       if (change.field === "reactions") return yes;
       if (change.field === "thread" && change.new !== row.thread) return no("private");
+      if (change.field === "message" && change.new !== row.message) return no("private");
       if (change.field === "said") {
         const problem = checkEditRight(row, change.wrote("said"), by, credit);
         return problem ? { yes: false, code: problem, says: updateComment.refuses[problem] } : yes;

@@ -1,11 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 
 import { createSandbox } from "./load.cjs";
 import { ROUTERS, answeredOperations, declaredFields, delegatedTo } from "./helpers/bridge-reference.mjs";
-import { checkDocs, documents, markdown, pairOf, read, rowSites, tables } from "./helpers/docs.mjs";
+import { checkDocs, markdown, pairOf, read, repoPath, rowSites, tables } from "./helpers/docs.mjs";
 
-const reference = "docs/agent/orbit-collab/agent-bridge-reference.md";
+const reference = "docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md";
 
 function routerRows() {
   const routers = new Map(ROUTERS.map(router => [router.id, { router, fields: declaredFields(router) }]));
@@ -55,9 +56,9 @@ describe("the bridge reference in both languages", () => {
   it("each request has its router's parameters and the codes are those exported by request-errors", t => {
     const operations = routerRows();
     const codes = Object.keys(createSandbox({}).source("orbit-core/runtime/request-errors.js").REQUEST_CODES);
-    assert.ok(operations.length && codes.length && documents.includes(reference));
+    assert.ok(operations.length && codes.length && existsSync(repoPath(reference)));
     t.diagnostic(`${operations.length} operations and ${codes.length} refusal codes`);
-    const files = [reference, pairOf(reference)].filter(file => documents.includes(file));
+    const files = [reference, pairOf(reference)].filter(file => existsSync(repoPath(file)));
     checkDocs(t, "requests", files.flatMap(file => requestSites(file, read(file), operations, codes)));
   });
 });

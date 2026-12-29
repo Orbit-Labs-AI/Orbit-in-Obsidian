@@ -184,7 +184,7 @@ test("system.guide-reader: no place in the Places line, no ribbon icon, command 
       shownLines.push(...lines);
     });
     assert.equal(shownLines.length, 1);
-    assert.equal((shownLines[0] as { acts: { by: { id: string } }[] }).acts[0]!.by.id, "system.open-guide");
+    assert.equal((shownLines[0] as { control: { act: { by: { id: string } } } }).control.act.by.id, "system.open-guide");
 
     await device.close();
   } finally {
