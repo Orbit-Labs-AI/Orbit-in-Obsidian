@@ -86,6 +86,22 @@ describe("exporting to Word, on a computer and on a phone", () => {
     } finally { world.dispose(); }
   });
 
+  it("reserves a replacement chosen in the middle of a batch before naming the next file", { tags: ["export.word"] }, async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "# First", "B.md": "# Second" } });
+    try {
+      const desktop = (await world.adapter.desktop())!;
+      const write = desktop.writeFile;
+      desktop.writeFile = async (path, bytes) => {
+        if (path === "/out/A.docx") throw Object.assign(new Error("locked"), { code: "EPERM" });
+        await write(path, bytes);
+      };
+      desktop.pickSavePath = async () => "/out/b.docx";
+      const result = await world.exports.run({ files: ["A.md", "B.md"], format: "docx", multiMode: "separate" });
+      assert.deepEqual(result.written, ["/out/b.docx", "/out/B 2.docx"]);
+      assert.equal(world.writtenFiles.size, 2);
+    } finally { world.dispose(); }
+  });
+
   it("runs export.run for single, merged, and separate Word exports and reads written .docx files back", async () => {
     const world = await createMockPdfWorld({
       files: { "Report.md": RICH_ZH, "Extra.md": SECOND_NOTE },

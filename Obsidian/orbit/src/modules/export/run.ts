@@ -604,13 +604,15 @@ export async function runExportOperation(
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);
 
-    const saved = desktop
-      ? await writeWord(desktop, folder?.reserve(name, "docx") ?? target!, exported.bytes, deps, input.destination === undefined, zh)
+    if (folder) target = folder.reserve(name, "docx");
+    const saved = desktop && target
+      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh)
       : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination);
     if (!saved) {
       if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };
     }
+    if (saved !== target) folder?.remember(saved);
     written.push(saved);
     bytes += exported.bytes.byteLength;
     warnings.push(...exported.warnings);

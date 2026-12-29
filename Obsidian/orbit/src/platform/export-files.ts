@@ -13,16 +13,19 @@ export function exportName(title: string, format: ExportExtension): string {
 }
 
 export function exportFolder(path: string, names: readonly string[], join: (dir: string, name: string) => string) {
-  const taken = new Set(names.map(folderKey));
+  const taken = new Set(names.map(name => folderKey(join(path, name))));
   return {
     path,
+    remember(target: string) { taken.add(folderKey(target)); },
     reserve(title: string, format: ExportExtension) {
       const name = exportName(title, format);
       const cut = name.length - format.length - 1;
-      let candidate = name;
-      for (let n = 2; taken.has(folderKey(candidate)); n++) candidate = name.slice(0, cut) + " " + n + name.slice(cut);
+      let candidate = join(path, name);
+      for (let n = 2; taken.has(folderKey(candidate)); n++) {
+        candidate = join(path, name.slice(0, cut) + " " + n + name.slice(cut));
+      }
       taken.add(folderKey(candidate));
-      return join(path, candidate);
+      return candidate;
     },
   };
 }
