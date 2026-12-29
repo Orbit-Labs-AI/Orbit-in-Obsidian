@@ -7,7 +7,7 @@ export const features = [
   {"id":"search.excerpts","zh":"显示匹配处的片段","en":"Show each match in its surroundings","what":"Shows the words around each match with the match marked and the headings above it, more of them on request, folded or unfolded for each note."},
   {"id":"search.files","zh":"搜索附件里的文字","en":"Search the words in attachments","what":"Finds words inside PDF, Word, canvas and text files with their page, and gives an agent the words of one file; pictures are such a kind too as soon as something can read them."},
   {"id":"search.filters","zh":"按类型、文件夹和时间筛选","en":"Filter by kind, folder and time","what":"Narrows a search to kinds, a folder or a time with chips that can be taken away one by one."},
-  {"id":"search.find","zh":"边输入边搜索","en":"Search while typing","what":"Finds notes, headings, paragraphs and table rows in Chinese and English while the person types, newest notes first, and stops at the next letter.","platforms":"all"},
+  {"id":"search.find","zh":"边输入边搜索","en":"Search while typing","what":"Searches notes, headings, paragraphs and table rows in Chinese and English, newest notes first. Each letter replaces the previous search; results arrive in pages while the search continues."},
   {"id":"search.items","zh":"搜索任务、评论、项目和决策","en":"Find tasks, comments, projects and decisions","what":"Finds the items of other modules beside the notes, each with the rights of its own module."},
   {"id":"search.keep-up","zh":"搜索随修改更新","en":"Search keeps up with changes","what":"Takes in every changed, moved and deleted note by event as soon as it is saved, and compares the list of files at each opening, so that nothing missed stays wrong."},
   {"id":"search.left-out","zh":"说明没有搜索什么","en":"Say what was not searched","what":"Says below the results how many notes were looked through and what was not searched and why, never a bare zero."},
@@ -22,4 +22,4 @@ export const features = [
   {"id":"search.rerank","zh":"让模型重新排列结果","en":"Let a model put the finds in order","what":"Lets a chosen model, such as a decision model, put the best twenty finds in a better order after they are shown, only after the person has allowed it for that service."},
   {"id":"search.saved","zh":"已存搜索","en":"Saved searches","what":"Keeps a search under a name on all devices of the person; in a team only he sees it."},
   {"id":"search.status","zh":"查看和重建索引","en":"See and rebuild the index","what":"Says how far the index has come, what room it takes and what can't be searched, and builds it again.","level":"advanced"},
-] as const satisfies readonly (Feature<"search"> & { readonly platforms?: "all" })[];
+] as const satisfies readonly Feature<"search">[];

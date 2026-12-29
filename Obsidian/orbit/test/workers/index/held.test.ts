@@ -161,3 +161,40 @@ test("file and date filters prune reads before a note is requested", async () =>
   await v.world.run();
   assert.equal(v.answer().found[0]?.file, current.path);
 });
+
+test("a reader sees just the named set, including its current state and the item's own address", async () => {
+  const v = vault();
+  const item = { kind: "task", item: "task:1", title: "Plan", texts: [{ text: "found", at: "body" }] } as const;
+  v.post({ do: "items", set: "person", begins: true, items: [item] });
+  v.post(ask("found", { kinds: ["task"] }));
+  await v.world.run();
+  assert.equal(v.answer().all.found, 0);
+  const state = { zh: "已完成", en: "Done" };
+  v.post({ do: "items", set: "person", begins: true, items: [{ ...item, state }] });
+  v.post(ask("found", { kinds: ["task"] }, 2, "person"));
+  await v.world.run();
+  assert.deepEqual(v.answer().found[0]?.state, state);
+  assert.equal(v.answer().found[0]?.places[0]?.at, "body");
+  v.post({ do: "items", set: "person", begins: true, items: null });
+  v.post(ask("found", {}, 3, "person"));
+  await v.world.run();
+  assert.equal(v.answer().all.found, 0);
+});
+
+test("the same outstanding read serves two searches, even when more than 500 notes were missing", async () => {
+  const v = vault(0), files = notes(503);
+  v.add(files);
+  v.post(ask());
+  v.post(ask("not present", {}, 2));
+  await v.world.run();
+  assert.equal(v.wants().length, 500);
+  for (const file of files.slice(3)) v.text(file);
+  await v.world.run();
+  assert.equal(new Set(v.wants()).size, 503);
+  assert.equal(v.wants().length, 503);
+  for (const file of files.slice(0, 3)) v.text(file);
+  await v.world.run();
+  const last = v.found().filter(e => e.last);
+  assert.equal(last.find(e => e.ask === 1)?.answer.all.found, 503);
+  assert.equal(last.find(e => e.ask === 2)?.answer.all.found, 0);
+});

@@ -151,6 +151,7 @@ export function createIndex(worker: Worker) {
   const items = new Map<string, Map<string, Item>>();
   const active = new Map<number, Search>();
   const ready = new Set<Search>();
+  const queued = new Set<File>();
   let scheduled = false, moved = false;
 
   function schedule(search?: Search) {
@@ -160,6 +161,11 @@ export function createIndex(worker: Worker) {
     worker.later(0, run);
   }
 
+  function waitFor(waiting: Set<File>, file: File) {
+    waiting.add(file);
+    if (!file.loading) queued.add(file);
+  }
+
   function* scan(search: Search) {
     const { results, waiting, sources, ask } = search;
     const ordered = shelf.ordered;
@@ -167,7 +173,7 @@ export function createIndex(worker: Worker) {
       const file = shelf.get(shelf.resolve(source) ?? "");
       if (file && isNote(file.meta.path)) {
         if (file.sheet) sources.set(file, file.sheet.links);
-        else waiting.add(file);
+        else waitFor(waiting, file);
       }
     }
     while (waiting.size) yield;
@@ -181,7 +187,7 @@ export function createIndex(worker: Worker) {
         else {
           search.of++;
           if (file.sheet) results.file(file.meta, file.sheet, false);
-          else waiting.add(file);
+          else waitFor(waiting, file);
         }
       }
       yield;
@@ -212,7 +218,10 @@ export function createIndex(worker: Worker) {
     if (remaining > 0) {
       if (last && !search.timer) {
         search.timer = true;
-        worker.later(remaining, () => publish(search));
+        worker.later(Math.ceil(remaining), () => {
+          search.timer = false;
+          publish(search);
+        });
       }
       return;
     }
@@ -223,13 +232,12 @@ export function createIndex(worker: Worker) {
 
   function request() {
     const paths: string[] = [];
-    for (const search of active.values()) {
-      for (const file of search.waiting) {
-        if (file.loading) continue;
-        file.loading = true;
-        paths.push(file.meta.path);
-        if (paths.length === atOnce) break;
-      }
+    const searches = [...active.values()];
+    for (const file of queued) {
+      queued.delete(file);
+      if (file.loading || !searches.some(search => search.waiting.has(file))) continue;
+      file.loading = true;
+      paths.push(file.meta.path);
       if (paths.length === atOnce) break;
     }
     if (!active.size) {
