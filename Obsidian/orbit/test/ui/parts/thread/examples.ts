@@ -42,10 +42,10 @@ function sampleComposer(placeholder: Words, lang: "zh" | "en"): ThreadComposer {
 }
 
 const uses: NonNullable<ThreadEntry["actions"]> = [
-  { id: "insert", icon: "text-cursor-input", label: ["放进笔记", "Put into the note"], onPress: nothing },
+  { id: "insert", icon: "file-text", label: ["放进笔记", "Put into the note"], onPress: nothing },
   { id: "copy", icon: "copy", label: ["复制", "Copy"], onPress: nothing },
   { id: "comment", icon: "message-square", label: ["发表为评论", "As a comment"], onPress: nothing },
-  { id: "note", icon: "file-plus-2", label: ["新建笔记", "New note"], onPress: nothing },
+  { id: "note", icon: "plus", label: ["新建笔记", "New note"], onPress: nothing },
 ];
 
 const guideEntries: readonly ThreadEntry[] = [

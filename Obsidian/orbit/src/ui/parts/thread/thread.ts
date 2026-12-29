@@ -406,7 +406,7 @@ export const Thread = component({
         createElement(UnfoldingAction, {
           icon: "ellipsis",
           label: ui.words("moreActions"),
-          words,
+          words: line ? "icon" : words,
           toward,
           onPress: menu(rest.map(action => ({
             id: action.id,
