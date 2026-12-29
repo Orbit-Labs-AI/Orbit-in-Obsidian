@@ -1,3 +1,4 @@
+import { orbitRoot, legacyOrbitRoot } from "../../../shared/orbit-root.ts";
 import { items as detailItems, type ItemCode } from "../../../contracts/detail.ts";
 import { fileRegister, type FileRegister } from "../../../contracts/document.ts";
 import { createCanvas, graphLimits } from "../../../contracts/graph.ts";
@@ -6,7 +7,7 @@ import { files, Refusal, type Context, type Eye, type Files, type Key, type Stay
 import { foldVaultPathKey, normalizeVaultPath, portableFileName } from "../../../shared/path.ts";
 import { canvasOf, type CanvasItem } from "./build.ts";
 
-const PROTECTED_ROOTS = new Set([".obsidian", ".git", ".trash", "orbit", "private", "私人", "私有"]);
+const PROTECTED_ROOTS = new Set([".obsidian", ".git", ".trash", orbitRoot.toLowerCase(), legacyOrbitRoot.toLowerCase(), "private", "私人", "私有"]);
 const MAX_NAME_TRIES = 200;
 
 function sanitizeFolder(raw: string | undefined): string {

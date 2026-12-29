@@ -1,3 +1,4 @@
+import { foundProjects } from "./found.ts";
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
@@ -63,6 +64,7 @@ export default implement(projectModule, context => {
         ...(row.formerNames.length ? { also: row.formerNames } : {}),
       })));
     }),
+    "project.found": foundProjects(context),
     "project.item": page(context, asked),
     "project.reference": projectReferences(context),
     "project.old": oldProjects(context),

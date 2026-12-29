@@ -282,6 +282,7 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      cursor: () => activeNote.value ? { path: activeNote.value.path, text: NOTE_BODY, offset: 0 } : null,
       text: async () => NOTE_BODY,
       show: async () => "shown" as const,
     },
@@ -1176,7 +1177,7 @@ test("deleteComment, restoreComment, and restoreThread re-check checkedTask insi
         .filter(([name, body]) => body !== beforeLog[name])
         .flatMap(([, body]) => (body ?? "").split("\n").filter(l => l.startsWith("{")).map(l => (JSON.parse(l) as { op?: string }).op))
         .filter(op => op?.startsWith("comment."));
-      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit/log after task deleted");
+      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit-Ob/log after task deleted");
     } finally {
       await device.close();
     }

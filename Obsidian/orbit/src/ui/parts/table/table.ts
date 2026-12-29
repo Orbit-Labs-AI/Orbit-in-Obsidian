@@ -210,7 +210,7 @@ const DenseTable = component({
     const { above, below } = rows.span.value, here = steps.here(), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: list_.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
     const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }), ref: dense, style: { "--orbit-gutter": `${GUTTER_PX}px` } },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       guard(steps.before),
       createElement("div", {

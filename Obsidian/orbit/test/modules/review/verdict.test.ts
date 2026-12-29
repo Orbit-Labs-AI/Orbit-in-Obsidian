@@ -52,7 +52,7 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo", 
   let emitChange: ((c: FileChange) => void) | undefined;
   let entry!: AgentEntry;
   const vault = new VaultFiles(() => world.now, c => emitChange?.(c));
-  vault.seed("Orbit/private/secret.md", "# Top Secret\nSalary: $999,999\n", 1000);
+  vault.seed("Orbit-Ob/private/secret.md", "# Top Secret\nSalary: $999,999\n", 1000);
   vault.seed("Private/secret.md", "# Personal Secret\nKey: XYZ-123\n", 1000);
   vault.seed("Notes/Public.md", "# Public\nHello team\n", 1000);
 
@@ -167,7 +167,7 @@ test("a versionless press requires a version shown here, not a check, a list, an
 });
 
 
-test("work-48: review.check never reads Orbit/private or Private notes for shared agents or colleagues, and matches missing notes", { tags: ["review.check", "ops.check-access"] }, async t => {
+test("work-48: review.check never reads Orbit-Ob/private or Private notes for shared agents or colleagues, and matches missing notes", { tags: ["review.check", "ops.check-access"] }, async t => {
   const { world, orbit, vault, openRun } = await privacyDesk(t);
   const sharedRun = openRun();
   const commentRun = openRun("comment:thread-1");
@@ -182,7 +182,7 @@ test("work-48: review.check never reads Orbit/private or Private notes for share
   probes.length = 0;
 
   for (const caller of [sharedRun, commentRun, bob]) {
-    for (const secretPath of ["Orbit/private/secret.md", "Private/secret.md"]) {
+    for (const secretPath of ["Orbit-Ob/private/secret.md", "Private/secret.md"]) {
       const out = (await world.finish(caller.call(checkReview, { path: secretPath, withText: true }))).out;
       assert.equal(out.exists, false);
       assert.equal(out.approved, false);
@@ -196,8 +196,8 @@ test("work-48: review.check never reads Orbit/private or Private notes for share
   }
   assert.deepEqual(probes, [], "must never probe vault.get or vault.read for private or unknown-privacy paths");
 
-  await assert.rejects(world.finish(orbit.me.call(approveReview, { path: "Orbit/private/secret.md" }, { press: orbit.press() })), { code: "no-note" });
-  await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Orbit/private/secret.md" })), { code: "no-note" });
+  await assert.rejects(world.finish(orbit.me.call(approveReview, { path: "Orbit-Ob/private/secret.md" }, { press: orbit.press() })), { code: "no-note" });
+  await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Orbit-Ob/private/secret.md" })), { code: "no-note" });
   await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Private/secret.md" })), { code: "no-note" });
 });
 
@@ -215,7 +215,7 @@ test("work-48: owner private agent run reading Private note via review.check is 
     { code: "private" },
   );
 
-  const ownOrbit = (await world.finish(ownRun.call(checkReview, { path: "Orbit/private/secret.md", withText: true }))).out;
+  const ownOrbit = (await world.finish(ownRun.call(checkReview, { path: "Orbit-Ob/private/secret.md", withText: true }))).out;
   assert.equal(ownOrbit.fileState, "unknown");
   assert.equal(ownOrbit.currentText, null);
 });

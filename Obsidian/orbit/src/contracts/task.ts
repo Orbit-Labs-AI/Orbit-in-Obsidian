@@ -1,6 +1,7 @@
 import { anchorModule, anchors, createAnchor, passages as anchorPassages, selection as anchorSelection, type AnchorKey, type Evidence, type FileKey, type PersonId } from "./anchor.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileRegister } from "./document.ts";
 import { managedNotes, noteRegions } from "./docmodel.ts";
+import { itemSources } from "./search.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
 import { noteMarks } from "./editor.ts";
@@ -972,6 +973,7 @@ export const taskModule = contract({
     taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
     way("menu", openFromSelection, { id: "task.from-selection-menu", at: "editor", group: "change", icon: "square-check-big", needs: "note" }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),

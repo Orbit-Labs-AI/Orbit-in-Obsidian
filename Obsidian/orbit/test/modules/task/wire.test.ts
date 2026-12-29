@@ -47,7 +47,7 @@ test("task wire loads and opens the passages dialog", async () => {
   const makeScreens = (): Screens => ({
     host: {} as Screens["host"], here: {} as Screens["here"],
     get note() { return activeNote; },
-    notes: { picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null, text: async () => NOTE_BODY, show: async () => "shown" as const },
+    notes: { picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null, cursor: () => null, text: async () => NOTE_BODY, show: async () => "shown" as const },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined, again() {}, async open(what, input) { opened.push({ id: what.id, input }); }, lines: () => [],
   });

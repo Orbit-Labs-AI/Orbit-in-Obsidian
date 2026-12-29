@@ -107,7 +107,12 @@ test("a second new task waits until the agent is free, and a stopped request isn
 test("a run that was waiting when Orbit closed begins after the restart, one from the day before is skipped, and what was asked is not asked twice", async () => {
   const bench = await open();
   await enable(bench);
-  bench.program.work = handoff => new Promise(done => handoff.signal.addEventListener("abort", () => done(null), { once: true }));
+  let release = (): void => undefined;
+  bench.program.work = handoff => new Promise(done => {
+    const finish = () => done(null);
+    release = finish;
+    handoff.signal.addEventListener("abort", finish, { once: true });
+  });
   await newTask(bench, "First");
   await bench.pass();
   await newTask(bench, "Second");
@@ -115,6 +120,8 @@ test("a run that was waiting when Orbit closed begins after the restart, one fro
   await bench.again();
   await bench.pass(5_000);
   deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state }) => state).toSorted()], [2, ["asked", "asked"]]);
+  release();
+  await bench.pass(5_000);
   await newTask(bench, "Third");
   await bench.pass();
   await newTask(bench, "Fourth");

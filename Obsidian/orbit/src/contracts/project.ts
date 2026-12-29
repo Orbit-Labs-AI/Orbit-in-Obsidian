@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import { nameSources as componentNames } from "./component.ts";
 import { reference } from "./reference.ts";
@@ -289,6 +290,7 @@ export const projectModule = contract({
   gives: [
     projectBlockNames,
     command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" }),
+    give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
     give(items, { id: "project.item", feature: "project.page", data: projectItem }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
     give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),

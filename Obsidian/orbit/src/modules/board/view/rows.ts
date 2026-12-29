@@ -96,7 +96,7 @@ export class Rows {
   }
   defaults = (group: string) => {
     const field = this.board.asked.peek().group
-    return field ? begunIn([{ field, value: group || null }], this.board.known.peek()) : null
+    return field ? begunIn([{ field, value: group || null }], field === "assignees" ? this.board.known.peek() : []) : null
   }
   add = (group: string) => {
     const known = this.defaults(group)
@@ -130,7 +130,12 @@ export class Rows {
   heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
     const { board } = this, by = board.asked.value.group ?? "project", late = this.late.value, { search, filters } = board.view.value
     const projectTotals = by === "project" ? this.#projectTotals.value : null
-    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
+    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set<unknown>()
+    if (folds) for (const row of rows) {
+      if (mine.has(row.group)) continue
+      if (!row.item.overdue && row.item.status !== "in-progress") continue
+      if (row.item.concerns.includes(board.stay.me)) mine.add(row.group)
+    }
     return groups.filter(head => !head.empty).map(head => {
       const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
       const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
