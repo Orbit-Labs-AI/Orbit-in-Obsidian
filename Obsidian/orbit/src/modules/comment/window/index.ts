@@ -10,7 +10,7 @@ import { words } from "./words.ts";
 export type { Around, Meant, TrashReads, WindowInput };
 
 function windowOf(around: Around, surface: Surface<KernelScreen, Stay>, input: WindowInput): () => Child {
-  const { env, on, shown, note, page } = discussionOf(around, surface, input, { backLabel: () => on.value && words.back });
+  const { env, on, shown, note, page } = discussionOf(around, surface, input, { place: input.embedded ? "item" : "window", backLabel: () => on.value && words.back });
   surface.title(derived(() => env.name.value ? asWritten(env.name.value) : words.bare));
   return () => [
     env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
