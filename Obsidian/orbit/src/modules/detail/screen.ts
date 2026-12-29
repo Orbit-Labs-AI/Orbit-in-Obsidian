@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
-import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, confirm, fill, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
+import type { Draw, Stay } from "../../kernel/index.ts";
+import { asWritten, confirm, fill, inlay, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -62,10 +62,7 @@ export class Screen implements Stage {
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {
-    const end = new AbortController(), { host } = this.ui;
-    life.own(() => { end.abort(); });
-    const surface: Surface & { readonly host: typeof host } = { el, signal: end.signal, input, host, title() {}, close: () => { this.close(); }, pressed: event => this.ui.pressed(event) };
-    void Promise.resolve().then(() => draw(surface, stay)).catch(error => { host.report(error); });
+    inlay(draw, el, life, stay, { host: this.ui.host, input, close: () => { this.close(); }, pressed: event => this.ui.pressed(event) });
   }
 
   #spec(shown: Shown): DialogSpec<Record<string, never>> {

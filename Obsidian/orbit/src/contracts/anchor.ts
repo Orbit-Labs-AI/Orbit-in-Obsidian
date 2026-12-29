@@ -18,8 +18,8 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
-import type { FileKey } from "./document.ts";
+import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
 export type AnchorKey = Key<"anchor">;
@@ -275,7 +275,7 @@ const passageNow = either(
 );
 export type PassageNow = Of<typeof passageNow>;
 
-const passageReport = shape({
+export const passageReport = shape({
   anchor: key("anchor"),
   file: maybe(orNull(key("file"))),
   was: maybe(orNull(passageWas)),
@@ -385,6 +385,8 @@ export interface Anchors {
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOf(rawText: string): Version;
   locate(file: FileKey, version: Version, read: Evidence): Promise<{ readonly span: Span | null; readonly changed: boolean } | null>;
+  /** The answer of `anchor.get-passage`, for whoever reads what points there. It holds what this reader may see. */
+  report(anchors: readonly AnchorKey[], eye: Eye): Promise<readonly PassageReport[]>;
 }
 
 export const anchors = point<Record<string, never>, Anchors>({
@@ -415,6 +417,8 @@ export type VersionsGiven =
 
 export interface VersionsNeed {
   getVersions(wanted: readonly VersionsWanted[], signal: AbortSignal): Promise<readonly VersionsGiven[]>;
+  /** Tells when versions have come that it didn't have before, so that what was `not-here-yet` is asked again. */
+  onArrival?(tell: () => void): () => void;
 }
 
 export const versionHistory = point<Record<string, never>, VersionsNeed>({
@@ -432,6 +436,7 @@ export const anchorModule = contract({
     en: "Finds the passage of a comment again after the text has changed.",
   },
   collections: [passages, seen],
+  reads: [registeredFiles],
   operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
   events: [moved],
   points: [anchors, versionHistory],
@@ -447,6 +452,7 @@ export const anchorModule = contract({
     "around-changed": { zh: "原文未变，所在段落改过", en: "Same words, but the paragraph around them changed" },
     rewritten: { zh: "这些文字已不在，所在段落还在", en: "These words are gone, their paragraph is still here" },
     alike: { zh: "有 {n} 处可能是原文", en: "The passage may be in {n} places" },
+    "alike-one": { zh: "有 1 处可能是原文", en: "The passage may be in 1 place" },
     "two-choices": { zh: "选了两处不同的原文", en: "Two different passages were chosen" },
     gone: { zh: "未找到原文", en: "Passage not found" },
     "not-found-so-far": { zh: "目前还未重新找到这段原文", en: "Not found again so far" },
@@ -470,3 +476,26 @@ export const anchorModule = contract({
     en: "Read the passage of a comment or task with anchor.get-passage. was is what the commenter read, now is what stands there; when around says changed, read the whole paragraph before you conclude anything. Change the passage with docmodel.patch only when target is given; without it read the note with docmodel.get first and write to what you have read. When it is unsure, rewritten or gone, say in your reply which place you think it is and don't change it.",
   },
 });
+
+/** The words of a passage as they were chosen; of a long one its beginning and its end. */
+export const quoteOf = ({ end, ...one }: Pick<Evidence, "words" | "end"> | Pick<PassageWas, "text" | "end">): string => {
+  const start = "words" in one ? one.words : one.text;
+  return end ? `${start} … ${end}` : start;
+};
+
+/** What is said of a passage today: nothing while it stands as it was read, and never more than is certain. */
+export function saysOf(now: PassageNow): Name | null {
+  const { labels } = anchorModule;
+  switch (now.is) {
+    case "here": return now.words === "changed" ? labels.changed : now.around === "changed" ? labels["around-changed"] : null;
+    case "rewritten": return labels.rewritten;
+    case "unsure": {
+      if (now.why !== "alike") return labels["two-choices"];
+      if (now.among.length === 1) return labels["alike-one"];
+      const count = (text: string): string => text.replace("{n}", String(now.among.length));
+      return { zh: count(labels.alike.zh), en: count(labels.alike.en) };
+    }
+    case "gone": return labels["not-found-so-far"];
+    case "deleted": case "on-its-way": case "unknown": return labels[now.is];
+  }
+}

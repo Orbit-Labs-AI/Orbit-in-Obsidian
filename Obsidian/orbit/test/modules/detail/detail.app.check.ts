@@ -151,9 +151,9 @@ const judged: typeof steps = [
     assert.ok(text > Math.min(690, frame - 80), `the text is ${text} px wide in ${frame}`);
     await hand.press("add", "Add");
     await hand.press("agent", "Agent");
-    await hand.press("alphaino", "alphaino");
+    await hand.press("AlphainO", "AlphainO");
     await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);
-    await says("given to alphaino");
+    await says("given to AlphainO");
     await hand.picture("given");
   }],
   ["what the agent has handed in is sent back with a reason, handed in again and accepted", async () => {
