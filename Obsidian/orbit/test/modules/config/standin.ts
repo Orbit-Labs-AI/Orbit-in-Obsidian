@@ -31,7 +31,7 @@ export interface StandinStats {
   settingReads: number;
   explainReads: number;
   explainById: Map<string, number>;
-  updateCalls: { id: string; value: Json; scope: string }[];
+  updateCalls: { id: string; value: Json; scope: string; lock?: boolean }[];
   restartCalls: string[];
   activeSettingListeners: number;
   activeModuleListeners: number;
@@ -58,6 +58,7 @@ export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[
       what: row.what,
       type: type as any,
       normal: row.normal,
+      ...(row.locks !== undefined ? { locks: row.locks } : {}),
       for: row.for,
       level: row.level,
       at: `${row.page}/${row.group}` as any,
@@ -212,12 +213,22 @@ export function createStandinStay(options: StandinOptions = {}): {
         if (partListeners.delete(show)) stats.activePartListeners -= 1;
       };
     },
-    async update(id, value, scope) {
-      stats.updateCalls.push({ id, value, scope });
+    async update(id, value, scope, lock) {
+      stats.updateCalls.push({ id, value, scope, ...(lock !== undefined ? { lock } : {}) });
       const refused = options.refuse?.(id, value);
       if (refused) throw refused;
-      if (value === null) stored.delete(id);
-      else stored.set(id, { value, from: scope, wrote: { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" } });
+      const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
+      if (scope === "team" && lock === true) {
+        locked.set(id, stamp);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (scope === "team" && lock === false) {
+        locked.delete(id);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (value === null) {
+        stored.delete(id);
+      } else {
+        stored.set(id, { value, from: scope, wrote: stamp });
+      }
       persist();
       notifySetting(id);
     },

@@ -34,6 +34,7 @@ export interface RawRegisterRow {
     readonly of?: { readonly max?: number };
   };
   readonly normal: Json;
+  readonly locks?: readonly Json[];
   readonly name: Name;
   readonly what: Name;
   readonly short?: Name;
@@ -66,7 +67,7 @@ export interface BrowserStandinStats {
   settingReads: number;
   explainReads: number;
   explainById: Record<string, number>;
-  updateCalls: { id: string; value: Json; scope: string }[];
+  updateCalls: { id: string; value: Json; scope: string; lock?: boolean }[];
   restartCalls: string[];
   invokeCalls: unknown[];
   activeSettingListeners: number;
@@ -95,6 +96,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       what: row.what,
       type: type as any,
       normal: row.normal as any,
+      ...(row.locks !== undefined ? { locks: row.locks as any } : {}),
       for: row.for,
       level: row.level,
       at: `${row.page}/${row.group}` as any,
@@ -260,12 +262,22 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
         if (partListeners.delete(show)) stats.activePartListeners -= 1;
       };
     },
-    async update(id, value, scope) {
-      stats.updateCalls.push({ id, value, scope });
+    async update(id, value, scope, lock) {
+      stats.updateCalls.push({ id, value, scope, ...(lock !== undefined ? { lock } : {}) });
       const refused = refuseFn?.(id, value, scope);
       if (refused) throw refused;
-      if (value === null) stored.delete(id);
-      else stored.set(id, { value, from: scope, wrote: { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" } });
+      const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
+      if (scope === "team" && lock === true) {
+        locked.set(id, stamp);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (scope === "team" && lock === false) {
+        locked.delete(id);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (value === null) {
+        stored.delete(id);
+      } else {
+        stored.set(id, { value, from: scope, wrote: stamp });
+      }
       persist();
       notifySetting(id);
     },

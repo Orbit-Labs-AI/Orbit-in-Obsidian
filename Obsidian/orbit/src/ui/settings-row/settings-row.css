@@ -181,7 +181,7 @@
     min-block-size: 20px;
   }
 
-  .orbit-setting-row-head > .orbit-unfolding-action,
+  .orbit-setting-row-head > .orbit-unfolding-action:not([data-tone="here"]):not(:hover):not(:focus-visible),
   .orbit-settings .setting-item.mod-navigable .setting-item-value {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);

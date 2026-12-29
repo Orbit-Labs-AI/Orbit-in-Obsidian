@@ -12,6 +12,7 @@ import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
 import { drawWhenOpen } from "../../../src/modules/config/rows.ts";
 import {
+  canLockValue,
   canReset,
   equalValue,
   foreignEditWords,
@@ -481,4 +482,36 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   } finally {
     stop();
   }
+});
+
+test("canLockValue and lockWords respect Setting.locks, device scope, and maintainer role", { tags: ["config.team-policy"] }, () => {
+  const [mentions, banners] = loadRegisterSettings(["notify.mentions", "notify.system-banners"]);
+  const anyLock = { ...mentions!, locks: undefined };
+  const noLock = { ...mentions!, locks: [] as readonly boolean[] };
+  const offOnly = { ...mentions!, locks: [false] as readonly boolean[] };
+  const bothLock = { ...mentions!, locks: [true, false] as readonly boolean[] };
+
+  assert.equal(canLockValue(anyLock, true), true);
+  assert.equal(canLockValue(anyLock, false), true);
+  assert.equal(canLockValue(anyLock, null), false);
+  assert.equal(canLockValue(noLock, true), false);
+  assert.equal(canLockValue(noLock, false), false);
+  assert.equal(canLockValue(offOnly, false), true);
+  assert.equal(canLockValue(offOnly, true), false);
+  assert.equal(canLockValue(bothLock, true), true);
+  assert.equal(canLockValue(bothLock, false), true);
+  assert.equal(canLockValue(banners!, "plain"), false);
+
+  const stamp = { act: "a1", at: new Date(2026, 11, 29, 10, 0, 0).getTime(), by: { kind: "person" as const, id: "u1", name: "Ada" }, device: "d1" };
+  const memberWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp });
+  assert.match(memberWords![0], /可以请对方修改/);
+  assert.match(memberWords![1], /ask them to change it/);
+
+  const selfWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, me: "u1" });
+  assert.match(selfWords![0], /你在 12 月 29 日 为整个团队锁定/);
+  assert.match(selfWords![1], /You locked this for the whole team on 29 Dec/);
+
+  const otherMaintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, me: "u2" });
+  assert.match(otherMaintainerWords![0], /Ada在 12 月 29 日 为整个团队锁定/);
+  assert.match(otherMaintainerWords![1], /Ada locked this for the whole team on 29 Dec/);
 });

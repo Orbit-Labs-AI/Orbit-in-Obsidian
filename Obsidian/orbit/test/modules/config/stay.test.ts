@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ModuleState, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
@@ -250,4 +250,57 @@ test("core-98: stay.check adapts document.check { path } -> { reads, why, settin
   assert.equal(readable?.[0]?.fine, true);
   stop();
   await mac.close();
+});
+
+test("settingsStay forwards lock and unlock for maintainers and enforces Setting.locks and role in kernel", { tags: ["config.team-policy"] }, async () => {
+  const anyFlag = setting({
+    id: "probe.any", feature: "config.unified-settings", type: flag(), normal: true, for: "person", level: "main",
+    name: { zh: "任意锁", en: "Any lock" }, what: { zh: "说明", en: "What" },
+  });
+  const offOnly = setting({
+    id: "probe.off-only", feature: "config.unified-settings", type: flag(), normal: true, locks: [false], for: "person", level: "main",
+    name: { zh: "仅锁关", en: "Off only" }, what: { zh: "说明", en: "What" },
+  });
+  const neverLock = setting({
+    id: "probe.none", feature: "config.unified-settings", type: flag(), normal: true, locks: [], for: "person", level: "main",
+    name: { zh: "不可锁", en: "No lock" }, what: { zh: "说明", en: "What" },
+  });
+  const deviceOnly = setting({
+    id: "probe.device", feature: "config.unified-settings", type: flag(), normal: true, for: "device", level: "main",
+    name: { zh: "本机项", en: "Device" }, what: { zh: "说明", en: "What" },
+  });
+  const probeContract = contract({
+    id: "probe", name: { zh: "探测", en: "Probe" }, what: { zh: "探测", en: "Probe" },
+    settings: [anyFlag, offOnly, neverLock, deviceOnly],
+  });
+  const probeMod: Module = { of: probeContract, load: async () => ({ default: implement(probeContract, () => ({})) }) };
+  const world = new World(9);
+  const openRole = async (person: string, role: "maintainer" | "member") => {
+    const dev = new Device(world, [probeMod], person);
+    const orbit = await world.finish(Orbit.open(dev.host(), [probeMod], { ...dev.setup(), workspace: { kind: "team", name: "Team" }, environment: { role } }));
+    const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+    return { orbit, stay };
+  };
+
+  const maintainer = await openRole("lin", "maintainer");
+  assert.equal(maintainer.stay.workspace.kind, "team");
+  assert.equal(maintainer.stay.workspace.role, "maintainer");
+  await world.finish(maintainer.stay.update("probe.any", false, "team", true));
+  assert.equal(maintainer.stay.explain(anyFlag).locked, true);
+  assert.equal(maintainer.stay.explain(anyFlag).value, false);
+  await world.finish(maintainer.stay.update("probe.any", false, "team", false));
+  assert.equal(maintainer.stay.explain(anyFlag).locked, false);
+
+  await world.finish(maintainer.stay.update("probe.off-only", false, "team", true));
+  assert.equal(maintainer.stay.explain(offOnly).locked, true);
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.off-only", true, "team", true)));
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.none", false, "team", true)));
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.device", false, "team", true)));
+  await world.finish(maintainer.orbit.close());
+
+  const member = await openRole("ada", "member");
+  assert.equal(member.stay.workspace.kind, "team");
+  assert.equal(member.stay.workspace.role, "member");
+  await assert.rejects(() => world.finish(member.stay.update("probe.any", false, "team", true)));
+  await world.finish(member.orbit.close());
 });

@@ -584,4 +584,132 @@ describe("config settings pages in Chrome", () => {
       await screen.close();
     }
   });
+
+  test("maintainers lock and unlock allowed settings in place; non-maintainers, device settings, and disallowed values get no lock control", { tags: ["config.team-policy"] }, async () => {
+    const screen = await openBlank();
+    try {
+      const result = await screen.run(async (rows: readonly RawRegisterRow[]) => {
+        const harness = (window as any).configHarness;
+        const orbit = (window as any).orbit;
+        orbit.wear("orbit-light", "16");
+        orbit.speak("en");
+        const chosen = rows
+          .filter(row => ["notify.system-banners", "notify.mentions", "notify.tasks", "notify.comments"].includes(row.id))
+          .map(row => row.id === "notify.mentions"
+            ? { ...row, locks: [true, false] }
+            : row.id === "notify.tasks"
+              ? { ...row, locks: [false] }
+              : row.id === "notify.comments"
+                ? { ...row, locks: [] }
+                : row);
+        const { modules } = harness.buildSettingsFromRows(chosen);
+
+        const wait = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 40)));
+        const lockBtn = (root: Element, id: string) =>
+          root.querySelector<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-head .orbit-unfolding-action[aria-pressed]`);
+
+        const box = document.createElement("div");
+        document.body.append(box);
+        const maintainer = harness.createBrowserStandin({
+          workspace: { kind: "team", name: "Coastal birds", role: "maintainer" },
+          modules,
+        });
+        const mPage = harness.buildTabGroups({ host: orbit.host, stay: maintainer.stay, modules, language: "en" })
+          .flatMap((g: any) => g.rows).find((r: { id: string }) => r.id === "notify");
+        const stopM = harness.renderTabPageInto(box, mPage);
+        await wait();
+
+        const before = {
+          deviceBtn: Boolean(lockBtn(box, "notify.system-banners")),
+          mentionsBtn: lockBtn(box, "notify.mentions")?.textContent?.trim() ?? null,
+          tasksWhenTrue: Boolean(lockBtn(box, "notify.tasks")),
+          commentsEmptyLocks: Boolean(lockBtn(box, "notify.comments")),
+        };
+
+        lockBtn(box, "notify.mentions")!.click();
+        await wait();
+        const afterLock = {
+          calls: [...maintainer.stats.updateCalls],
+          pressed: lockBtn(box, "notify.mentions")?.getAttribute("aria-pressed"),
+          label: lockBtn(box, "notify.mentions")?.textContent?.trim() ?? "",
+          switchDisabled: box.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+        };
+
+        lockBtn(box, "notify.mentions")!.click();
+        await wait();
+        const afterUnlock = {
+          lastCall: maintainer.stats.updateCalls.at(-1),
+          pressed: lockBtn(box, "notify.mentions")?.getAttribute("aria-pressed"),
+          switchDisabled: box.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+        };
+
+        box.querySelector<HTMLButtonElement>('[data-row-id="notify.tasks"] [role="switch"]')!.click();
+        await wait();
+        const tasksWhenFalse = Boolean(lockBtn(box, "notify.tasks"));
+        lockBtn(box, "notify.tasks")!.click();
+        await wait();
+        const tasksLockedCall = maintainer.stats.updateCalls.at(-1);
+        stopM();
+
+        const memberBox = document.createElement("div");
+        document.body.append(memberBox);
+        const member = harness.createBrowserStandin({
+          workspace: { kind: "team", name: "Coastal birds", role: "member" },
+          modules,
+          initial: { "notify.mentions": { value: false, from: "team" } },
+          locked: {
+            "notify.mentions": {
+              act: "act:l1",
+              at: new Date(2026, 11, 29, 10, 0, 0).getTime(),
+              by: { kind: "person", id: "linche", name: "Lin" },
+              device: "d1",
+            },
+          },
+        });
+        const memPage = harness.buildTabGroups({ host: orbit.host, stay: member.stay, modules, language: "en" })
+          .flatMap((g: any) => g.rows).find((r: { id: string }) => r.id === "notify");
+        const stopMem = harness.renderTabPageInto(memberBox, memPage);
+        await wait();
+        const memberState = {
+          anyLockBtn: memberBox.querySelectorAll('.orbit-setting-row-head .orbit-unfolding-action[aria-pressed]').length,
+          mentionsDisabled: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
+          mentionsChecked: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-checked"),
+          mentionsNote: memberBox.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+        };
+        stopMem();
+        box.remove();
+        memberBox.remove();
+
+        return { before, afterLock, afterUnlock, tasksWhenFalse, tasksLockedCall, memberState };
+      }, RAW_ROWS);
+
+      assert.equal(result.before.deviceBtn, false);
+      assert.equal(result.before.mentionsBtn, "Lock for team");
+      assert.equal(result.before.tasksWhenTrue, false);
+      assert.equal(result.before.commentsEmptyLocks, false);
+
+      assert.deepEqual(result.afterLock.calls, [{ id: "notify.mentions", value: true, scope: "team", lock: true }]);
+      assert.equal(result.afterLock.pressed, "true");
+      assert.equal(result.afterLock.label, "Unlock");
+      assert.equal(result.afterLock.switchDisabled, "true");
+      assert.match(result.afterLock.note, /You locked this for the whole team/);
+
+      assert.deepEqual(result.afterUnlock.lastCall, { id: "notify.mentions", value: true, scope: "team", lock: false });
+      assert.equal(result.afterUnlock.pressed, "false");
+      assert.equal(result.afterUnlock.switchDisabled, null);
+      assert.equal(result.afterUnlock.note, "");
+
+      assert.equal(result.tasksWhenFalse, true);
+      assert.deepEqual(result.tasksLockedCall, { id: "notify.tasks", value: false, scope: "team", lock: true });
+
+      assert.equal(result.memberState.anyLockBtn, 0);
+      assert.equal(result.memberState.mentionsDisabled, "true");
+      assert.equal(result.memberState.mentionsChecked, "false");
+      assert.match(result.memberState.mentionsNote, /Lin set this for the whole team on 29 Dec; ask them to change it/);
+    } finally {
+      await screen.close();
+    }
+  });
 });

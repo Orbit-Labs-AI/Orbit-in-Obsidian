@@ -259,11 +259,43 @@ function formatDay(at: number, language: Language): string {
   return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
 }
 
-export function lockWords(explain: SettingExplain): Words | undefined {
+export function canLockValue(setting: Setting, value: Json): boolean {
+  if (value === null || value === undefined || setting.for === "device") return false;
+  return setting.locks === undefined || setting.locks.some(allowed => equalValue(allowed, value));
+}
+
+export function lockWords(
+  explain: SettingExplain,
+  options?: { readonly canUnlock?: boolean; readonly me?: string },
+): Words | undefined {
   if (!explain.locked) return undefined;
   const wrote = explain.wrote;
   const raw = wrote?.by.name;
   const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
+  if (options?.canUnlock) {
+    if (options.me && wrote?.by.id === options.me) {
+      if (wrote.at) {
+        return [
+          `你在 ${formatDay(wrote.at, "zh")} 为整个团队锁定了这项设置`,
+          `You locked this for the whole team on ${formatDay(wrote.at, "en")}`,
+        ];
+      }
+      return ["你已为整个团队锁定了这项设置", "You locked this for the whole team"];
+    }
+    if (who && wrote?.at) {
+      return [
+        `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队锁定了这项设置`,
+        `${who} locked this for the whole team on ${formatDay(wrote.at, "en")}`,
+      ];
+    }
+    if (who) {
+      return [
+        `${who}为整个团队锁定了这项设置`,
+        `${who} locked this for the whole team`,
+      ];
+    }
+    return ["这项设置已为整个团队锁定", "Locked for the whole team"];
+  }
   if (who && wrote?.at) {
     return [
       `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请对方修改`,

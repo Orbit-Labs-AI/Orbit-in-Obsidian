@@ -52,6 +52,7 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import {
+  canLockValue,
   canReset,
   equalValue,
   foreignEditWords,
@@ -74,6 +75,8 @@ const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
+const LOCK_ACT: Words = ["为团队锁定", "Lock for team"];
+const UNLOCK_ACT: Words = ["解除锁定", "Unlock"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -264,6 +267,31 @@ export const SettingRowView = component({
     }
   };
 
+  const toggleLock = async (nextLock: boolean): Promise<boolean> => {
+    const { stay, setting, onChanged } = ui.props.peek();
+    const prev = current.peek();
+    if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device") return false;
+    if (nextLock && !canLockValue(setting, prev.value)) return false;
+    rememberRunningValue(stay, setting, prev.value);
+    committing = true;
+    try {
+      await stay.update(setting.id, prev.value, "team", nextLock);
+      show(readExplain(stay, setting));
+      foreign.value = null;
+      onChanged?.();
+      return true;
+    } catch (error) {
+      const authoritative = readExplain(stay, setting);
+      show(authoritative);
+      foreign.value = !authoritative.locked && !equalValue(authoritative.value, prev.value) ? authoritative : null;
+      onChanged?.();
+      tellFailure(ui.ground, error, SAVE_FAILED);
+      return false;
+    } finally {
+      committing = false;
+    }
+  };
+
   const entries = () => {
     const { value } = current.peek();
     return Array.isArray(value) ? value as readonly string[] : [];
@@ -289,7 +317,10 @@ export const SettingRowView = component({
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value, kind = settingKind(setting), target = targetScopeOf(setting, stay.workspace), label = toWords(setting.name);
-    const locked: Words | undefined = lockWords(exp) ?? target.readOnlyReason;
+    const isMaintainer = stay.workspace.kind === "team" && stay.workspace.role === "maintainer";
+    const canUnlock = isMaintainer && exp.locked && setting.for !== "device";
+    const canLock = isMaintainer && !exp.locked && canLockValue(setting, exp.value);
+    const locked: Words | undefined = lockWords(exp, { canUnlock, me: stay.me }) ?? target.readOnlyReason;
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
     const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
@@ -309,15 +340,21 @@ export const SettingRowView = component({
     const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
       ? { label: [`恢复为“${was[0]}”`, `Back to “${was[1]}”`] as Words, onPress: () => commit(setting.normal as Json, true) }
       : undefined;
+    const lock = canUnlock
+      ? { locked: true, label: UNLOCK_ACT, onPress: () => toggleLock(false) }
+      : canLock
+        ? { locked: false, label: LOCK_ACT, onPress: () => toggleLock(true) }
+        : undefined;
+    const rowBase = { name: label, what: toWords(setting.what), ...back && { back }, ...lock && { lock }, notes };
     const options: readonly Option[] = kind === "one" || setting.optionWhat ? optionsOf(setting, env).map(({ id, label }) => ({ id, label, ...setting.optionWhat?.[id] && { note: toWords(setting.optionWhat[id]) } })) : [];
     const pick = (id: string) => { const next: Json = kind === "flag" ? id === "on" : id; if (!equalValue(next, current.peek().value)) void commit(next); };
     if (setting.optionWhat) {
-      return h(SettingRow, { name: label, what: toWords(setting.what), wide: true, ...back && { back }, notes },
+      return h(SettingRow, { ...rowBase, wide: true },
         h(Segmented, { label, along: "column", value: chosen, options: locked ? options.map(one => one.id === chosen.value ? one : { ...one, blocked: locked }) : options, onPick: pick }));
     }
     if (setting.among && there.value.length) {
       const off = setting.among.listed === "off", now = entries(), meant = (one: { readonly id: string; readonly name: Name }) => (entry: string) => [one.id, one.name.zh, one.name.en].some(name => name.trim().toLowerCase() === entry.trim().toLowerCase());
-      return h(SettingRow, { name: label, what: toWords(setting.what), wide: true, ...back && { back }, notes }, h(SettingSwitches, {
+      return h(SettingRow, { ...rowBase, wide: true }, h(SettingSwitches, {
         items: there.value.map(one => ({ id: one.id, name: toWords(one.name), on: now.some(meant(one)) !== off })), ...locked && { locked },
         onTurn: (id, on) => { const one = there.peek().find(one => one.id === id)!, rest = entries().filter(entry => !meant(one)(entry)); return commit(on !== off ? [...rest, one.name[ui.host.language.peek()]] : rest); },
       }));
@@ -332,7 +369,7 @@ export const SettingRowView = component({
           label, entry, keep, ...entriesOf(setting), items: Array.isArray(exp.value) ? exp.value as readonly string[] : [], ...locked && { locked },
           onAdd: entry => commit([...entries(), entry], false, true), onRemove: removeEntry,
         });
-    return h(SettingRow, { name: label, what: toWords(setting.what), small: kind === "flag", wide: kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true, ...back && { back }, notes }, control);
+    return h(SettingRow, { ...rowBase, small: kind === "flag", wide: kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true }, control);
   };
 });
 
