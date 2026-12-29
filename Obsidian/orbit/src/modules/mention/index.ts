@@ -9,6 +9,7 @@ import { files, filesChanged, Refusal, type Context, type Gesture, type Key, typ
 import { derived, mount, screens, state, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
+import { createBox, turnStanding } from "./box.ts";
 import { leftOn } from "./left.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
@@ -55,6 +56,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
   const models = state<readonly Model[]>([]), payers = state<readonly Payer[]>([]);
   const offer = async (request: NewRequest): Promise<Offered> => {
+    if (request.ask.wish.at) return { cannot: "no-home" };
     const offered = await requests().offer(request);
     if (stay && "offer" in offered && context.isOn(modelModule) && !payers.peek().some(({ account }) => account === offered.offer.account)) {
       try { payers.value = (await stay.call(listAccounts, {})).out.accounts; } catch (error) { if (!(error instanceof Refusal)) throw error; }
@@ -74,9 +76,10 @@ export function wireMention(context: Context): { readonly around: Around; readon
     offers.renew();
   });
   const madeIn = (source: Key): Known | "hidden" => {
-    if (!source.startsWith("comment:")) return "unsure";
-    const id = source as Key<"comment">;
     try {
+      if (source.startsWith("turn:")) return turnStanding(context, source as Key<"turn">);
+      if (!source.startsWith("comment:")) return "unsure";
+      const id = source as Key<"comment">;
       if (visibleComment(context, id)) return "here";
       const fate = context.fate(comments, id);
       return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
@@ -88,6 +91,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer,
     create(request, seal) {
+      const on = request.ask.about[0].on;
+      if (request.ask.wish.at || on.to === "item" && on.item.startsWith("turn:") && madeIn(on.item) !== "here") return Promise.resolve("unavailable");
       press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       try { return requests().create(request, seal); } finally { press = undefined; }
     },
@@ -95,7 +100,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     stop: request => requests().stop(request),
     made: madeIn,
     me: () => context.me,
-    shares: ask => ask.asker === context.me && ask.to.person === context.me,
+    shares: ask => !ask.wish.at && ask.asker === context.me && ask.to.person === context.me,
     terms: () => offers.now(),
     isShown: (ask, offer, terms) => offers.isShown(ask, offer, terms),
     outside: () => null,
@@ -120,7 +125,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     }, () => { models.value = []; });
     stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
   }
-  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek() });
+  const { going, strip, lines, line, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek() });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
@@ -132,6 +137,12 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
   only(context, requestsView, code => { seen.value = code; });
+  const fileOf = async (path: string): Promise<FileKey> => {
+    const known = register.peek()?.keyOf(path);
+    if (known) return known;
+    if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+    return (await stay.call(ensureFile, { path })).out.file;
+  };
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
@@ -152,12 +163,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       const { draw } = seen.peek() ?? {};
       if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
     },
-    async fileOf(path) {
-      const known = register.peek()?.keyOf(path);
-      if (known) return known;
-      if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
-      return (await stay.call(ensureFile, { path })).out.file;
-    },
+    fileOf,
     async read(file, at) {
       const { version, blocks } = (await stay.call(getBlocks, { file, at, budget: WHOLE })).out;
       return { version, text: blocks.map(({ text }) => text).join("\n\n") };
@@ -168,6 +174,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
     by: asker => waiting.by(asker),
+    box: asker => createBox(stay, asker, {
+      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line,
+    }),
     line(asks, place) {
       offers.renew();
       const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, words.asked));

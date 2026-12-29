@@ -28,10 +28,11 @@ async function chatBox(t: TestContext, otherwise: Recipient = here) {
     { of, load: async () => ({ default: implement(of, context => ({ operations: chatHandlers(context.me) })) }) },
   ] });
   const setup = bench.device.setup.bind(bench.device);
-  const seat = { host, pressed: () => bench.orbit.press(), stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as Screens;
+  const seat = { host, pressed: () => bench.orbit.press(), stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
   bench.device.setup = () => { const base = setup(); return { ...base, services: [...base.services ?? [], offer(screens, seat)] }; };
   t.after(async () => { dispose(); await bench.device.close(); });
   await bench.open();
+  await bench.soon(bench.orbit.part(of.id).start());
   const me = bench.orbit.me;
   let gift: Promise<Asker> | undefined;
   const stop = me.items(asking, ([one]) => { if (one) gift = one.load(); });

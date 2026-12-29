@@ -48,7 +48,7 @@ async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: 
   finally { ended.onabort = null; over.abort(); }
 }
 
-export class Asking implements Omit<Asker, "line"> {
+export class Asking implements Omit<Asker, "line" | "box"> {
   readonly #around: Around;
   readonly #kept: Kept;
   readonly #leaving = new Set<string>();
