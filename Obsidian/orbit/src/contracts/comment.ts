@@ -2,7 +2,7 @@ import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
-import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 
@@ -615,15 +615,15 @@ export const getThread = operation({
   agent: "may",
   name: { zh: "读取讨论", en: "Read a thread" },
   what: {
-    zh: "给出一段讨论的全部评论：作者、回复了哪一条、说的是哪处原文和 revision。读不到的评论会注明原因，不会显示为空。所指的原文用 anchor.get-passage 读取。",
-    en: "Gives every comment of a thread with its author, what it answers, which passage it speaks of and its revision. A comment that can’t be read says why and never looks empty. Read the passages with anchor.get-passage.",
+    zh: "给出所指的原文（评论时读到的和现在的）和全部评论：作者、回复了哪一条、说的是哪处原文、revision。读不到的评论会注明原因，不会显示为空。",
+    en: "Gives the passages, as they were read when they were commented on and as they stand now, and every comment with its author, what it answers, which passage it speaks of and its revision. A comment that can’t be read says why and never looks empty.",
   },
   input: shape({ thread: threadKey, after, most: maybe(whole(1, 200, { zh: "最多几条评论；不写则为 100", en: "How many comments at most; 100 without it" })) }),
   output: shape({
     thread: threadKey,
     ...where,
     resolved: orNull(shape({ by: writer, at: orNull(moment()) })),
-    anchors: list(key("anchor"), mostPassages),
+    passages: list(passageReport, mostPassages, { zh: "所指的原文；整篇笔记或条目没有", en: "The passages it points at; none for a whole note or an item" }),
     revision: text(400, { zh: "写入时作为 expect 传回", en: "Give it back as expect when you write" }),
     comments: list(shape({
       comment: commentKey,

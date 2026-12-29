@@ -18,7 +18,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
+import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
 import type { FileKey } from "./document.ts";
 
 export type { FileKey };
@@ -275,7 +275,7 @@ const passageNow = either(
 );
 export type PassageNow = Of<typeof passageNow>;
 
-const passageReport = shape({
+export const passageReport = shape({
   anchor: key("anchor"),
   file: maybe(orNull(key("file"))),
   was: maybe(orNull(passageWas)),
@@ -385,6 +385,8 @@ export interface Anchors {
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOf(rawText: string): Version;
   locate(file: FileKey, version: Version, read: Evidence): Promise<{ readonly span: Span | null; readonly changed: boolean } | null>;
+  /** The answer of `anchor.get-passage`, for whoever reads what points there. It holds what this reader may see. */
+  report(anchors: readonly AnchorKey[], eye: Eye): Promise<readonly PassageReport[]>;
 }
 
 export const anchors = point<Record<string, never>, Anchors>({
