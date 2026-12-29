@@ -1,5 +1,6 @@
 import { buildFiles, releaseRoot, versionPattern, type BuildFile, type BuildHost, type Release } from "../../../contracts/system-build.ts";
 import type { Net } from "../../../contracts/services.ts";
+import { PRODUCT_NAME } from "../../../kernel/brand.ts";
 import { Refusal } from "../../../kernel/index.ts";
 
 const installers = ["install.sh", "install.ps1", "Install-Orbit.command", "Install-Orbit.cmd", "orbit-installer-macos-linux.zip", "orbit-installer-windows.zip"];
@@ -45,7 +46,7 @@ export async function official(net: Source, version: string | undefined, signal:
   if (raw === undefined) return;
   const d: unknown = JSON.parse(raw);
   exact(d, ["schema", "id", "name", "version", "tag", "minAppVersion", "prerelease", "archive", "pluginFiles", "assets"]);
-  check(d.schema === 1 && d.id === "orbit" && d.name === "Orbit in Obsidian");
+  check(d.schema === 1 && d.id === "orbit" && d.name === PRODUCT_NAME);
   check(typeof d.version === "string" && versionPattern.test(d.version) && (!version || version === d.version));
   check(d.tag === "orbit-v" + d.version && d.prerelease === d.version.includes("-") && (version || !d.prerelease));
   check(typeof d.minAppVersion === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(d.minAppVersion));
