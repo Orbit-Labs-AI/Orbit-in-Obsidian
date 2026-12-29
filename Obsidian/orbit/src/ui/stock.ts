@@ -47,6 +47,8 @@ import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "./parts/page/page.ts";
+import { examples as places } from "./parts/places/examples.ts";
+import { Places } from "./parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "./parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -130,6 +132,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
