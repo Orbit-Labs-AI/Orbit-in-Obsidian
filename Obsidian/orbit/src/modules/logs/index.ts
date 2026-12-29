@@ -5,7 +5,7 @@ import { createStoreHandlers } from "./store.ts";
 export default implement(logsModule, context => {
   const may = (asked: Asked): May => {
     if (asked.operation !== recordIncident && asked.operation !== recordRun) return { yes: true };
-    if (asked.by.agent || asked.via !== "automatic" || asked.by.person !== context.me) {
+    if (asked.by.agent || asked.via !== "module" || asked.by.person !== context.me) {
       return { yes: false, code: "not-allowed", says: recordIncident.refuses["not-allowed"] };
     }
     return { yes: true };

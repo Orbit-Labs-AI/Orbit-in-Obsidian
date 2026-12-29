@@ -4,13 +4,17 @@ import {
   clearIncidents, clearRuns, incidentDays, logLimits, logsModule, recordIncident, recordRun, runs,
 } from "../../../src/contracts/logs.ts";
 import {
-  collection, contract, implement, key, operation, Refusal, shape, text, writes, type Module,
+  collection, contract, implement, key, operation, Refusal, shape, text, writes, type Context, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { clip, normalizeAddress, stripSecrets } from "../../../src/modules/logs/sanitize.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const logs: Module = { of: logsModule, load: () => import("../../../src/modules/logs/index.ts") };
+let own!: Context["own"], neighbour!: Context["own"];
+const logs: Module = { of: logsModule, load: async () => {
+  const { default: start } = await import("../../../src/modules/logs/index.ts");
+  return { default: (context, caller) => { own = context.own; return start(context, caller); } };
+} };
 
 const notesCol = collection({
   id: "demo.notes",
@@ -41,13 +45,10 @@ const demoContract = contract({
 const demo: Module = {
   of: demoContract,
   load: async () => ({
-    default: implement(demoContract, () => ({
-      operations: {
-        createDemoNote(tx, { title }) {
-          return { id: tx.create(notesCol, { title }) };
-        },
-      },
-    })),
+    default: implement(demoContract, context => {
+      neighbour = context.own;
+      return { operations: { createDemoNote: (tx, { title }) => ({ id: tx.create(notesCol, { title }) }) } };
+    }),
   }),
 };
 
@@ -60,11 +61,11 @@ test("logs module is registered in src/modules/index.ts", { tags: ["logs.inciden
   ok(registeredModules.some(entry => entry.of === logsModule));
 });
 
-test("program-only guard allows automatic owner writes, blocks agents/window/cli/others, isolates visibility and never interferes with other modules", { tags: ["logs.incidents", "logs.runs"] }, async () => {
+test("only the module itself writes the log: a press, an agent, the command line, another module and another person are refused, and other modules are left alone", { tags: ["logs.incidents", "logs.runs"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs, demo], "ada");
   const orbit = await device.open();
-  await world.run();
+  await world.finish(orbit.part("demo").start());
 
   const offered = orbit.offered({ person: "ada", agent: { id: "alphaino" } }, "agent");
   for (const op of [recordIncident, recordRun, clearIncidents, clearRuns]) {
@@ -72,34 +73,26 @@ test("program-only guard allows automatic owner writes, blocks agents/window/cli
   }
   strictEqual(offered.some(item => item.id === createDemoNote.id), true);
 
-  await rejects(
-    () => world.finish(orbit.me.call(recordIncident, { kind: "error", where: "sync", code: "offline", message: "no net" })),
-    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
-  );
+  const strangers = [
+    ["the window", orbit.me, "not-allowed"],
+    ["another module", neighbour, "not-allowed"],
+    ["something automatic", orbit.as({ person: "ada" }, "automatic"), "person-only"],
+    ["the command line", orbit.as({ person: "ada" }, "cli"), "person-only"],
+    ["whoever calls himself the module", orbit.as({ person: "ada" }, "module"), "person-only"],
+    ["an agent", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent"), "person-only"],
+    ["an agent that calls itself the module", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "module"), "person-only"],
+    ["another person", orbit.as({ person: "bob" }, "window"), "not-allowed"],
+  ] as const;
+  for (const [who, speaker, code] of strangers) for (const press of [undefined, orbit.press(), orbit.press()]) {
+    const refused = (error: unknown) => error instanceof Refusal && error.code === code;
+    await rejects(() => world.finish(speaker.call(recordIncident, { kind: "error", where: "sync", code: "offline", message: "no net" }, { press })), refused, who);
+    await rejects(() => world.finish(speaker.call(recordRun, {
+      run: "run:r1", request: "request:q1", agent: "alphaino", person: "ada", started: "2026-12-29T03:00:00.000Z", outcome: "running", question: "hello",
+    }, { press })), refused, who);
+  }
+  deepStrictEqual([[...orbit.me.all(incidentDays)].length, [...orbit.me.all(runs)].length], [0, 0]);
 
-  const agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "automatic");
-  await rejects(
-    () => world.finish(agent.call(recordIncident, { kind: "error", where: "sync", code: "offline", message: "no net" })),
-    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
-  );
-
-  const cli = orbit.as({ person: "ada" }, "cli");
-  await rejects(
-    () => world.finish(cli.call(recordRun, {
-      run: "run:r1", request: "request:q1", agent: "alphaino", person: "ada",
-      started: "2026-12-29T03:00:00.000Z", outcome: "running", question: "hello",
-    })),
-    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
-  );
-
-  const bobAuto = orbit.as({ person: "bob" }, "automatic");
-  await rejects(
-    () => world.finish(bobAuto.call(recordIncident, { kind: "error", where: "sync", code: "offline", message: "other" })),
-    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
-  );
-
-  const auto = orbit.as({ person: "ada" }, "automatic");
-  const { out } = await world.finish(auto.call(recordIncident, {
+  const { out } = await world.finish(own.call(recordIncident, {
     at: "2026-12-29T03:05:00.000Z",
     kind: "refused",
     where: "task",
@@ -162,13 +155,12 @@ test("error storm trims oldest entries deterministically and increments dropped 
   const device = new Device(world, [logs], "ada");
   const orbit = await device.open();
   await world.run();
-  const auto = orbit.as({ person: "ada" }, "automatic");
 
   const total = logLimits.incidentsPerDay + 15;
   for (let i = 0; i < total; i++) {
     const sec = String(i % 60).padStart(2, "0");
     const min = String(Math.floor(i / 60)).padStart(2, "0");
-    await world.finish(auto.call(recordIncident, {
+    await world.finish(own.call(recordIncident, {
       at: `2026-12-29T04:${min}:${sec}.000Z`,
       kind: "error",
       where: "sync",
@@ -188,10 +180,10 @@ test("error storm trims oldest entries deterministically and increments dropped 
   strictEqual(codes.has(`err-${total - 1}`), true);
 
   // Identical millisecond bursts produce distinct IDs without overwriting earlier entries.
-  const a = await world.finish(auto.call(recordIncident, {
+  const a = await world.finish(own.call(recordIncident, {
     at: "2026-12-29T05:00:00.000Z", kind: "error", where: "sync", code: "same", message: "dup",
   }));
-  const b = await world.finish(auto.call(recordIncident, {
+  const b = await world.finish(own.call(recordIncident, {
     at: "2026-12-29T05:00:00.000Z", kind: "error", where: "sync", code: "same", message: "dup",
   }));
   strictEqual(a.out.id !== b.out.id, true);
@@ -202,10 +194,9 @@ test("device collection evicts days beyond 14 and survives abrupt kill/reopen on
   const device = new Device(world, [logs], "ada");
   let orbit = await device.open();
   await world.run();
-  const auto = orbit.as({ person: "ada" }, "automatic");
 
   for (let d = 0; d < logLimits.incidentDays + 4; d++) {
-    await world.finish(auto.call(recordIncident, {
+    await world.finish(own.call(recordIncident, {
       at: makeDayIso(d),
       kind: "job",
       where: "search",
@@ -233,13 +224,12 @@ test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs a
   const device = new Device(world, [logs], "ada");
   const orbit = await device.open();
   await world.run();
-  const auto = orbit.as({ person: "ada" }, "automatic");
 
   const tooManyReads = Array.from({ length: logLimits.readRefs + 1 }, (_, i) => ({
     at: `file:Doc-${i}.md`, kind: "note", title: `Doc ${i}`, private: false,
   }));
   await rejects(
-    () => world.finish(auto.call(recordRun, {
+    () => world.finish(own.call(recordRun, {
       run: "run:over", request: "request:over", agent: "alphaino", person: "ada",
       started: "2026-12-29T05:00:00.000Z", outcome: "running", question: "over", read: tooManyReads,
     })),
@@ -253,7 +243,7 @@ test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs a
     private: i === 0,
   }));
 
-  await world.finish(auto.call(recordRun, {
+  await world.finish(own.call(recordRun, {
     run: "run:abc",
     request: "request:req1",
     agent: "alphaino",
@@ -273,7 +263,7 @@ test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs a
   strictEqual(row.read[0]!.title.includes("1234567890"), false);
   strictEqual(row.question.includes("1234567890"), false);
 
-  await world.finish(auto.call(recordRun, {
+  await world.finish(own.call(recordRun, {
     run: "run:abc",
     request: "request:req1",
     agent: "alphaino",
@@ -312,10 +302,10 @@ test("clearIncidents and clearRuns require human press and revisions, isolate ea
 
   const workspaceNote = await world.finish(orbit.me.call(createDemoNote, { title: "Keep me" }));
 
-  await world.finish(auto.call(recordIncident, {
+  await world.finish(own.call(recordIncident, {
     at: "2026-12-29T06:00:00.000Z", kind: "sync", code: "offline", where: "sync", message: "offline",
   }));
-  await world.finish(auto.call(recordRun, {
+  await world.finish(own.call(recordRun, {
     run: "run:r9", request: "request:q9", agent: "alphaino", person: "ada",
     started: "2026-12-29T06:01:00.000Z", outcome: "answered", question: "status",
   }));
@@ -336,7 +326,7 @@ test("clearIncidents and clearRuns require human press and revisions, isolate ea
     (err: unknown) => err instanceof Refusal && err.code === "unseen",
   );
 
-  await world.finish(auto.call(recordIncident, {
+  await world.finish(own.call(recordIncident, {
     at: "2026-12-29T06:02:00.000Z", kind: "error", code: "boom", where: "task", message: "boom",
   }));
   await rejects(

@@ -277,7 +277,7 @@ export const recordIncident = operation({
   feature: "logs.incidents",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "never",
   name: { zh: "记下错误或拒绝", en: "Record an error or refusal" },
   what: { zh: "由程序将模块错误、操作拒绝、后台工作或同步失败记入这台设备的有限日志，不存正文与密钥。", en: "Records a module error, refused operation, job or sync failure in this device's bounded log without note text or secrets." },
   input: shape({
@@ -303,7 +303,7 @@ export const recordRun = operation({
   feature: "logs.runs",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "never",
   name: { zh: "记下 Agent 运行经过", en: "Record an agent run trace" },
   what: { zh: "由程序在 Agent 运行开始、检查点或结束时记下提问摘要、读取来源、写出的修改与耗时，供本人查阅。", en: "Records an agent run's question summary, read sources, written acts and timestamps at start, checkpoint or end." },
   input: shape({
