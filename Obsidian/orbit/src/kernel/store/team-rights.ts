@@ -34,15 +34,19 @@ export const personalRow = ({ role, change }: Pick<TeamWrite, "role" | "change">
 
 const later = (a: string, b: string) => Date.parse(a) > Date.parse(b);
 
+const ownRow = (id: string, person: string) => [person, "me"].includes(id.slice(id.indexOf("@") + 1));
+
+type Proof = Pick<TeamWrite, "local" | "signedBy"> & { readonly here: boolean };
+
 export class TeamRights {
   readonly #rows = new Map<string, Map<string, Entry>>();
   readonly #latest = new Map<ActId, string>();
   #judge: ((write: TeamWrite) => boolean) | undefined;
   readonly #restore: (of: string, id: string, acts: Act[]) => void;
   readonly #order: () => Order;
-  readonly #proof: (act: Act) => Pick<TeamWrite, "local" | "signedBy">;
+  readonly #proof: (act: Act) => Proof;
 
-  constructor(order: () => Order, proof: (act: Act) => Pick<TeamWrite, "local" | "signedBy">, restore: (of: string, id: string, acts: Act[]) => void) {
+  constructor(order: () => Order, proof: (act: Act) => Proof, restore: (of: string, id: string, acts: Act[]) => void) {
     this.#order = order;
     this.#proof = proof;
     this.#restore = restore;
@@ -71,13 +75,14 @@ export class TeamRights {
   }
 
   admit(act: Act, change: Change, role: TeamWrite["role"], table: Table): boolean {
-    if (this.#order().personal.has(act.act) && personalRow({ role, change })) return true;
+    const { here, ...proof } = this.#proof(act);
+    if (personalRow({ role, change }) && (this.#order().personal.has(act.act) || here && ownRow(change.id, act.by.person))) return true;
     const after = this.#after(act);
     this.#latest.set(act.act, after !== undefined && later(after, act.at) ? after : act.at);
     const key = change.in + "/" + change.id;
     let entries = this.#rows.get(key);
     if (!entries) this.#rows.set(key, entries = new Map());
-    const write: TeamWrite = { role, wrote: stampOf(act), ...after !== undefined && { after }, ...this.#proof(act), operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
+    const write: TeamWrite = { role, wrote: stampOf(act), ...after !== undefined && { after }, ...proof, operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
     const accepted = this.#allowed(role === "roster" ? { ...write, previous: table.get(change.id) } : write);
     entries.set(act.act, { act, of: table.of, write, accepted });
     return accepted;

@@ -511,7 +511,7 @@ export class Store {
         const signedBy = this.log.signers.get(act) ?? null;
         const local = act.device === this.device && act.by.person === this.person &&
           (this.log.justWritten.has(act) || signedBy !== null && signedBy === host.keys?.id && this.origin(act));
-        return { local, signedBy };
+        return { local, signedBy, here: act.device === this.device && (this.log.justWritten.has(act) || this.origin(act)) };
       }, (of, id, acts) => {
         const table = this.#tables.get(of);
         if (!table) return;
