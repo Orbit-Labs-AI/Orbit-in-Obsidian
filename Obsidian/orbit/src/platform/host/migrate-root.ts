@@ -13,7 +13,7 @@ interface Access {
   create(relative: string, bytes: Uint8Array, confirm: () => void): Promise<boolean>;
 }
 
-const marker = "migration/orbit-ob/1";
+const marker = "migration/orbit-ob/1", pages = marker + "/verified-pages";
 const conflict = /^private\/conflicts\/([a-zA-Z0-9_-]+)\.json$/;
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -45,13 +45,14 @@ async function* candidates(access: Access) {
 async function identified(path: string, bytes: Uint8Array) {
   const binary = privateFileHash(path);
   if (binary) return await sha256Hex(bytes) === binary;
+  if (logChecksum(path)) {
+    const log = await decodeLog(path, new TextDecoder().decode(bytes), hash);
+    if (!log.acts.length) return "unreadable";
+    return log.warning ? "partial" : true;
+  }
   let text: string;
   try { text = decode.decode(bytes); }
   catch (error) { if (error instanceof TypeError) return false; throw error; }
-  if (logChecksum(path)) {
-    const log = await decodeLog(path, text, hash);
-    return !log.warning && log.acts.length > 0;
-  }
   if (path === "README.md") {
     const normalized = text.replaceAll("\r\n", "\n")
       .replace("所有协作与本机记录。", "所有共享与设备记录。")
@@ -88,25 +89,33 @@ export function rootMigration(access: Access) {
     if (await access.type(source) !== "file") return;
     return decode.decode(await access.read(source));
   }
-  async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean) {
-    if ((await local.read([marker])).has(marker)) return;
-    const collisions: string[] = [];
+  async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean | Promise<boolean>) {
+    const progress = await local.read([marker, pages]);
+    if (progress.has(marker)) return;
+    const done = progress.get(pages);
+    const verified = new Set<string>(Array.isArray(done) ? done : []);
+    const collisions: string[] = [], warned: string[] = [], unreadable: string[] = [];
     let deferred = false;
     for await (const path of candidates(access)) {
       confirm();
+      const page = path === "Tasks.md" || path === "README.md";
+      if (page && verified.has(path)) continue;
       const source = legacyOrbitFolder + path, target = orbitFolder + path;
       if (await access.type(source) !== "file") continue;
       const bytes = await access.read(source);
-      if (!await identified(path, bytes)) continue;
+      const record = await identified(path, bytes);
+      if (!record) continue;
+      if (record === "unreadable") { unreadable.push(path); continue; }
+      if (record === "partial") warned.push(path);
       let type = await destination(access, target);
       if (!type) {
-        if (target.startsWith(privateFolder) && !canCopyPrivate(target)) { deferred = true; continue; }
+        if (target.startsWith(privateFolder) && !await canCopyPrivate(target)) { deferred = true; continue; }
         if (!await access.create(path, bytes, confirm)) type = await destination(access, target);
       }
       if (type && type !== "file" || !sameBytes(await access.read(target), bytes)) {
         if (!type) throw new Error("Orbit could not verify the migrated file");
         collisions.push(path);
-      }
+      } else if (page) verified.add(path);
     }
     confirm();
     if (collisions.length) {
@@ -116,14 +125,23 @@ export function rootMigration(access: Access) {
         zh: `有 ${collisions.length} 个文件冲突，Orbit 已保留两个版本。请对比 ${legacyOrbitFolder}${first} 和 ${orbitFolder}${first}。未覆盖任何文件。`,
       });
     }
-    if (deferred) {
-      tell({
-        en: `Private files remain in ${legacyPrivateFolder}. Exclude both private folders from shared sync and reload Orbit to finish copying them.`,
-        zh: `私密文件仍在 ${legacyPrivateFolder}。请在共享同步中排除新旧两个私密文件夹，再重新加载 Orbit 完成复制。`,
-      });
+    if (warned.length) tell({
+      en: `Orbit found readable records in a damaged log: ${legacyOrbitFolder}${warned[0]}. The original is intact. Check the records before sharing.`,
+      zh: `Orbit 在受损的日志 ${legacyOrbitFolder}${warned[0]} 中找到了可读取的记录。原件已保留，请在共享前核对记录。`,
+    });
+    if (unreadable.length) tell({
+      en: `Orbit could not verify any records in ${legacyOrbitFolder}${unreadable[0]}. The file is unchanged. Restore a readable copy and reload Orbit to retry.`,
+      zh: `Orbit 无法核实 ${legacyOrbitFolder}${unreadable[0]} 中的记录。原文件未改动，请恢复可读取的副本后重新加载 Orbit 重试。`,
+    });
+    if (deferred) tell({
+      en: `Private files remain in ${legacyPrivateFolder}. Check that Git and shared sync exclude both private folders, then reload Orbit on a computer to retry.`,
+      zh: `私密文件仍在 ${legacyPrivateFolder}。请确认 Git 和共享同步都排除了新旧两个私密文件夹，再在电脑上重新加载 Orbit 重试。`,
+    });
+    if (deferred || unreadable.length) {
+      await local.write(new Map([[pages, [...verified]]]));
       return;
     }
-    await local.write(new Map([[marker, { collisions }]]));
+    await local.write(new Map([[marker, { collisions, warned }]]), [pages]);
   }
   return { previousLog, migrateRoot };
 }

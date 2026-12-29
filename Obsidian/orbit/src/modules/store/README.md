@@ -4,7 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 The `store` module surfaces the health, capacity, layout and collection catalog of the unified `Orbit-Ob/` store without modifying `src/kernel/` or `src/platform/`.
 
-On the first upgrade, Orbit copies recognized records to `Orbit-Ob/` and verifies the copies. Originals stay in `Orbit/` as backups. Other notes are untouched. If the destination contains different content, Orbit keeps both versions and tells you where to look. Team Git excludes both `Orbit-Ob/private/` and the old `Orbit/private/`.
+On the first upgrade, Orbit copies recognized records to `Orbit-Ob/` and verifies the copies. Originals stay in `Orbit/` as backups. Other notes are untouched. If the destination contains different content, Orbit keeps both versions and tells you where to look. In a team or Git vault, Orbit waits to copy private files until Git confirms that `Orbit-Ob/private/` and the old `Orbit/private/` are ignored, untracked and absent from history. When the check is unavailable, reload Orbit on a computer after checking the exclusions. Retrying does not replace a guide or task page that has since been regenerated.
+
+If a log is damaged, Orbit reports it, keeps the original and copies the log when it contains verified records. Only complete, verified groups are read. When none can be verified, restore a readable copy and reload Orbit to retry.
 
 ## Operations
 

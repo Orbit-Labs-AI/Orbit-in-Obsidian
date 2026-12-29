@@ -301,12 +301,25 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       (from, to, folder) => git?.renamed(from, to, folder));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
+    const method = options.carrier ?? setup.environment?.carrier;
     if (!provisional && memory.writable()) {
+      let proof: Promise<boolean> | undefined;
+      const excluded = async () => {
+        try {
+          if (space.kind === "solo" && method !== "git" && !await app.vault.adapter.stat(".git")) return true;
+          return await git?.privateFolderProof(signal) === "excluded";
+        } catch {
+          signal.throwIfAborted();
+          return false;
+        }
+      };
       await place.files.migrateRoot(memory.local, tell, () => {
         signal.throwIfAborted();
         if (!memory.writable() || status.paused()) throw new Refusal("read-only", lost);
-      }, path => {
-        if (space.kind === "solo" || !sync.active) return true;
+      }, async path => {
+        proof ??= excluded();
+        if (!await proof) return false;
+        if (space.kind === "solo" || !sync?.active) return true;
         const sharing = sync.carries(path, 1);
         return !sharing.yes && sharing.why === "excluded";
       });
@@ -374,7 +387,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         get keeps() { return storage.keeps; },
         list: (folder, _, also) => storage.list(folder, undefined, also),
       };
-      const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
+      const { carrier } = offline(disk, () => method === "git" ? "git" : "folder");
       const unclaimedProfile = {
         prefix: "",
         other: true as const,
@@ -495,7 +508,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         return files.list(folder, before, also, scan);
       },
     }, time, observe);
-    const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
+    const { carrier } = offline(disk, () => method === "git" ? "git" : "folder");
     const who = { id: current.id, name: current.name ?? (options.language() === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
@@ -509,7 +522,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const called = current.name ?? "";
     const services = memory.writable() ? deviceServices(guardedDevice, { name: deviceName(options.device), form: options.device.form, called }) : [];
     const proof = backupProof(() => syncVault(app), guardedDevice);
-    const method = options.carrier ?? setup.environment?.carrier;
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git) configured.push(offerService(transport, git));
     if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
