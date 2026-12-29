@@ -1,6 +1,7 @@
 import type { DeviceRow, ElsewhereEntry, Here, Place } from "../../contracts/identity.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { fill, type Words } from "../../ui/index.ts";
-import { W } from "./words.ts";
+import { deviceLabel, W } from "./words.ts";
 
 export interface Line {
   readonly row: DeviceRow;
@@ -22,7 +23,7 @@ export interface PageSays {
 const ORDER: readonly DeviceRow["is"][] = ["waiting", "stopped", "this", "mine", "other", "was-mine", "not-mine"];
 
 const listed = (names: readonly string[]): Words => {
-  const said: readonly Words[] = names.map(name => name ? [`“${name}”`, name] : W.someDevice);
+  const said: readonly Words[] = names.map(name => !isOpaqueId(name) ? [`“${name}”`, name] : W.someDevice);
   const [zh, en] = ([0, 1] as const).map(at => [...new Set(said.map(one => one[at]))]) as [string[], string[]];
   const put = (all: string[], comma: string, and: string) => [all.slice(0, -1).join(comma), ...all.slice(-1)].filter(Boolean).join(and);
   return [put(zh, "、", "和"), put(en, ", ", " and ")];
@@ -42,9 +43,9 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
 
   const stepOf = (row: DeviceRow): Words | null => {
     if (paused || !info.code) return null;
-    if (row.removedMe) return fill(W.anewThere, { name: row.name });
-    if (!row.knowsMe) return joined(fill(W.stepThere, { name: row.name, code: info.code }), fill(on.length ? W.thenAsk : W.alsoAllow, { name: row.name, agent: agents }));
-    return places.some(place => place.key === row.source) ? null : fill(W.allowThere, { name: row.name });
+    if (row.removedMe) return fill(W.anewThere, { name: deviceLabel(row.name) });
+    if (!row.knowsMe) return joined(fill(W.stepThere, { name: deviceLabel(row.name), code: info.code }), fill(on.length ? W.thenAsk : W.alsoAllow, { name: deviceLabel(row.name), agent: agents }));
+    return places.some(place => place.key === row.source) ? null : fill(W.allowThere, { name: deviceLabel(row.name) });
   };
   const besideOf = (row: DeviceRow): Words => {
     const code = row.code ?? "", who = listed(row.stoppedBy.map(nameOf));
@@ -59,11 +60,11 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
   };
   const notesOf = (row: DeviceRow): readonly Words[] => {
     const next = row.is === "mine" ? after(row) : undefined;
-    const said = next ? fill(W.newCode, { name: next.name, code: next.code ?? "" }) : row.removedBefore ? W.onlyIfBack : row.is === "waiting" ? fill(W.compareCode, { name: row.name }) : row.is === "mine" ? stepOf(row) : null;
+    const said = next ? fill(W.newCode, { name: deviceLabel(next.name), code: next.code ?? "" }) : row.removedBefore ? W.onlyIfBack : row.is === "waiting" ? fill(W.compareCode, { name: deviceLabel(row.name) }) : row.is === "mine" ? stepOf(row) : null;
     return said ? [said] : [];
   };
   const leftOf = (gone: DeviceRow) => (entry: ElsewhereEntry): Words[] => {
-    const names = { peer: entry.device, name: gone.name };
+    const names = { peer: deviceLabel(entry.device), name: deviceLabel(gone.name) };
     if (entry.state === "lets") return [fill(gone.former ? entry.knowsMe ? W.stillLetsFormer : W.goesOnFormer : entry.knowsMe ? W.stillLets : W.goesOn, names)];
     return entry.state === "unknown" && !gone.former && waiting.some(row => row.source === entry.source) ? [fill(W.notKnown, names)] : [];
   };
@@ -73,7 +74,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
   return {
     lead: rows.length === 1 ? W.onlyYou : joined(
       total === 1 ? W.onThisDevice : fill(W.onDevices, { total }),
-      waiting.length === 0 ? null : waiting.length === 1 ? fill(W.oneAsks, { name: waiting[0]!.name }) : fill(W.manyAsk, { n: waiting.length }),
+      waiting.length === 0 ? null : waiting.length === 1 ? fill(W.oneAsks, { name: deviceLabel(waiting[0]!.name) }) : fill(W.manyAsk, { n: waiting.length }),
     ),
     bars: [
       ...info.stoppedBy.length ? [{ id: "stopped", text: fill(W.stoppedBar, { who: listed(info.stoppedBy) }) } as const] : [],
@@ -87,7 +88,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
         beside: !offered ? null : paused ? W.agentPaused : !answers ? W.agentOff : askers.length ? fill(W.agentAsked, { who: listed(askers.map(row => row.name)) }) : W.agentUnasked,
       };
     }),
-    elsewhere: places.filter(place => askers.some(row => row.source === place.key)).map(place => ({ place, beside: fill(W.elsewhereBeside, { on: place.on }) })),
+    elsewhere: places.filter(place => askers.some(row => row.source === place.key)).map(place => ({ place, beside: fill(W.elsewhereBeside, { on: deviceLabel(place.on) }) })),
     devices: devices.map(row => ({ row, beside: besideOf(row), notes: notesOf(row) })),
     removed: removed.filter(({ row, notes }) => !row.former || notes.length > 0),
     earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, notes: [], linked: row.is !== "not-mine" })),

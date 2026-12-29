@@ -5,6 +5,7 @@ import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../..
 import { device, person } from "../../../../src/platform/host/device.ts";
 import { projection } from "../../../../src/platform/host/storage.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
+import { retry } from "../../../../src/ui/shell/absence.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
 
@@ -70,7 +71,7 @@ export async function start() {
   };
   wear(asked.get("theme") ?? "orbit-light");
   const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? mac.orbit.press() : undefined;
-  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), pressed })]);
+  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), again: module => retry(mac.orbit, module), pressed })]);
   await mac.open();
   const others = new Map<string, Dev>(), all = () => [mac, ...others.values()];
   const the = (name: string) => name === "Mac" ? mac : others.get(name)!;

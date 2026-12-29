@@ -45,7 +45,7 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
-import { W } from "./words.ts";
+import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
 const NAME_LENGTH = 40;
@@ -179,14 +179,14 @@ const IdentityPage = component(
     const removing = (row: DeviceRow) =>
       Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: row.name }),
+          title: fill(W.removeTitle, { name: deviceLabel(row.name) }),
           says: W.removeSays,
           tone: "danger",
           act: {
             label: W.removeConfirm,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: row.name }) });
+              toast(ground, { text: fill(W.removedToast, { name: deviceLabel(row.name) }) });
             },
           },
         })(from),
@@ -232,11 +232,11 @@ const IdentityPage = component(
       }
     };
     const lineOf = ({ row, beside, notes }: Line, info: Here, leads: string | null) => {
-      const acts = actsOf(row, info, row.source === leads);
+      const acts = actsOf(row, info, row.source === leads), name = deviceLabel(row.name, row.is === "this" ? W.thisDevice : W.someDevice);
       return h(
         SettingItemRow,
-        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name: asWritten(row.name), beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
-        acts && h(ActionRow, { label: asWritten(row.name) }, acts),
+        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name, beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
+        acts && h(ActionRow, { label: name }, acts),
       );
     };
 
@@ -322,7 +322,7 @@ const IdentityPage = component(
           page.earlier.map(({ row, beside, linked }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, linking(row.source, linked))),
           silent.map(row => h(
             SettingItemRow,
-            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
+            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
             h(Button, { label: W.remove, onPress: removing(row) }),
           )),
           info.key !== null && h(

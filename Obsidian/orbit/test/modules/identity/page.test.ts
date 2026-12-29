@@ -109,6 +109,18 @@ test("agents elsewhere are named only when one of them may be asked; until then 
   says(line(now, "iPad").notes[0], "想从这里请“iPad”上的 Agent 做事，要先在那里按“开始接受”。", "To ask the agent on iPad from here, first press “Allow requests” there.");
 });
 
+test("an opaque device name stays out of the page without hiding a removal by that device", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
+  const id = "a".repeat(32), [mac, pad] = await seats(t, "Mac", id) as [Seat, Seat];
+  const waiting = await page(mac);
+  await pair(mac, pad);
+  await pad.press(removeDevice, { key: mac.host.key! });
+  await meet(mac, pad);
+  const stopped = await page(mac);
+  assert.deepEqual(stopped.bars.map(({ id }) => id), ["stopped"]);
+  says(stopped.bars[0]!.text, /另一台设备/, /another device/);
+  assert.ok([...all(waiting), ...all(stopped)].every(words => !words.join("").includes(id)));
+});
+
 test("a device that was removed elsewhere shows no step and no switch; once kept, the row of the other device says what alone helps there", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);

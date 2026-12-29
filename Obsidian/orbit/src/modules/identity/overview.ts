@@ -3,7 +3,7 @@ import type { IdentityReads } from "../../contracts/identity.ts";
 import type { Line, Name, Stay } from "../../kernel/index.ts";
 import { asWritten, type Words } from "../../ui/index.ts";
 import { pending, type Unanswered } from "./status.ts";
-import { W } from "./words.ts";
+import { deviceLabel, W } from "./words.ts";
 
 const named = ([zh, en]: Words): Name => ({ zh, en });
 
@@ -17,7 +17,7 @@ export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
           kind: "item",
           id: "identity.this",
           icon: "laptop",
-          name: named(asWritten(info.name)),
+          name: named(deviceLabel(info.name, W.thisDevice)),
           beside: named(W.thisDevice),
           opens: { opens: page, name: named(W.manageDevices) },
         },

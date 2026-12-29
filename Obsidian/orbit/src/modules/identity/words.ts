@@ -1,4 +1,5 @@
-import type { Words } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
+import { asWritten, type Words } from "../../ui/index.ts";
 
 export const W = {
   title: ["身份与设备", "Identity and devices"],
@@ -128,3 +129,5 @@ export const W = {
   statusWaitingOne: ["“{device}”是你的吗？", "Is {device} yours?"],
   statusWaitingMany: ["{n} 台设备等待确认", "{n} devices waiting"],
 } as const satisfies Record<string, Words>;
+
+export const deviceLabel = (name: string, fallback: Words = W.someDevice): Words => isOpaqueId(name) ? fallback : asWritten(name);

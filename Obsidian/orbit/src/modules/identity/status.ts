@@ -2,7 +2,7 @@ import { devices, identityChanged, known } from "../../contracts/identity.ts";
 import type { Card, Here, IdentityReads } from "../../contracts/identity.ts";
 import type { Stay } from "../../kernel/index.ts";
 import { fill, type Words } from "../../ui/index.ts";
-import { W } from "./words.ts";
+import { deviceLabel, W } from "./words.ts";
 
 export type Unanswered = () => readonly Pick<Card, "name" | "person">[];
 
@@ -12,7 +12,7 @@ export function pending(info: Here, unanswered: Unanswered): Words | null {
   if (info.waiting === 0) return null;
   const cards = unanswered(), [only] = cards;
   if (cards.some(card => card.person === info.person)) return W.statusNew;
-  return info.waiting === 1 && only ? fill(W.statusWaitingOne, { device: only.name }) : fill(W.statusWaitingMany, { n: info.waiting });
+  return info.waiting === 1 && only ? fill(W.statusWaitingOne, { device: deviceLabel(only.name) }) : fill(W.statusWaitingMany, { n: info.waiting });
 }
 
 export function drawStatus(

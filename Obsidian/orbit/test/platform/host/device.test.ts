@@ -36,6 +36,41 @@ test("desktop moves on one volume keep the image; a new path and inode require c
   assert.equal((await open("renamed", "vol:2")).image, replacement.image);
 });
 
+test("reusing a device and inode with a newer birth time prompts while legacy dev:ino entries keep working", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
+  const legacy = await open("/vault", "2049:100");
+  await legacy.remember("dev");
+  const upgraded = await open("/vault", "2049:100:1000");
+  assert.equal(upgraded.image, legacy.image);
+  assert.equal(upgraded.offer, undefined);
+  const restored = await open("/vault", "2049:100:2000");
+  assert.notEqual(restored.image, legacy.image);
+  assert.equal(restored.offer?.samePath, true);
+  assert.equal(restored.offer?.from, "/vault");
+  assert.equal(await restored.offer!.accept(), true);
+  const accepted = await open("/vault", "2049:100:2000");
+  assert.equal(accepted.image, legacy.image);
+  assert.equal(accepted.offer, undefined);
+  const declined = await open("/vault", "2049:100:3000");
+  assert.equal(declined.offer?.samePath, true);
+  await declined.offer!.decline();
+  assert.equal((await open("/vault", "2049:100:3000")).image, declined.image);
+  assert.equal((await open("/vault", "2049:100:3000")).offer, undefined);
+  const legacyOther = await register(registry, { folder: "/other", number: "2049:200" }, [], signal);
+  const exactOther = await register(registry, { folder: "/other-new", number: "2049:200:5000" }, [], signal);
+  assert.equal(exactOther.image, legacyOther.image);
+  const another = await open("/vault", "2049:100");
+  assert.notEqual(another.image, legacy.image);
+  assert.notEqual(another.image, declined.image);
+  const seeded = projection();
+  await seeded.write(new Map([["locations", [
+    { folder: "/legacy", number: "2049:300", image: "legacy-img", device: "dev" },
+    { folder: "/exact", number: "2049:300:9000", image: "exact-img", device: "dev" },
+  ]]]));
+  assert.equal((await register(seeded, { folder: "/exact", number: "2049:300:9000" }, ["dev"], signal)).image, "exact-img");
+});
+
 test("after a confirmed phone move the old folder opens as a new device and is told where its drafts went", async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
