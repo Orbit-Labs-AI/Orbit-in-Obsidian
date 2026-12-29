@@ -12,6 +12,7 @@ import { screens } from "../../ui/index.ts";
 import { cast, nothing } from "./ballots.ts";
 import { hourOf } from "./dated.ts";
 import { options } from "./options.ts";
+import type { ProposalReads } from "./proposal.ts";
 import { people } from "./people.ts";
 import { ownerOf, poll, showPoll, type Poll } from "./poll.ts";
 import { answer, links, stateOf, waiting } from "./read.ts";
@@ -77,7 +78,7 @@ function follow(stay: Stay, tell: () => void) {
   return () => { for (const end of stop) end(); };
 }
 
-export function page(context: Context): ItemCode {
+export function page(context: Context, receipts: ProposalReads): ItemCode {
   const team = context.workspace.kind === "team";
   const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
   const watchers = new Map<DecisionKey, Set<() => void>>();
@@ -110,7 +111,9 @@ export function page(context: Context): ItemCode {
         const outcome = current ? current.outcome : standing(row), over = archived || state === "replaced";
         const words = archived ? decisionFields.archived : current && state === "open" ? { zh: "投票中", en: "Voting" } : state === "unanswered" ? { zh: "没有得出结果", en: "No answer has won" } : state === "applied" ? { zh: "已决定并落实", en: "Decided and carried out" } : decisionStates[state];
         const mark = state === "replaced" ? "canceled" : outcome ? "done" : state === "counting" ? "waiting" : "todo";
-        const values = { question, priority: priority === "none" ? null : priority, again, options: row.options, reason: row.reason.length, background: row.background.length, ...facts(row, current, stay, over || gone) };
+        const decider = outcome?.preparedBy && authorOf(stay.wrote(decisions, key, "outcome"))?.person;
+        const preparedBy = decider && stay.say(who.name(decider, stay, outcome!.preparedBy!.agent));
+        const values = { question, ...preparedBy && !over && { preparedBy }, priority: priority === "none" ? null : priority, again, options: row.options, reason: row.reason.length, background: row.background.length, ...facts(row, current, stay, over || gone) };
         const read = async (name: "reason" | "background") => row[name].length ? (gone ? context : stay).text(decisions, key, name) : { text: "", revision };
         const [reason, background] = await Promise.all([state === "open" && !gone && !archived ? { text: "", revision } : read("reason"), read("background")]);
         if (at !== generation || stay.signal.aborted || stay.fate(decisions, key) !== fate) return;
@@ -145,7 +148,7 @@ export function page(context: Context): ItemCode {
       return () => { generation++; stop(); };
     },
     parts: {
-      options: { draw: options(context, who) },
+      options: { draw: options(context, who, receipts) },
       votes: {
         draw: votes(context, who),
         says: (item, stay, show) => told(item as DecisionKey, stay, () => {
@@ -194,7 +197,7 @@ export function page(context: Context): ItemCode {
       return;
     },
     nameOf: (of, value, stay) => {
-      if (of === "hour") return String(value);
+      if (of === "hour" || of === "preparedBy") return String(value);
       return of === "person" || of === "owner" || of === "decider" ? stay.say(who.name(String(value), stay)) : stay.nameOf(String(value));
     },
   };
