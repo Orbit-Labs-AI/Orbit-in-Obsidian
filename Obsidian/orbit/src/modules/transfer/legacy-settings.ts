@@ -112,13 +112,17 @@ function readerOf(option: Setting, line: "team" | "personal", field: string): (r
   };
 }
 
-function unquoteStorage(raw: string): Json {
-  try {
-    const parsed: Json = JSON.parse(raw);
-    return typeof parsed === "string" || typeof parsed === "boolean" || parsed === null ? parsed : raw;
-  } catch {
-    return raw;
+export function oldStorageValue(raw: string | null | undefined): Json | undefined {
+  if (raw == null) return undefined;
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return raw; }
+  if (typeof value === "string") {
+    const inner = value.trim();
+    if (inner.startsWith("{") || inner.startsWith("[")) {
+      try { const parsed: Json = JSON.parse(inner); return parsed === null ? undefined : parsed; } catch { return value; }
+    }
   }
+  return value === null ? undefined : (value as Json);
 }
 
 function fallbackRead(option: Setting, raw: Json): Json | undefined {
@@ -138,16 +142,6 @@ function fallbackRead(option: Setting, raw: Json): Json | undefined {
       return typeof raw === "string" ? archiveOf(raw) : undefined;
     default:
       return undefined;
-  }
-}
-
-function storageObject(raw: string | null | undefined): Record<string, Json> | undefined {
-  if (raw == null) return undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    return plain(value) ? (value as Record<string, Json>) : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -195,10 +189,10 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
   const readLayout = readerOf(settingLayout, input.line, "layout"), readSplit = readerOf(settingLayout, input.line, "splitActive");
   const style = layoutRaw !== undefined ? readLayout(layoutRaw) : undefined;
   let mode: Json | undefined = activeRaw !== undefined ? readSplit(activeRaw) : undefined;
-  const off = input.local["split-explorer-off"] ?? input.local["split-explorer-split-off"];
-  if (input.ids.includes("orbit-split-explorer") && style !== "lists" && off != null) {
-    if (off === '"1"' || off === "1") mode = readSplit(false);
-    else if (off === '"0"' || off === "0") mode = readSplit(true);
+  const off = oldStorageValue(input.local["split-explorer-off"]) ?? oldStorageValue(input.local["split-explorer-split-off"]);
+  if (input.ids.includes("orbit-split-explorer") && style !== "lists" && off !== undefined) {
+    if (off === "1" || off === 1) mode = readSplit(false);
+    else if (off === "0" || off === 0) mode = readSplit(true);
     else throw damaged();
   }
   const chosenLayout = mode === "single" ? mode : style ?? mode;
@@ -220,12 +214,11 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
     put(showIn, live && reading ? "both" : !live && reading ? "reading" : live && !reading ? "preview" : "off");
   }
 
-  const localOffline = input.local[input.line === "team" ? "orbit-tweet-card-offline" : "orbit-cards-offline"]
-    ?? input.local[input.line === "team" ? "orbit-cards-offline" : "orbit-tweet-card-offline"];
+  const localOffline = oldStorageValue(input.local[input.line === "team" ? "orbit-tweet-card-offline" : "orbit-cards-offline"])
+    ?? oldStorageValue(input.local[input.line === "team" ? "orbit-cards-offline" : "orbit-tweet-card-offline"]);
   const readOffline = readerOf(fetchOnline, input.line, "offline");
-  if (localOffline !== undefined && localOffline !== null) {
-    const v = readOffline(unquoteStorage(localOffline));
-    put(fetchOnline, v);
+  if (localOffline !== undefined) {
+    put(fetchOnline, readOffline(localOffline));
   } else {
     const rawOffline = rawField("orbit-tweet-card", "offline");
     if (rawOffline !== undefined) put(fetchOnline, readOffline(rawOffline));
@@ -251,35 +244,42 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
     put(keepOwnAppearance, readAppearance(appearanceRaw as Json));
   }
 
-  const textWidthLocal = input.local["orbit-identity-text-width"] ?? input.local["orbit-text-width"];
-  if (textWidthLocal != null) {
-    const step = parseNoteWidth(unquoteStorage(textWidthLocal));
+  const textWidthLocal = oldStorageValue(input.local["orbit-identity-text-width"]) ?? oldStorageValue(input.local["orbit-text-width"]);
+  if (textWidthLocal !== undefined) {
+    const step = parseNoteWidth(textWidthLocal);
     if (step === null) throw damaged();
     put(settingTextWidthDefault, readerOf(settingTextWidthDefault, input.line, "textWidthDefault")(step));
   }
 
-  const lastLoginRaw = input.local["orbit-projects-last-login"];
-  const lastLogin = lastLoginRaw ? String(unquoteStorage(lastLoginRaw)) : "";
-  const activeLogin = (lastLogin || input.login || "").toLowerCase();
-  const accountKey = (prefix: string): string | undefined => {
-    const keys = Object.keys(input.local).filter(key => key.startsWith(prefix) && input.local[key] != null);
-    return keys.find(key => key.toLowerCase() === prefix + activeLogin) ?? (keys.length === 1 ? keys[0] : undefined);
+  const cleanLogin = (value: string) => value.trim().toLowerCase().replace(/^gh-/, "").replace(/^@/, "");
+  const knownLogin = input.login ? cleanLogin(input.login) : "";
+  const lastLoginValue = oldStorageValue(input.local["orbit-projects-last-login"]);
+  const lastLogin = typeof lastLoginValue === "string" ? cleanLogin(lastLoginValue) : "";
+  const exactLogin = knownLogin && knownLogin !== "me" ? knownLogin : lastLogin;
+  const accountEntry = (prefix: string, unkeyed?: string): Json | undefined => {
+    if (exactLogin) {
+      const wanted = (prefix + exactLogin).toLowerCase();
+      const key = Object.keys(input.local).find(name => name.toLowerCase() === wanted && oldStorageValue(input.local[name]) !== undefined);
+      if (key !== undefined) return oldStorageValue(input.local[key]);
+    }
+    return oldStorageValue(input.local[prefix + "default"]) ?? (unkeyed ? oldStorageValue(input.local[unkeyed]) : undefined);
   };
 
-  const notifyDevice = storageObject(input.local["orbit-notify-device"]);
+  const notifyStored = oldStorageValue(input.local["orbit-notify-device"]);
+  const notifyDevice = plain(notifyStored) ? notifyStored : undefined;
   const openInRaw = own(notifyDevice, "openIn") ?? fieldValue(input.data.get("orbit-notify"), "openIn");
   if (openInRaw !== undefined) put(openNotes, readerOf(openNotes, input.line, "openIn")(openInRaw));
 
-  const apiBaseLocal = input.local["orbit-projects:apiBase"];
-  if (apiBaseLocal != null) put(hostAddress, readerOf(hostAddress, input.line, "apiBase")(unquoteStorage(apiBaseLocal)));
+  const apiBaseLocal = oldStorageValue(input.local["orbit-projects:apiBase"]);
+  if (apiBaseLocal !== undefined) put(hostAddress, readerOf(hostAddress, input.line, "apiBase")(apiBaseLocal));
 
-  const projectDeviceKey = accountKey("orbit-projects:device:");
-  const projectSourceRaw = own(projectDeviceKey ? storageObject(input.local[projectDeviceKey]) : undefined, "source");
+  const projectDevice = accountEntry("orbit-projects:device:");
+  const projectSourceRaw = plain(projectDevice) ? own(projectDevice, "source") : undefined;
   if (projectSourceRaw !== undefined) put(signInWith, readerOf(signInWith, input.line, "source")(projectSourceRaw));
 
-  const resolvedKey = accountKey("orbit-comments-show-resolved:");
-  const resolvedLocal = resolvedKey ? input.local[resolvedKey] : input.local["orbit-comments-show-resolved"] ?? input.local["orbit-personal-comments-show-resolved"];
-  if (resolvedLocal != null) put(showResolved, readerOf(showResolved, input.line, "showResolved")(unquoteStorage(resolvedLocal)));
+  const resolvedLocal = accountEntry("orbit-comments-show-resolved:", "orbit-comments-show-resolved")
+    ?? oldStorageValue(input.local["orbit-personal-comments-show-resolved"]);
+  if (resolvedLocal !== undefined) put(showResolved, readerOf(showResolved, input.line, "showResolved")(resolvedLocal));
 
   const excludedSources: unknown[] = [];
   if (input.data.has("orbit-identity")) excludedSources.push(fieldValue(input.data.get("orbit-identity"), "excludedFolders"));

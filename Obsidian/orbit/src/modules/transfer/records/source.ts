@@ -11,7 +11,7 @@ const oldKindPlaces = new Set([
   "lifecycle.old", "forge.old", "sync.old-conflicts",
 ]);
 const handledOutsideKinds = (path: string) =>
-  placesOf("vault", path).some(place => !("by" in place) || !oldKindPlaces.has(place.by));
+  placesOf("vault", path.replace(/^(?:agent\/)?collaboration\//i, "Collaboration/")).some(place => !("by" in place) || !oldKindPlaces.has(place.by));
 
 const team = /^(?:collaboration|agent\/collaboration|\.orbit-collab)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
 const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/(?:[^/]+\/)?[^/]+\.json$/;
@@ -71,7 +71,9 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   };
   const add = async (entry: Entry, inStore: boolean) => {
     files.push(entry);
-    if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event)) || handledOutsideKinds(entry.path)) return;
+    const placePath = entry.path.replace(/^(?:agent\/)?collaboration\//i, "Collaboration/");
+    if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event) || kind.accepts(placePath, entry.event))
+      || !entry.event && handledOutsideKinds(placePath)) return;
     const words = entry.text ?? await load(entry.path);
     if (words !== undefined) note({ is: "unknown", says: unknown, path: entry.path, words, ...(entry.event && { field: entry.event }) });
   };
