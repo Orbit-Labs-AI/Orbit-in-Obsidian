@@ -51,6 +51,25 @@ test("the guard brings back what vanished here, and sends again what vanished th
   assert.equal(ann.carrier.state.says, null);
 });
 
+test("an older changed file and a restored deletion go to one review; additions carry their blob in both directions", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "one.txt": "one", "two.txt": "two" });
+  const { guard, seen } = asked(file => file.earlier ? "many" : undefined);
+  const a = await s.add("A", { guard: { ...guard, limit: 1 } }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.write("one.txt", "new");
+  await b.remove("two.txt");
+  await b.write("new.txt", "new");
+  await b.now(); await a.now();
+  const added = seen.coming.flat().find(f => f.path === "new.txt");
+  assert.ok(added?.created && added.version);
+  await a.write("one.txt", "one");
+  await a.write("two.txt", "two");
+  await a.now();
+  const back = seen.going.at(-1)!.filter(f => f.earlier);
+  assert.deepEqual(back.map(f => [f.path, !!f.created, f.version?.length]), [["one.txt", false, 40], ["two.txt", true, 40]]);
+  assert.deepEqual([await s.there("one.txt"), await s.there("two.txt")], ["new", null]);
+});
+
 test("the guard is asked in every round, and sees what Orbit itself removed and which version goes", async t => {
   const { add, open, there } = await shared(t, { "Orbit/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
   const { seen, guard } = asked(({ path }) => path.startsWith("Later") ? "unknown" : undefined);
@@ -66,7 +85,7 @@ test("the guard is asked in every round, and sees what Orbit itself removed and 
   await again.now();
   const [first] = seen.going.slice(from) as [Moving[]];
   assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
-    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false }, undefined],
+    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
     [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true }, 40],
     [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
   ]);

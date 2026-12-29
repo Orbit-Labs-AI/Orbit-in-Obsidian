@@ -124,7 +124,7 @@ export class Exchange {
         await this.#plan(signal);
         if (await this.#send(signal)) {
           await this.#bring(signal);
-          if (!this.#apart.size && !this.held.size && !this.waiting) await copy.follow(signal);
+          if (!this.#apart.size && !this.waiting) await copy.follow(signal);
           if (!this.#newLog || ![...this.held.values()].includes("unexpected")) return;
         }
         if (tries === 5) throw new GitError("rejected");
@@ -181,7 +181,7 @@ export class Exchange {
     if (!tip) throw new Trouble("no-branch");
     await copy.verify(signal);
     if (!copy.points.shared) {
-      await copy.begin(tip, signal);
+      await copy.begin(tip, this.#is.folder.files, this.#is.author, signal);
       await this.#begin(signal);
     }
     const { shared } = copy.points, pending = copy.pending;
@@ -308,18 +308,33 @@ export class Exchange {
     const [converted, remote] = await Promise.all([
       repo.converted(list, signal), this.#attributes.size ? repo.converted(list, signal, this.#tip) : [],
     ]);
-    const files = list.map((path): Moving => {
-      const here = folder.files.get(path)?.oid, there = this.#there.get(path), gone = way === "going" ? !here : !there, version = way === "going" ? there : here;
+    for (const path of [...converted, ...remote]) this.held.set(path, "type-off");
+    if (way === "coming") {
+      await this.#objects(list.filter(path => this.#there.has(path)), signal);
+      for (const path of list) {
+        const wait = this.#is.waits(path);
+        if (wait) this.held.set(path, wait);
+      }
+    }
+    const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
+    const earlier = new Set<string>();
+    if (candidates.length > guard.limit) for await (const commit of repo.history(this.#tip, { paths: candidates, signal })) {
+      for (const diff of commit.diffs) for (const { path, before } of diff.changes) if (before === folder.files.get(path)?.oid) earlier.add(path);
+    }
+    const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
+      const here = folder.files.get(path)?.oid, there = this.#there.get(path);
+      const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
       return {
-        path, gone, ignored: this.ignored(path), tracked: !!there,
-        ...(gone && version && { version }), ...(gone && version && copy.removed.get(path) === version && { byOrbit: true as const }),
+        path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
+        ...(version && { version }), ...(arriving && !current && { created: true }),
+        ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
     });
     let turned = false;
     const logs = await this.#logs(files, signal);
     this.#authorized();
     for (const [path, why] of await guard[way](files, signal, logs)) {
-      if (why === "restore") { this.#apart.set(path, null); turned = true; }
+      if (why === "restore") { this.#apart.set(path, way === "going" ? folder.files.get(path)?.oid ?? null : null); turned = true; }
       else this.held.set(path, why);
     }
     for (const path of list) if (!this.held.has(path)) {
@@ -327,10 +342,8 @@ export class Exchange {
       else if (this.ignored(path) === null) this.held.set(path, "unknown");
       else if (this.ignored(path)) this.held.set(path, "excluded");
       else if (way === "going" && guard.privacy(path, false) !== "shared") this.held.set(path, "unknown");
-      else if (converted.has(path)) this.held.set(path, "type-off");
     }
-    for (const path of remote) this.held.set(path, "type-off");
-    this.#decisions.set(way, files.filter(file => file.gone && !this.held.has(file.path)).map(file => file.path));
+    this.#decisions.set(way, files.filter(file => (file.gone || file.earlier) && !this.held.has(file.path)).map(file => file.path));
     return turned;
   }
 
@@ -478,7 +491,7 @@ export class Exchange {
       if (brought.length === 500) port.brought(brought.splice(0), false);
     };
     if (list.length) await copy.check(signal);
-    const wanted = await this.#objects(list.filter(path => this.#there.has(path)), signal);
+    const wanted = list.filter(path => this.#there.has(path));
     for (const path of list) if (!this.#there.has(path)) await land(path, null);
     let at = 0;
     for await (const object of repo.objects(wanted.map(path => ({ oid: this.#there.get(path)! })), { signal })) {
