@@ -122,11 +122,12 @@ export class Margins {
     const beginsAt = state<number | null>(null);
     const cards = derived((): readonly MarginCard[] => {
       const next = begun.value, reacted = reactions.value;
+      const located = rows.value.filter(talk => !isLost(talk))
+        .map(talk => cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
+        .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],
-        ...rows.value.filter(talk => !isLost(talk)).map(talk =>
-          cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }),
-        ),
+        ...located,
       ];
     });
     const openCount = derived(() => rows.value.filter(({ row }) => row.state !== "resolved").length);

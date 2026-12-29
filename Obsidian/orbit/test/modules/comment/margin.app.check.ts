@@ -47,9 +47,8 @@ const setTheme = async (dark: boolean) => {
 };
 const setLanguage = async (lang: "en" | "zh") => {
   await hand.run((next: "en" | "zh") => {
-    const { app } = window as any;
-    const { ui } = app.plugins.plugins.orbit.running;
-    if (ui?.host?.language) ui.host.language.value = next;
+    const plugin = (window as any).app.plugins.plugins.orbit;
+    if (plugin?.shell?.host?.language) plugin.shell.host.language.value = next;
   }, lang);
   await still();
 };
@@ -106,8 +105,10 @@ await walk(session, hand, "comment-margin", async () => {
     await hand.picture("1-wide-light-en");
   }],
   ["press a card to reply and resolve, write a new comment, and find the lost passage without leaving the note", async () => {
-    // Open the first card and post a reply
-    await hand.reach("first margin card", () => document.querySelector(".orbit-margin-brief"));
+    // Open the topmost visible card and post a reply
+    await hand.reach("first margin card", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-brief")]
+      .filter(el => { const r = el.getBoundingClientRect(); return r.top >= 80 && r.bottom <= window.innerHeight - 60; })
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]);
     await until("composer opens inside card", () => Boolean(document.querySelector(".orbit-margin-card[data-open] .orbit-composer .cm-content")));
     await hand.reach("reply composer", () => document.querySelector(".orbit-margin-card[data-open] .orbit-composer .cm-content"));
     await hand.type("Checked against the harbour log.");
@@ -170,7 +171,9 @@ await walk(session, hand, "comment-margin", async () => {
     await still(350);
     assert.equal(await hand.run(() => document.querySelector(".orbit-margin")?.getAttribute("data-as")), "marks");
     await hand.picture("6-390-light-en");
-    await hand.reach("narrow mark opens window", () => document.querySelector(".orbit-margin-mark"));
+    await hand.reach("narrow mark opens window", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-mark")]
+      .filter(el => { const r = el.getBoundingClientRect(); return r.top >= 80 && r.bottom <= window.innerHeight - 60; })
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]);
     await until("dialog opens on narrow pane", () => Boolean(document.querySelector(".orbit-dialog")));
     await hand.key("Escape", "Escape", 27);
   }],
