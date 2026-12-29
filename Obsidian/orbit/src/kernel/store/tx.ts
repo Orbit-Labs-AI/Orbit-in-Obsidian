@@ -291,7 +291,7 @@ export class Tx {
         const rivals = imported.heads.get(field);
         if (!rivals || rivals.length < 2 || paths.some(path => fieldOf(path) === field)) continue;
         const [settled, other] = all.heads(key, field);
-        if (!settled || other || settled.stamp.old || settled.unreadable || !same(settled.value, values[field])) continue;
+        if (!settled || other || settled.stamp.old || settled.unreadable || !same(settled.value, (values as Readonly<Record<string, unknown>>)[field])) continue;
         if (rivals.some(head => !head.unreadable && same(head.value, settled.value))) imported.heads.set(field, [settled]);
       }
     }
