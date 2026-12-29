@@ -1,5 +1,4 @@
 import type { OldRemark, OldSource } from "../contracts/old-records.ts";
-import { digest } from "../kernel/index.ts";
 import { oldLines, plain, timeOf, UUID } from "./old.ts";
 
 export const taskHistory = (path: string) => /^(?:(?:Collaboration|Agent\/collaboration)\/(?:log\/)?(?:packs\/)?history\/.*\.json|Orbit\/data\/history\/.*\.jsonl)$/.test(path);
@@ -15,7 +14,7 @@ function items(rows: unknown) {
   return found;
 }
 
-export async function *oldChanges(source: OldSource): AsyncGenerator<OldChange | OldRemark> {
+export async function *oldChanges(source: OldSource, digest: (words: string) => string): AsyncGenerator<OldChange | OldRemark> {
   const seen = new Set<string>();
   for await (const { path, text } of source.files(taskHistory)) {
     if (path.endsWith(".index.json")) continue;
@@ -31,7 +30,7 @@ export async function *oldChanges(source: OldSource): AsyncGenerator<OldChange |
         const id = digest(words);
         if (seen.has(id)) continue;
         seen.add(id);
-        yield { id, event: value.event, path, task: value.id, device, at: value.at, person: source.person("me"),
+        yield { id, event: value.event, path, task: value.id, device, at: new Date(timeOf(value.at)).toISOString(), person: source.person("me"),
           before: plain(value.before) ? value.before : null, after: plain(value.after) ? value.after : null };
       }
       continue;
@@ -54,7 +53,7 @@ export async function *oldChanges(source: OldSource): AsyncGenerator<OldChange |
       const person = typeof record.actor === "string" ? source.person(record.actor) : null;
       const device = typeof record.observedBy === "string" ? record.observedBy : "";
       for (const task of new Set([...before.keys(), ...after.keys()])) {
-        yield { id: record.id + ":" + task, event: record.action, path, task, device, at: record.at, person,
+        yield { id: record.id + ":" + task, event: record.action, path, task, device, at: new Date(timeOf(record.at)).toISOString(), person,
           before: before.get(task) ?? null, after: after.get(task) ?? null };
       }
     }

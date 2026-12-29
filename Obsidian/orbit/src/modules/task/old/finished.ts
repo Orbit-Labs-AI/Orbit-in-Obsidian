@@ -1,12 +1,12 @@
 import type { OldSource } from "../../../contracts/old-records.ts";
 import type { Task } from "../../../contracts/task.ts";
-import type { Stamp } from "../../../kernel/index.ts";
+import { digest, type Stamp } from "../../../kernel/index.ts";
 import { oldChanges } from "../../../shared/old-history.ts";
 import { timeOf } from "../../../shared/old.ts";
 
 export async function finishedTasks(source: OldSource) {
   const last = new Map<string, { at: string; person: string | null; done: boolean }>();
-  for await (const change of oldChanges(source)) {
+  for await (const change of oldChanges(source, digest)) {
     if (!("task" in change) || change.event === "initial-index" || change.event.endsWith("-intent")) continue;
     const { before, after, at, person, task } = change;
     if (typeof after?.status !== "string" || before?.status === after.status || !before && change.event === "source-observation") continue;

@@ -21,6 +21,27 @@ test("finishing a task and later editing its title have two different days, even
   await device.close();
 });
 
+test("a day without a time in old history cannot make the completed task disappear", { tags: ["task.legacy-records"] }, async t => {
+  const { files, device, orbit, run } = await setup("team-dev23");
+  t.after(() => device.close());
+  const pack = [...files.keys()].find(p => p.includes("/packs/history/") && !p.endsWith(".index.json"))!;
+  files.set(pack, Buffer.from(files.get(pack)!.toString().replace("2026-08-25T10:05:00.000Z", "2026-08-26")));
+  await run();
+  const row = orbit.me.get(tasks, `task:${task}`);
+  equal(row?.status, "done");
+  equal(row?.oldFinish?.at, "2026-08-26T00:00:00.000Z");
+});
+
+test("the first Team layout keeps the positions under Agent/collaboration/boards", { tags: ["graph.positions"] }, async t => {
+  const { files, device, orbit, run } = await setup("team-dev23", undefined, "linwei", false, ["board", "graph"]);
+  t.after(() => device.close());
+  const path = [...files.keys()].find(p => p.includes("/boards/default/"))!;
+  files.set(path.replace("Collaboration/state/", "Agent/collaboration/"), files.get(path)!);
+  files.delete(path);
+  await run();
+  equal([...orbit.me.all(places)].length, 3);
+});
+
 for (const [store, id, x] of [["team-dev23", "30000000-0000-4000-8000-000000000001", 120], ["personal-0.0.12", "80000000-0000-4000-8000-000000000001", 100]] as const) {
   test(store + " reads each card at the latest move and never takes the index for a second move", { tags: ["graph.positions"] }, async () => {
     const { files, orbit, device, run } = await setup(store, undefined, "linwei", false, ["board", "graph"]);

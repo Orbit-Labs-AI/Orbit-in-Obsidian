@@ -1,3 +1,4 @@
+import { statusStamp } from "./old/finished.ts";
 import { classifyHold, holdLine, type Found, type WaitingSource } from "../../contracts/inbox.ts";
 import type { ItemCode } from "../../contracts/detail.ts";
 import { nameOfAssignee, priorities, tasks, updateTask, type Task, type TaskKey } from "../../contracts/task.ts";
@@ -117,7 +118,8 @@ export const progressTasks = (work: Work): WaitingSource => ({
       const { held } = rights(context, look, look.by, row);
       const where = row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null;
       if (row.status === "done") {
-        const stamp = look.wrote(tasks, row.key, "status") ?? row.$.last;
+        const stamp = statusStamp(row, look.wrote(tasks, row.key, "status") ?? row.$.last);
+        if (!stamp) continue;
         const author = authorOf(stamp), agent = author?.agent?.id ?? null;
         const mine = samePerson(row.$.made, me) || acceptorOf(held) === me || held.assignees.some(one => one.to === "person" && one.person === me);
         if (!solo && !mine) continue;

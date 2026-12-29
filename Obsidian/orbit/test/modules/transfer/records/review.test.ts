@@ -34,6 +34,37 @@ test("a review follows the decision's page, not its copied green line; each vote
   await device.close();
 });
 
+test("a Personal note awaiting review needs no additional property and stays private on import", { tags: ["review.legacy"] }, async t => {
+  const { files, device, orbit, run } = await setup("personal-0.0.12", undefined, "me", false, all);
+  t.after(() => device.close());
+  files.set("Waiting.md", Buffer.from("---\nstatus: review\n---\n"));
+  await run();
+  const row = [...orbit.me.all(reviews)].find(one => one.file === "file:Waiting.md");
+  ok(row);
+  equal(row.$.private, true);
+  equal(evaluateReview(row).state, "waiting");
+});
+
+for (const closed of [false, true]) {
+  test(closed ? "changing today's reviewer does not erase an earlier authorized ballot" : "a request for changes holds even if the close has not arrived", { tags: ["review.legacy"] }, async t => {
+    const { files, device, orbit, run } = await setup("team-dev23", undefined, "linwei", false, all);
+    t.after(() => device.close());
+    files.set("Docs/Book.md", Buffer.from(closed ? tagged.replace("[bob]", "[alice]") : tagged));
+    const common = { schema: 1, at, actor: "bob", parents: [] };
+    const events = [
+      { ...common, at: start, id: "ask", entity: "decision", entityId: id, patch: { title: "审阅：Book", rationale: "审阅 [[Docs/Book|Book]]", eligible: ["bob"], status: "open", options: [{ id: "approve" }, { id: "revise" }], allowOther: false } },
+      { ...common, id: "vote", entity: "ballot", entityId: id + "--bob", patch: { decisionId: id, choices: [closed ? "approve" : "revise"] } },
+      ...closed ? [{ ...common, id: "close", entity: "decision", entityId: id, parents: ["ask"], patch: { status: "closed", outcome: "approve" } }] : [],
+    ];
+    files.set("Collaboration/log/packs/events/round.json", Buffer.from(JSON.stringify({ schema: 1, events })));
+    await run();
+    const [row] = [...orbit.me.all(reviews)];
+    ok(row);
+    deepStrictEqual([row.decisions[0]?.kind, row.decisions[0]?.by, row.decisions[0]?.at], [closed ? "approve" : "send-back", "bob", at]);
+    deepStrictEqual(row.asked, [closed ? "alice" : "bob"]);
+  });
+}
+
 test("a ballot by a non-reviewer cannot back a green line", { tags: ["review.legacy"] }, async () => {
   const { files, device, orbit, run } = await setup("team-dev23", undefined, "linwei", false, all);
   files.set("Docs/Book.md", Buffer.from(tagged));

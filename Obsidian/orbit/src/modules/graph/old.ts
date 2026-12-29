@@ -2,7 +2,7 @@ import { cardOf, graphLimits, oldPlaceWriter, type places } from "../../contract
 import type { OldKind, Reading } from "../../contracts/old-records.ts";
 import { oldLines, plain, timeOf, UUID } from "../../shared/old.ts";
 
-const board = /^(?:Collaboration\/state\/boards\/default\/([a-z\d-]+)|Orbit\/data\/state\/whiteboard)--([\da-f-]+)\.jsonl$/i;
+const board = /^(?:(?:Collaboration\/state|Agent\/collaboration|Collaboration)\/boards\/default\/([a-z\d-]+)|Orbit\/data\/state\/whiteboard)--([\da-f-]+)\.jsonl$/i;
 const bad = { zh: "无法读取旧白板上的卡片位置。", en: "This card position on the old canvas could not be read." };
 type Move = { x: number; y: number; at: string; path: string; person: string | null };
 function newer(next: Move, last: Move, until: number) {

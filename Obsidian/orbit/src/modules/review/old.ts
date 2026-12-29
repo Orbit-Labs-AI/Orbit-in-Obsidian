@@ -1,5 +1,5 @@
 import type { OldKind, OldSource, Reading } from "../../contracts/old-records.ts";
-import { oldLineIn, oldReviewWriter, reviewKeyOf, reviewLimits, type ReviewDecision, type ReviewRequest, type reviews } from "../../contracts/review.ts";
+import { oldLineIn, oldReviewWriter, reviewKeyOf, reviewLimits, type ReviewDecision, type ReviewRequest, reviews } from "../../contracts/review.ts";
 import { digest, type Key } from "../../kernel/index.ts";
 import { readYaml } from "../../shared/markdown/yaml-read.ts";
 import { plain, timeOf, UUID } from "../../shared/old.ts";
@@ -21,46 +21,56 @@ function entry(seed: string, round: number, by: string, at: string) {
   return { id: digest(seed), by, at, round, version: "", versionAt: 0 };
 }
 
-function journal(source: OldSource, file: Key<"file">, group: OldEvent[], ballots: Map<string, OldEvent[]>, asked: string[]): Steps | null {
+function journal(source: OldSource, file: Key<"file">, group: OldEvent[], ballots: Map<string, OldEvent[]>): Steps | null {
   const state = oldVersions(group), first = state?.roots[0], root = first?.patch;
   if (!state || state.roots.length !== 1 || state.conflicts.size || !first || !root || group.some(e => !date(e.at)) ||
     typeof root.title !== "string" || !root.title.startsWith("审阅：") || root.allowOther !== false ||
     !Array.isArray(root.options) || root.options.map(o => plain(o) && o.id).join(",") !== "approve,revise" || typeof root.rationale !== "string") return null;
   const link = /^审阅 \[\[([^|\]]+)(?:\|[^\]]*)?\]\](?: · round:(\d+):(pending|revised):\S*)?/.exec(root.rationale);
   if (!link || source.file(link[1]!.replace(/\.md$/i, "") + ".md", first.at) !== file) return null;
-  const eligible = people(source, root.eligible);
-  let round = Number(link[2] ?? 1);
+  const names = new Set(group.flatMap(e => Array.isArray(e.patch.eligible) ? e.patch.eligible : []));
+  let eligible = people(source, root.eligible), round = Number(link[2] ?? 1);
   if (!Number.isSafeInteger(round) || round < 1 || round > 100_000 || !eligible.length) return null;
-  const votes: OldEvent[] = [];
-  for (const name of Array.isArray(root.eligible) ? root.eligible : []) {
-    if (typeof name !== "string" || !asked.includes(source.person(name) ?? "")) continue;
-    const key = first.entityId + "--" + name, history = ballots.get(key);
-    if (!history) continue;
+  const votes = new Map<string, OldEvent[]>();
+  for (const name of names) {
+    if (typeof name !== "string") continue;
+    const person = source.person(name), history = ballots.get(first.entityId + "--" + name);
+    if (!person || !history) continue;
     const ballot = oldVersions(history);
     if (!ballot || ballot.conflicts.size || ballot.values.decisionId !== first.entityId ||
       history.some(e => e.actor !== name || !date(e.at) || e.patch.decisionId !== undefined && e.patch.decisionId !== first.entityId)) return null;
-    votes.push(...history.filter(e => e.patch.withdrawn || e.patch.choices));
+    votes.set(person, history.filter(e => e.patch.withdrawn || e.patch.choices).sort((a, b) => timeOf(b.at) - timeOf(a.at) || a.id.localeCompare(b.id)));
   }
   const requests: ReviewRequest[] = [], decisions: ReviewDecision[] = [];
-  const ordered = group.toSorted((a, b) => timeOf(a.at) - timeOf(b.at) || a.id.localeCompare(b.id));
+  function answer(by: string, choice: "approve" | "revise", until?: string) {
+    const since = requests.at(-1)?.at;
+    if (!since || !eligible.includes(by)) return false;
+    const vote = votes.get(by)?.find(e => date(e.at) >= since && (!until || date(e.at) <= until));
+    if (!vote || vote.patch.withdrawn || !Array.isArray(vote.patch.choices) || vote.patch.choices.length !== 1 || vote.patch.choices[0] !== choice) return false;
+    decisions.push({ ...entry(vote.id, round, by, date(vote.at)), kind: choice === "approve" ? "approve" : "send-back", reason: "", supersedes: [] });
+    return true;
+  }
+  function outstanding(until?: string) {
+    if (decisions.at(-1)?.round !== round) for (const person of eligible) answer(person, "revise", until);
+  }
+  const ordered = group.toSorted((a, b) => a === first ? -1 : b === first ? 1 : timeOf(a.at) - timeOf(b.at) || a.id.localeCompare(b.id));
   for (const step of ordered) {
     const at = date(step.at), by = step.actor && source.person(step.actor);
-    if (!at || !by) return null;
+    if (!by) return null;
+    if (step !== first && step.patch.status === "open") outstanding(at);
+    if (step.patch.eligible !== undefined) eligible = people(source, step.patch.eligible);
     if (step === first || step.patch.status === "open") {
       const prior = decisions.at(-1);
       if (step !== first && prior?.round !== round) continue;
-      if (step !== first) round++;
+      if (step !== first && ++round > 100_000) return null;
       const revise = step === first ? link[3] === "revised" : prior?.kind === "send-back";
       requests.push({ ...entry(step.id, round, by, at), kind: revise ? "revise" : step === first ? "submit" : "reopen", agent: null, note: "" });
     } else if (step.patch.status === "closed") {
-      const choice = step.patch.outcome, since = requests.at(-1)?.at;
-      if (!since || choice !== "approve" && choice !== "revise" || !eligible.includes(by) || !asked.includes(by)) return null;
-      const vote = votes.filter(e => e.actor === step.actor && date(e.at) >= since && date(e.at) <= at)
-        .sort((a, b) => timeOf(b.at) - timeOf(a.at) || a.id.localeCompare(b.id))[0];
-      if (!vote || vote.patch.withdrawn || !Array.isArray(vote.patch.choices) || vote.patch.choices.length !== 1 || vote.patch.choices[0] !== choice) return null;
-      decisions.push({ ...entry(vote.id, round, by, date(vote.at)), kind: choice === "approve" ? "approve" : "send-back", reason: "", supersedes: [] });
+      const choice = step.patch.outcome;
+      if (choice !== "approve" && choice !== "revise" || !answer(by, choice, at)) return null;
     }
   }
+  outstanding();
   return { requests, decisions };
 }
 
@@ -81,33 +91,40 @@ function fromNote(source: OldSource, props: Record<string, unknown>, line: strin
   return { requests: [], decisions: [{ ...entry("verdict", round, by, at), kind: state === "approved" ? "approve" : "send-back", reason: "", supersedes: [] }] };
 }
 
+export const takeReview: typeof oldReviewWriter.take = (tx, item) => {
+  const key = reviews.key.review.check(item.key, "key"), here = tx.visible.get(reviews, key) ?? tx.visible.deleted(reviews, key);
+  if (here && (!here.$.made.old || !here.$.last.old)) return "review";
+  return oldReviewWriter.take(tx, item);
+};
+
 export const oldReviews: OldKind<typeof reviews> = {
   feature: "review.legacy", writer: oldReviewWriter,
   accepts: (_, event) => event === "decision",
   inspects: (path, event) => event === "ballot" || note(path, event),
   personalNote: text => {
     const header = properties.exec(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"))?.[1];
-    return !!header && /^orbit_review:/m.test(header) && !/^(?:orbit_reviewers|Reviewer):/m.test(header);
+    return !!header && /^(?:orbit_review:|status:.*review)/m.test(header) && !/^(?:orbit_reviewers|Reviewer):/m.test(header);
   },
   async *read(source): AsyncGenerator<Reading<typeof reviews>> {
     const decisions = await histories(source, "decision"), ballots = await histories(source, "ballot");
     for await (const { path, text } of source.files(note)) {
-      if (!text.includes("orbit_review") && !text.includes("Agent 撰写")) continue;
+      if (!text.includes("orbit_review") && !text.includes("Agent 撰写") && !(source.edition === "personal" && /^status:.*review/m.test(text))) continue;
       const raw = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), header = properties.exec(raw)?.[1];
       const props = header ? readYaml(header).values : {}, where = oldLineIn(raw), line = where ? raw.slice(where.from, where.to) : "";
-      const problem = { unread: true, remark: { is: "damaged", says: unread, path, words: text } };
+      const mine = source.edition === "personal" || source.private(path);
+      const problem = { private: mine, unread: true, remark: { is: "damaged", says: unread, path, words: text } };
       if (!props) { yield problem; continue; }
       const solo = source.edition === "personal", legacy = props.origin === "agent" && Object.hasOwn(props, "orbit_reviewers");
-      if (solo ? !props.orbit_review : !legacy && !line) continue;
+      if (solo ? !props.orbit_review && props.status !== "review" : !legacy && !line) continue;
       const asked = solo ? [] : people(source, props.Reviewer ?? props.orbit_reviewers);
       const id = /\|orbit-review-([0-9a-f-]+)/i.exec(line)?.[1] ?? (legacy ? props.orbit_review_decision : undefined);
       const file = source.file(path, "");
       if (!file || !solo && !asked.length || asked.length > reviewLimits.people) { yield problem; continue; }
-      const steps = id ? typeof id === "string" && UUID.test(id) && journal(source, file, decisions.get(id) ?? [], ballots, asked)
+      const steps = id ? typeof id === "string" && UUID.test(id) && journal(source, file, decisions.get(id) ?? [], ballots)
         : fromNote(source, props, line, asked, legacy);
       if (!steps || steps.requests.length > reviewLimits.entries || steps.decisions.length > reviewLimits.entries) { yield problem; continue; }
       const last = [...steps.requests, ...steps.decisions].sort((a, b) => b.at.localeCompare(a.at))[0];
-      yield { key: reviewKeyOf(file), private: source.private(path), record: {
+      yield { key: reviewKeyOf(file), private: mine, record: {
         from: source.edition + ":review", place: path, ...(last?.at && { at: last.at }), ...(last?.by && { by: { person: last.by } }),
         values: { file, ...steps, asked, enough: "one" },
       } };
