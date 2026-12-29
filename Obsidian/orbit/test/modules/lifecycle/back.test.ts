@@ -39,7 +39,7 @@ function makeMemoryCopies(vault: VaultFiles, options: { readonly maxBytes?: numb
 
 class LifecycleDevice extends VaultDevice {
   readonly #extra: Partial<Setup>;
-  readonly #makeCopies: boolean;
+  readonly #copies: Copies | undefined;
   readonly #ownWays?: OwnWays | undefined;
   constructor(
     world: World,
@@ -48,13 +48,13 @@ class LifecycleDevice extends VaultDevice {
   ) {
     super(world, mods);
     this.#extra = options.setup ?? {};
-    this.#makeCopies = options.withCopies ?? true;
+    this.#copies = options.withCopies === false ? undefined : makeMemoryCopies(this.vault);
     this.#ownWays = options.ownWays;
   }
   override setup(): Setup {
     const base = super.setup();
     const extraServices = [
-      ...(this.#makeCopies ? [offer(copies, makeMemoryCopies(this.vault))] : []),
+      ...(this.#copies ? [offer(copies, this.#copies)] : []),
       ...(this.#ownWays ? [offer(ownWays, this.#ownWays)] : []),
       ...(this.#extra.services ?? []),
     ];
@@ -202,6 +202,61 @@ test("a delete receipt exists before trash and retries merge copies without savi
   await world.run();
   assert.equal(vault.textOf("Plans/One.md"), "One");
   assert.equal(vault.textOf("Plans/Two.md"), "Two");
+});
+
+test("power loss immediately after trash still lets undo find the kept bytes", { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(914);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const path = "Plans/Approved.md";
+  dev.vault.seed(path, "recover me");
+  const { me } = await dev.open();
+  const preview = (await world.finish(me.call(impact, { action: "delete", path }))).out;
+  const trash = dev.vault.service.trash;
+  dev.vault.service.trash = async path => {
+    await trash(path);
+    dev.cut("power");
+    return new Promise<void>(() => {});
+  };
+  const { act, out: { tickets: [ticket] } } = await world.finish(me.call(deleteNote, { path, stamp: preview.stamp }, { expect: preview.expect }));
+  assert.equal(dev.vault.has(path), false);
+  dev.vault.service.trash = trash;
+  const after = await dev.open();
+  await world.finish(after.part("lifecycle").start());
+  assert.equal(after.me.get(copied, ticket!)?.files[0]?.path, path);
+  await world.finish(after.me.call(undo, { act }, { press: after.press() }));
+  assert.equal(dev.vault.textOf(path), "recover me");
+  assert.equal(after.me.get(outcomes, ticket!)?.state, "returned");
+});
+
+test("a power cut after the first sibling moves replays the other selected return without another approval", { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(915);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  vault.seedFolder("Plans");
+  for (const name of ["One", "Two", "Three"]) vault.seed("Plans/" + name + ".md", name);
+  const { me } = await dev.open();
+  const page = (await world.finish(me.call(impact, { action: "archive", path: "Plans" }))).out;
+  const { out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path: "Plans", stamp: page.stamp }, { expect: page.expect }));
+  const paths = ["Archive/Plans/One.md", "Archive/Plans/Two.md"];
+  const preview = (await world.finish(me.call(impact, { action: "restore", paths }))).out;
+  const move = vault.service.move;
+  vault.service.move = async (from, to, options) => {
+    await move(from, to, options);
+    dev.cut("power");
+    return new Promise<boolean>(() => {});
+  };
+  await world.finish(me.call(restoreNote, { paths, stamp: preview.stamp }, { expect: preview.expect }));
+  assert.equal(vault.textOf("Plans/One.md"), "One");
+  assert.equal(vault.has("Plans/Two.md"), false);
+  vault.service.move = move;
+  const after = await dev.open();
+  await world.finish(after.part("lifecycle").start());
+  await world.run();
+  assert.equal(vault.textOf("Plans/Two.md"), "Two");
+  assert.equal(vault.textOf("Archive/Plans/Three.md"), "Three");
+  assert.deepEqual([...after.me.get(outcomes, ticket!)!.back].sort(), ["Plans/One.md", "Plans/Two.md"]);
 });
 
 test("delete preview binds the actual trash setting and warns before a copy cannot fit", { tags: ["lifecycle.delete", "lifecycle.preview-impact"] }, async t => {
