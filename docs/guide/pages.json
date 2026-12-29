@@ -433,7 +433,8 @@
             "system"
           ],
           "owns": [
-            "system.diagnostics-log"
+            "system.diagnostics-log",
+            "logs.report"
           ],
           "says": "What a report holds, that no text of a note is in it, how to read it before it is sent, and where it goes."
         }
@@ -2839,7 +2840,8 @@
           ],
           "owns": [
             "activity.timeline",
-            "activity.filters"
+            "activity.filters",
+            "logs.acts"
           ]
         },
         {
@@ -2878,7 +2880,9 @@
             "logs"
           ],
           "owns": [
-            "agent.activity-credit"
+            "agent.activity-credit",
+            "logs.runs",
+            "logs.state"
           ]
         }
       ]
@@ -4773,6 +4777,7 @@
         "comment.agent-write",
         "editor.find-drafts",
         "genui.skill",
+        "logs.agent-read",
         "mention.places",
         "review.list",
         "search.agent-find",
