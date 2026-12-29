@@ -156,6 +156,7 @@ test("a saved Reading view tick counts while a second pane still has the same li
   one.bridge.emit(pageChanged, { path, before, after, saved: true, origin: { is: "other" } });
   await one.world.run();
   assert.equal(me.get(tasks, task)!.status, "in-review");
+  assert.equal(now(), before, "never echo the saved tick through a stale pane");
 });
 
 test("an outside writer wins a race with promotion; the new words are not claimed by the task", { tags: ["task.minimal-rewrite"] }, async () => {
