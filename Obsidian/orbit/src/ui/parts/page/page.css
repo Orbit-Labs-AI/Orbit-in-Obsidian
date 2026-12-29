@@ -175,7 +175,7 @@
   /* How many wait stands behind the sign, and behind its word where that has room. */
   .orbit-page-count {
     inset-inline-end: 6px;
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
     font-size: var(--orbit-side);
     font-weight: 600;
     pointer-events: none;
