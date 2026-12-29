@@ -375,3 +375,85 @@ it("random block and flow list reorders keep exact comments on the matching item
     assert.equal(loss.text, input);
   }
 });
+
+it("6,150 review edits: a changed value, name, order or list never takes a neighbor or a comment", () => {
+  const set = (key: string, value: YamlValue): YamlOperation => ({ kind: "set", key, value });
+  const rename = (from: string, to: string): YamlOperation => ({ kind: "rename", from, to });
+  let total = 0, accepted = 0;
+  function exercise(source: string, operations: YamlOperation[], keep = "") {
+    total++;
+    const eol = source.includes("\r\n") ? "\r\n" : "\n";
+    const body = ["# Body", "---", "Keep"].join(eol);
+    const input = ["---", source, "---", body].join(eol);
+    const before = readYaml(source);
+    const result = editYaml(input, operations);
+    if (!result.ok) {
+      assert.equal(result.text, input);
+      assert.equal(result.changed, false);
+      return;
+    }
+    accepted++;
+    assert.ok(before.ok);
+    const keys = [...before.keys], values = Object.assign(Object.create(null) as Record<string, YamlValue>, before.values);
+    for (const op of operations) applyExpectedOp(keys, values, op);
+    const after = observed(result.text);
+    assert.deepEqual(after.keys, keys);
+    assert.deepEqual(after.values, values);
+    assert.deepEqual(result.values, values);
+    assert.equal(result.changed, result.text !== input);
+    assert.deepEqual(comments(result.text), comments(input));
+    if (isDeepStrictEqual(before.values, values) && isDeepStrictEqual(before.keys, keys)) assert.equal(result.text, input);
+    if (keep) assert.ok(result.text.includes(keep), JSON.stringify([input, operations, result.text]));
+    checkBody(result.text, "", eol, body);
+  }
+
+  const forms = [
+    "", "  ", " null", " 0007", " -0.0", " yes", ' "no"', ' "日期：may"', ' "[[Page#Title]]"', ' "hello\\nworld"',
+    " { c: 0, d: 4 }", " [a, b]", " []", " |-\n  text", " |+\n  keep\n", " >\n  A\n  B", "\n- a\n- b",
+    "\n  - a #M4\n  - b #M5", "\n  k: abc\n  l: [a,b]", " [a, #M6\n  b]", " #M7\n  - a\n  - b", "\n  #M8",
+    " &row apple", " &row [1, 2]", " !!str true", " 9.1234567890123456789", " 0o12", " 2026-03-24", " >- #M9\n  name", " [a, b,]",
+  ];
+  const gaps = ["\n", " \n\n", " #M1\n#M2\n", "\n#M3\n\n", "\n  #M10\n\n", "  #M11  \r\n\r\n"];
+  for (const form of forms) for (const gap of gaps) for (const key of ["item", '"it\\u0065m"', "'item'"]) {
+    const eol = key.startsWith('"') ? "\r\n" : "\n";
+    const marked = key.startsWith("'");
+    const tail = 'iTem: "01"  #M90' + eol + "item2: 004 #M91" + (marked ? eol : "");
+    const source = ((marked ? "#M0\n" : "") + key + ":" + form + gap).replace(/\r?\n/g, eol) + tail;
+    const before = readYaml(source);
+    assert.ok(before.ok);
+    const operations: YamlOperation[][] = [
+      [set("item", "mint")], [set("item", "---\n...\n")], [rename("item", "项")],
+      [set("item2", 6), set("item", false)], [{ kind: "set", key: "added", value: 3, after: "item" }],
+      [{ kind: "order", order: ["item2", "iTem", "item"] }], [set("item", ["a", "b", "c"])], [{ kind: "remove", key: "item" }],
+      [rename("item", "itEm"), { kind: "set", key: "item", value: 1, before: "itEm" }], [set("item", before.values.item!)],
+    ];
+    for (const ops of operations) {
+      const untouched = !ops.some(op => op.kind === "order" || (op.kind === "set" && op.key === "item2"));
+      exercise(source, ops, untouched ? tail : "");
+    }
+  }
+  const keys = [
+    "1", "01", "0x1", "true", "TRUE", "null", '""', "~", "12:30", "2026-01-02", "!!str 04", "1.0", "1e2", "0o12", "---",
+    "...", "--", "?mark", "“a”", "✨", "__proto__", "constructor", "valueOf", "<<", "x", '"x "', "x:more", "X", "é", "é", "'\\n'", "'---'",
+  ];
+  for (const k of keys) for (const p of ["x", "1", "null", "true", "10", "---", "__proto__"]) {
+    const source = k + ": stone\n" + p + ": wood\nz: 2";
+    exercise(source, [set("z", 9)]);
+    exercise(source, [rename("z", "zz"), set("z", 0)]);
+    exercise(source, [{ kind: "order", order: ["z"] }]);
+  }
+  const values = [
+    "---", "...", "\n---\n", "text\n---\nnext", "\r---\r", "dash\u2028---\u2028", "\ufeff---", "\n", "\n\n",
+    -0, 0, -1.3e-9, "\u0000", "\ud800", "[[path]]", "x\u0085x", { sub: ["---"] }, ["a\nb", "---"],
+  ];
+  for (const v of values) for (const source of ["k: 0\np: yes", "{k: 0, p: yes}", "k: abc\n", 'k: "\\n"\np: yes']) {
+    exercise(source, [set("k", v)]);
+  }
+  for (const tags of [["a", "b"], ["a", "b", "c"], ["a", "b", "a", "c"]]) {
+    const source = "tags:\n" + tags.map((v, i) => "  - " + v + " #M" + i).join("\n") + "\nz: 9";
+    exercise(source, [set("tags", tags.toReversed())]);
+    exercise(source, [set("tags", tags.toReversed()), set("tags", tags)]);
+  }
+  assert.equal(total, 6150);
+  assert.ok(accepted > total / 2, String(accepted));
+});
