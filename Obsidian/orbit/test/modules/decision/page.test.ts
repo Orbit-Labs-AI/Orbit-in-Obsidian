@@ -119,9 +119,9 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await until(() => document.activeElement?.matches("textarea") === true);
     await screen.type("It takes the colours better.");
     await press("Add the reason");
+    await shows("“Which paper for the cover?” The reason is written down");
     await until((key: DecisionKey) => votes.row(key).reason.length > 0, key);
     await shows("It takes the colours better.");
-    await shows("“Which paper for the cover?” The reason is written down");
     await picture("decided-1100");
   }));
 
