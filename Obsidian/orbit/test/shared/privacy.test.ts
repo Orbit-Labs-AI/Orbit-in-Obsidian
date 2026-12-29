@@ -54,10 +54,11 @@ test("classifyTarget allows shared only with confirmed solo workspace and regist
   assert.equal(classifyTarget(solo, reg, unknownKey), "unknown");
   assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
   assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, null), "shared");
-  assert.equal(classifyTarget(team, reg, null), "unknown");
-  assert.equal(classifyTarget(undefined, reg, null), "unknown");
-  assert.equal(classifyTarget(solo, undefined, null), "unknown");
+  for (const path of ["Private/Pier.md", "Notes/私有/Pier.md", "Notes/私人/Pier.md"]) {
+    const local = fakeRegister({ [hereKey]: { is: "here", key: hereKey, path, keys: [hereKey], file: { path, bytes: 1, changed: 1000, folder: false } } });
+    assert.equal(classifyTarget(solo, local, hereKey), "private");
+    assert.equal(classifyTarget(team, local, hereKey), "unknown");
+  }
 
   assert.equal(classifyTarget(solo, reg, taskKey, hasRecord), "shared");
   assert.equal(classifyTarget(solo, undefined, taskKey, hasRecord), "shared");
