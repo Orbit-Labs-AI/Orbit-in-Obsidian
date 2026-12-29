@@ -227,7 +227,7 @@ test("export.markdown: circular embeds terminate safely with real outgo", { tags
   assert.match(out.texts[0]!.text, /Alpha Beta/);
 });
 
-test("export.markdown: partial comment/property selections, live blocks, and denied agent runs through the real kernel", { tags: ["export.markdown", "export.markdown-copy"] }, async t => {
+test("export.markdown: direct copies omit embedded notes and partial secrets; only a person can copy", { tags: ["export.markdown", "export.markdown-copy"] }, async t => {
   const copied: ClipboardData[] = [];
   let selection: Picked | null = null;
   const notePath = "Harbour.md";
@@ -240,6 +240,8 @@ test("export.markdown: partial comment/property selections, live blocks, and den
     "# Harbour",
     "",
     "Visible %%CANARY_INLINE%% words.",
+    "",
+    "![[Details]]",
     "",
     "```orbit-live",
     "status: open",
@@ -306,13 +308,18 @@ test("export.markdown: partial comment/property selections, live blocks, and den
           services: [
             ...base.services!,
             offer(clipboard, { async write(data) { copied.push(data); } }),
-            offer(noteLinks, { complete: true, usedBy: () => [], uses: () => [], leads: () => null, follow: () => null, write: p => p, watch: () => () => {} }),
+            offer(noteLinks, {
+              complete: true, usedBy: () => [], uses: () => [], leads: () => null,
+              follow: (link, from, mayRead) => link === "Details" && from === notePath && mayRead("Details.md") ? { path: "Details.md", found: true } : null,
+              write: p => p, watch: () => () => {},
+            }),
           ],
         };
       }
     }
     const desk = new RealDesk(new World(), undefined, true, modules);
     desk.pages.files.set(notePath, content);
+    desk.pages.files.set("Details.md", "Body of the other note");
     desk.pages.files.set(privatePath, "# CANARY_PRIVATE_NOTE");
     await desk.open();
     return desk;
@@ -323,6 +330,7 @@ test("export.markdown: partial comment/property selections, live blocks, and den
 
   const personRead = await withLive.finish(withLive.orbit.me.call(getMarkdown, { file: notePath }));
   assert.match(personRead.text, /Live summary/);
+  assert.match(personRead.text, /Body of the other note/);
   assert.match(personRead.text, /\d{4}-\d{2}-\d{2}/);
   assert.doesNotMatch(personRead.text, /CANARY_/);
   assert.ok(personRead.stays.some(s => s.kind === "comment" && s.what.length > 0));
@@ -338,6 +346,16 @@ test("export.markdown: partial comment/property selections, live blocks, and den
     selection = { path: notePath, text: content, spans: [{ from, to }] };
   };
   const copy = () => withLive.finish(withLive.orbit.me.call(copyMarkdown, { path: notePath }, { press: withLive.orbit.press() }));
+
+  const whole = await copy();
+  assert.match(copied.at(-1)!.text, /Visible/);
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /Body of the other note/);
+  assert.ok(whole.left.includes("embed"));
+  const embed = "![[Details]]", start = content.indexOf(embed);
+  select(start, start + embed.length);
+  const selected = await copy();
+  assert.ok(selected.left.includes("embed"));
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /Body of the other note|Visible/);
 
   const commentIdx = content.indexOf("CANARY_INLINE");
   select(commentIdx, commentIdx + "CANARY_INLINE".length);
