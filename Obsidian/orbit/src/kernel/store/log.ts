@@ -73,7 +73,9 @@ export class Log {
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
-  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined) {
+  readonly #view: (act: Act, mine: boolean) => Act | undefined;
+  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
+    this.#view = view;
     this.#host = host;
     this.#device = device;
     this.#stop = stop;
@@ -296,7 +298,10 @@ export class Log {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
       if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
-      else { if (!content.warning) this.unread.delete(name); yield content.acts; }
+      else {
+        if (!content.warning) this.unread.delete(name);
+        yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
+      }
     }
   }
 
@@ -308,7 +313,10 @@ export class Log {
       if (found.size === ids.size) break;
       if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
       const content = await this.#read(name);
-      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) found.set(act.act, act);
+      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
+        const seen = this.#view(act, this.#writer(name) === this.personal);
+        if (seen) found.set(act.act, seen);
+      }
     }
     return found;
   }

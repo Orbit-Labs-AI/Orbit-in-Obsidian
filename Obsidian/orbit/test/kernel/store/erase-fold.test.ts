@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { collection, text, type Act, type Revision } from "../../../src/kernel/index.ts";
 import { tasks } from "../../kit/world/contracts/tasks.ts";
-import { open, type Device } from "./adapter.ts";
+import { encode, open, type Device } from "./adapter.ts";
 import { Disk } from "./disk.ts";
 
 const key = "task:original", sibling = "task:sibling", secret = "SecretClient";
@@ -53,13 +53,55 @@ test("private erase scrubs the image, named members and receipt without losing t
   assert.ok(d.store.validRedaction(original, masked!, rule));
   assert.ok(!d.store.validRedaction(original, { ...masked!, out: "wrong" }, rule));
   await assert.rejects(d.store.erase(plan), { code: "erased" });
-  const overlap = [...old.data, ...d.disk.data] as const;
+  const redacted = encode([masked!], "private/log/import/joined");
+  const markerFile = encode([marker!], "private/log/import/joined");
+  const noErase = new Disk();
+  noErase.data.set(...redacted);
+  for (const [path, raw] of old.data) noErase.data.set(path, raw);
+  const withoutAuthority = await open(104, { disk: noErase });
+  assert.equal(withoutAuthority.task(key)?.title, secret);
+  assert.equal(withoutAuthority.store.isErased(tasks.id, key), false);
+  for (const files of [[redacted, markerFile], [markerFile, redacted]]) {
+    const disk = new Disk();
+    for (const file of files) disk.data.set(...file);
+    const replayed = await open(107, { disk });
+    assert.equal(replayed.store.log.unread.size, 0);
+    await clean(replayed, original);
+    await replayed.receive([...old.data]);
+    await clean(replayed, original);
+  }
+  const overlap = [...old.data, ...d.disk.data, redacted] as const;
   for (const files of [overlap, [...overlap].reverse()]) for (const local of [new Disk(), before.fork(), d.local.fork()]) {
     const disk = new Disk();
     for (const [path, raw] of files) disk.data.set(path, raw);
     const cold = await open(102, { disk, local });
     await clean(cold, original);
   }
+});
+
+test("whole and redacted request twins keep one causal job even when the mask arrives first", { tags: ["store.erase-private"] }, async () => {
+  const d = await open(111), original = await seed(d), done = await d.store.erase(request(d));
+  const masked = await d.act(original.act), marker = await d.act(done.act);
+  const twin = { ...original, act: "aaaaaaaaaaaa.1" };
+  const disk = new Disk();
+  for (const act of [masked!, twin, marker!]) disk.data.set(...encode([act], "private/log/import/joined"));
+  const cold = await open(112, { disk });
+  await clean(cold, original);
+  assert.equal(cold.store.keys.get(req)?.jobs.length, 1);
+  assert.equal(cold.store.log.unread.size, 0);
+  assert.equal(cold.store.table(tasks).heads(sibling, "title").length, 1);
+});
+
+test("a restart after the new checkpoint but before its old image is removed purges the obsolete image", { tags: ["store.erase-private"] }, async () => {
+  const d = await open(109), original = await seed(d);
+  await d.save();
+  let crash: Disk | undefined;
+  d.local.hook = (kind, name) => { if (kind === "remove" && name.startsWith("kernel/tasks.")) crash = d.local.fork(); };
+  await d.store.erase(request(d));
+  assert.ok(crash);
+  assert.ok([...crash.data.values()].some(value => value.includes(secret)));
+  const restored = await open(110, { disk: d.disk.fork(), local: crash });
+  await clean(restored, original);
 });
 
 test("an agent, a foreign person, a stale preview and the wrong log cannot erase a private row", { tags: ["store.erase-private"] }, async () => {
@@ -70,14 +112,38 @@ test("an agent, a foreign person, a stale preview and the wrong log cannot erase
     await assert.rejects(d.store.erase({ ...plan, by }), { code: "not-allowed" });
   }
   await assert.rejects(d.store.erase({ ...plan, scope: "shared" }), { code: "mixed-scope" });
+  const shared = { in: tasks.id, id: "task:public" };
+  await assert.rejects(d.store.erase({ ...plan, targets: [...plan.targets, shared] }), { code: "mixed-scope" });
+  const change = d.store.table(tasks).change(key, { $gone: true });
+  const forged = {
+    v: 1, device: "other", via: "window", act: "bbbbbbbbbbbb.1", at: "2025-02-02T00:00:00Z", n: 3,
+    by: { person: "other" }, op: "store.erase", erase: [target], do: [change],
+  };
+  await d.receive([encode([forged], "private/log/import/joined")]);
+  assert.equal(d.task(key)?.title, secret);
+  assert.equal(d.store.isErased(tasks.id, key), false);
   await d.edit(key, { title: "changed" });
   await assert.rejects(d.store.erase(plan), { code: "stale" });
   assert.equal(d.task(key)?.title, "changed");
 });
 
+test("a private marker cannot consume a shared target even if the marker arrives first", { tags: ["store.erase-private"] }, async () => {
+  const d = await open(115), original = await seed(d), done = await d.store.erase(request(d));
+  const marker = await d.act(done.act);
+  const shared = encode([original], "log/import/joined");
+  const stamp = encode([marker!], "private/log/import/joined");
+  for (const files of [[stamp, shared], [shared, stamp]]) {
+    const disk = new Disk();
+    for (const [path, text] of files) disk.data.set(path === shared[0] ? path.replace(/^private\//, "") : path, text);
+    const next = await open(116, { disk });
+    assert.equal(next.task(key)?.title, secret);
+    assert.equal(next.store.isErased(tasks.id, key), false);
+  }
+});
+
 test("a device row and its old request results disappear together; unrelated rows stay", { tags: ["store.erase-copies"] }, async () => {
   const d = await open(105);
-  const of = collection({ id: "local.example", place: "device", key: { id: text(30) }, fields: { title: text(80) } });
+  const of = collection({ id: "local.example", feature: "store.erase-copies", place: "device", key: { id: text(30) }, fields: { title: text(80) } });
   await d.store.load(of);
   const commit = (id: string, set: Record<string, unknown>, receipt?: string) => d.store.commit({
     by: { person: d.person }, via: "window", op: "local.save",

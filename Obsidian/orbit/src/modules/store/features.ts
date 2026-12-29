@@ -1,7 +1,5 @@
 import type { Feature } from "../../shared/registry.ts";
 
-const appFlush = "another way: keeps a second local copy until next start because folder flush is unavailable";
-
 export const features = [
   {"id":"store.account-state","zh":"跨设备个人同步状态","en":"Replicate personal marks across devices","what":"Keep read marks, snoozes, acknowledged reminders, guide progress and open tabs in step across a person's devices using one file per device.","platforms":"all"},
   {"id":"store.atomic-staging","zh":"整笔暂存并提交记录","en":"Stage and commit record writes atomically","what":"Validate multi-file record changes, write them to temporary staging paths and commit or roll back as a whole while refusing stale revisions. Publish acts and packs only after storage confirms the write.","level":"advanced","platforms":"all"},
