@@ -37,7 +37,7 @@ export default implement(boardModule, context => {
     operations: {
       async openBoard({ path, ...input }, eye) {
         ofTasks(input.of)
-        const view = path === undefined ? input.view : placed(input.view ?? {}, placeAt(path, await cache.notes.for(eye), eye, context.has(files) ? context.use(files) : undefined))
+        const view = path === undefined ? input.view : placed(input.view ?? {}, placeAt(path, (await cache.notes.ready, cache.notes.for(eye)), eye, context.has(files) ? context.use(files) : undefined))
         const shown = view ? { ...input, view: forWorkspace(view, context.workspace.kind) } : input
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!eye.by.agent) { await open(); return { shown: "here" } }
@@ -59,10 +59,10 @@ export default implement(boardModule, context => {
         else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },
       createView(tx, input) {
-        return createSavedView(tx, info(), input)
+        return createSavedView(tx, { ...info(), notes: cache.notes.for(tx) }, input)
       },
       updateView(tx, input) {
-        return updateSavedView(tx, info(), input)
+        return updateSavedView(tx, { ...info(), notes: cache.notes.for(tx) }, input)
       },
       deleteView(tx, input) {
         return deleteSavedView(tx, info(), input, views)
@@ -75,8 +75,8 @@ export default implement(boardModule, context => {
         return { views: listViewsOf(eye, info(), info().say) }
       },
       async listBoard(input, eye) {
-        const places = await deleted()
-        return listBoardRows(eye, { ...info(), now: context.now(), ties, places, notes: await cache.notes.for(eye) }, input)
+        const [places] = await Promise.all([deleted(), cache.notes.ready])
+        return listBoardRows(eye, { ...info(), now: context.now(), ties, places, notes: cache.notes.for(eye) }, input)
       },
     },
     gives: {

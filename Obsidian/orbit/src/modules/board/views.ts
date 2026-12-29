@@ -2,9 +2,12 @@ import {
   createView, deleteView, layouts, openBoard, ownViews, updateView, viewFields, views,
   type BoardView, type Filter, type Name, type OwnSavedView, type SavedView, type ViewField, type ViewKey,
 } from "../../contracts/board.ts"
+import { projects, type ProjectKey } from "../../contracts/project.ts"
+import { tasks, type TaskKey } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { identities } from "../../shared/held.ts"
 import { forWorkspace } from "./looks.ts"
+import type { NoteFiles } from "./notes.ts"
 
 export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
 export type Saved = SavedView | OwnSavedView
@@ -99,13 +102,24 @@ function named(tx: Tx, context: ViewContext, name: string, shared: boolean, exce
   return trimmed
 }
 
+/** A view for everybody would tell them that these things are there. */
+function noPrivate(tx: Look, notes: NoteFiles, { filters = {} }: BoardView) {
+  const hidden = Object.entries(filters).some(([field, filter]) => (Array.isArray(filter) ? filter : "not" in filter ? filter.not : []).some((value: unknown) => {
+    if (typeof value !== "string") return false
+    if (field === "files" || field === "folder") return !notes.isShared(value)
+    return (value.startsWith("project:") ? tx.get(projects, value as ProjectKey) : value.startsWith("task:") ? tx.get(tasks, value as TaskKey) : undefined)?.$.private === true
+  }))
+  if (hidden) throw new Refusal("private", createView.refuses!.private!)
+}
+
 /** Today is a page of its own that is always there; a view saved with it by an older build opens as a list. */
 function noToday({ layout }: BoardView) { if (layout === "today") throw new Refusal("today", createView.refuses!.today!) }
 
-export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }): { readonly view: ViewKey } {
+export function createSavedView(tx: Tx, context: ViewContext & { readonly notes: NoteFiles }, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }): { readonly view: ViewKey } {
   ofTasks(of)
   noToday(view)
   if (context.workspace === "solo" && shared) throw new Refusal("not-shared", createView.refuses!["not-shared"]!)
+  if (shared) noPrivate(tx, context.notes, view)
   const fields = { ...recordOf(view), name: named(tx, context, name, shared), of: "task" }
   return { view: context.workspace === "team" && !shared ? tx.create(ownViews, { ...fields, owner: tx.by.person }) : tx.create(views, { ...fields, shared }) }
 }
@@ -116,12 +130,13 @@ function changeable(tx: Tx, context: ViewContext, key: ViewKey, operation: typeo
   if (!mayChange(row, tx.by, context)) throw new Refusal("not-yours", operation.refuses!["not-yours"]!)
   return row
 }
-export function updateSavedView(tx: Tx, context: ViewContext, { view: key, name, set = {}, clear = [], drop = [], first }: {
+export function updateSavedView(tx: Tx, context: ViewContext & { readonly notes: NoteFiles }, { view: key, name, set = {}, clear = [], drop = [], first }: {
   readonly view: ViewKey; readonly name?: string | undefined; readonly set?: BoardView | undefined; readonly clear?: readonly ViewField[] | undefined; readonly drop?: readonly string[] | undefined; readonly first?: boolean | undefined
 }): { readonly view: ViewKey } {
   if (first !== undefined) throw new Refusal("maintainers-only", updateView.refuses!["maintainers-only"]!)
   noToday(set)
   const row = changeable(tx, context, key, updateView), all = recordOf(set) as Record<string, unknown>, gone = clear.includes("filters") ? Object.keys(row.filters) : drop
+  if (isShared(row)) noPrivate(tx, context.notes, set)
   const patch = {
     ...Object.fromEntries(viewFields.flatMap(field => field === "filters" ? [] : clear.includes(field) ? [[field, null]] : set[field] !== undefined ? [[field, all[field]]] : [])),
     ...(gone.length || set.filters) && { filters: { ...Object.fromEntries(gone.map(field => [field, null])), ...set.filters } },

@@ -10,8 +10,8 @@ export interface NoteFiles {
   /** Null for what this device doesn't know or may not say. */
   pathOf(note: string): string | null
   is(note: string): FileState["is"] | "unregistered"
-  /** Who may know of this path; "unknown" also where this reader may not even learn that it is there. */
-  privacy(path: string): ReturnType<FileRegister["privacy"]>
+  /** Whether everybody may know of this note or folder. What isn't certain isn't shared. */
+  isShared(noteOrFolder: string): boolean
 }
 
 const isKey = (note: string): note is FileKey => note.startsWith("file:")
@@ -19,11 +19,11 @@ const isKey = (note: string): note is FileKey => note.startsWith("file:")
 function reading(register: FileRegister | undefined, eye: Look): NoteFiles {
   const keyOf = (note: string) => !register ? note : isKey(note) ? register.canonical(note, eye) : register.keyOf(note, eye) ?? note
   const stateOf = (note: string) => { const key = keyOf(note); return register && isKey(key) ? register.about(key, eye) : null }
+  const pathOf = (note: string) => { const state = stateOf(note); return state ? state.is === "unknown" ? null : state.path : isKey(note) ? null : note }
   return {
-    keyOf,
-    pathOf: note => { const state = stateOf(note); return state ? state.is === "unknown" ? null : state.path : isKey(note) ? null : note },
+    keyOf, pathOf,
     is: note => stateOf(note)?.is ?? (isKey(note) ? "unknown" : "unregistered"),
-    privacy: path => register?.privacy(path, eye) ?? "unknown",
+    isShared: note => { const path = pathOf(note); return path !== null && register?.privacy(path, eye) === "shared" },
   }
 }
 
@@ -31,7 +31,7 @@ function reading(register: FileRegister | undefined, eye: Look): NoteFiles {
 export function placeAt(asked: string, notes: NoteFiles, eye: Pick<Look, "readPrivate">, vault: Pick<Files, "get"> | undefined): Place {
   const path = asked.replace(/^\/+|\/+$/gu, "")
   if (!path) return {}
-  if (eye.readPrivate() || notes.privacy(path) === "shared") {
+  if (eye.readPrivate() || notes.isShared(path)) {
     const found = vault?.get(path)
     if (found?.folder) return { folder: path }
     if (found || notes.is(path) !== "unregistered") return { note: notes.keyOf(path) }
@@ -69,10 +69,7 @@ export class Notes {
   }
 
   /** As the caller of an operation may see them. */
-  async for(eye: Look): Promise<NoteFiles> {
-    await this.ready
-    return reading(this.#register, eye)
-  }
+  for(eye: Look): NoteFiles { return reading(this.#register, eye) }
   hear(run: () => void): Stop {
     this.#heard.add(run)
     return () => { this.#heard.delete(run) }

@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, listBoard, openBoard, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
@@ -9,6 +9,7 @@ import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../.
 import { offer, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
 import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
+import { createSavedView } from "../../../src/modules/board/views.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
 import { World } from "../../kit/world/world.ts"
@@ -155,6 +156,18 @@ test("an agent reads the same tasks about a note as the screen shows, also by a 
   const plan = await file("Plan.md")
   await make("Plan the year", { files: [plan] })
   deepStrictEqual([await read({ files: [plan] }), await read({ files: ["Plan.md"] }), await read({ folder: ["Guide"] })], [1, 1, 0])
+})
+
+test("a view for the whole team names no note, folder, project or task that only its maker can see", () => {
+  const made: object[] = [], hidden = new Set(["project:mine", "task:mine"]), tx = { by: { person: "ada" }, all: () => [], get: (_: unknown, key: string) => ({ key, $: { private: hidden.has(key) } }), create: (_: unknown, fields: object) => { made.push(fields); return "view:1" } }
+  const notes = { isShared: (note: string) => !note.startsWith("Private") && note !== "file:mine" }, context = { workspace: "team", me: "ada", device: "mac", notes } as never
+  const share = (filters: object, shared = true) => createSavedView(tx as never, context, { name: `View ${made.length}`, view: { layout: "list", filters } as never, shared })
+  for (const filters of [{ files: ["file:mine"] }, { files: ["file:guide", "file:mine"] }, { files: { not: ["file:mine"] } }, { folder: ["Private/Diary"] }, { project: ["project:mine"] }, { parents: ["task:mine"] }]) {
+    throws(() => share(filters), code("private"), JSON.stringify(filters))
+    share(filters, false)
+  }
+  share({ files: ["file:guide", null], folder: ["Guide"], project: ["project:guide", null], priority: ["high"] })
+  strictEqual(made.length, 7)
 })
 
 test("opening the board in a vault of 2,000 notes reads none of them", async () => {
