@@ -111,7 +111,7 @@ export type MatterKey = Key<"matter">;
 export interface Matter {
   /** `matter:` and a digest of where it comes from, its entry, its round and, if it was put off, until when. So what is kept of it names nothing. */
   readonly matter: MatterKey;
-  /** The gift that it comes from, such as `comment.waiting`. When a gift appears that `here` doesn’t know, all that it has counts as told. */
+  /** The gift that it comes from, such as `comment.waiting`. When a gift appears that `here` doesn’t know, what it had before Orbit began on this device counts as told. */
   readonly source: string;
   readonly kind: Setting<boolean> | "always";
   /** What makes one banner together and is quiet for a while after it: the item or note, and who acted. */
@@ -149,7 +149,7 @@ export const told = collection({
   id: "notify.told", feature: "notify.receipts", name: { zh: "已经通知过的事", en: "What has been told" }, place: "device", most: limits.remembered,
   key: { matter: key("matter") }, fields: { group: text(40), inboxItem: maybe(text(40)), at: maybe(moment()) },
 });
-/** One record. While it is missing, this device has never told anything: everything that waits then counts as told. `sources` are the gifts it knows, also those that have nothing. */
+/** One record. While it is missing, this device has never told anything: everything that waits then counts as told. `sources` are the gifts it knows, also those that have nothing; a gift it doesn’t know has only what waited before Orbit began counted as told. */
 export const here = collection({
   id: "notify.here", feature: "notify.initial-baseline", name: { zh: "这台设备上的通知", en: "Notifications on this device" }, place: "device",
   key: { here: key("here") },
