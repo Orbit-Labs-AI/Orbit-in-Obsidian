@@ -164,14 +164,14 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
 
   const check = async (caller: Speaker, steps: readonly MoveStep[], files: Files, copy = false) => {
     const roots = new Map(steps.filter(isRename).map(s => [s.from, s]));
-    for (const step of steps) allowed(engine, caller, step.from ?? step.to!, parentOf(step.to ?? step.from!), copy);
+    for (const step of steps) allowed(engine, caller, step.from ?? step.to!, parentOf(step.to ?? step.from!), copy, step.to ?? step.from!);
     const paths: string[] = [];
     let count = 0;
     for (const info of files.all()) {
       for (let p = info.path; p; p = parentOf(p)) {
         const root = roots.get(p);
         if (!root) continue;
-        if (info.path !== p) allowed(engine, caller, info.path, root.to, copy);
+        if (info.path !== p) allowed(engine, caller, info.path, parentOf(root.to + info.path.slice(p.length)), copy);
         if (!info.folder) paths.push(info.path);
         break;
       }
@@ -186,7 +186,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     for (;;) {
       if (caller.signal.aborted) return "stopped";
       try {
-        allowed(engine, caller, from || to, parentOf(to || from), copy);
+        allowed(engine, caller, from || to, parentOf(to || from), copy, to || from);
         if (step.does === "make") return files.get(to) ? "exists" : await disk.make(to) ? null : "busy";
         if (step.does === "clear") return await disk.clear(from) ? null : "changed";
         const current = files.get(from);
@@ -194,7 +194,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
         if (files.get(to)) return "exists";
         if (step.folder !== current.folder || step.proof !== await proof(files, current)) return "replaced";
         if (caller.signal.aborted) return "stopped";
-        allowed(engine, caller, from, parentOf(to), copy);
+        allowed(engine, caller, from, parentOf(to), copy, to);
         if (copy ? await disk.copy(from, to) : await files.move(from, to, { links: "stay" })) return null;
         return files.get(to) ? "exists" : "busy";
       } catch (error) {

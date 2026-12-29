@@ -964,12 +964,17 @@ export const expandAll = operation({
   says: ({ open }, lang) => lang === "zh" ? `${open ? "展开" : "收起"}一栏的所有文件夹` : `${open ? "Expand" : "Collapse"} all folders of a pane`,
 });
 
+export function newItemPath(folder: string, kind: "note" | "folder", name?: string, number?: number) {
+  const label = name?.trim() || "Untitled";
+  return (folder ? folder + "/" : "") + label + (number ? " " + number : "") + (kind === "note" && !label.includes(".") ? ".md" : "");
+}
+
 export interface FileTouch { readonly does: "move" | "copy" | "create"; readonly path: string; readonly into: string }
 export function touchesOf(asked: { readonly operation: Operation; readonly input: unknown }): readonly FileTouch[] {
   if (!asked.input) return [];
   if (asked.operation === createInPane) {
-    const { folder, name } = asked.input as Of<typeof createInPane.input>;
-    return folder === undefined ? [] : [{ does: "create", path: name ?? "", into: folder }];
+    const { folder, kind, name } = asked.input as Of<typeof createInPane.input>;
+    return folder === undefined ? [] : [{ does: "create", path: newItemPath(folder, kind, name), into: folder }];
   }
   const does = asked.operation === moveFiles ? "move" : asked.operation === copyFiles ? "copy" : null;
   if (!does) return [];
@@ -979,7 +984,7 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
 
 const fileChanges = <I>(operation: Operation<I>) => touching(operation, input =>
   touchesOf({ operation, input }).flatMap<Touch>(({ does, path, into }) => {
-    if (does === "create") return [{ does, path: into }];
+    if (does === "create") return [{ does, path }];
     if (does === "copy") return [{ does, path, into }];
     return [{ does: "edit", path }, { does, path, into }];
   }));

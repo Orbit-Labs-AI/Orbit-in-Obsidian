@@ -232,6 +232,41 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
     assert.equal(map.get(first), "one");
   });
 
+  it("a team does not move or copy until its private folder is known", { tags: ["access.explorer-changes"] }, async t => {
+    const notes = { "Unsettled/note.md": "private", "Port/public.md": "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    const member = orbit.as({ person: "sam" }, "window");
+    await assert.rejects(world.finish(member.call(moveFiles, { paths: ["Unsettled/note.md"], into: "Port" })), { code: "rights-unknown" });
+    await assert.rejects(world.finish(member.call(copyFiles, { paths: ["Port/public.md"], into: "Unsettled" })), { code: "rights-unknown" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("an agent cannot read, relocate or create private files through the split view", { tags: ["access.explorer-changes"] }, async t => {
+    const secret = "Private/secret.md", hidden = "Desk/Sub/Private/nested.md", publicNote = "Port/open.md";
+    const notes = { [secret]: "secret", [hidden]: "nested", [publicNote]: "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    const agent = orbit.as({ person: "alice", agent: { id: "assistant" } }, "agent");
+    for (const input of [{ paths: [secret], into: "Port" }, { paths: ["Desk/Sub"], into: "Port" }, { paths: [publicNote], into: "Private" }]) {
+      await assert.rejects(world.finish(agent.call(moveFiles, input)), { code: "not-allowed-here" });
+      await assert.rejects(world.finish(agent.call(copyFiles, input)), { code: "not-allowed-here" });
+    }
+    await assert.rejects(world.finish(agent.call(createInPane, { folder: "Private", name: "Added", kind: "note" })), { code: "not-allowed-here" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("creating an item checks the final child path and the root, not only the parent", { tags: ["access.explorer-changes"] }, async t => {
+    const { orbit, world } = await open(t, pair, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } }));
+    await world.finish(orbit.me.call(updateRule, { path: "Port/New", edits: "owners", owners: { add: ["bob"] } }));
+    const member = orbit.as({ person: "sam" }, "window");
+    const answer = member.may(createInPane, { folder: "Port", name: "New", kind: "folder" });
+    assert.equal(!answer.yes && answer.code, "in-charge");
+    assert.equal(member.may(createInPane, { folder: "", name: "RootNote", kind: "note" }).yes, false);
+  });
+
   it("a team awaiting access and guard refuses both operations without changing either file", async t => {
     const d = await open(t, pair, undefined, true);
     const input = { paths: [one, two], into: "Port" };

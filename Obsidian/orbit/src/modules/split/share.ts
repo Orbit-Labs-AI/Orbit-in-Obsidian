@@ -1,10 +1,12 @@
 import { accessReads, localRights } from "../../contracts/access.ts";
 import type { pagePrivacy } from "../../contracts/document.ts";
+import { guardModule, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { refusals } from "../../contracts/split-moves.ts";
 import {
   deviceRules, legacyShape, paneConfigShape, panes, places, applyLocalRules, vaultRules,
   type FileSection, type FolderEntry, type GlobRule, type PaneConfig, type PlaceEntry,
 } from "../../contracts/split.ts";
-import { digest, Refusal, type Act, type By, type Change, type Difference, type Eye, type Rec, type Stamp, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type By, type Change, type Difference, type Eye, type Rec, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import type { SplitEngine } from "./engine.ts";
 import { defaultPanes } from "./panes.ts";
 import { CONFLICT_MARKER, lineToGlobRule } from "./rules.ts";
@@ -78,6 +80,7 @@ function without(entry: PlaceEntry, field: "section" | "kind") {
 export class ShareGate {
   readonly team: boolean;
   #accessReady = false;
+  #guard: Guard | undefined;
   readonly #engine: SplitEngine;
   readonly #privacy: typeof pagePrivacy;
   readonly #staged = new Map<string, Staged>();
@@ -88,12 +91,34 @@ export class ShareGate {
     this.#engine = engine;
     this.#privacy = privacy;
     this.team = engine.context.workspace.kind !== "solo";
-    if (this.team) engine.context.items(accessReads, items => {
-      this.#accessReady = items.some(item => item.module === "access" && item.code !== undefined);
-    });
+    if (this.team) {
+      engine.context.items(accessReads, items => { this.#accessReady = items.some(item => item.module === "access" && !!item.code); });
+      engine.context.items(transferGuard, items => { this.#guard = items.find(item => item.module === guardModule.id)?.code; });
+    }
   }
 
-  get waitingForRights(): boolean { return this.team && !this.#accessReady; }
+  get waitingForRights(): boolean { return this.team && (!this.#accessReady || !this.#guard); }
+
+  checkPath(target: string, source?: string, caller?: Speaker) {
+    if (!this.team) return;
+    const guard = this.#guard;
+    const unknown = () => new Refusal("rights-unknown", refusals["rights-unknown"]);
+    if (!guard || !this.#accessReady) throw unknown();
+    const personal = (path: string) => {
+      const file = guard.privacy(path), folder = guard.privacy(path + "/_");
+      if (file === "unknown" || folder === "unknown") throw unknown();
+      return file === "private" || folder === "private";
+    };
+    const to = personal(target), from = source !== undefined && personal(source);
+    if (from && !to || (from || to) && caller?.by.agent && !this.#engine.context.look(caller).readPrivate()) {
+      throw new Refusal("not-allowed-here", refusals["not-allowed-here"]);
+    }
+    if (!source && caller) {
+      const may = guard.mayCreate?.(target, caller.by);
+      if (!may) throw unknown();
+      if (!may.yes) throw new Refusal(may.code, may.says);
+    }
+  }
 
   canManage(by: By): boolean {
     return !this.team || localRights(this.#engine.context, by).maintains;
@@ -108,7 +133,7 @@ export class ShareGate {
     const path = raw.replaceAll("\\", "/").trim().replace(/^(?:(?:(?:record|audit):|!|\/)\s*)+/i, "").replace(/\/+$/, "").trim();
     if (!path || path.startsWith("#") || CONFLICT_MARKER.test(path)) return false;
     const workspace = this.#engine.context.workspace;
-    const file = this.#privacy(workspace, path), folder = this.#privacy(workspace, path + "/_");
+    const file = this.#privacy(workspace, path, this.#guard), folder = this.#privacy(workspace, path + "/_", this.#guard);
     if (file === "shared" && folder === "shared") return true;
     if (file === "private" || folder === "private") return false;
     if (requireKnown) throw new Refusal("privacy-unknown", {
