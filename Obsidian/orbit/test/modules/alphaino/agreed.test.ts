@@ -2,7 +2,7 @@ import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/s
 import { test } from "node:test";
 import { reasons, requestsOn, type RequestSeen, type Why } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, replyTo, restoreComment, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
@@ -12,7 +12,7 @@ import { contract, give, implement, type Guard, type Key, type Module } from "..
 import { piece } from "./door.ts";
 import { about, aboutLine, harbour, here, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
 
-const WORDS = "@AlphainO Which paint?", OLD = "The old paint peels.", DRY = "It has to dry for a day.", LATE = "LATE: take the green one", REST = "The rest is typed later.";
+const WORDS = "@AlphainO Which paint?", OLD = "The old paint peels.", DRY = "It has to dry for a day.", LATE = "LATE: take the green one", REST = "The rest is typed later.", PRIVATE = "Private/Offers.md";
 const SAYS = { zh: "这个 Agent 不能联系模型", en: "This agent may not reach a model" };
 const sent = (lab: Harbour, nth?: number): string => (nth === undefined ? lab.door.sent : [lab.door.sent[nth]!]).map(({ event }) => event.body).join("\n");
 
@@ -284,6 +284,22 @@ test("a paragraph that is deleted while another note is still being read goes ou
   doesNotMatch(out, /typed later|old paint/);
   match(out, /Now it is typed[^]*Low at noon|Low at noon[^]*Now it is typed/);
 });
+test("a line that was deleted while the terms were being looked at, and is restored later, counts as newer", { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const lab = await harbour(), { me } = lab.orbit, { file, pane, handle } = await wholeNote(lab), { thread, first } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle), turns = lab.notes.origins.length;
+  let seal: string | undefined;
+  pane.composing = true;
+  try {
+    void lab.port().offer(request).then(offered => { if ("seal" in offered) seal = offered.seal; });
+    await lab.until("the note is read for the terms", () => lab.notes.origins.length > turns);
+    await remove(lab, first, 50);
+  } finally { pane.composing = false; }
+  await lab.until("the terms", () => !!seal);
+  await lab.soon(me.call(restoreComment, { comment: first }, { expect: lab.orbit.store.lookUp.deleted(comments, first)!.$.revision }), 50);
+  strictEqual(await create(lab, request, seal!), null);
+  doesNotMatch(await answers(lab, request, 1), /old paint/);
+});
 test("a task beside the question that is renamed while a note is still being read goes out with its new name", { tags: ["agent.offer", "context.freshness"] }, async () => {
   const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), task = await taskIn(lab), { thread } = await discussed(lab, file);
   await reply(lab, thread, WORDS, asking);
@@ -340,9 +356,15 @@ for (const [what, why, meanwhile] of [
   await endsAs(lab, request, why);
 });
 
-/** Has the model ask for a tool that isn't there, so that the worker sends a second time. */
-async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void) {
-  const lab = await harbour([rules.part]), { request, type } = await aboutLine(lab, "twice"), begin = lab.answering.begin.bind(lab.answering), told: string[] = [];
+/** Has the model ask for a tool that isn't there, so that the worker sends a second time. `beside`: a private note that is chosen along with the question. */
+async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void, beside?: string) {
+  const judge = contract({ id: "judge", gives: [give(privacy, { id: "judge.privacy", feature: "context.privacy", data: {} })] }), judges: PrivacyClassifier = { classify: (_, path) => path === PRIVATE ? "private" : "shared" };
+  const lab = await harbour([rules.part, { of: judge, load: async () => ({ default: implement(judge, () => ({ gives: { "judge.privacy": judges } })) }) }]), { request: { ask }, type } = await aboutLine(lab, "twice"), more: Handle[] = [];
+  if (beside) {
+    lab.notes.files.set(PRIVATE, beside);
+    more.push({ ...here({ to: "file", file: (await lab.soon(lab.orbit.me.call(ensureFile, { path: PRIVATE }))).out.file }), why: "chosen" });
+  }
+  const request = lab.request({ key: "twice", answer: "below", about: [ask.about[0], ...more] }), begin = lab.answering.begin.bind(lab.answering), told: string[] = [];
   const tell = (packet: ContextPacket | undefined): void => { told.push(packet!.sources.map(({ text }) => text).join("\n")); };
   lab.answering.begin = (handoff, packet) => {
     const draft = begin(handoff, packet), read = draft.read.bind(draft);
@@ -368,6 +390,11 @@ test("a second sending carries what stands there then, nothing of the first read
   match(sent(lab, 1), /Now it is typed/);
   doesNotMatch(sent(lab, 1), /typed later/);
   deepStrictEqual(told.map(text => [/typed later/.test(text), /Now it is typed/.test(text)]), [[true, false], [false, true]]);
+});
+test("neither sending carries a private note that is left out of a shared answer, and the answer isn't told of it", { tags: ["agent.once", "context.privacy"] }, async () => {
+  const { lab, told } = await twice(new Rules(), () => undefined, "Offer: 41 boats."), out = [sent(lab, 0), sent(lab, 1), ...told];
+  strictEqual(out.length, 4);
+  for (const text of out) { match(text, /Nine of the boats pay/); doesNotMatch(text, /41 boats/); }
 });
 test("each sending is judged anew: what is withdrawn after the first keeps the second from leaving", { tags: ["agent.offer", "agent.once"] }, async () => {
   const rules = new Rules(), { lab, request } = await twice(rules, () => { rules.denies = forbids(getBlocks, "agent"); });
