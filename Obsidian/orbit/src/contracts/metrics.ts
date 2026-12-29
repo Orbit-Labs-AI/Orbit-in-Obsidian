@@ -249,7 +249,7 @@ const coverage = shape({
 });
 export type Coverage = Of<typeof coverage>;
 
-const who = text(80, { zh: "me 是本人；everyone 是整个团队；或成员名", en: "me, everyone in the team, or the name of a member" });
+const who = text(80, { zh: "me 是本人；everyone 是整个团队；或成员名", en: "`me`, `everyone` in the team, or the name of a member" });
 export const listMetrics = operation({
   id: "metrics.list", feature: "metrics.agent-read", does: "read", agent: "may",
   name: { zh: "读取统计", en: "Read the statistics" },

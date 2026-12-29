@@ -26,7 +26,8 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
   await until(() => "detail" in window);
   const spot = (words: string, which: number) => {
     const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option]")].filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible");
-    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim(), one.querySelector<HTMLElement>(".orbit-person-mark > span.orbit")?.textContent?.trim()].some(name => name === words)).at(which);
+    const heard = (one: HTMLElement) => { const copy = one.cloneNode(true) as HTMLElement; for (const mute of copy.querySelectorAll('[aria-hidden="true"]')) mute.remove(); return copy.textContent!.trim(); };
+    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim(), heard(one)].some(name => name === words)).at(which);
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
@@ -194,13 +195,13 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("a calendar that stays open while the day changes elsewhere writes nothing by itself: it is said, and one press sets it all the same", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Send", due: "2027-01-06" });
     await open(key!);
-    await press("Wed, Jan 6, 2027");
+    await press("Wed, Jan 6");
     await until(() => document.querySelector('[data-day="2027-01-20"]') !== null);
     await screen.run((key: TaskKey) => detail.change(key, { due: "2027-01-07" }), key!);
     await screen.click(await screen.at('[data-day="2027-01-20"]'));
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It has just been changed elsewhere"));
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.due, key!), "2027-01-07");
-    await press("Change it to Wed, Jan 20, 2027");
+    await press("Change it to Wed, Jan 20");
     await until((key: TaskKey) => detail.get(key)!.due === "2027-01-20" && !document.querySelector(".orbit-dialog")!.textContent!.includes("changed elsewhere"), key!);
   }));
 
@@ -379,10 +380,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       const word = place.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
       const btn = place.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
       const dlg = document.querySelector<HTMLElement>(".orbit-dialog")!.getBoundingClientRect();
-      return { text: line.innerText, w: btn.width, h: btn.height, gap: btn.left - word.right, inside: btn.left >= dlg.left && btn.right <= dlg.right, sameRow: Math.abs(btn.top + btn.height / 2 - (word.top + word.height / 2)) < 16 };
+      return { text: line.innerText, w: btn.width, h: btn.height, inside: btn.left >= dlg.left && btn.right <= dlg.right, atCorner: Math.abs(btn.top - word.bottom) < 16 };
     });
     ok(before.text.includes("due ") && !before.text.includes("no due date"), before.text);
-    ok(before.w >= 24 && before.h >= 24 && before.inside && before.sameRow && before.gap >= 0, JSON.stringify(before));
+    ok(before.w >= 24 && before.h >= 24 && before.inside && before.atCorner, JSON.stringify(before));
     await press("Clear due date");
     await until(() => {
       const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"));
@@ -405,21 +406,19 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run((k: TaskKey) => detail.get(k)?.due, secondKey), week);
   }));
 
-  test("task.default-due: Clear due date button does not overlap due-date EditableWord on touch viewports", { tags: ["task.default-due"] }, t => use(t, async ({ screen, until }) => {
+  test("task.default-due: under a finger no cross stands at the date, and its slip takes the date away", { tags: ["task.default-due"] }, t => use(t, async ({ screen, until, press }) => {
     await screen.media({ hover: "none", pointer: "coarse" });
     await screen.run(() => detail.openNew());
     await until(() => document.querySelector(".orbit-dialog .orbit-sentence-pattern .orbit-unfolding-action") !== null);
     for (const [w, h] of [[820, 1180], [1180, 820]] as const) {
       await screen.size(w, h, true);
       await screen.rest(60);
-      const box = await screen.run(() => {
-        const place = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern-place")].find(el => el.querySelector(".orbit-unfolding-action"))!;
-        const word = place.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
-        const btn = place.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
-        return { wordRight: word.right, btnLeft: btn.left, gap: btn.left - word.right, wordH: word.height, btnH: btn.height };
-      });
-      ok(box.gap >= 0, `touch ${w}x${h}: ${JSON.stringify(box)}`);
+      strictEqual(await screen.run(() => [...document.querySelectorAll(".orbit-dialog .orbit-sentence-pattern-place > .orbit-unfolding-action")].filter(one => one.getClientRects().length).length), 0, `${w}x${h}`);
     }
+    await screen.click(await screen.at(".orbit-dialog .orbit-sentence-pattern-place:has(> .orbit-unfolding-action) .orbit-editable-word"));
+    await until(() => document.querySelector(".orbit-popover") !== null);
+    await press("Clear date");
+    await until(() => document.querySelector(".orbit-dialog .orbit-sentence-pattern")!.textContent!.includes("no due date"));
   }, { width: 820, height: 1180, touch: true }));
 
   test("W1: estimate draft survives reopen, Escape reverts and clears without closing dialog, foreign edit offers Keep mine / Take theirs, and click outside commits valid or preserves invalid", t => use(t, async ({ screen, make, open, press, until }) => {
@@ -546,7 +545,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("W1: date draft typed into calendar slip survives click outside and reopen, respects foreign edits, and clears on Save or Throw it away", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Dated task", due: "2027-01-06" });
     await open(key!);
-    await press("Wed, Jan 6, 2027");
+    await press("Wed, Jan 6");
     await until(() => document.querySelector<HTMLInputElement>('.orbit-popover input[type="text"]') !== null);
     await screen.run(() => { document.querySelector<HTMLInputElement>('.orbit-popover input[type="text"]')!.focus(); });
     await screen.type("2027-02-15");

@@ -53,7 +53,7 @@ export function page(context: Context, reads: Reviews, names: Names): ItemCode {
         const hasRemarks = !!out.file && !!out.round && out.can.includes("send-back") && reads.remarks(stay, register, out.file, out.round).some(one => one.writers.has(stay.me));
         const { steps, next } = offeredOf({ ...out, review: out.review, hasRemarks }, seen, looker, by => stay.may(by).yes);
         show({
-          fate: "here", item: seen, state: { words: { zh: zh.trim(), en }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
+          fate: "here", item: seen, state: { words: { zh: zh.trim().replace(/。$/, ""), en: en.trim().replace(/[.]$/, "") }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
           values: { title, path: out.path ?? "", round: out.round ?? 1 },
           /* What was asked while it waits, what should change once somebody has said it: one text at a time. */
           texts: { note: { text: out.state === "waiting" || out.state === "revised" ? out.note : "", revision: out.revision }, reason: { text: out.state === "sent-back" ? out.reason : "", revision: out.revision } },

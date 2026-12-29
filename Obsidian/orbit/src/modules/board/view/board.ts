@@ -69,6 +69,8 @@ export class Board {
   readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
+  /** On a phone the acts of a row open with the row, and the rest waits under More. */
+  readonly phone: Live<boolean>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -105,6 +107,7 @@ export class Board {
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
+    this.phone = derived(() => host.hands.value.form === "phone")
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {
@@ -347,7 +350,7 @@ export class Board {
     const on = this.isOn(chip)
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
-  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
   clearFilters() { this.set({ filters: undefined }) }
   resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
@@ -393,10 +396,6 @@ export class Board {
     this.#rights.value
     const may = this.stay.may(createTask, { title: "x" })
     return may.yes ? null : pair(may.says)
-  }
-  /** What other modules offer for all that is shown, such as an export: their operations get it as `items`. */
-  offered(): readonly MenuLine[] {
-    return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
   }
   /** The one list of board-level menu lines (export, fetch, scan scope) that any head menu can draw without naming other modules. */
   menu(): readonly MenuLine[] {

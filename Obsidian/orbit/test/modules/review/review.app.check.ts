@@ -59,6 +59,7 @@ const everywhere = async (at: string, name: string) => {
     await width(px);
     const { height, acts, wrong, text } = await measured(at);
     assert.deepEqual(wrong, [], `${name} at ${px}`);
+    if (at === ".orbit-dialog") assert.doesNotMatch(text, /look again\.\.|再看一次。。/);
     assert.ok(acts <= (at === LINE ? 2 : 4), `${name}: ${acts} acts at once`);
     if (!team) assert.doesNotMatch(text, /审阅人|审阅意见|成员|同事|团队|分配给|\b(reviewers?|verdict|colleague|teammate|member|team|somebody else)\b/i, name);
     heights[px] = height;

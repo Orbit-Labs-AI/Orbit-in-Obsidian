@@ -587,7 +587,7 @@ export const decisionItem = on.item({
     priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
     reason: on.field(f.reason, { name: decisionFields.reason, in: "text", shown: "set", write: ({ key, revision }, reason) => act(updateDecision, { decision: key, set: { reason: String(reason ?? "") } }, [revision]) }),
-    background: on.field(f.background, { name: decisionFields.background, in: "text", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
+    background: on.field(f.background, { name: decisionFields.background, in: "text", shown: "set", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
   },
   sentences: [
     { for: "team", has: ["choosing", "tie", "anyway"], words: { zh: "{state}，请你在票数相同的选项中选定一个，不必过半数。", en: "{state}: you choose among the answers that are tied, also without more than half." } },
@@ -609,9 +609,9 @@ export const decisionItem = on.item({
     { words: { zh: "{state}，{closes}。", en: "{state}, {closes}." } },
   ],
   parts: {
-    options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" } }),
+    options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" }, edit: { zh: "编辑选项和优缺点", en: "Edit options and points" } }),
     reason: on.part({ name: decisionFields.reason, place: "centre", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
-    background: on.part({ name: decisionFields.background, place: "folded", order: 90, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
+    background: on.part({ name: decisionFields.background, place: "centre", order: 50, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
     votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
     objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
@@ -634,7 +634,7 @@ export const decisionItem = on.item({
     }),
   },
   creates: {
-    by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
+    by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
     act: (values: Of<typeof createDecision.input>) => act(createDecision, values, []), made: ({ decisions }: Of<typeof written>) => decisions[0]!,
   },
 });

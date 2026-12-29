@@ -80,6 +80,8 @@ export interface PartData {
   readonly waits?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act; readonly notes?: (item: never, paths: readonly string[]) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
+  /** What Add calls changing a part that draws itself. It is then drawn at "options/edit", with the name of the part in front. */
+  readonly edit?: Name;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
 
@@ -91,12 +93,14 @@ export interface ItemData {
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
   readonly addLabel?: Name;
-  /** Its centre needs the width, such as two versions side by side. */
-  readonly wide?: true;
+  /** The part of its centre that needs the width while it stands there, such as two versions side by side. */
+  readonly wide?: string;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;
     readonly needs: readonly string[];
+    /** What the empty title asks: "What needs doing?" */
+    readonly asks: Name;
     readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
@@ -228,7 +232,7 @@ export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "d
 export const parts = point<PartData & { readonly on: readonly string[] | "every" }, PartCode>({ id: "detail.parts", feature: "detail.item", name: { zh: "详情里的部分", en: "Parts of the details" } });
 
 const item = text<Key>(400, { zh: "哪一条，例如 task:it12bhwxblp5xmmv", en: "Which one, such as task:it12bhwxblp5xmmv" });
-const inPlace = { item, at: maybe(text(400, { zh: "打开后停在哪里：某个部分，或其中的一条，例如 comments 或 comments/comment:7f3k", en: "Where in it: a part, or one thing in a part, such as comments or comments/comment:7f3k" })) };
+const inPlace = { item, at: maybe(text(400, { zh: "打开后停在哪里：某个部分，或其中的一条，例如 comments 或 comments/comment:7f3k", en: "Where in it: a part, or one thing in a part, such as `comments` or `comments/comment:7f3k`" })) };
 export const place = shape(inPlace);
 export type Place = Of<typeof place>;
 

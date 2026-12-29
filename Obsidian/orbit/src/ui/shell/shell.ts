@@ -12,12 +12,11 @@ import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
-import { Places, type Place } from "../parts/places/places.ts";
-import { mount } from "../mount.ts";
+import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Win } from "../life.ts";
-import { pair, type Language, type Words } from "../words.ts";
+import { fill, pair, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
 import { noteTop, openNote } from "./note.ts";
@@ -38,7 +37,7 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 export class Shell extends Component {
   readonly host: Host;
   readonly #plugin: Plugin;
-  readonly #language: Language;
+
   readonly #ending = new AbortController();
   readonly #orbit = signal<Orbit | Words | null>(null);
   readonly #given = signal<ReadonlySet<string> | null>(null);
@@ -55,6 +54,7 @@ export class Shell extends Component {
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
+  readonly #waiting = signal(0);
   /** The places that are there for this person; null until the kernel has said it. */
   readonly #places = computed(() => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running);
@@ -74,15 +74,14 @@ export class Shell extends Component {
   #unloading = false;
   #restart: (() => void) | undefined;
 
-  constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
+  constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"]) {
     super();
     this.#plugin = plugin;
-    this.#language = language;
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
     this.host = obsidianHost(plugin.app, {
-      language: signal(language), leaving: this.#ending.signal,
+      language, leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error)) console.error(error);
@@ -108,7 +107,7 @@ export class Shell extends Component {
         track: of => { this.#openPictures.add(of); return () => { this.#openPictures.delete(of); }; },
       },
       stage: this.#stage,
-      line: (place, declared, leaf) => this.#line(place, declared, leaf),
+      places: (declared, leaf) => this.#placesFor(declared.what.id, leaf),
     };
   }
 
@@ -181,17 +180,17 @@ export class Shell extends Component {
   }
 
   override onload() {
-    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
+    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#around);
+        const { type } = what.data as ViewData, View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around);
         const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
         for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
-        if (!this.#belongs(declared)) shown.push([declared, types]);
+        shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
     this.#plugin.registerEditorExtension([caretSource(editorInfoField), this.#margins.extension]);
@@ -199,7 +198,7 @@ export class Shell extends Component {
     this.#plugin.registerMarkdownPostProcessor((root, context) => {
       if (context.getSectionInfo(root)) renderedMarks(app, root, true);
     });
-    const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
+    const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.host.language.value, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
     this.registerEvent(app.workspace.on("layout-change", names));
@@ -208,15 +207,15 @@ export class Shell extends Component {
     this.registerEvent(app.workspace.on("active-leaf-change", moved));
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
-    life.effect(() => { commands.show(this.#ways.value); });
+    life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
     life.on(window as Win, "unhandledrejection", event => {
       if (!(event.reason instanceof Refusal)) return;
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.host.language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.host.language, this.#choose)));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.host.language, this.#choose); }));
   }
   override onunload() {
     this.#unloading = true;
@@ -251,11 +250,23 @@ export class Shell extends Component {
     });
     stay.items(ways, items => { this.#ways.value = items; });
     stay.rights(() => { this.#turn.value += 1; });
-    stay.modules(all => { this.#turn.value += 1; this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id)); });
+    let stop: (() => void) | undefined;
+    stay.modules(all => {
+      this.#turn.value += 1;
+      this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id));
+      const inbox = all.some(one => one.of.id === inboxModule.id && one.state !== "off" && one.state !== "failed");
+      if (inbox && !stop) stop = stay.answer(countWaiting, {}, ({ count }) => { this.#waiting.value = count; }, () => { this.#waiting.value = 0; });
+      if (!inbox && stop) {
+        stop();
+        stop = undefined;
+        this.#waiting.value = 0;
+      }
+    });
   }
   /** There is no kernel now; with words, because it could not open. */
   detach(why: Words | null = null) {
     this.#attached?.abort();
+    this.#waiting.value = 0;
     this.#orbit.value = why;
     this.#given.value = null;
     this.#ways.value = [];
@@ -279,28 +290,33 @@ export class Shell extends Component {
     restart: () => this.#restart?.(),
   }, this.pressed, place, declared, seat);
 
-  #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
-    return { id: what.id, icon: what.icon, name: pair(what.name), onOpen: event => this.#told(open(event)) };
+  #waitingFor(id: string) {
+    const count = this.#waiting.value;
+    return id === inboxView.id && count ? fill(["{count} 条待处理", "{count} waiting"], { count }) : undefined;
   }
-  /** The places above the page in this tab. It stands in the middle only, and only where it leads somewhere else; while the kernel starts, its height is kept. */
-  #line(place: HTMLElement, { what: { id } }: Declared, leaf: WorkspaceLeaf) {
+  #placesFor(id: string, leaf: WorkspaceLeaf) {
     const { app } = this.#plugin;
-    return mount(this.host, place, () => {
+    return computed(() => {
       this.#layout.value;
       const all = this.#places.value;
-      if (isBeside(app, leaf) || (all ? all.every(({ what }) => what.id === id) : this.#orbit.value !== null || placesOf(this.#views).length < 2)) return null;
-      const sides = (all ?? []).filter(isSide);
-      return h(Places, {
-        here: id, more: all ? this.#lines("places") : [], open: new Set(sides.filter(one => besideNow(app, one)).map(({ what }) => what.id)),
-        pages: (all ?? []).filter(one => !isSide(one)).map(one => this.#place(one, event => change(app, leaf, one, event))),
-        beside: sides.map(one => this.#place(one, event => toggle(app, one, event, activeWindow))),
+      if (!all || isBeside(app, leaf)) return [];
+      const more = this.#lines("places");
+      if (!more.length && all.every(({ what }) => what.id === id)) return [];
+      const lines = all.map((one, order): Line => {
+        const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
+        return {
+          id: `places.${what.id}`, label: pair(what.name), icon: current && what.id !== inboxView.id ? "check" : what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && { count: this.#waiting.value ?? 0 },
+          section: side ? "change" : "open", order,
+          onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
+        };
       });
-    }).end;
+      return [...lines, ...more];
+    });
   }
   /** A new vault shows no ribbon, but this bar: here all places can be reached from everywhere. */
   #entry(item: HTMLElement) {
     const { life } = this.host, open = menu(() => [
-      ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), section: "open", order, onPress: () => this.open(one.what) })),
+      ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), note: this.#waitingFor(one.what.id), section: "open", order, onPress: () => this.open(one.what) })),
       ...this.#lines("places"),
     ]);
     const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life, event }); else this.refused(notReady()); };

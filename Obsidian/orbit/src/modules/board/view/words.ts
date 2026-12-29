@@ -22,6 +22,8 @@ export function noneOf(board: Pick<Board, "alone">, field: string | null | undef
   return pair(board.alone && "noneAlone" in meta ? meta.noneAlone : "none" in meta ? meta.none : taskKind.fields.project.none)
 }
 
+export { dayWords }
+
 const LONG = 60
 export const short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
 

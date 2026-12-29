@@ -24,7 +24,7 @@ export const readGitHub = operation({
   name: { zh: "查看 GitHub 议题和拉取请求", en: "Read GitHub issues and pull requests" },
   what: {
     zh: "按 owner/name 查看项目的仓库，指定编号可读正文和讨论。copy 只读设备副本；请留意副本时间、是否完整和错误原因。",
-    en: "Read a project repository by owner/name. Give a number for the body and thread. Copy uses only this device. Check age, completeness and any problem.",
+    en: "Read a project repository by owner/name. Give a number for the body and thread. `copy` uses only this device. Check age, completeness and any problem.",
   },
   input: shape({ repository: text(200), number: maybe(number), mode: maybe(mode) }), output: reading,
 });

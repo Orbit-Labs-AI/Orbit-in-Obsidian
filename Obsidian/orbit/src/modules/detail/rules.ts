@@ -78,8 +78,10 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
   }
   const inOrder = Object.entries(parts).filter(([, part]) => holds(part, workspace)).sort(([a, x], [b, y]) => x.order - y.order || (a < b ? -1 : 1));
   for (const [name, part] of inOrder) {
-    if (filled.has(name) || part.empty) (part.place === "centre" ? centre : folded).push(name);
-    else if (part.add && may(name)) add.push(name);
+    const waits = part.as === "text" && data.fields[name]?.shown === "set";
+    const stands = filled.has(name) || part.empty && !waits;
+    if (stands) (part.place === "centre" ? centre : folded).push(name);
+    if ((stands ? part.edit : part.add || waits) && may(name)) add.push(name);
   }
   return { words: withClauses(words, [...clauses, ...told, ...placed ? [within] : []]), centre, folded, facts, advanced, add };
 }
