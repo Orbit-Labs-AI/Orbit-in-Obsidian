@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { packGuide } from "../../../../scripts/guide-pack.ts";
+import { packGuide, packGuideOwners } from "../../../../scripts/guide-pack.ts";
+import { unpackGuideOwners } from "../../../../src/shared/guide/book.ts";
 import type { ModuleState } from "../../../../src/kernel/index.ts";
 import type { PackedGuide } from "../../../../src/shared/guide/index.ts";
 import { openChrome } from "../../../ui/kit/chrome.ts";
@@ -19,9 +20,9 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
 
   before(async () => {
     const book = packGuide(repoRoot);
-    const owners = { ...book.owners };
+    const owners = { ...unpackGuideOwners(book.owners) };
     delete owners["inbox.open"];
-    packed = { ...book, owners };
+    packed = { ...book, owners: packGuideOwners(owners) };
     [files, chrome] = await Promise.all([serve(), openChrome()]);
   });
 
