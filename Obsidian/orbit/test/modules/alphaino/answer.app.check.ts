@@ -85,12 +85,17 @@ const steps: [string, () => Promise<void>][] = [
     asking.say("They belong");
     await wait(100);
     asking.cut();
-    await last("failed: model");
+    await last("failed: stream-cut");
     providers.refuse(429);
     await ask("and now?");
-    await last("failed: provider");
+    await last("failed: rate-limit");
     assert.equal(await entries(), 3);
     await free();
+    await hand.until("both questions show why and what to do next", () => {
+      const text = document.body.innerText;
+      return /回答中断了，请再问一次|The answer was interrupted\. Ask again/.test(text)
+        && /限制了请求频率，请稍后再问|limiting requests\. Ask again later/.test(text);
+    });
     await hand.picture("2-broken");
   }],
   ["a reply that comes while the model writes isn't read, and the line of the answer says so", async () => {
