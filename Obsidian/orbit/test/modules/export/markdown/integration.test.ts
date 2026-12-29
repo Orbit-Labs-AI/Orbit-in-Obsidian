@@ -809,3 +809,57 @@ test("export.markdown: real export keeps prose and frontmatter that mention sche
   assert.ok(body.includes("Keep \\\\n as an escape."));
   assert.ok(body.includes("See //todo later."));
 });
+
+test("export.markdown: real export keeps prose that holds scheme words and still strips real local addresses", { tags: ["export.markdown"] }, async () => {
+  const lines = [
+    "Set cursor:pointer on the button.",
+    "Label the field app:name in the form.",
+    "Error in file:main.ts line 3.",
+    "Bring the vscode:latest image",
+    "Cite with zotero:key",
+  ];
+  const sourceFor = (text: string): MarkdownSource => ({
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  });
+  const options = { reader: "github" as const, as: "folder" as const, several: "separate" as const, properties: [] as string[] };
+  const prose = await makeBundle(sourceFor(lines.join("\n")), realTools)([noteRef("Note.md")], "Note", options, watch);
+  for (const line of lines) assert.ok(prose.texts[0]!.text.includes(line), line);
+  const local = await makeBundle(sourceFor([
+    "file:///Users/me/Work",
+    "file:Users/me/Work",
+    "obsidian:open?vault=Elsewhere",
+    "zotero:select/items/A1",
+    "<file:main.ts>",
+    "<vscode-insiders:open>",
+  ].join("\n")), realTools)([noteRef("Note.md")], "Note", options, watch);
+  assert.doesNotMatch(local.texts[0]!.text, /file:|Users|obsidian:|zotero:|vscode/i);
+});
+
+test("export.markdown: real export strips Windows backslash paths and encoded local URIs behind a scheme word", { tags: ["export.markdown"] }, async () => {
+  const lines = [
+    "file:C:\\Users\\ann",
+    "file:\\\\Users\\ann",
+    "file:Users\\me\\Work",
+    "file:%2fUsers%2fme",
+    "file:%5cUsers%5cme",
+    "obsidian:open%3fvault=x",
+    "obsidian:open&quest;vault=x",
+    "vscode:file\\Users\\a",
+    "file:&sol;Users&sol;ann",
+    "file:&bsol;Users&bsol;ann",
+    "file:Users%2fme%zz",
+  ];
+  const source: MarkdownSource = {
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text: lines.join("\n"), version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", { reader: "github", as: "folder", several: "separate", properties: [] }, watch);
+  assert.doesNotMatch(out.texts[0]!.text, /file:|obsidian:|vscode:|Users|Work|ann/);
+});

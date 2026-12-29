@@ -18,8 +18,14 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - **Private notes when alone**: Your own notes in private folders (`Private/`, `私有/` or `私人/`) can now be exported to Markdown, Word and PDF when you are alone in your vault, while choosing a private note to export in a team vault is still refused.
 - **Private vault destinations**: A private note exported into the vault on a phone or tablet goes into a private folder such as `Private/`, and choosing a shared or backed-up folder in the vault tells you before anything is written.
 - **Private and missing links and embeds**: A link, embed or picture to a private or missing target is left out with an omission entry instead of stopping the export, without leaving a private title, text or path in the file, while a source turning private before saving still stops it.
+- **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
+
 
 See the [roadmap](ROADMAP.md) for work still planned.
+
+### Added
+
+- **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
