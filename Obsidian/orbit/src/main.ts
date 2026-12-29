@@ -391,7 +391,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
-      if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, language);
+      if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, current());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
