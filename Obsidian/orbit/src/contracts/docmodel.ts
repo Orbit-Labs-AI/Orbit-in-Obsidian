@@ -303,6 +303,11 @@ export const noteRegions = point<{ readonly use: string }, (text: string) => Ite
   eager: true,
 });
 
+/** What a note is at this moment, as something to compare with `===`: every edit, seen in an editor or in the file, gives another. Answers at once. */
+export const noteMoments = point<Record<never, never>, { of(path: string): unknown }>({
+  id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
+});
+
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
@@ -310,10 +315,11 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   operations: { getBlocks, getOutline, patchNote, keepIntent },
-  points: [growingAnswers, managedNotes, noteRegions],
+  points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
     give(managedNotes, { id: "docmodel.managed", feature: "docmodel.managed-regions", data: {} }),
+    give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",

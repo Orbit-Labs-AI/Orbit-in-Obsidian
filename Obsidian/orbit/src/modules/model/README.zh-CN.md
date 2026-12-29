@@ -18,12 +18,13 @@
 const terms = await door.terms({ model, level }, signal);
 const answer = await door.open({ request, model, level, seal: terms.seal, signal, reply: message => worker.post(message) });
 worker.post({ kind: "submit", route: answer.route, … });
-answer.take(event);
+answer.take(event, last);
 await answer.close();
 ```
 
 - `take` 接收工作线程关于各次交换的消息：`send`、`read`、`used` 和 `abort`。工作线程从不指定地址、账号或密钥。
 - 每次发送前都会重新核对条件，同时记下这次请求最多可能花多少。密钥在这一刻才从 `auth.key-users` 取得。收回同意或更改账号会中断正在接收的回答。
+- `send` 必须带有 `last` 才能发出。发送入口取得密钥、完成两次写入之后，才向 `last` 要正文，并在打开网络前一刻调用得到的函数，其间不再等待。返回 `null` 表示内容刚刚有变化，发送入口会再要一次。如果 `last` 抛出错误，正文的字节数超过预留费用时所依据的 `event.bytes`，或者它是另一种请求，就不发送任何内容，并退回预留。发送入口从不知道正文依据了什么。
 - 只有 [transport.ts](transport.ts) 列出的请求种类和组成部分可以发出。不跟随重定向。
 - 工作线程里未读的内容最多 64 KiB。
 - 拒绝以 `no` 表示，原因取自 `HostRefusalReason`，从不转述服务商写的内容。

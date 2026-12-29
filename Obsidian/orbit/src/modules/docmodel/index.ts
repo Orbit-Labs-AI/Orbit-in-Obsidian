@@ -147,6 +147,7 @@ export default implement(docmodelModule, context => {
           return answered(path, await to.create({ path, by: caller.by, key: keyFor(caller.by, module, key), module, text: unix(text), put: (path, text) => { may(); return context.use(files, caller).write(path, null, text) } }))
         },
       },
+      "docmodel.moment": { of: path => (notes ? context.use(pages).panes(path)[0]?.state.doc : undefined) ?? JSON.stringify(vault?.get(path)) },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)

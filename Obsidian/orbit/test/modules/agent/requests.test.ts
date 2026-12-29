@@ -685,7 +685,7 @@ test("a question that is confirmed in the moment of its preview starts, whatever
   }
 });
 
-test("a save that takes very long doesn't lose the question, however many others were or are previewed, or refused before", { tags: ["agent.request"] }, async () => {
+test("a save that takes very long doesn't lose the question, however many others are previewed or were refused; if others have pushed its preview out, the person looks again", { tags: ["agent.request"] }, async () => {
   for (const wait of [0, 2_000]) for (const before of ["nothing", "previews", "refusals"]) {
     const bench = await new Bench().open(), request = bench.request({ words: "approved" }), gate = Promise.withResolvers<void>(), says = `${wait} ms, ${before} before`;
     const others = (name: string) => Promise.all(Array.from({ length: 20 }, (_, i) => bench.request({ key: `${name}-${i}` })).map(one => bench.port().offer(one)));
@@ -701,7 +701,12 @@ test("a save that takes very long doesn't lose the question, however many others
     const disk = bench.device.local, write = disk.write.bind(disk);
     let held = false;
     disk.write = async (...given) => { held = true; await gate.promise; return write(...given); };
-    const sending = bench.port().create(request, offered.seal);
+    const isGone = before === "previews" && wait > 0;
+    if (isGone) {
+      assert.equal(await bench.soon(bench.port().create(request, offered.seal)), "plan-changed", says);
+      assert.deepEqual([held, bench.rows().length], [false, 0], says);
+    }
+    const sending = bench.port().create(request, isGone ? await bench.sealed(request) : offered.seal);
     await bench.pass(25);
     assert.ok(held, says);
     for (const name of ["one", "one", "two"]) await bench.soon(others(name));

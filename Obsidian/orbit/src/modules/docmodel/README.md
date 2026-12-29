@@ -13,6 +13,7 @@ Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 - `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
 - `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.
 - `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. The rights of the one for whom the module works count, and of all regions only the module's own is open to it.
+- `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
 - `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key.
 

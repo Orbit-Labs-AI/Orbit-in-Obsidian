@@ -14,12 +14,18 @@ function readOf({ sources }: ContextPacket): readonly ContextSource[] {
   return sources.filter(one => isPrivate || !one.private);
 }
 
-/** `said`: the words of the comment that asks, or null if the agent can't read it. */
-export interface Reading { readonly packet: ContextPacket; readonly said: string | null }
+/** The packet as the model gets it: what is private and left out for a shared answer isn't in it. */
+export function sentOf(packet: ContextPacket): ContextPacket {
+  const sources = readOf(packet);
+  return { ...packet, sources: [...sources], hasPrivate: sources.some(one => one.private) };
+}
+
+/** `said`: the words of the comment that asks, or null if the agent can't read it. `isCurrent` answers at once. */
+export interface Reading { readonly packet: ContextPacket; readonly said: string | null; isCurrent(): boolean }
 export const askingIn = ({ about: [{ on }] }: Pick<Ask, "about">): string | null => on.to === "item" && on.item.startsWith("comment:") ? on.item : null;
 
 /** What the person confirmed: his comment with its words, or the item or passage itself. The address of a passage holds the hash of its words, so another one at that place has another address. */
-export function isConfirmed(ask: Pick<Ask, "about" | "words">, { packet, said }: Reading): boolean {
+export function isConfirmed(ask: Pick<Ask, "about" | "words">, { packet, said }: Pick<Reading, "packet" | "said">): boolean {
   if (askingIn(ask)) return said === ask.words;
   const { on } = ask.about[0], asked = on.to === "place" ? on.place : on.to === "file" ? on.file : on.to === "item" ? on.item : null;
   return packet.sources.some(({ why, address }) => why === "here" && address === asked);
