@@ -259,7 +259,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       })
 
       await screen.run(() => board.show({ start: "view:does-not-exist" }))
-      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-says")?.textContent?.includes("This view isn’t here any more; All tasks is shown."))
+      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-says")?.textContent?.includes("This view can’t be found. It may have been deleted, or you may not be able to see it. All tasks is shown."))
       strictEqual(await screen.run(() => document.querySelector(".orbit-page-title")?.textContent?.trim()), "All tasks")
       await press(screen, "Dismiss", ".orbit-page-says")
       await until(screen, "missing view bar dismissed", () => !document.querySelector(".orbit-page-says")?.textContent)
