@@ -2,12 +2,12 @@
 
 English | [简体中文](editor.zh-CN.md) | [Reference index](README.md)
 
-Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats.
+Provides one rich text field and device-local drafts for notes, dialogs, comments, tasks, and chats.
 
 | Property | Value |
 | --- | --- |
 | Module | `editor` |
-| Needs | `component`, [`docmodel`](docmodel.md) |
+| Needs | [`component`](component.md), [`docmodel`](docmodel.md) |
 | Availability | Always on |
 | Platforms | 8 all, 2 different ([details](platforms.md)) |
 
@@ -16,7 +16,7 @@ Provides one rich text field and local drafts for notes, dialogs, comments, task
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `editor.focus-panel` | Focus note panel | — | `editor.focus-panel` | A note is open |
-| `editor.list-drafts` | List unsent drafts | — | — | — |
+| `editor.open-drafts` | Open unsent drafts | — | `editor.open-drafts` | — |
 
 ## Operations
 
@@ -145,6 +145,36 @@ List unsent drafts kept on this device, optionally filtered by module.
 }
 ```
 
+### Open unsent drafts (`editor.open-drafts`)
+
+Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `editor.find-drafts` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `module` | `string (<= 60)` | No | Filter by owning module |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered \| headless` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### Save draft (`editor.set-draft`)
 
 Save unsent composer text, explicit picks and editing base on this device.
@@ -216,7 +246,7 @@ No input.
 | `mode` | `enum: native \| plain` | Yes | Active field mode |
 | `missing` | `array<string (<= 120)> (<= 40)` | Yes | — |
 | `openFields` | `integer (0..500)` | Yes | Number of open fields |
-| `drafts` | `integer (0..200)` | Yes | Local unsent drafts count |
+| `drafts` | `integer (0..200)` | Yes | Unsent drafts on this device |
 | `triggers` | `array<string (<= 80)> (<= 100)` | Yes | — |
 
 #### Example
@@ -231,5 +261,5 @@ No input.
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
-| `editor.find-drafts` | Find unsent drafts | `editor.delete-draft`, `editor.list-drafts` | Delete a named unsent draft kept on this device. List unsent drafts kept on this device, optionally filtered by module. |
+| `editor.find-drafts` | Find unsent drafts | `editor.delete-draft`, `editor.list-drafts`, `editor.open-drafts` | Delete a named unsent draft kept on this device. List unsent drafts kept on this device, optionally filtered by module. Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo. |
 | `editor.live-field-fallback` | Plain field with preview | `editor.status` | Report whether native live-preview fields or plain fallback fields are active and what internals are missing. |

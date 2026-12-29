@@ -1,10 +1,10 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { receiptScope } from "../../contracts/git-backup.ts";
+import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit } from "../../contracts/guard-team.ts";
+import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
+import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
@@ -91,7 +91,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
-    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    ? "首次下载已有一分钟没有进度，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
     : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
   const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
   const close = () => modal.close();
@@ -240,6 +240,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
+  let desk: { close(): Promise<void> } | undefined;
+  const stopCarrying = async () => {
+    lifetime.abort();
+    const active = desk;
+    desk = undefined;
+    await Promise.all([active?.close(), carrying]);
+  };
   let leavingDone: Promise<void> | undefined;
   let transitioning: Promise<void> | undefined;
   let closed = false;
@@ -251,8 +258,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       try { await orbit?.close(); }
       finally {
         orbit = undefined;
-        lifetime.abort();
-        await carrying;
+        await stopCarrying();
       }
     })();
     return leavingDone;
@@ -266,8 +272,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       await orbit?.close();
     } finally {
       orbit = undefined;
-      lifetime.abort();
-      try { await carrying; } finally { await memory.close(); }
+      try { await stopCarrying(); } finally { await memory.close(); }
     }
   }
 
@@ -419,10 +424,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
     const announceRenewal = (why: HostRenewal) => {
       tell(why === "copied"
-        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用这台设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
         : why === "person" || typeof why === "object"
           ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
-          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在这台设备。" });
     };
 
     const identity: ThisDevice = await device(local, async (id, why) => {
@@ -501,6 +506,20 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const method = options.carrier ?? setup.environment?.carrier;
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git) configured.push(offerService(transport, git));
+    if (desktop && gitHost) {
+      const { root, configDir } = gitHost.options;
+      if (!configured.some(([key]) => key === vaultHistory)) configured.push(offerService(vaultHistory, desktop.createVaultHistory(root, lifetime.signal)));
+      if (!configured.some(([key]) => key === installPreflightHost)) configured.push(offerService(installPreflightHost, desktop.createInstallPreflightHost(root, { configDir })));
+      if (writable && modules.some(part => part.of.id === "git") && !configured.some(([key]) => key === gitDesk)) {
+        const backup = desktop.backupDesk({
+          ...gitHost, ...proof, local,
+          mixed: () => method === "obsidian-sync",
+          paused: () => !memory.writable() || status.paused() || gitHost.carrier.onHold,
+        });
+        desk = backup;
+        configured.push(offerService(gitDesk, backup));
+      }
+    }
     if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
@@ -512,7 +531,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       services: [...supplied, ...services,
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
     });
-    opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    const stopIdentityReads = opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    if (lifetime.signal.aborted) stopIdentityReads();
+    else lifetime.signal.addEventListener("abort", stopIdentityReads, { once: true });
     attachRole(opened, AbortSignal.any([signal, lifetime.signal]));
     await opened.settled;
     carrying = git?.start({

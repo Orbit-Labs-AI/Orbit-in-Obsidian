@@ -12,7 +12,7 @@ const W = {
   undo: ["撤销", "Undo"],
   undone: ["已撤销修改。", "Repair undone."],
   setAside: ["不再提示", "Stop showing"],
-  asideDone: ["已设为不再提示。", "Set aside on this device."],
+  asideDone: ["已在这台设备上设为不再提示。", "Set aside on this device."],
   changed: ["笔记刚被修改，正在重新检查。", "The note just changed; checking again."],
 } as const satisfies Record<string, Words>;
 

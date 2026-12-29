@@ -18,6 +18,8 @@ jobs:
     name: Build and stage next package
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    outputs:
+      artifact_name: ${{ steps.stage.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,3 +48,5 @@ jobs:
   app:
     needs: [package]
     uses: ./.github/workflows/windows-app.yml
+    with:
+      artifact_name: ${{ needs.package.outputs.artifact_name }}

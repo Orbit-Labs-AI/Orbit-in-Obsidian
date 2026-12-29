@@ -15,11 +15,6 @@ export function numberIn(cell: string): number | null {
   const hit = /^[^\d.+-]{0,4}([-+]?(?:\d+\.?\d*|\.\d+))[^\d]{0,8}$/u.exec(text);
   return hit ? Number(hit[1]) : null;
 }
-const isBlank = (cell: string): boolean => /^\s*[-–—/]?\s*$/.test(cell);
-export function isNumbers({ rows }: CellTable, at: number): boolean {
-  const cells = rows.map(row => row[at] ?? "").filter(cell => !isBlank(cell));
-  return cells.length > 0 && cells.every(cell => numberIn(cell) !== null);
-}
 export const isDays = ({ rows }: CellTable, at: number): boolean => rows.length > 0 && rows.every(row => within(row[at] ?? "", {}) !== null);
 
 /** The column that says when. A period holds only if exactly one does; otherwise the line is refused with these words. */
