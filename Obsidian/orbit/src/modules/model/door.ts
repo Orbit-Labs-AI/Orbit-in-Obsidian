@@ -4,10 +4,11 @@ import { consents, exchanges, reserveRequest, servers, settleRequest, type Block
 import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason } from "../../shared/model/exchange.ts";
+import { isHostRefusalReason } from "../../shared/model/exchange.ts";
+import { mostBytes, outgoing } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
+import { Flow } from "./flow.ts";
 import type { Plan, Wanted } from "./selection.ts";
-import { Flow, formats, outgoing } from "./transport.ts";
 
 const MOST_ANSWER_BYTES = 64_000_000, TURNS = 20;
 const utf8 = new TextEncoder();
@@ -32,7 +33,7 @@ const reasons: Readonly<Record<string, HostRefusalReason>> = {
   "account-missing": "no-key", "account-unchecked": "not-checked", "account-refused": "key-refused",
   "model-gone": "gone", "no-level": "level", "unsupported-thinking-level": "level",
   "not-on-phone": "not-on-phone", "image-attachment-unsupported": "pictures", "too-many-images-per-message": "pictures", "too-many-images-per-request": "pictures",
-  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest", "output-token-limit-exceeded": "longest",
+  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest",
   "usage-off": "month-limit", off: "net-off",
 };
 const reasonOf = (code: string): HostRefusalReason => isHostRefusalReason(code) ? code : reasons[code] ?? "broken";
@@ -140,10 +141,10 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
   };
   /** The most that this request may write and cost, as things stand in `look`. */
   const permit = (look: Look, all: Known, { request, bytes, asked, ...wanted }: Omit<Of<typeof reserveRequest.input>, "exchange">) => {
-    const { refuses } = reserveRequest, { terms, plan: { handle } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
-    const longest = asked && Math.min(asked, leftOf(look, request, terms, session), handle.maxTokens!);
+    const { refuses } = reserveRequest, { terms, plan: { model: { maxTokens, contextWindow } } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
+    const longest = asked && Math.min(asked, leftOf(look, request, terms, session), maxTokens);
     if (asked && longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
-    const read = Math.min(bytes, handle.contextWindow ?? Infinity), cost = Math.ceil(read * dearest.read + longest * dearest.written);
+    const read = Math.min(bytes, contextWindow), cost = Math.ceil(read * dearest.read + longest * dearest.written);
     if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
     return { terms, read, longest, cost };
   };
@@ -158,11 +159,11 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
     async open({ request, seal, work, model, level, signal, reply }): Promise<OwnAnswer> {
       if (draining > 0) throw ended("stopped");
       const until = AbortSignal.any([signal, context.signal]);
-      const { all, terms, plan } = await find({ work, model, level, seal }, until), { handle, payer } = plan;
+      const { all, terms, plan } = await find({ work, model, level, seal }, until), { payer, route: format, model: { id, api, maxTokens } } = plan;
       if (draining > 0) throw ended("stopped");
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
-      const wanted = { work: terms.work, model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[handle.api as keyof typeof formats]!;
-      const longest = Math.min(terms.answer ?? Infinity, handle.maxTokens!);
+      const wanted = { work: terms.work, model: terms.model, ...(terms.level !== null && { level: terms.level }), seal };
+      const longest = Math.min(terms.answer ?? Infinity, maxTokens);
       const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method, ...(isOwn(terms.provider) && { own: { window: terms.window } }) };
       /** A server without a key of its own is asked without one. For all others `auth` gives the key, only for this address and only while the account stands. */
       const signedIn = (send: Parameters<Keys["use"]>[1], signal: AbortSignal): Promise<unknown> => {
@@ -187,9 +188,9 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
         const cuts: (() => void)[] = [];
         let asksKey = false, reserved = false, left = false;
         try {
-          const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body, handle.modelId) : null;
+          const body = event.handle === route.handle && event.model === route.model && event.api === api ? outgoing(format, event.body, id) : null;
           if (!last || !body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
-          if (bytes > (handle.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
+          if (bytes > mostBytes(plan.model)) throw ended("too-large");
           asksKey = payer.method !== "none";
           await signedIn(async (signIn, live) => {
             asksKey = false;
@@ -213,12 +214,12 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
                 live.throwIfAborted();
                 await caller.call(settleRequest, { request, exchange: exchangeId, sending: true, used: null });
               });
-              const others = without(keyOf(request, exchangeId)), streams = format.whole ? "application/json" : "text/event-stream";
+              const others = without(keyOf(request, exchangeId)), answers = format.whole ? "application/json" : "text/event-stream";
               /** Nothing is waited for between this decision and the network, so it looks at everything itself: a notification could come too late. */
               const decide = (words: Awaited<ReturnType<LastBody>>): string => {
                 const { longest: most } = permit(others, all, { ...wanted, request, bytes, asked: longest }), text = words();
                 if (text === null) throw again;
-                const final = utf8.encode(text).byteLength <= bytes && outgoing(format, text, handle.modelId);
+                const final = utf8.encode(text).byteLength <= bytes && outgoing(format, text, id);
                 if (!final) throw ended("changed");
                 left = true;
                 return final.within(most);
@@ -229,7 +230,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
                 let kept: unknown;
                 answer = await web.open({
                   url: terms.destination + format.query, method: "POST", most: MOST_ANSWER_BYTES, why: reserveRequest.id,
-                  headers: { "content-type": "application/json", accept: streams, ...headers, ...signIn },
+                  headers: { "content-type": "application/json", accept: answers, ...headers, ...signIn },
                   body: () => { try { return decide(words); } catch (error) { throw kept = error; } },
                 }, live).catch((error: unknown) => {
                   if (kept === again && turn < TURNS) return undefined;
@@ -242,11 +243,11 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
               if (refused) {
                 left = false;
                 if (payer.method !== "none" && doubtsKey.has(answer.status)) context.work.once(`check:${payer.account}`, "now", async caller => { await caller.call(checkAccount, { account: payer.account }); });
-                if (answer.status === 400 && handle.api === "google-generative-ai" && await invalidKey(answer.out)) throw ended("key-refused");
+                if (answer.status === 400 && api === "google-generative-ai" && await invalidKey(answer.out)) throw ended("key-refused");
                 throw ended(refused);
               }
               if (answer.status >= 500 && answer.status < 600) throw ended("service");
-              if (answer.status !== 200 || !type.startsWith(streams)) throw ended("broken");
+              if (answer.status !== 200 || !type.startsWith(answers)) throw ended("broken");
               say({ kind: "status", exchangeId, status: 200, contentType: type });
               await flow.carry(exchangeId, answer.out, say, live).catch(() => { throw ended("stream-cut"); });
             } catch (error) {

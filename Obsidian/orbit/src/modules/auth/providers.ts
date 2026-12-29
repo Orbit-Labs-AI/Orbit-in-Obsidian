@@ -64,14 +64,14 @@ export const waysOf = (blocked: ConnectWay["blocked"], accountsAt: (provider: st
     ? { zh: `已经连接 ${n} 个 ${name} 账号。`, en: `${n} ${n === 1 ? "account" : "accounts"} at ${name} ${n === 1 ? "is" : "are"} connected.` }
     : { zh: `还没有连接 ${name} 的账号。`, en: `No account at ${name} is connected yet.` });
   return [
-    { provider: id, providerName: name, method: "api-key", name: { zh: "API 密钥", en: "API key" }, says, act: blocked ? null : "connect", blocked },
-    ...plan ? [{ provider: id, providerName: name, method: "plan" as const, name: plan.name, says: plan.says, act: null, blocked: { why: plan.why, says: plan.says } }] : [],
+    { provider: id, providerName: name, method: "api-key", name: { zh: "API 密钥", en: "API key" }, says, act: blocked ? "none" : "connect", blocked },
+    ...plan ? [{ provider: id, providerName: name, method: "plan" as const, name: plan.name, says: plan.says, act: "none" as const, blocked: { why: plan.why, says: plan.says } }] : [],
   ];
 });
 /** What another module says about its way, and that the key is still missing where it takes one. */
 export const otherWay = ({ keyAt, ...way }: OtherWay, blocked: ConnectWay["blocked"], accountsAt: (provider: string) => number): ConnectWay =>
   keyAt === undefined || accountsAt(way.provider) ? way
-  : blocked ? { ...way, says: blocked.says, act: null, blocked }
+  : blocked ? { ...way, says: blocked.says, act: "none", blocked }
   : { ...way, says: { zh: `“${way.providerName}”还没有密钥。`, en: `“${way.providerName}” has no key yet.` }, act: "connect" };
 
 export type Answer = "ready" | "refused" | "offline" | "silent" | "busy" | "turned-away";

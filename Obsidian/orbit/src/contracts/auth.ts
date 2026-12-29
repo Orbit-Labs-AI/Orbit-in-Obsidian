@@ -34,17 +34,7 @@ const standing = shape({ state, blocked });
 export type Standing = Of<typeof standing>;
 const line = shape({ account, provider, providerName: text(80), label, method: one(["api-key"]), checked: orNull(moment()), ...standing.fields });
 export type AccountLine = Of<typeof line>;
-const way = shape({
-  provider, providerName: text(80), name: words, blocked,
-  method: one({
-    "api-key": { zh: "服务商的 API 密钥", en: "An API key of a provider" }, server: { zh: "自己的模型服务", en: "A model server of one's own" },
-    program: { zh: "已经安装的程序，用它自己的登录", en: "An installed program with its own sign-in" }, plan: { zh: "订阅", en: "A subscription" },
-  }),
-  says: { ...words, says: { zh: "它现在怎样，一句话", en: "How it stands now, in one sentence" } },
-  act: orNull(one({
-    connect: { zh: "填写密钥", en: "Enter a key" }, check: { zh: "再检查一次", en: "Check again" }, open: { zh: "打开它", en: "Open it" }, choose: { zh: "选择模型", en: "Choose a model" },
-  }, { zh: "接下来可以做什么；null 表示现在什么也做不了", en: "What can be done next; null if nothing can be done now" })),
-});
+const way = shape({ provider, providerName: text(80), method: one(["api-key", "server", "program", "plan"]), name: words, says: words, act: one(["connect", "check", "open", "choose", "none"]), blocked });
 export type ConnectWay = Of<typeof way>;
 
 const gone = { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." };

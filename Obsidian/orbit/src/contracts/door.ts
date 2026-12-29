@@ -1,4 +1,4 @@
-import { key, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
+import { flag, key, list, maybe, number, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
 import type { Blocked, Terms } from "./model.ts";
 
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
@@ -21,6 +21,27 @@ export interface Supply {
 export const supplies = point<SupplyRole, Supply>({
   id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
 });
+
+const count = whole(0, Number.MAX_SAFE_INTEGER), dollars = number(0, Number.MAX_SAFE_INTEGER), called = text(200);
+const rates = { input: dollars, output: dollars, cacheRead: dollars, cacheWrite: dollars };
+const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const chatModel = shape({
+  id: called, name: called, provider: called, api: called, input: list(one(["text", "image"]), 2),
+  reasoning: flag(), supportedThinkingLevels: list(one(levels), levels.length), contextWindow: count, maxTokens: count,
+  cost: shape({ ...rates, imageOutput: maybe(dollars), tiers: maybe(list(shape({ ...rates, inputTokensAbove: count }), 20)) }),
+  inputLimits: maybe(shape({ maxRequestBytes: maybe(count), images: maybe(shape({ maxPerMessage: maybe(count), maxPerRequest: maybe(count) })) })),
+});
+/** A model as the host knows it. Its address, and all that only Pi needs, stays in the worker. */
+export type ChatModel = Of<typeof chatModel>;
+export type ThinkingLevel = ChatModel["supportedThinkingLevels"][number];
+/** What the worker says when it is asked for its models. */
+export const listing = shape({
+  kind: one(["catalogue"]),
+  snapshot: shape({ revision: count, providers: list(shape({ id: called, name: called, models: list(chatModel, 2_000) }), 100) }),
+  missing: list(called, 100),
+});
+export type Listing = Of<typeof listing>;
+export type Catalogue = Listing["snapshot"];
 
 export type WorkerModelApi =
   | "google-generative-ai"

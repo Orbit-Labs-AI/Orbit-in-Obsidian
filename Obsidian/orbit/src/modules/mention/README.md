@@ -14,7 +14,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
 | `names.ts` | Reads and writes names in a text |
-| `ask.ts`, `sendings.ts`, `intent.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
+| `ask.ts`, `sendings.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
 | `waiting.ts` | An agent's name in the text of a note: it waits with Ask beside it, and what is below the paragraph |
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
 | `question.ts` | The question before another person's agent gets anything |

@@ -1,4 +1,5 @@
 import type { Keys } from "../../contracts/auth.ts";
+import type { Catalogue } from "../../contracts/door.ts";
 import { choiceFor, choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Words } from "../../kernel/index.ts";
@@ -7,8 +8,7 @@ import { spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import { drawAccounts } from "./page.ts";
-import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
-import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
+import { routes } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
 import { ownAccount } from "./own.ts";
 import { searchModels } from "./search-models.ts";
@@ -18,7 +18,7 @@ import { serverOperations, serverWay } from "./servers.ts";
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
 /** A server of the person's own describes its models itself, so nothing has to be listed, and no worker begins, to use one. */
-const unlisted: CatalogueSnapshot = { revision: 0, providers: [] };
+const unlisted: Catalogue = { revision: 0, providers: [] };
 const chooser = (facts: Facts, work: Work) => work === "answers" ? selection(facts) : searchModels(facts, work);
 const undeclared = (role: SupplyRole) => !role.accounts && !role.used;
 
@@ -31,7 +31,7 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
-  const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes: SUPPORTED_WORKER_ROUTES, form: context.use(surroundings).form });
+  const catalogueFacts = (catalogue: Catalogue) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], servers: [], longest: 0 }).models()).ok);
 
@@ -60,7 +60,7 @@ export default implement(modelModule, async context => {
     }
     return readAccounts(raw);
   };
-  const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: CatalogueSnapshot, work: Work): Facts => {
+  const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: Catalogue, work: Work): Facts => {
     for (const row of ["model", personSettings("model", context.workspace.kind === "solo", context.me)]) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
     return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, choiceFor(work))) ?? undefined, payers: [...look.all(payers)], servers: [...look.all(servers)], longest: context.setting(longestAnswer) };

@@ -1,35 +1,33 @@
-import type { SearchModelApi } from "../../contracts/door.ts";
+import type { Catalogue, ChatModel, SearchModelApi } from "../../contracts/door.ts";
 import type { AccountFacts, servers } from "../../contracts/model.ts";
 import type { Rec } from "../../kernel/index.ts";
-import type { CatalogueSnapshot, PiChatModel, PiModelCost } from "../../shared/model/catalogue.ts";
 import { workOf } from "../../shared/model/server.ts";
 
 export type Server = Rec<typeof servers>;
-type SearchWork = "vectors" | "ranking";
+type Listed = Server["models"][number];
 
-export const unpriced: PiModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 /** What a model is taken to read at once where its server doesn't say: small enough for the usual ones, and a longer question is refused here instead of being cut there in silence. */
-export const USUAL_WINDOW = 8_192;
-export const windowOf = ({ window }: Server["models"][number]): number => window ?? USUAL_WINDOW;
+const USUAL_WINDOW = 8_192;
+const windowOf = ({ window }: Listed): number => window ?? USUAL_WINDOW;
 
 /** A server without a key pays for nothing and is its own account, so that a yes, a count and the end of both hold for it as for any other. */
 export const ownAccount = ({ key, name, revision }: Server): AccountFacts => ({ account: `account:${key}`, provider: key, label: name, method: "none", state: "ready", revision });
 
-const chatModel = ({ key }: Server, model: Server["models"][number]): PiChatModel => ({
-  id: model.id, name: model.id, api: "openai-completions", provider: key, input: ["text"], cost: unpriced, reasoning: false, supportedThinkingLevels: ["off"],
-  contextWindow: windowOf(model), maxTokens: Math.max(1, Math.floor(windowOf(model) / 2)),
+const modelOf = ({ key: provider }: Server, model: Listed): Omit<ChatModel, "api" | "supportedThinkingLevels" | "maxTokens"> => ({
+  id: model.id, name: model.id, provider, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, reasoning: false, contextWindow: windowOf(model),
 });
-export const withOwn = ({ revision, providers }: CatalogueSnapshot, own: readonly Server[]): CatalogueSnapshot => ({
+/** An answer may take half of what the model reads at once; the other half is for the question. */
+const chatModel = (server: Server, model: Listed): ChatModel => ({
+  ...modelOf(server, model), api: "openai-completions", supportedThinkingLevels: ["off"], maxTokens: Math.max(1, Math.floor(windowOf(model) / 2)),
+});
+export const searchModel = (server: Server, model: Listed, api: SearchModelApi): ChatModel => ({ ...modelOf(server, model), api, supportedThinkingLevels: [], maxTokens: 0 });
+
+export const withOwn = ({ revision, providers }: Catalogue, own: readonly Server[]): Catalogue => ({
   revision,
   providers: [...providers, ...own.map(server => ({
-    id: server.key, name: server.name, auth: { apiKey: { name: server.name, interactiveLogin: server.keyed } },
-    models: server.models.filter(({ work }) => work === "answers").map(one => chatModel(server, one)),
+    id: server.key, name: server.name, models: server.models.filter(({ work }) => work === "answers").map(one => chatModel(server, one)),
   }))],
 });
-
-export const wayFor = (work: SearchWork, model: string): { readonly api: SearchModelApi; readonly path: string } =>
-  work === "vectors" ? { api: "openai-embeddings", path: "/embeddings" }
-  : /(?:^|\/)jev\b/i.test(model) ? { api: "typesafe-system-one", path: "/systemone" } : { api: "rerank", path: "/rerank" };
 
 const wellKnown: Readonly<Record<string, string>> = { "11434": "Ollama", "1234": "LM Studio" };
 export function nameFor(address: string): string {
@@ -43,7 +41,7 @@ export function readModels(body: string): Server["models"] | null {
   let list: unknown;
   try { list = (JSON.parse(body) as { readonly data?: unknown } | null)?.data; } catch { return null; }
   if (!Array.isArray(list)) return null;
-  const found = new Map<string, Server["models"][number]>();
+  const found = new Map<string, Listed>();
   for (const one of list as readonly (Readonly<Record<string, unknown>> | null)[]) {
     const id = one?.id;
     if (typeof id !== "string" || !id || id.length > 160 || id !== id.trim() || /[\p{Cc}\p{Cf}\s]/u.test(id) || found.size === 200) continue;

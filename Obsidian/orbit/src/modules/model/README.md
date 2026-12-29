@@ -26,11 +26,11 @@ await answer.close();
 - Before each sending the terms are checked while the most that the request can cost is written down, and once more as the very last thing before it leaves. The key comes from `auth.key-users` at that moment. Taking back the consent or changing the account ends a running stream.
 - A `send` leaves only with `last`. The door asks `last` for the body when it has the key and both writes are done. What it gets is a function, and `net.open` calls that function only when a place is free and nothing is left to wait for.
 - The last decision is made at that moment, from the store as it is and never from a notification, which could come too late. The consent, the account with the approved key, the sealed terms and the limit for the month must still hold, not counting what this request has reserved for itself. Then the function gives the body. `null` means that something has changed just now, and the door asks `last` again, 20 times at most. If `last` or the function throws, if the body has more bytes than `event.bytes`, for which the cost was reserved, or if it is another kind of request, nothing leaves and the reservation is given back. The answer may never be longer than what was reserved for it. The door never learns what the body rests on.
-- Only the kinds of request in [transport.ts](transport.ts) leave, with the parts listed there. Redirects are not followed.
+- Only the kinds of request in [routes.ts](../../shared/model/routes.ts) leave, with the parts listed there. Redirects are not followed.
 - At most 64 KiB wait unread in the worker.
 - A refusal is a `no` with one of the reasons in `HostRefusalReason`. It never repeats what the provider wrote.
 
-`selection` alone decides whether this build can send to a model, from `SUPPORTED_WORKER_ROUTES`. So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there and in `formats`.
+`selection` alone decides whether this build can send to a model, from the providers in [routes.ts](../../shared/model/routes.ts). So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there, which the door and the worker both read, and one in [providers.ts](../../workers/alphaino/providers.ts), which says how Pi asks it.
 
 At Google, the budget for thinking is cut to what is left of the answer, less 1,024 tokens for words. With thinking on, a limit below 1,536 tokens is refused before anything is sent.
 

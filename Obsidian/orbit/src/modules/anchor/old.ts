@@ -6,7 +6,8 @@ import {
   acceptsAdmin, acceptsPost, discussions, hints, isPrivatePath, login, signed, unread, validId, waitingRemark,
   type CommentEvent,
 } from "../../shared/old-discussion.ts";
-import { canonical, plain, sha256, timeOf } from "../../shared/old.ts";
+import { canonical, plain, timeOf } from "../../shared/old.ts";
+import { sha256 } from "../../shared/sha256.ts";
 
 type Hint = { file: OldFile; value: Record<string, unknown> };
 

@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, shape, text, way, whole, writes,
+  collection, command, contract, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, sha256Url, shape, text, way, whole, writes,
   type Contract, type Gesture, type Key, type Of, type Rec, type Revision, type Words,
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
@@ -101,41 +101,7 @@ const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sor
   : value;
 export const canonical = (value: unknown): string => JSON.stringify(sorted(value));
 
-const primes: number[] = [];
-for (let n = 2; primes.length < 64; n++) if (primes.every(prime => n % prime)) primes.push(n);
-const fraction = (root: number): number => (root - Math.floor(root)) * 0x100000000 | 0;
-const ROUNDS = primes.map(prime => fraction(Math.cbrt(prime)));
-const START = primes.slice(0, 8).map(prime => fraction(Math.sqrt(prime)));
-const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-export function sha256(text: string): string {
-  const said = new TextEncoder().encode(text), size = (said.length + 72) >> 6 << 6, bytes = new Uint8Array(size), view = new DataView(bytes.buffer);
-  bytes.set(said);
-  bytes[said.length] = 0x80;
-  view.setUint32(size - 8, Math.floor(said.length / 0x20000000));
-  view.setUint32(size - 4, said.length << 3);
-  const state = [...START], w = new Int32Array(64), turn = (x: number, by: number): number => x >>> by | x << 32 - by;
-  for (let at = 0; at < size; at += 64) {
-    for (let i = 0; i < 64; i++) {
-      if (i < 16) { w[i] = view.getInt32(at + i * 4); continue; }
-      const a = w[i - 15]!, b = w[i - 2]!;
-      w[i] = w[i - 16]! + w[i - 7]! + (turn(a, 7) ^ turn(a, 18) ^ a >>> 3) + (turn(b, 17) ^ turn(b, 19) ^ b >>> 10);
-    }
-    let [a, b, c, d, e, f, g, h] = state as [number, number, number, number, number, number, number, number];
-    for (let i = 0; i < 64; i++) {
-      const one = h + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + (e & f ^ ~e & g) + ROUNDS[i]! + w[i]! | 0;
-      const two = (turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
-      [h, g, f, e, d, c, b, a] = [g, f, e, d + one | 0, c, b, a, one + two | 0];
-    }
-    for (const [i, one] of [a, b, c, d, e, f, g, h].entries()) state[i] = state[i]! + one | 0;
-  }
-  const bits = state.flatMap(one => [one >>> 16, one & 0xffff]);
-  let out = "", held = 0, kept = 0;
-  for (const half of [...bits, 0]) for (held = held << 16 | half, kept += 16; kept >= 6 && out.length < 43; ) { kept -= 6; out += LETTERS[held >>> kept & 63]; held &= (1 << kept) - 1; }
-  return out;
-}
-
-const hash = (value: unknown): string => sha256(canonical(value));
+const hash = (value: unknown): string => sha256Url(canonical(value));
 
 export const addressKey = (address: Address): string => JSON.stringify(
   address.to === "person" ? ["person", address.person]
@@ -458,7 +424,7 @@ export type MentionKind = "agent" | "person" | "group" | "everyone" | "file" | "
 
 /** Key for append-only name maps such as task.names: binds a written spelling to one target without offsets. */
 export const meantKey = (words: string, target: Address): string =>
-  `${words} ${sha256(JSON.stringify([
+  `${words} ${sha256Url(JSON.stringify([
     target.to,
     "person" in target ? target.person : null,
     "agent" in target ? target.agent : null,
@@ -467,7 +433,7 @@ export const meantKey = (words: string, target: Address): string =>
 
 /** Deterministic key per mention source and recipient so concurrent conversions stay separate per person and idempotent per holder. */
 export const mentionLinkKey = (source: string, person: string): string =>
-  `ml:${sha256(canonical([source, person])).slice(0, 24)}`;
+  `ml:${sha256Url(canonical([source, person])).slice(0, 24)}`;
 
 /** Synchronous/in-memory reading and writing of mentions, shared by notes, comments, tasks, decisions, inbox and lint. */
 export interface MentionReads {

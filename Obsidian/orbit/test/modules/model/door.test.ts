@@ -7,8 +7,7 @@ import { choose, chooseAccount, consents, createConsent, deleteConsent, exchange
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { formats } from "../../../src/modules/model/transport.ts";
-import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/shared/model/exchange.ts";
+import { STREAM_WINDOW_BYTES } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
@@ -175,7 +174,6 @@ for (const device of ["computer", "phone"] as const) test(`on a ${device} status
     const listed = out.models.find(one => one.model === model)!;
     deepStrictEqual([listed.blocked, state.blocked?.why], [null, "consent"], model);
     await rejects(door(), code("consent"));
-    ok(formats[SUPPORTED_WORKER_ROUTES.find(one => one.provider === provider)!.api]);
     await it.agree({ account: it.account, model, notice: it.terms.notice });
     deepStrictEqual(await door(), it.terms);
   }

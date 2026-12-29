@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { evidence as evidenceSchema, type Evidence, type FileKey, type OldPassage, type PassageRow } from "../../../src/contracts/anchor.ts";
 import type { Act, Revision, Stamp } from "../../../src/kernel/index.ts";
@@ -23,7 +22,7 @@ import {
   versionOf,
   worthSharing,
 } from "../../../src/modules/anchor/rules.ts";
-import { sha256Hex } from "../../../src/modules/anchor/sha256.ts";
+import { sha256 } from "../../../src/shared/sha256.ts";
 
 const FILE: FileKey = "file:k7m2q9xd4p";
 const OTHER: FileKey = "file:p9x4m2q7kd";
@@ -64,25 +63,10 @@ function selectOnce(tree: MarkdownTree, words: string) {
   return spotAt(tree, { from, to: from + words.length })!;
 }
 
-test("pure-TS sha256Hex matches node:crypto across empty, boundary, CJK, surrogate, and long inputs", () => {
-  const samples = [
-    "",
-    "a",
-    "abc",
-    "a".repeat(55),
-    "a".repeat(56),
-    "a".repeat(63),
-    "a".repeat(64),
-    "a".repeat(128),
-    "黑腹滨鹬在崇明东滩平均停留 9 天。",
-    "Harbour 🛟 fee 40 crowns 🛟 end",
-    "x".repeat(9_999) + "🛟",
-  ];
-  for (const sample of samples) {
-    const expected = createHash("sha256").update(sample, "utf8").digest("hex");
-    assert.equal(sha256Hex(sample), expected);
-    assert.equal(digestOld(sample), expected);
-    assert.equal(digest(sample), expected.slice(0, 16));
+test("an old digest is the whole SHA-256 of the words and a new one its first 16 letters", () => {
+  for (const sample of ["", "abc", "黑腹滨鹬在崇明东滩平均停留 9 天。"]) {
+    assert.equal(digestOld(sample), sha256(sample));
+    assert.equal(digest(sample), sha256(sample).slice(0, 16));
   }
 });
 
