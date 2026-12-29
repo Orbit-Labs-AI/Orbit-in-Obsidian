@@ -10,7 +10,7 @@ import { privateFiles } from "../../../contracts/services.ts";
 import { Refusal, type Context, type Draw, type Implementation, type Item, type Json, type Stay } from "../../../kernel/index.ts";
 import { given } from "../../../ui/given.ts";
 import {
-  AlertBar, asWritten, Button, Contribution, derived, EmptyState, fill, h, LoadingState, mount, Native, Page, pair, screens as screenService, sentence, state, Thread, toast, together, UnfoldingAction,
+  AlertBar, asWritten, Contribution, derived, EmptyState, fill, h, LoadingState, mount, Native, Page, pair, screens as screenService, sentence, state, Thread, toast, together,
   type Child, type Life, type Live, type Screens, type State, type Surface, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { inOrder } from "../chats.ts";
@@ -75,7 +75,7 @@ function wordsOf(stay: Stay, life: Life) {
 function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surface: Surface<any, Stay>): () => Child {
   const { stay, screen, life, live, ground } = surface, { host } = ground, service = context.use(fields), say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const around: Around = { context, surface, screens, fields: service, box, subjects, ...(parts.probe ? { probe: parts.probe } : {}) };
-  const shown = state<Shown | null>(null), at = state<TurnKey | null>(null), listing = state(false), problem = state<Words | null>(null), trouble = state<{ readonly on: TurnKey; readonly says: Words } | null>(null);
+  const shown = state<Shown | null>(null), at = state<TurnKey | null>(null), view = state<string>("chat"), listing = derived(() => view.value === "list"), problem = state<Words | null>(null), trouble = state<{ readonly on: TurnKey; readonly says: Words } | null>(null);
   /** Obsidian writes the title of a view into the layout of the vault, so the title of a private chat never stands there. */
   surface.title(words.name);
 
@@ -123,7 +123,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     now.field.insert(now.field.empty ? text : `\n\n${text}`);
   };
   const open = (chat: Shown, turn: TurnKey | null = null): void => {
-    together(() => { shown.value = chat; at.value = turn; listing.value = false; trouble.value = null; problem.value = null; });
+    together(() => { shown.value = chat; at.value = turn; view.value = "chat"; trouble.value = null; problem.value = null; });
     screen.keep?.({ chat } satisfies Json);
   };
   const last = async (): Promise<Shown> => (await stay.call(listChats, { limit: 1 })).out.chats[0]?.chat ?? NEW;
@@ -288,19 +288,17 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     const gone = goneChat(chat);
     return h(EmptyState, { reason: gone ? words.deleted : words.absent, ...gone && { exits: [{ label: words.restore, onPress: () => attempt(() => stay.call(restoreChat, { chat }, { expect: gone.$.revision })) }] } });
   };
-  const list = parts.list?.(around, chat => { list?.find.value && (list.find.value.value = ""); open(chat ?? NEW); focus(); });
+  const list = parts.list?.(around, chat => { open(chat ?? NEW); focus(); });
+  if (list) life.effect(() => { if (!listing.value) list.find.value.value = ""; });
   return () => {
     const now = shown.value, row = chat.value, isNew = now === NEW, title = row ? asWritten(row.title) : isNew || now === null ? words.fresh : asWritten(goneChat(now)?.title ?? say(words.name));
     if (now === null) return null;
     return h(Page, {
       title: listing.value ? words.all : title,
       ...listing.value && list && { find: list.find },
-      ...row && !listing.value && { heading: h(Button, { label: title, onPress: renaming(stay, row.chat, row.title) }) },
-      tools: [
-        list && listing.value && h(UnfoldingAction, { key: "back", icon: "arrow-left", words: "icon", toward: "start", label: words.backToChat, onPress: () => { listing.value = false; list.find.value.value = ""; } }),
-        list && !listing.value && h(UnfoldingAction, { key: "all", icon: "history", words: "icon", toward: "start", label: words.all, onPress: () => { listing.value = true; } }),
-        (listing.value || !isNew) && h(UnfoldingAction, { key: "fresh", icon: "square-pen", words: "icon", toward: "start", label: words.fresh, onPress: () => { open(NEW); focus(); } }),
-      ],
+      ...list && { views: { label: words.name, value: view, options: [{ id: "chat", label: listing.value ? words.backToChat : words.name }, { id: "list", label: words.all }] } },
+      ...row && !listing.value && { turns: [{ id: "alphaino.rename", label: words.rename, icon: "pencil", onPress: renaming(stay, row.chat, row.title) }] },
+      ...(listing.value || !isNew) && { act: { icon: "square-pen", label: words.fresh, onPress: () => { open(NEW); focus(); } } },
     }, listing.value && list ? list.draw() : isNew || row ? thread(now, title) : deleted(now));
   };
 }

@@ -129,6 +129,7 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
     }],
     ["the chat is renamed where its name stands", async () => {
       await hand.press("the name", FIRST);
+      await hand.press("Rename the chat", "Rename the chat");
       await hand.until("the dialog", () => !!document.querySelector<HTMLInputElement>("[role=dialog] input"));
       await hand.run(() => { document.querySelector<HTMLInputElement>("[role=dialog] input")!.select(); });
       await letters("Fees and tides");
