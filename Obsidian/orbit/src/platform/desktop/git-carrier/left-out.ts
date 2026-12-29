@@ -7,6 +7,7 @@ const same = (name: string) => name.normalize("NFC").toLowerCase();
 
 export function neverMoves(path: string): LeftOut | null {
   const names = path.split("/");
+  if (same(names[0]!) === "collaboration") return "excluded";
   if (names.some(name => name.startsWith("."))) return "hidden";
   if (/ \(Orbit kept [0-9a-f-]{36}\)(?:\.[^/]*)?$/.test(path)) return "excluded";
   if (path !== path.normalize("NFC") || Buffer.from(path).toString() !== path || names.some(name => !portable(name))) return "name";
@@ -16,5 +17,3 @@ export function neverMoves(path: string): LeftOut | null {
 export const isPrivate = (path: string): boolean => pathPrivacy(path, { folder: "", ignored: false }) === "private";
 
 export const isNote = (path: string): boolean => /\.(?:md|canvas)$/i.test(path);
-
-export const isOld = (path: string): boolean => same(path.split("/", 1)[0]!) === "collaboration";

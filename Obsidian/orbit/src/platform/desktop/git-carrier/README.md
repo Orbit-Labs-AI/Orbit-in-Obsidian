@@ -13,7 +13,7 @@ The [sync module](../../../modules/sync/index.ts) reads `sync.status` and pages 
 
 ## What Git sees
 
-One owner binds this worktree to its local branch and upstream, not to a disk number. A lock names the boot, process and process start. On first connection the common version starts at the merge base. A missing checkout file is not a confirmed deletion. After that compare only the files and their common version. An undo, a rename or an offline deletion is a normal change. Large groups of earlier versions, including restored deletions, go to the guard together.
+The one-time takeover reads `Collaboration/`. The carrier neither scans that folder nor installs later changes there. One owner binds this worktree to its local branch and upstream, not to a disk number. A lock names the boot, process and process start. On first connection the common version starts at the merge base. A missing checkout file is not a confirmed deletion. After that compare only the files and their common version. An undo, a rename or an offline deletion is a normal change. Large groups of earlier versions, including restored deletions, go to the guard together.
 
 The [exchange](exchange.ts) freezes local bytes and fetches. Incoming log records reach the store before outbound authorization. If a log file cannot land or be read, other arrivals continue, but nothing leaves until the store can read it. Both trees’ ignore rules and the live policy apply. A proposed commit lives in a separate object directory, outside the repository and its mirrors. The server must still hold its sole parent. Only an accepted commit enters the local object store. A refusal drops the proposal; a race starts a fresh comparison.
 

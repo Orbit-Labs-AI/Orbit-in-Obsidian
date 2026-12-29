@@ -3,7 +3,7 @@ import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
-import { isNote, isOld, isPrivate, most, neverMoves } from "./left-out.ts";
+import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
@@ -161,6 +161,10 @@ export class Exchange {
         if (status === "R") { this.#apart.set(oldPath, before); this.#renames.set(oldPath, path); }
         this.#apart.set(path, status === "R" || status === "C" ? null : before);
       }
+      for (const path of this.#apart.keys()) if (neverMoves(path) === "excluded") {
+        this.#apart.delete(path);
+        this.#dirty = true;
+      }
     }
     this.#tip = shared;
     await this.#resume(signal);
@@ -186,6 +190,8 @@ export class Exchange {
   }
 
   #set(path: string, mode: string, oid: string | null) {
+    const why = neverMoves(path);
+    if (why === "excluded") return false;
     if (/(^|\/)\.gitignore$/.test(path)) {
       if (this.#started && !this.#refresh) this.invalidateRules();
       if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
@@ -193,9 +199,10 @@ export class Exchange {
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
     }
-    if (neverMoves(path) === "hidden") return;
+    if (why === "hidden") return false;
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
+    return true;
   }
 
   async #ask(signal: AbortSignal) {
@@ -220,8 +227,7 @@ export class Exchange {
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
     if (tip === this.#tip) return;
     const changed = (path: string, mode: string, before: string | null, after: string | null) => {
-      this.#set(path, mode, after);
-      if (neverMoves(path) === "hidden") return;
+      if (!this.#set(path, mode, after)) return;
       if (sent) this.#apart.delete(path);
       else if (!this.#apart.has(path)) this.#apart.set(path, before);
       this.held.delete(path);
@@ -308,7 +314,7 @@ export class Exchange {
       try { eligible = await folder.eligible(path); } catch (error) { this.held.set(path, fileIssue(error)); continue; }
       const why = neverMoves(path) ?? (this.#links.has(path) ? "type-off" :
         (folder.files.get(path)?.bytes ?? 0) > most ? "too-large" :
-        this.#way(path) === "out" && isOld(path) ? "old" : !eligible ? "name" : null);
+        !eligible ? "name" : null);
       if (why) this.held.set(path, why);
     }
     if (this.apart) {

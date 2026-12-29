@@ -150,7 +150,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   touched(path: string, { folder = false, byOrbit = false } = {}): void {
-    if (!this.#run) return;
+    if (!this.#run || neverMoves(path) === "excluded") return;
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(recordDelay, { all: true });

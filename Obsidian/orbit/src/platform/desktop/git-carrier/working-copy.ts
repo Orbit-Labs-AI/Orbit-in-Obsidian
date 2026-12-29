@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CommitInfo, GitRepository } from "../git/index.ts";
 import { Trouble } from "./trouble.ts";
+import { neverMoves } from "./left-out.ts";
 
 const key = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
 const operation = /^(?:MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|BISECT_START|rebase-(?:apply|merge)|sequencer)$/;
@@ -103,7 +104,7 @@ export class WorkingCopy {
     if (!base) throw new Trouble("separate-history");
     const absent = new Map<string, null>();
     if (base === this.#head) for await (const { path, mode } of this.#repo.tree(base, signal))
-      if (mode.startsWith("100") && !files.has(path) && !path.split("/").some(part => part.startsWith("."))) absent.set(path, null);
+      if (mode.startsWith("100") && !files.has(path) && !neverMoves(path)) absent.set(path, null);
     const common = await this.#repo.project(base, absent, { author, message: "Leave missing checkout files unconfirmed" }, signal);
     await this.advance({ shared: base, common, track: base }, signal);
     await this.save();
