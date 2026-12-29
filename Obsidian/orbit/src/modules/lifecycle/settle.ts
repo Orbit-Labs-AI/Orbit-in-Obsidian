@@ -56,9 +56,14 @@ export function settleItems(check: Check) {
       const page = current.filter(item => item.private === mine).slice(0, limit);
       if (stampFor(page, mine) !== expected) throw changed();
       const shown = new Map(page.map(item => [item.row.id, item]));
-      for (const { id, choice, to } of items) {
+      const vault = check.context.use(files);
+      const selected = items.map(({ id, choice, to }) => {
         const item = shown.get(id);
         if (!item || !item.row.choices.includes(choice) || (choice === "attach") !== (to !== undefined)) throw changed();
+        if (item.row.files.some(link => link.is === "deleted" && vault.get(link.path))) throw changed();
+        return { item, choice, to };
+      });
+      for (const { item, choice, to } of selected) {
         if (choice === "keep") keep(tx, item);
         else if (choice === "attach") {
           const entry = item.archive ?? item.remove;
