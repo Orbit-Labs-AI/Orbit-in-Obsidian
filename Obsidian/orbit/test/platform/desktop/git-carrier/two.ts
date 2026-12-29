@@ -41,6 +41,11 @@ export function handClock() {
   } };
 }
 
+export function withoutRetryDelay(): Clock {
+  const { clock } = handClock();
+  return { ...clock, wait: (ms, signal) => ms <= 3_250 ? Promise.resolve() : clock.wait(ms, signal) };
+}
+
 export interface Side {
   readonly root: string;
   readonly device: string;
@@ -113,7 +118,17 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
       async write(path, words) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), words); },
       read: path => readFile(join(root, path), "utf8").catch(() => null),
       remove: path => rm(join(root, path)),
-      async now() { await carrier.now(AbortSignal.timeout(15_000)); return carrier.state; },
+      async now() {
+        const signal = AbortSignal.timeout(15_000);
+        try {
+          await carrier.now(signal);
+        } catch (cause) {
+          if (!signal.aborted) throw cause;
+          const { phase, waiting, cause: reason, says } = carrier.state;
+          throw new Error(`${name} sync timed out: ${phase}, ${waiting} waiting, ${reason ?? says?.en ?? "no reason reported"}`, { cause });
+        }
+        return carrier.state;
+      },
       async stop() { if (over) return; over = true; stop.abort(); await ended; },
       git: (...args) => at(root, ...args),
     };

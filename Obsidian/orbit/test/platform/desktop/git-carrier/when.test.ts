@@ -6,7 +6,7 @@ import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { RemoteChecks } from "../../../../src/platform/desktop/git-carrier/timing.ts";
 import { simpleGuard } from "./simple-guard.ts";
-import { handClock, shared, type Side } from "./two.ts";
+import { handClock, shared, withoutRetryDelay, type Side } from "./two.ts";
 
 async function settle({ carrier }: Side) {
   if (carrier.state.phase === "working") await new Promise<void>(resolve => {
@@ -188,10 +188,10 @@ test("a sync request before the device choice cannot start Git; switching drains
 });
 
 test("six sync races keep the newer remote and leave my page here for the next round", { tags: ["git.auto-cycle"] }, async t => {
-  const { add, there, seed, at } = await shared(t), { clock } = handClock();
+  const { add, there, seed, at } = await shared(t);
   let tries = 0;
   const ann = await add("Ann", {
-    clock: { ...clock, wait: (ms, signal) => ms <= 3_250 ? Promise.resolve() : clock.wait(ms, signal) },
+    clock: withoutRetryDelay(),
     async passed(step) {
       if (step !== "built") return;
       await at(seed, "commit", "-q", "--allow-empty", "-m", "other " + ++tries);
