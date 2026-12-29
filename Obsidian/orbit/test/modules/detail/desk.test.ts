@@ -1136,6 +1136,33 @@ test("W1: plain-field and subtask drafts are isolated by person and workspace", 
   await back.device.close();
 });
 
+test("W1: J1 field-only new task survives Close", async () => {
+  const here = await alone(), { world, desk } = here;
+  await world.finish(desk.openNew("task.create", {}));
+  const first = here.blank(), draft = blankOf(here, first);
+  draft.recordDraft("add:project", "Polar Atlas", {text:"",revision:""});
+  await world.run();
+  const id = draftId(draft.drafts.keyOf("add:project"));
+  ok(here.me.get(drafts,id));
+  await world.finish(desk.closed(first));
+  await world.run();
+  ok(here.me.get(blanks,first.key) && here.me.get(drafts,id));
+});
+test("W1: J2 capacity refusal in a blank stops silent close", async () => {
+  const here=await alone(), {world,desk,me}=here;
+  for(let i=0;i<DRAFTS_KEPT;i++) await world.finish(me.call(setDraft,{draft:"other:"+i,module:"comment",parts:["comment","ada","solo","c"+i],preview:"p",text:"x"}));
+  await world.finish(desk.openNew("task.create",{}));
+  const first=here.blank(), draft=blankOf(here,first);
+  first.change("title","Trip");
+  draft.recordDraft("add:project","Polar Atlas",{text:"",revision:""});
+  await world.run();
+  ok(draft.drafts.writing && first.writing);
+  ok(first.trouble.peek()?.en.includes("Project"));
+  strictEqual(await world.finish(first.keeps()), false);
+  strictEqual(me.get(drafts, draftId(draft.drafts.keyOf("add:project"))), undefined);
+  strictEqual([...me.all(drafts)].length, DRAFTS_KEPT);
+});
+
 test("W1: creating or forgetting a blank deletes its plain-field drafts from editor.drafts", async () => {
   const here = await alone(), { world, me, desk, blank } = here;
   await world.finish(desk.openNew("task.create", {}));

@@ -932,6 +932,17 @@ export class BlankView extends View {
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
+    blank.fields = this.drafts;
+    let warning: Name | null = null;
+    life.effect(() => {
+      const failed = this.drafts.failed.value;
+      if (warning && blank.trouble.peek() === warning) blank.trouble.value = null;
+      warning = null;
+      if (!failed) return;
+      const field = this.nameOf(failed.replace(/^add:/, ""));
+      warning = { zh: `${field[0]}：这台设备存不下草稿。请先腾出空间或复制刚写的内容。`, en: `${field[1]}: the draft could not be saved on this device. Free space or copy what you typed.` };
+      blank.trouble.value = warning;
+    });
     let had: HTMLElement | null = null;
     life.effect(() => {
       const held = blank.busy.value, element = this.form?.layer.element;

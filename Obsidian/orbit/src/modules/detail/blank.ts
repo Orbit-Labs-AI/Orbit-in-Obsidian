@@ -1,7 +1,7 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
-import { clearItemDrafts } from "./drafts.ts";
+import { clearItemDrafts, type FieldDrafts } from "./drafts.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
 
@@ -36,6 +36,7 @@ export class Blank {
   #making: Promise<Name | null> = Promise.resolve(null);
   #creating: Promise<Key | null> | null = null;
   #full = false;
+  fields?: FieldDrafts;
   mayLeave = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false) {
@@ -51,7 +52,7 @@ export class Blank {
     this.#kept = kept;
   }
 
-  get touched(): boolean { const now = written(this.values.peek()); return now !== written({}) && now !== this.#first; }
+  get touched(): boolean { const now = written(this.values.peek()); return !!this.fields?.entries.peek().size || now !== written({}) && now !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
   may(name: string): boolean { return this.#takes.has(name); }
@@ -120,8 +121,12 @@ export class Blank {
     return (made as (out: unknown) => Key)(outcome.out);
   }
 
-  get writing(): boolean { return !this.busy.peek() && this.touched && (this.#pending > 0 || this.#full); }
-  async keeps(): Promise<boolean> { this.#dirty = false; await this.#keep(false); return !this.#full; }
+  get writing(): boolean { return !this.busy.peek() && (!!this.fields?.writing || this.touched && (this.#pending > 0 || this.#full)); }
+  async keeps(): Promise<boolean> {
+    const fields = await this.fields?.settle();
+    await this.#keep(false);
+    return !this.#full && fields !== "only here";
+  }
   keep(): Promise<unknown> { return this.#keep(false); }
   async drop(): Promise<void> {
     this.#dropped = true;
@@ -132,13 +137,14 @@ export class Blank {
 
   async leave(): Promise<"kept" | "only here" | "empty" | "made"> {
     if (await this.#creating) { this.#end.abort(); return "made"; }
+    const fields = await this.fields?.settle();
     const pending = this.#dirty || this.#full;
     this.#dirty = false;
     if (pending && this.touched) await this.#keep(false);
     await this.#saving;
     if (!this.touched && this.#kept) await this.drop();
     this.#end.abort();
-    return !this.touched ? "empty" : this.#full ? "only here" : this.#kept ? "kept" : "empty";
+    return !this.touched ? "empty" : this.#full || fields === "only here" ? "only here" : this.#kept ? "kept" : "empty";
   }
 
   #pump(): void {

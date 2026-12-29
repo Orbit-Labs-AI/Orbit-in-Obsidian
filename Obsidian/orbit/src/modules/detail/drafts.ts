@@ -59,6 +59,7 @@ export async function clearItemDrafts(stay: Stay, itemKey: string): Promise<void
 }
 
 export class FieldDrafts {
+  readonly failed = state<string | null>(null);
   readonly entries = state<ReadonlyMap<string, SavedDraft>>(new Map());
   readonly #stay: Stay;
   readonly #itemKey: string;
@@ -188,7 +189,9 @@ export class FieldDrafts {
         if (entry.dirty) this.#pump(slot, entry);
       }
     };
-    entry.saving = entry.saving.then(run, run);
+    entry.saving = entry.saving.then(run, run).finally(() => {
+      this.failed.value = [...this.#slots].find(([, value]) => value.full)?.[0] ?? null;
+    });
   }
 
   async #deleteRow(id: string): Promise<void> {

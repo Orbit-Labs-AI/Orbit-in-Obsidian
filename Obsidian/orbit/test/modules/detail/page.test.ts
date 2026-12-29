@@ -472,6 +472,23 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => !document.querySelector(".orbit-dialog")!.textContent!.includes("Discard child"));
   }));
 
+  test("W1: J5 typed project on an empty new page can be resumed",t=>use(t,async({screen,press,until})=>{
+    await screen.run(async()=>{await detail.openNew()});
+    await until(()=>!!document.querySelector(".orbit-dialog"));
+    await press("Add");await press("Project");
+    await until(()=>!!document.querySelector("input[role=combobox]"));
+    await screen.run(()=>document.querySelector<HTMLInputElement>("input[role=combobox]")!.focus());
+    await screen.type("Polar Atlas");
+    const spot=await screen.run(()=>{const {left,bottom}=document.querySelector(".orbit-dialog")!.getBoundingClientRect();return {x:left+10,y:bottom-10}});
+    await screen.click(spot);await until(()=>!document.querySelector(".orbit-popover"));
+    await until(()=>!!document.querySelector(".orbit-dialog")?.textContent?.includes("Polar Atlas"));
+    await press("Close");await until(none);
+    await screen.run(async()=>{await detail.openNew()});
+    await until(()=>!!document.querySelector(".orbit-dialog"));
+    await press("Go on with it");
+    await until(() => !!document.querySelector(".orbit-dialog")?.textContent?.includes("Polar Atlas"));
+  },{width:390,height:844,touch:true}));
+
   test("W1: date draft typed into calendar slip survives click outside and reopen, respects foreign edits, and clears on Save or Throw it away", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Dated task", due: "2027-01-06" });
     await open(key!);
