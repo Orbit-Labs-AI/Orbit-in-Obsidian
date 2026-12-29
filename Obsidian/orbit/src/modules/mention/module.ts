@@ -1,9 +1,10 @@
-import { canonical, isWhole, mentionModule, openMention, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
+import type { Places } from "./places/index.ts";
 import { reader } from "./reads.ts";
 import { Asking, type Around } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
@@ -24,7 +25,7 @@ export interface Front {
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
-export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false))) => implement(mentionModule, context => {
+export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false)), places?: Places) => implement(mentionModule, context => {
   const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
   const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
   const asker: Asker = {
@@ -36,13 +37,19 @@ export const createMentionModule = (around: Around, front?: Front, names: Live<N
     unfinished: () => only.unfinished(),
   };
   front?.by(asker);
-  const reads = reader(() => names.peek(), front?.card);
+  const reads = reader(() => names.peek(), front?.card, places?.look(context));
   return {
     gives: {
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
       "mention.reader": reads, "mention.buttons": buttons(names, reads.open, front?.everyone),
     },
     operations: {
+      async listPlaces(input, eye) {
+        return places ? places.list(input, eye) : { places: [], scanned: 0 };
+      },
+      async showPlace({ block }, eye) {
+        if (!await places?.show(block, eye)) throw new Refusal("missing", showPlace.refuses.missing);
+      },
       async openMention({ target }) {
         if (!await front?.openName(target)) throw new Refusal("missing", openMention.refuses.missing);
       },

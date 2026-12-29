@@ -1,4 +1,4 @@
-import { BEFORE_NAME, CJK, mentionLink, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target, type Unclear, type UnclearWhy as Why } from "../../contracts/mention.ts";
+import { BEFORE_NAME, CJK, mentionLink, placeLink, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target, type Unclear, type UnclearWhy as Why } from "../../contracts/mention.ts";
 import { linkAddress, readLink } from "../../contracts/links.ts";
 import { Refusal, type Key } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
@@ -96,7 +96,8 @@ function decoded(text: string): string | null { try { return decodeURIComponent(
 export function linked(link: string, names: Names, look: Look): Target | Why | null {
   const current = readLink(mentionLink, link);
   if (current) return names.byId(current.target) ?? (names.team ? "unknown" : null);
-  const hit = LINK.exec(link);
+  const place = readLink(placeLink, link);
+  const hit = place ? [link, "block", encodeURIComponent(place.block)] : LINK.exec(link);
   if (!hit) return null;
   const [, kind, raw] = hit, id = decoded(raw!);
   if (!id) return "broken";
