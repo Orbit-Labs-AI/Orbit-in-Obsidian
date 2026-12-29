@@ -284,7 +284,7 @@ async function createHarness(options: HarnessOptions = {}) {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
       cursor: () => activeNote.value ? { path: activeNote.value.path, text: NOTE_BODY, offset: 0 } : null,
       text: async () => NOTE_BODY,
-      show: async () => {},
+      show: async () => "shown" as const,
     },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,

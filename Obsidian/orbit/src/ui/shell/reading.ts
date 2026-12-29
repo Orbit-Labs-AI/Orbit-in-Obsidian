@@ -144,9 +144,30 @@ export class Sections {
     return ends.length ? { from: ends[0]!.from, to: ends.at(-1)!.to } : null;
   }
 
+  #drawn(root: Element) { return [...root.querySelectorAll<HTMLElement>(".markdown-preview-section > *")].flatMap(element => { const info = this.#asked.get(element)?.getSectionInfo(element); return info ? [{ element, info }] : []; }); }
+  /** The drawn section that shows this line, and the ones before it, nearest first. */
+  at(root: Element, line: number): HTMLElement | null { return this.#drawn(root).find(({ info }) => info.lineStart <= line && line <= info.lineEnd)?.element ?? null; }
+  above(root: Element, line: number): readonly HTMLElement[] { return this.#drawn(root).filter(({ info }) => info.lineEnd < line).map(({ element }) => element).reverse(); }
+
+  /** The drawn words of a section that show this span of the note, also where they are folded away. */
+  nodesOf(element: HTMLElement, text: string, span: Span): readonly Text[] {
+    const info = this.#asked.get(element)?.getSectionInfo(element);
+    if (!info) return [];
+    const lines = [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)], section = { from: lines[info.lineStart] ?? 0, to: (lines[info.lineEnd + 1] ?? text.length + 1) - 1 };
+    const nodes = [...this.#words(element)].filter(({ data }) => data.trim()), drawing = nodes.map(({ data }) => data).join(""), drawn = drawnFrom(parse(text), section, drawing);
+    let at = 0;
+    return nodes.filter(({ data }) => {
+      const from = at, source = drawn.toSource(from, at += data.length);
+      return source && source.from < Math.max(span.to, span.from + 1) && source.to > span.from;
+    });
+  }
+  *#words(element: HTMLElement): Generator<Text> {
+    yield* noteText(element);
+  }
+
   #within(tree: MarkdownTree, section: Span, element: HTMLElement, range: Range): Span | null {
     let drawing = "", from = -1, to = -1;
-    for (const node of noteText(element)) {
+    for (const node of this.#words(element)) {
       if (range.intersectsNode(node)) {
         const start = node === range.startContainer ? range.startOffset : 0, end = node === range.endContainer ? range.endOffset : node.data.length;
         if (end > start) { if (from < 0) from = drawing.length + start; to = drawing.length + end; }
