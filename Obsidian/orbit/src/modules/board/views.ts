@@ -86,10 +86,11 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
   if (of !== "task") {
     const defStart = of + ":all"
     const id = start ?? defStart
-    const builtView = id === defStart ? (kindData?.views.list ?? LIST) : undefined
-    const saved = builtView ? undefined : savedView(look, context, id, of)
-    if (!builtView && !saved) return null
-    return { start: id, view: { ...(builtView ?? viewOf(saved!)), ...view }, ...saved && { saved } }
+    const saved = id === defStart ? undefined : savedView(look, context, id, of)
+    if (id !== defStart && !saved) return null
+    const extra = view ? Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined)) as BoardView : {}
+    void kindData
+    return { start: id, view: saved ? { ...viewOf(saved), ...extra } : extra, ...saved && { saved } }
   }
   const member = context.workspace === "team" ? person : undefined
   const raw = start ?? (member ? "all" : view?.layout === "today" ? "today" : "all")
@@ -199,8 +200,22 @@ export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, 
   return { view: context.workspace === "team" && !shared ? tx.create(ownViews, { ...fields, owner: tx.by.person }) : tx.create(views, { ...fields, shared }) }
 }
 
+function savedViewByKey(look: Look, context: ViewContext, key: ViewKey): Saved | undefined {
+  const shared = look.get(views, key)
+  if (shared) {
+    if (context.workspace === "solo") return shared
+    if (shared.$.private) return isMaker(shared, look.by, context) ? shared : undefined
+    if (shared.shared) return shared
+  }
+  if (context.workspace === "team") {
+    const own = look.get(ownViews, key)
+    if (own && own.owner === look.by.person) return own
+  }
+  return undefined
+}
+
 function changeable(tx: Tx, context: ViewContext, key: ViewKey, operation: typeof updateView | typeof deleteView): Saved {
-  const row = savedView(tx, context, key)
+  const row = savedViewByKey(tx, context, key)
   if (!row) throw new Refusal("missing", operation.refuses!["missing"]!)
   if (!mayChange(row, tx.by, context)) throw new Refusal("not-yours", operation.refuses!["not-yours"]!)
   return row
@@ -214,7 +229,7 @@ export function updateSavedView(tx: Tx, context: ViewContext, { view: key, name,
   const patch = {
     ...Object.fromEntries(viewFields.flatMap(field => field === "filters" ? [] : clear.includes(field) ? [[field, null]] : set[field] !== undefined ? [[field, all[field]]] : [])),
     ...(gone.length || set.filters) && { filters: { ...Object.fromEntries(gone.map(field => [field, null])), ...set.filters } },
-    ...name !== undefined && { name: named(tx, context, name, isShared(row), key) },
+    ...name !== undefined && { name: named(tx, context, name, isShared(row), key, row.of) },
   }
   if (Object.keys(patch).length) tx.change("owner" in row ? ownViews : views, key, patch)
   return { view: key }

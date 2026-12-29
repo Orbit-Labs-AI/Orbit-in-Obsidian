@@ -62,6 +62,7 @@ function decisionRow(row: Decision, replaced: boolean, look: Look, context: Cont
 }
 
 export function decisionBoardCode(context: Context): KindCode {
+  const turnedListeners = new WeakMap<Stay, Set<() => void>>();
   return {
     rows(look: Look, today: string): readonly KindRow[] {
       const all = [...look.all(decisions)];
@@ -69,8 +70,18 @@ export function decisionBoardCode(context: Context): KindCode {
       return all.map(row => decisionRow(row, Boolean(next.get(row.key)?.length), look, context, today));
     },
     watch(stay: Stay, again: () => void) {
-      stay.on(turned, () => again());
-      return stay.live(decisions, {}, () => again());
+      let set = turnedListeners.get(stay);
+      if (!set) {
+        set = new Set();
+        turnedListeners.set(stay, set);
+        stay.on(turned, () => { for (const fn of [...set!]) fn(); });
+      }
+      set.add(again);
+      const stopLive = stay.live(decisions, {}, () => again());
+      return () => {
+        set!.delete(again);
+        stopLive();
+      };
     },
     values(field: string) {
       if (field === "state") {

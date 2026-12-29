@@ -70,7 +70,6 @@ const EMPTY_WAITING: readonly Waiting[] = Object.freeze([])
 const EMPTY_KEYS: readonly TaskKey[] = Object.freeze([])
 const EMPTY_PATH: Item["path"] = Object.freeze([])
 const EMPTY_SUBTASKS: Item["subtasks"] = Object.freeze({ done: 0, all: 0 })
-const rowFactsOf = new WeakMap<Item, RowFacts>()
 
 export class Tasks {
   readonly rows: readonly Task[]
@@ -80,6 +79,7 @@ export class Tasks {
   readonly #deleted: ReadonlyMap<string, DeletedPlace>
   readonly #others: Map<string, Other>
   readonly #kin: Kin
+  readonly #facts: WeakMap<Item, RowFacts>
   #index: Index | undefined
 
   constructor(rows: readonly Task[], asking: Asking, before?: Tasks, near?: ReadonlySet<string>) {
@@ -90,9 +90,10 @@ export class Tasks {
     this.#deleted = kept ? kept.#deleted : new Map([...deleted ?? []].filter(([key]) => look.fate(taskRecords, key as TaskKey) === "deleted"))
     this.#others = kept ? kept.#others : new Map()
     this.#kin = kept ? kept.#kin : new Kin(rows, this.#deleted)
+    this.#facts = kept ? kept.#facts : new WeakMap()
     const asked = near ? rows.filter(row => near.has(row.key)) : rows, other = ties?.reader(look)
     if (other) for (const row of asked) for (const key of [...row.prerequisites, ...row.related]) if (!key.startsWith("task:") && !this.#others.has(key)) this.#others.set(key, other(key))
-    const index = this.#read(asked), items = itemsOf(asked, index, asking, before, !!near), found = new Map(items.map(item => [item.key as string, item]))
+    const index = this.#read(asked), items = itemsOf(asked, index, asking, before, !!near, this.#facts), found = new Map(items.map(item => [item.key as string, item]))
     if (!kept) {
       this.#index = index
       this.items = items
@@ -168,7 +169,7 @@ function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>)
   return { assignees, who: whoValues, askedBy, acceptor, finished, canceled }
 }
 
-function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean): readonly Item[] {
+function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
   const who = identities(workspace, me, device), sees = new Map<ProjectKey, boolean>()
   const projectOf = (key: TaskKey) => {
     const project = index.project(key)

@@ -125,6 +125,12 @@ export function openNote({ workspace, vault }: App, { life, tab }: { readonly li
       if (!best || latestReading > best.stamp) return null;
       return best.at;
     },
+    selectionBox() {
+      const view = leaf?.view;
+      if (!(view instanceof MarkdownView) || !view.containerEl.isShown()) return null;
+      const range = drawnIn(view);
+      return range && view.contentEl.contains(range.commonAncestorContainer) ? range.getBoundingClientRect() : null;
+    },
     picked(): Picked | null {
       come(active());
       const view = leaf?.view, path = now.peek()?.path;
