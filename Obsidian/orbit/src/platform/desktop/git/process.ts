@@ -1,9 +1,8 @@
-import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { finishGroup, stopPid, trackGroup, untrackGroup } from "../processes.ts";
+import { finishGroup, spawnProgram, stopPid, trackGroup, untrackGroup } from "../processes.ts";
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
@@ -179,18 +178,19 @@ export class GitProcess {
     try {
       this.check(signal);
       const cmd = this.#options.binary ?? "git";
-      child = spawn(cmd, [...(this.#options.prefix ?? prefix), ...args], {
+      child = await spawnProgram(cmd, [...(this.#options.prefix ?? prefix), ...args], {
         cwd: options.env?.GIT_DIR ?? this.root,
         env: { ...environment(options.profile), ...(!options.env?.GIT_DIR && this.#view), ...options.env },
-        detached: process.platform !== "win32", windowsHide: true, stdio: "pipe",
+        signal,
       });
     } catch (error) {
       this.#release();
+      this.check(signal);
       throw error instanceof GitError ? error : new GitError("failed");
     }
     this.stats.starts++;
     const pid = child.pid;
-    if (pid) trackGroup(pid);
+    if (pid) trackGroup(pid, child);
     let error: GitError | undefined, closed = false, inputFailed = false, stderr = "", bytes = 0;
     let grace: ReturnType<typeof setTimeout> | undefined;
     const end = (kind: FailureKind) => {
@@ -246,6 +246,7 @@ export class GitProcess {
     this.#running.add(done);
     void done.then(() => this.#running.delete(done));
     signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
     child.stderr.on("data", (chunk: Buffer) => {
       count(chunk);
       const text = chunk.toString();
