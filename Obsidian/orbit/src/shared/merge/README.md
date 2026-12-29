@@ -22,7 +22,7 @@ The carrier must save each choice as a record, even when someone confirms the ve
 
 Review moved sections by hand: a line can stay under an old heading, appear twice or return after deletion from a moved list. Adding a column and a row together can leave a short row. Choosing a whole paragraph can undo a separate sentence edit in it.
 
-Three known cases remain for step 2:
+Step 2 will address these three known cases:
 
 - If both people add the same footnote number with different definitions, both definitions can survive without a question. A reference may then point to the wrong source.
 - If one person splits a paragraph and the other deletes a sentence in it, the deleted sentence can reappear.
