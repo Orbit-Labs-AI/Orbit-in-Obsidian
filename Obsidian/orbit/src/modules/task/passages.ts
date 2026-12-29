@@ -2,10 +2,10 @@ import {
   passages as anchorPassages, saysOf as saidOf,
   type AnchorKey, type Anchors, type EditStep, type FileKey, type PassageRow, type Shown, type Span, type Version,
 } from "../../contracts/anchor.ts";
-import type { NoteMark, NoteMarkHost, NoteMarksCode } from "../../contracts/editor.ts";
+import type { NoteMark, NoteMarksCode } from "../../contracts/editor.ts";
 import { statuses, tasks, type Passage, type Status, type Task, type TaskKey } from "../../contracts/task.ts";
 import { digest, type Context, type Eye, type Key, type Look, type Name, type Stop, type Watch } from "../../kernel/index.ts";
-import { besideOfRead, createMarksDriver, drawnQuote, groupMarks, placedPassages, type MarkHostLike, type PlacedPassage } from "../../shared/passage/index.ts";
+import { besideOfRead, createMarksDriver, drawnQuote, groupMarks, placedPassages, type PlacedPassage } from "../../shared/passage/index.ts";
 
 export { drawnQuote };
 
@@ -165,6 +165,6 @@ export function createTaskNoteMarks(context: Context, need: TaskMarksNeed): Note
   });
   return {
     onClick: ({ mark, event }) => driver.onClick({ mark: mark as TaskPassageMark, event }),
-    watch: (host: NoteMarkHost) => driver.watch(host as unknown as MarkHostLike<TaskPassageMark>),
+    watch: host => driver.watch(host),
   };
 }

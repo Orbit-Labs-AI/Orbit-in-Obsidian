@@ -1,4 +1,4 @@
-import { copyViewLink, layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
+import { checkboxChoices, copyViewLink, layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
 import { Refusal } from "../../../kernel/index.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
@@ -6,6 +6,7 @@ import {
 } from "../../../ui/index.ts"
 import { stripSearch } from "../looks.ts"
 import { builtins, changedBetween, unsupportedIn, viewOf, type Saved } from "../views.ts"
+import { belongsLines } from "./belongs.ts"
 import { pair, type Board } from "./board.ts"
 import { filterWords } from "./find.ts"
 import type { Back } from "./opened.ts"
@@ -37,7 +38,7 @@ function choiceWords(board: Board, path: string, view: BoardView): Words {
   if (path.startsWith("filters/")) return filterWords(board, path.slice("filters/".length), view.filters?.[path.slice("filters/".length)])
   const field = path as Exclude<ViewField, "filters">, value = view[field], name = CHOICES[field]
   const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? board.guests.value?.find(one => one.data.layout === value)?.data.name ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
-    : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
+    : field === "checkboxes" ? pair(checkboxChoices[value as keyof typeof checkboxChoices]) : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
   return [`${name[0]}：${said[0]}`, `${name[1]}: ${said[1]}`]
 }
 
@@ -102,7 +103,7 @@ const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }
 export const viewsLines = (board: Board): Line[] => {
   const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
   const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
-  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
+  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && !(start === "all" && Object.keys(board.at.value).length) && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
   for (const { start, name } of builtins(board.stay.workspace.kind)) open(start, pair(name), "open")
   for (const one of own) open(one.view, asWritten(one.name), "change", board.alone ? undefined : words.onlyMe)
   for (const one of shared) open(one.view, asWritten(one.name), "talk", words.shared)
@@ -132,7 +133,7 @@ export const viewsLines = (board: Board): Line[] => {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
     add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) })
   }
-  return lines
+  return [...lines, ...belongsLines(board)]
 }
 
 export const viewBeside = (board: Board): Words | undefined => {

@@ -4,7 +4,9 @@ import { requests, type RequestRow } from "../../../src/contracts/agent.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
+import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { inboxModule, listWaiting, marks, updateEntries, waiting as waitingPoint, type Found, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
   acknowledgeMessage, askPeople, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
@@ -12,7 +14,7 @@ import {
 } from "../../../src/contracts/message.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import type { Actor } from "../../../src/contracts/access.ts";
 import { readOps } from "../../../src/modules/message/read.ts";
 import { boardUpdateEntries } from "../../../src/modules/message/board.ts";
@@ -57,6 +59,45 @@ const only = (code: string) => (error: unknown) => {
   assert.equal((error as { code?: unknown })?.code, code, String(error));
   return true;
 };
+
+test("message note searches exclude moved private paths and mask a deleted note after its folder becomes private", { tags: ["message.find", "message.with-context"] }, async t => {
+  const world = new World(9104);
+  const team = new WorkspaceDevice(world, "team", "gh-alice", [{ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }]);
+  team.vault.seed("SecretDept/Layoffs2026.md", "# Layoffs");
+  team.vault.seed("Notes/SalaryAudit.md", "# Salary");
+  const orbit = await team.open();
+  t.after(() => team.close());
+  await world.finish(orbit.part("guard").start());
+  orbit.setRole("maintainer");
+  const setPrivate = async (folder: string | null) => {
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+  };
+  await setPrivate("Private");
+  const { person, agent } = callers(team, world), alice = person("gh-alice"), pi = agent("gh-alice", "pi");
+  const { out: { file: layoffs } } = await alice(ensureFile, { path: "SecretDept/Layoffs2026.md" });
+  const { out: { file: salary } } = await alice(ensureFile, { path: "Notes/SalaryAudit.md" });
+  const { out: { message } } = await alice(createMessage, {
+    to: [{ to: "agent", person: "gh-alice", agent: "pi" }], title: "Update", text: "Check status", about: [layoffs, salary],
+  });
+  const search = async (note: string) => (await pi(listMessages, { note })).out.messages.length;
+  assert.equal(await search("SalaryAudit"), 1);
+  await world.finish(orbit.store.commit({
+    by: orbit.me.by, via: "test", op: "document.register", do: [
+      { in: registeredFiles.id, id: layoffs, set: { gone: true }, seen: [orbit.me.get(registeredFiles, layoffs)!.$.last.act] },
+      { in: registeredFiles.id, id: salary, set: { path: "Private/SalaryAudit.md" }, seen: [orbit.me.get(registeredFiles, salary)!.$.last.act] },
+    ],
+  }, orbit.me.signal));
+  await setPrivate("SecretDept");
+  assert.equal(await search("SalaryAudit"), 0);
+  assert.equal((await pi(listMessages, { about: salary })).out.messages.length, 0);
+  await setPrivate(null);
+  assert.equal(await search("Layoffs2026"), 0);
+  await setPrivate("SecretDept");
+  for (const note of ["SalaryAudit", "Private/SalaryAudit.md", salary, "Layoffs2026", layoffs]) assert.equal(await search(note), 0, note);
+  const { out } = await pi(getMessage, { message });
+  assert.deepEqual(out.about.map(one => [one.path, one.title]), [[null, null], [null, null]]);
+});
 
 test("message.co-senders: up to nine named co-senders join only after confirming for themselves; solo refuses co-senders", { tags: ["message.co-senders"] }, async t => {
   const world = new World(801);

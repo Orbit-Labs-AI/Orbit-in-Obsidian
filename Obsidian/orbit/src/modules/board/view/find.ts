@@ -1,5 +1,6 @@
 import { taskKind, type BoardField, type Chip, type Filter } from "../../../contracts/board.ts"
 import { asWritten, Button, component, derived, FilterChip, h, popover, PropertyList, s, state, type Child, type Live, type Opens, type Words } from "../../../ui/index.ts"
+import { fieldsOfPlace } from "../belongs.ts"
 import { valueOf } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
 import { fieldLabel } from "./words.ts"
@@ -52,6 +53,7 @@ export function narrowing(board: Board): () => Child {
   return () => {
     const { chips: counts } = board.counts.value, all = new Map(board.chips()), { filters = {} } = board.view.value
     const told = new Set(board.chips().filter(([, chip]) => board.isOn(chip)).flatMap(([, chip]) => Object.keys(chip.filters)))
+    for (const field of fieldsOfPlace(board.at.value)) told.add(field)
     const effects = Object.entries(filters).filter(([field]) => !told.has(field)).map(([field, filter]) => h(FilterChip, { key: field, label: filterWords(board, field, filter), onRemove: () => board.filter(field, undefined) }))
     const numbers = stand([...all].map(([id, chip]) => ({ id, count: counts[id] ?? 0, on: board.isOn(chip) })).filter(({ count, on }) => count > 0 || on)).flatMap(([id, digits]) => {
       const chip = all.get(id)

@@ -8,7 +8,7 @@ import { privateFolder } from "../../../src/contracts/guard.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { VaultDevice } from "../document/harness.ts";
-import { convertMention, listPlaces, mentionLinks, mentionModule, noteCalls, unlinkMention } from "../../../src/contracts/mention.ts";
+import { convertMention, listPlaces, mentionLinkKey, mentionLinks, mentionModule, noteCalls, unlinkMention } from "../../../src/contracts/mention.ts";
 import { inboxModule, listWaiting, marks } from "../../../src/contracts/inbox.ts";
 import { suggestion } from "../../../src/modules/mention/convert/dialog.ts";
 import { createTask, deleteTask, tasks, updateTask } from "../../../src/contracts/task.ts";
@@ -49,9 +49,12 @@ test("offline acceptance reuses the task for that holder, not another person's t
 });
 
 test("only a holder or their agent in a team can create, undo or detach a mention link", { tags: ["mention.convert", "access.check"] }, () => {
-  const owner = { person: "gh-ada", solo: false } as Actor;
+  const owner: Actor = { person: "gh-ada", device: "laptop", solo: false, maintains: false, now: 0, restores: false };
+  const key = mentionLinkKey(source, owner.person), set = { source, person: owner.person };
+  const before = { ...set, $: { made: { by: { person: owner.person }, device: owner.device } } };
   for (const is of ["create", "change", "delete", "restore"] as const) {
-    const change = { is, field: "task", set: { person: owner.person }, before: { person: owner.person } } as unknown as RecordChange<typeof mentionLinks>;
+    const change = { is, key, field: "task", set, before } as unknown as RecordChange<typeof mentionLinks>;
+    assert.equal(mayChangeLink({ ...change, key: mentionLinkKey(source, "gh-bob") }, owner).yes, false);
     assert.equal(mayChangeLink(change, owner).yes, true);
     assert.equal(mayChangeLink(change, { ...owner, agent: { id: "alphaino" } }).yes, true);
     assert.equal(mayChangeLink(change, { ...owner, solo: true }).yes, false);

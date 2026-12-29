@@ -101,7 +101,7 @@ test("agents see counts by reason, not held paths or the files awaiting a decisi
 });
 
 test("automatic edits skip hidden, private, archived and chosen paths without stopping receipt", { tags: ["guard.excluded-folders"] }, async t => {
-  const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
+  const world = new World(), device = new Device(world, modules.filter(m => ["access", "guard", "document"].includes(m.of.id)));
   const orbit = await device.open();
   t.after(() => device.close());
   let guard: Guard | undefined;

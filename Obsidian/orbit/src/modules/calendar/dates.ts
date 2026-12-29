@@ -28,6 +28,8 @@ export class Dates {
 
   get today(): Day { return localDay(this.#context.now()) as Day; }
 
+  source(id: string) { return this.#sources.now.find(source => source.id === id)?.code; }
+
   /** `today`: as it would be on another day. */
   async read(look: Eye, { from, to, mine, project, undated = false, visibility }: Asked, today: Day = this.today) {
     if (to < from || daysBetween(from, to) > limits.days) throw new Refusal("span", listDated.refuses!["span"]!);
