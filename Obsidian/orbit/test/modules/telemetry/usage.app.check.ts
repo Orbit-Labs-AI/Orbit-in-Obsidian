@@ -42,20 +42,22 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     await hand.run(async () => {
       const { app } = window as any;
       app.vault.setConfig("settingsPopoutWindow", false);
-      const { orbit, host } = app.plugins.plugins.orbit.running;
-      await orbit.me.call(orbit.named("telemetry.save"), {});
-      let offset = 86_400_000;
-      const wait = host.clock.wait;
-      host.clock.now = () => Date.now() + offset;
-      host.clock.wait = (ms: number, signal: AbortSignal) => {
-        if (ms < 14_900 || ms >= 60_000) return wait(ms, signal);
-        host.clock.wait = wait;
-        offset += ms;
-        return wait(0, signal);
-      };
+      const { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("inbox.list"), {});
+      orbit.report("inbox.list", new TypeError("synthetic failure"));
+    });
+    await hand.until("the inbox failure was counted on this day", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const journal = orbit.part("telemetry").of.collections[0];
+      return orbit.me.get(journal, "here")?.days.some((row: any) => Object.keys(row.sums?.errors ?? {}).some(key => key.startsWith("inbox.list ")));
+    });
+    await hand.run(async () => {
+      const { orbit, host } = (window as any).app.plugins.plugins.orbit.running;
+      host.clock.now = () => Date.now() + 86_400_000;
       await orbit.caughtUp();
     });
-    await hand.until("one day was sent", () => {
+    const delivery = new Hand((method, params) => session.host.cdp!.send(method, params), undefined, 70_000);
+    await delivery.until("one day was sent", () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       const journal = orbit.part("telemetry").of.collections[0];
       return orbit.me.get(journal, "here")?.days.some((row: any) => row.state === "sent");
@@ -83,10 +85,16 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     await hand.key("ArrowDown", "ArrowDown", 40);
     await hand.key("Enter", "Enter", 13);
     await hand.until("a summary of the message", () => !!document.querySelector(".orbit-dialog .orbit-disclosure"));
+    const summary = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
+    const inbox = await hand.run(zh => (window as any).app.plugins.plugins.orbit.running.orbit.named("inbox.list").name[zh ? "zh" : "en"], zh);
+    assert.ok(summary.includes(inbox));
+    assert.doesNotMatch(summary, /inbox\.list|\bsolo\b|obsidian-sync|TypeError|synthetic failure/);
+    await hand.picture("summary");
     await hand.clickOn(".orbit-dialog .orbit-disclosure button");
     await hand.until("the raw message", () => !!document.querySelector(".orbit-dialog textarea"));
     const value = await hand.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")!.value);
     assert.equal(value, received[0]);
+    assert.match(value, /"in":"inbox\.list"/);
     for (const dark of [false, true]) {
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await hand.until("theme", dark => document.body.classList.contains("theme-dark") === dark, dark);

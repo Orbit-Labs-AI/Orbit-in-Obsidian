@@ -77,7 +77,7 @@ export const telemetryModule = contract({
   ],
   labels: {
     next: { zh: "下一份在今天结束后发出（UTC 时间）。", en: "The next message goes out after the end of this day (UTC)." },
-    waits: { zh: "{n} 天的数据还没发出，连上网络后会再试。", en: "{n|day waits|days wait} to be sent; Orbit tries again when there is a connection." },
+    waits: { zh: "{n} 天的数据还没发出，连上网络后会再试。", en: "Days waiting to be sent: {n}. Orbit will retry when connected." },
     off: { zh: "已停用：没有统计，也没有等待发送的内容。", en: "Switched off: nothing is counted and nothing waits." },
     empty: { zh: "还没有发送过。", en: "Nothing has been sent yet." },
     kept: { zh: "已发送的内容在这里保留 30 天。", en: "What was sent is kept here for 30 days." },
