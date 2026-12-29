@@ -42,7 +42,7 @@
     overflow: hidden;
     font-size: var(--orbit-title);
     font-weight: 600;
-    line-height: 1.3;
+    line-height: 1.3636;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
