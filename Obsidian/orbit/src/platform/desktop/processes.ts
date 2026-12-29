@@ -154,7 +154,9 @@ export function createDesktopProcesses(options: {
     try {
       const start = await entry(command, options.vault, mode, options.home);
       at = start.at;
+      start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));
+      start.check?.();
       child = await spawnProgram(start.path, start.args, { cwd: folder, env: start.env, signal });
     } catch (error) {
       if (own) await rm(own, wholly);

@@ -1,12 +1,14 @@
 import { accountStates, checkAccount, connecting, deleteAccount, listAccounts as listKept, newKey, removing, renaming, type AccountLine } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import {
-  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, spending, status,
+  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, localInfo, localSearch, longestAnswer, manageLocal, monthLimit, reading, spending, status,
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Look, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
 import type { Server } from "./own.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { money, pays } from "./words.ts";
+import { modelSize, type LocalPanel } from "./dialogs.ts";
+import { localId } from "./local.ts";
 
 /** More than so many are no choice in one word. */
 const FEW = 6;
@@ -137,29 +139,58 @@ export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<t
   });
 }
 
-export const drawAccounts = (ownServers: (look: Look) => readonly Server[]): Lines => (stay: Stay, show) => {
+function localLine(panel: LocalPanel): Line {
+  const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
+  const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
+  const beside = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
+    : info?.sha ? called(modelSize(info.bytes))
+    : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
+    : info && !info.supported ? { zh: "需要 llama.cpp", en: "Needs llama.cpp" }
+    : total ? { zh: `下载 ${modelSize(total)}`, en: `Download ${modelSize(total)}` }
+    : { zh: "下载约 310 MB", en: "Download about 310 MB" };
+  const acts: Press[] = [{
+    opens: localSearch, input: {}, icon: "chevron-right",
+    name: progress ? { zh: "查看下载进度", en: "View download progress" } : { zh: "查看本地搜索模型", en: "Check the local search model" },
+  }];
+  if (info?.sha && !progress) acts.push({
+    by: manageLocal, input: { action: "remove", ticket: info.sha }, icon: "trash-2",
+    name: { zh: `移除本机模型（释放 ${modelSize(info.bytes)}）`, en: `Remove local model (free ${modelSize(info.bytes)})` },
+  });
+  return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
+}
+
+export const drawAccounts = (ownServers: (look: Look) => readonly Server[], panel?: LocalPanel): Lines => (stay: Stay, show) => {
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
   const search = new Map<SearchWork, Out<typeof status>>();
-  const render = () => {
+  const draw = () => {
     if (!names.every(one => one in known)) return;
     const ready = known as unknown as Known, lines = linesOf(ready);
     const google = ready.payers.accounts.some(one => one.provider === "google");
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
+      if (!now || now.blocked?.why === "not-on-phone") return [];
+      if (now.blocked?.why === "local-only" && !now.choice) return [];
       const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
-      return now && now.blocked?.why !== "not-on-phone" && (google || own || now.choice) ? [searchAction(work, now)] : [];
+      const option = now.choice?.model === localId ? { ...now, choice: null } : now;
+      return google || own || option.choice ? [searchAction(work, option)] : [];
     });
-    show([...lines, ...controls]);
+    show([...lines, ...panel ? [localLine(panel)] : [], ...controls]);
   };
   for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
     search.set(work, value);
-    render();
+    draw();
   });
+  const unread = (why: unknown) => {
+    show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "暂时无法读取模型和账号信息，请关闭设置后重新打开试试。", en: "Unable to load models and accounts right now. Close Settings and open it again." } }]);
+  };
   for (const name of names) stay.answer(all[name] as Operation<Of<typeof status.input>, unknown, any>, {}, answer => {
     known[name] = answer;
-    render();
-  }, why => {
-    show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "暂时无法读取模型和账号信息，请关闭设置后重新打开试试。", en: "Unable to load models and accounts right now. Close Settings and open it again." } }]);
-  });
+    draw();
+  }, unread);
+  if (panel) {
+    stay.answer(localInfo, {}, info => { panel.info.value = info; }, unread);
+    const stops = [panel.info.subscribe(draw), panel.progress.subscribe(draw), panel.seen.subscribe(draw)];
+    return () => { for (const stop of stops) stop(); };
+  }
 };

@@ -1,10 +1,11 @@
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
+  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { onlyPayer } from "./next.ts";
+import { localId, storageBlocked } from "./local.ts";
 import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
@@ -188,6 +189,83 @@ const MonthUse = component({
   };
 });
 
+type Inventory = Of<typeof localInfo.output>;
+export const localPanel = (person: () => Stay) => ({
+  person, info: state<Inventory | null>(null), seen: state<Of<typeof manageLocal.output>>(null),
+  progress: state<{ received: number; signal: AbortSignal; stop(): void } | null>(null), failed: state<Words | null>(null),
+});
+export type LocalPanel = ReturnType<typeof localPanel>;
+export const modelSize = (n: number) => n < 1_000_000 ? `${count(n)} B` : `${(n / 1_000_000).toFixed(1)} MB`;
+
+const LocalSearch = component({
+  id: "model-local-search", name: ["本地按意思查找", "Find by meaning on this device"], purpose: ["查看模型许可和所需空间，再决定是否下载。", "Review the licence and space before downloading."], props: { ...parts, panel: s.own<LocalPanel>() }, ...quiet,
+}, ui => {
+  const { screen, stay, panel } = ui.props.peek(), { info, progress, failed: trouble, seen } = panel;
+  const active = state(false);
+  const refresh = async () => {
+    const person = panel.person();
+    info.value = (await person.call(localInfo, {})).out;
+    active.value = (await person.call(status, { work: "vectors" })).out.terms?.model === localId;
+  };
+  const report = (error: unknown) => {
+    if (!(error instanceof Refusal)) ui.ground.report(error);
+    trouble.value = error instanceof Refusal && typeof error.says === "object" ? error.says : failed;
+  };
+  ui.life.after(0, () => { void refresh().catch(report); });
+  const manage = async (input: Of<typeof manageLocal.input>, event: Event) => {
+    if (progress.peek()) return;
+    const controller = new AbortController(), { signal } = controller;
+    const person = panel.person(), call = person.call(manageLocal, input, { press: screen.pressed(event) });
+    const done = Promise.resolve(call);
+    done.catch(() => {});
+    const stop = () => {
+      controller.abort();
+      if (input.action !== "install") call.cancel();
+    };
+    trouble.value = null;
+    progress.value = { received: 0, signal, stop };
+    try {
+      for await (const received of call) progress.value = { received, signal, stop };
+      seen.value = (await done).out;
+      await refresh();
+      if (input.action === "install" && active.peek()) toast(ui.ground, { text: ["EmbeddingGemma 2 已就绪，正在建立索引。", "EmbeddingGemma 2 is ready. Indexing is under way."] });
+    } catch (error) {
+      seen.value = null;
+      if (error instanceof Refusal && error.code === "checksum") trouble.value = { zh: "校验失败，已删除下载的文件。", en: "Verification failed. The downloaded file was deleted." };
+      else if (!signal.aborted) report(error);
+      await refresh().catch(report);
+    } finally { progress.value = null; }
+  };
+  return () => {
+    const now = info.value, offer = seen.value, current = progress.value;
+    const said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
+    if (!now) return said || h(LoadingState, { kind: "line" });
+    const lack = offer ? Math.max(0, offer.bytes + offer.reserve - offer.free) : 0;
+    const primary = current ? h(Button, { key: "stop", label: ["停止", "Stop"], onPress: current.stop })
+      : now.sha && now.supported && !active.value ? h(Button, { key: "enable", label: ["启用本地查找", "Use local search"], onPress: async () => {
+        try { await stay.call(choose, { work: "vectors", model: localId }); await refresh(); } catch (error) { report(error); }
+      } })
+      : now.sha || !now.supported ? null : offer ? h(Button, {
+        key: "install", label: [`同意并下载 ${modelSize(offer.bytes)}`, `Agree and download ${modelSize(offer.bytes)}`], tone: "main",
+        blocked: lack ? [`空间不足，还差 ${modelSize(lack)}`, `Free another ${modelSize(lack)} first`] : undefined,
+        onPress: ({ event }) => manage({ action: "install", ticket: offer.ticket }, event),
+      }) : h(Button, { key: "review", label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
+    return h(SettingSheet, { act: [primary, !current && h(Button, { label: primary ? ["取消", "Cancel"] : ["关闭", "Close"], tone: "quiet", onPress: () => screen.close() })] },
+      h(SettingIntro, { lead: true, text: ["EmbeddingGemma 2 能找到措辞不同、意思相近的内容。只在本机处理搜索词和允许查找的非私密段落。", "EmbeddingGemma 2 finds the same idea in different words. Your queries and permitted, non-private passages stay on this computer."] }),
+      !now.supported && h(AlertBar, { tone: "warn", text: now.storageBlocked ? pair(storageBlocked) : ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),
+      now.sha ? h(SettingIntro, { text: [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。可在设置行的菜单中移除，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Remove it from the settings row menu without deleting notes.`] })
+        : !now.storageBlocked && h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
+      offer && h(SettingIntro, { text: [`另需预留 ${modelSize(offer.reserve)}。点击下载即表示同意许可并启用本地索引。`, `Keep another ${modelSize(offer.reserve)} free. Downloading accepts the licence and enables local indexing.`] }),
+      h(SettingIntro, { text: ["Google 的文本模型，由 ggml-org 转为 Q8 GGUF。从 Hugging Face 下载后验证 SHA-256。", "Google’s text model, converted to Q8 GGUF by ggml-org. Orbit verifies the SHA-256 after downloading from Hugging Face."] }),
+      h(ItemLink, { title: "Apache 2.0", to: "web", onOpen: () => { ui.ground.win.peek().open("https://www.apache.org/licenses/LICENSE-2.0", "_blank", "noopener,noreferrer"); } }),
+      current && offer && h(LoadingState, { kind: "line", progress: current.received / offer.bytes, delay: 0, deadline: 0, label: ["正在下载", "Downloading"] }),
+      current && offer && h(SettingIntro, { text: [`${modelSize(current.received)} / ${modelSize(offer.bytes)} · 停止后删除未下完的文件。`, `${modelSize(current.received)} / ${modelSize(offer.bytes)} · Stopping discards the partial file.`] }),
+      !!lack && h(AlertBar, { tone: "warn", text: [`空间不足，还差 ${modelSize(lack)}。请先释放空间。`, `Free another ${modelSize(lack)} to download.`], exits: [{ label: ["再检查一次", "Check again"], onPress: ({ event }) => manage({ action: "review" }, event) }] }),
+      said);
+  };
+});
+
+export const localView = (panel: LocalPanel): Draw => (screen, stay) => { mount(screen, stay, () => h(LocalSearch, { screen, stay, panel })); };
 export const picker = (goOn: Continue, approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, approvals })); };
 export const reader = (approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, approvals })); };
 export const spendingView: Draw = (screen, stay) => { mount(screen, stay, () => h(MonthUse, { screen, stay })); };

@@ -2,7 +2,7 @@ import { access, lstat, open, readdir, readFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
-import type { ProcessCommand } from "../../contracts/services.ts";
+import type { ProcessCommand, ProcessOpenCommand } from "../../contracts/services.ts";
 import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
 
@@ -88,8 +88,8 @@ async function locate(name: string, vault?: string, first: readonly string[] = [
 }
 
 const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
-async function verifyNative(path: string) {
-  if (!agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
+async function verifyNative(path: string, embedding = false) {
+  if (embedding ? !/^llama-embedding(?:\.exe)?$/i.test(basename(path)) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
   const file = await open(path, "r");
   try {
     const bytes = Buffer.alloc(4);
@@ -133,7 +133,41 @@ async function checkPiFolder(name: string, vault?: string, home?: string) {
   }
 }
 
-export async function entry(command: ProcessCommand, vault?: string, mode: "run" | "open" = "run", home?: string) {
+const embeddings = new WeakMap<object, { file: string; check(): void }>();
+
+const embeddingFolders = process.platform === "win32" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
+
+export async function embeddingProgram(vault: string, directories: readonly string[] = embeddingFolders) {
+  const windows = process.platform === "win32";
+  for (const dir of directories) {
+    try {
+      const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);
+      await access(file, windows ? 0 : 1);
+      return await verifyNative(file, true);
+    } catch (error) {
+      if (!absent(error) && !(error instanceof Refusal) && (error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    }
+  }
+  return undefined;
+}
+
+export function embeddingCommand(file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand {
+  const files = Object.freeze({ "input.txt": texts.map(text => text.replace(/[\r\n]+/g, " ")).join("\n") });
+  embeddings.set(files, { file, check() {
+    if (!leaves()) throw new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
+  } });
+  return { program: "llama-embedding", files, args: [] };
+}
+
+export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string): Promise<{
+  at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
+}> {
+  const embedding = "files" in command && command.files && embeddings.get(command.files);
+  if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
+    const path = await embeddingProgram(vault);
+    if (!path) refused();
+    return { at: path, path, env: environment(), check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
+  }
   const { program, args } = command;
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const { at, file } = await locate(program, vault);

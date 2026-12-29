@@ -3,13 +3,14 @@ import type { Catalogue } from "../../contracts/door.ts";
 import { choiceFor, choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, settingUp, status, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
 import { connected, connecting } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
-import { surroundings } from "../../contracts/services.ts";
+import { localEmbeddings, surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
-import { spendingView, reader, picker } from "./dialogs.ts";
+import { localPanel, localView, spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
+import { available, inventory, localId, localOnly, localOperations, localOption, localStatus } from "./local.ts";
 import { dialogFor } from "./next.ts";
 import { drawAccounts } from "./page.ts";
 import { routes } from "../../shared/model/routes.ts";
@@ -22,6 +23,7 @@ import { serverOperations, serverWay } from "./servers.ts";
 import { vectorMaker } from "./vectors.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 
+const choiceMatches = (find: string) => find.toLowerCase().split(/\s+/).every(part => "local embeddinggemma 2 llama.cpp".includes(part));
 const catalogueOff = blockedBy("catalogue-off", "暂时无法读取模型目录，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
 /** A server of the person's own describes its models itself, so nothing has to be listed, and no worker begins, to use one. */
@@ -47,6 +49,8 @@ export default implement(modelModule, async context => {
     const prefix = `${choiceFor(work)}-`;
     return [...look.all(choices)].find(row => mine(row) && row.key.startsWith(prefix));
   };
+  const vectorChoice = (look: Look) => choiceRow(look, "vectors");
+  const usingLocal = (look: Look) => vectorChoice(look)?.model === localId;
   const approvals = (look: Look) => [...look.all(consents)].filter(row => {
     if (!mine(row) || !row.notice) return false;
     if (!row.work || row.work === "answers") return true;
@@ -57,6 +61,7 @@ export default implement(modelModule, async context => {
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
   let person: Stay | undefined;
   const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
+  const panel = localPanel(() => me(context.use(screens)));
   const goOn = async (work: Work = "answers"): Promise<void> => {
     if (!context.has(screens)) return;
     const ui = context.use(screens), next = dialogFor((await me(ui).call(status, { work })).out.blocked);
@@ -163,8 +168,15 @@ export default implement(modelModule, async context => {
   return {
     operations: {
       ...serverOperations(context, { keys: () => keys, accounts }),
+      ...localOperations(context, vectorChoice, info => { panel.info.value = info; },
+        ticket => panel.seen.peek()?.ticket === ticket ? panel.progress.peek()?.signal : undefined),
       async status(wanted, eye) {
-        const work = wanted.work ?? "answers", choice = choiceOf(choiceRow(eye, work)), before = accountsFrom(await sources(), eye), own = asksOwn(eye, wanted);
+        const work = wanted.work ?? "answers", selected = choiceRow(eye, work), choice = choiceOf(selected);
+        if (wanted.work === "vectors" && ((wanted.model ?? choice?.model) === localId || !wanted.model && !selected && available(context))) {
+          return localStatus(await inventory(context), choice?.model === localId, wanted.seal);
+        }
+        if (wanted.work === "ranking" && usingLocal(eye)) return { choice, terms: null, blocked: localOnly };
+        const before = accountsFrom(await sources(), eye), own = asksOwn(eye, wanted);
         if ("why" in before && !own) return { choice, terms: null, blocked: before };
         const catalogue = own ? unlisted : await catalogueOr();
         if ("why" in catalogue) return { choice, terms: null, blocked: catalogue };
@@ -174,6 +186,10 @@ export default implement(modelModule, async context => {
       async listModels({ work, find }, eye) {
         const { all, catalogue, unread } = await listed({ work }), wanted = work ?? "answers";
         const models = chooser(factsFrom(eye, accountsFrom(all, eye), catalogue, wanted), wanted).models(find ?? undefined);
+        if (wanted === "vectors" && (!find || choiceMatches(find))) {
+          const info = await inventory(context), current = vectorChoice(eye);
+          if (info?.supported) return { models: [localOption(info, !current || current.model === localId), ...models], blocked: null };
+        }
         return { models, blocked: models.length ? null : unread };
       },
       async listAccounts({ provider }, eye) {
@@ -193,8 +209,11 @@ export default implement(modelModule, async context => {
         };
       },
       choose: {
-        look: ({ work, model }) => need({ work, model: model ?? undefined }),
-        do(tx, { work: asked, model, level }, { all, catalogue }) {
+        look: async ({ work, model }) => {
+          const current = work === "vectors" && model === localId ? await inventory(context) : undefined;
+          return { ...await need({ work, model: model ?? undefined }), local: current?.supported && !!current.sha };
+        },
+        do(tx, { work: asked, model, level }, { all, catalogue, local }) {
           const work = asked ?? "answers", current = choiceRow(tx, work);
           const back = { ...asked && { work }, model: current?.model ?? null, ...current?.level && { level: current.level } };
           if (model === null) {
@@ -202,7 +221,8 @@ export default implement(modelModule, async context => {
             if (current) tx.change(choices, current.key, { model: null, level: null, name: "" });
             return { back };
           }
-          const found = chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work).models().find(one => one.model === model) ?? refuse("gone", choose.refuses.gone);
+          const found = local ? { levels: [], name: "EmbeddingGemma 2" } :
+            chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work).models().find(one => one.model === model) ?? refuse("gone", choose.refuses.gone);
           const levels: readonly string[] = found.levels, chosen = level ?? (levels.length === 1 ? levels[0] : undefined);
           if (levels.length ? !chosen || !levels.includes(chosen) : chosen) return refuse("level", choose.refuses.level);
           const next = { model, name: found.name, level: chosen ?? null };
@@ -250,10 +270,11 @@ export default implement(modelModule, async context => {
         }
       },
     },
-    gives: { "model.accounts": drawAccounts(ownServers), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
-      "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),
+      "model.ranker": ranker(() => door, () => !usingLocal(context)),
+      "model.vectors": vectorMaker(() => door, () => available(context) && usingLocal(context) ? context.use(localEmbeddings) : undefined),
       "model.used": { used },
     },
   };

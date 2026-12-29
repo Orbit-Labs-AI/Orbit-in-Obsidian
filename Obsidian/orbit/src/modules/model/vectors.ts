@@ -1,4 +1,6 @@
 import type { VectorMaker } from "../../contracts/search.ts";
+import type { LocalEmbeddings } from "../../contracts/services.ts";
+import { localId } from "./local.ts";
 import { digest } from "../../kernel/index.ts";
 import type { OwnDoor } from "./door.ts";
 import { askOnce, tokensIn, unusable } from "./once.ts";
@@ -40,24 +42,37 @@ function vectorsIn(said: unknown, count: number, short: number | undefined): rea
   return all as readonly Int8Array[];
 }
 
-export const vectorMaker = (door: () => OwnDoor): VectorMaker => ({
+export const vectorMaker = (door: () => OwnDoor, local?: () => LocalEmbeddings | undefined): VectorMaker => ({
   fingerprint({ model, destination }) {
     const { question, passage, short = 0 } = habitOf(model);
     return digest(JSON.stringify([1, destination, model, question(""), passage(""), short]));
   },
-  make: (texts, of, asking) => askOnce(door(), "vectors", asking, (model, api) => {
-    const habit = habitOf(model), input = texts.map(of === "question" ? habit.question : habit.passage);
-    if (api === "google-embeddings") {
-      return { requests: input.map(text => ({ model: "models/" + model, content: { parts: [{ text }] }, outputDimensionality: 768 })) };
+  async make(texts, of, asking) {
+    const prepared = (model: string) => {
+      const habit = habitOf(model);
+      return texts.map(of === "question" ? habit.question : habit.passage);
+    };
+    if (asking.seal.startsWith("local:")) {
+      const here = local?.();
+      if (!here) throw unusable();
+      const rows = await here.embed(asking.seal.slice(6), prepared(localId), { signal: asking.signal, leaves: () => !!local?.() && asking.leaves() });
+      if (rows.length !== texts.length) throw unusable();
+      return rows.map(row => shorten(row, habitOf(localId).short));
     }
-    return { model, input, encoding_format: "float" };
-  }, (said, model, api) => {
-    if (api === "google-embeddings") {
-      const batch = said as { embeddings?: { values?: unknown }[]; usageMetadata?: unknown } | null;
-      if (!Array.isArray(batch?.embeddings)) throw unusable();
-      const data = batch.embeddings.map((one, index) => ({ index, embedding: one?.values }));
-      return { value: vectorsIn({ data }, texts.length, undefined), tokens: tokensIn(batch.usageMetadata) };
-    }
-    return { value: vectorsIn(said, texts.length, habitOf(model).short), tokens: tokensIn((said as { readonly usage?: unknown } | null)?.usage) };
-  }),
+    return askOnce(door(), "vectors", asking, (model, api) => {
+      const input = prepared(model);
+      if (api === "google-embeddings") {
+        return { requests: input.map(text => ({ model: "models/" + model, content: { parts: [{ text }] }, outputDimensionality: 768 })) };
+      }
+      return { model, input, encoding_format: "float" };
+    }, (said, model, api) => {
+      if (api === "google-embeddings") {
+        const batch = said as { embeddings?: { values?: unknown }[]; usageMetadata?: unknown } | null;
+        if (!Array.isArray(batch?.embeddings)) throw unusable();
+        const data = batch.embeddings.map((one, index) => ({ index, embedding: one?.values }));
+        return { value: vectorsIn({ data }, texts.length, undefined), tokens: tokensIn(batch.usageMetadata) };
+      }
+      return { value: vectorsIn(said, texts.length, habitOf(model).short), tokens: tokensIn((said as { readonly usage?: unknown } | null)?.usage) };
+    });
+  },
 });
