@@ -614,7 +614,7 @@ export class Gate {
     const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
       const of = this.#find(change.in);
-      if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
+      if (!of) throw privateRead();
       if (of.lends && change.set[of.lends] === true) {
         if (reversing || !personal || !pressed || caller.by.person !== this.#store.person || caller.importing || change.old !== undefined) {
           throw new Refusal("person-only", {
@@ -623,6 +623,16 @@ export class Gate {
           });
         }
       }
+      const old = change.old;
+      if (change.made && (!old || !this.#store.table(of).rows.has(change.id))) continue;
+      if (this.sees(caller.by, of, change.id, disabling)) continue;
+      if (!old || special || !caller.importing || !pressed || !personal || invoked.size !== 1 ||
+          outer?.does !== "write" || !("imports" in outer) || !outer.imports || outer.agent !== "never" ||
+          !outer.writes.some(rule => rule.in === change.in) || this.#store.privateRecord(change.id)) throw privateRead();
+      const prior = this.#store.table(of).history(change.id, old.from).at(-1);
+      if (!prior || prior.stamp.device !== this.#store.device || !same(prior.stamp.by, caller.by) ||
+          !old.by || !same(prior.origin.by, old.by) || !same(prior.origin.made, old.made) ||
+          prior.origin.place !== old.place || prior.origin.edition !== old.edition) throw privateRead();
     }
     for (const [op, inputs] of invoked) for (const input of inputs) need(op, input, invoked.has(undo) && op !== undo);
     if (!special) for (const op of invoked.keys()) if (op.does === "write" && "imports" in op && op.imports) {
