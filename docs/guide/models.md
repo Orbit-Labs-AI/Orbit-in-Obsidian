@@ -44,6 +44,8 @@ Keep spending on this device predictable with an estimate and an explicit paying
 
 Under **Answers** on **Agents**, set **Most per month, by estimate** (20 US dollars by default; `0` removes the limit). Before a request leaves, Orbit reserves the most it can cost from published prices; a request that could go past the limit is not sent. A question stopped after sending, or without a complete count, stays at its highest estimate. These figures are estimates for this device, separate from the provider's bill.
 
+If a provider’s price is unknown, Orbit leaves that cost out of the estimate. Reaching your limit still stops requests to that model. The limit does not apply to a server of your own.
+
 When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has spent tokens this month, click the cost in the summary sentence to open **What models used this month**, grouped by model and account, including how many requests stand at their highest estimate.
 
 ## When a model can't be used

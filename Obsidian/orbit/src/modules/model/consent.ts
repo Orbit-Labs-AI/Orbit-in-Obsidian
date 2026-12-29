@@ -26,10 +26,10 @@ function disclosureOf({ work, model: { name, provider }, payer: { label }, provi
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
     ? `每个 Token 是一小段文字。每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
-    : "Orbit 不知道它的价格，所以每月费用限额管不到它。";
+    : "这个模型的价格未知，费用不计入每月估算。估算金额达到每月限额后，Orbit 也会停止向这个模型发送请求。";
   const en = known
     ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
-    : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
+    : "This model’s price is unknown, so its cost is not included in the monthly estimate. Once the estimate reaches your limit, Orbit stops sending requests to this model too.";
   if (work !== "answers") {
     const { what, then } = disclosureFor[work](false);
     return {
