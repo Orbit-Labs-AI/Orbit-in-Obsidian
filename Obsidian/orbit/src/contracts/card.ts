@@ -100,7 +100,7 @@ export const cacheLimit = rangeOption("cacheSize", 0, 1_000, 50, { zh: "张", en
 });
 export const fetchOnline = setting({
   id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: false, for: "device", level: "main", at: "writing/everyday", order: 30,
-  name: { zh: "联网加载链接卡片", en: "Fetch link cards online" }, what: { zh: "允许这台设备联网读取链接的标题、摘要和图片。加载时，网站会看到这台设备的网络地址。", en: "Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device." },
+  name: { zh: "链接卡片的联网加载", en: "Fetch link cards online" }, what: { zh: "允许这台设备联网读取链接的标题、摘要和图片。加载时，网站会看到这台设备的网络地址。", en: "Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device." },
   words: [{ zh: "离线 联网 缓存 网络 网页卡片不出来", en: "offline online fetch network cache link cards not loading" }, { zh: "网页卡片一直加载不出来 离线模式", en: "link cards stuck offline mode" }],
   replaces: [{ key: "personal/orbit-tweet-card/setting/offline", read: invertOffline }, { key: "team/orbit-tweet-card/setting/offline", read: invertOffline }],
   says: {
@@ -110,7 +110,7 @@ export const fetchOnline = setting({
 });
 export const namedLinks = setting({
   id: "card.named-links", agent: "may", feature: "card.link-rule", type: flag(), normal: false, for: "person", level: "advanced", at: "writing/card-load", order: 10,
-  name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" }, what: { zh: "将写成 [名称](网址) 的链接也显示为卡片。", en: "Also shows links written as [name](address) as cards." },
+  name: { zh: "带标题链接的卡片", en: "Turn named links into cards" }, what: { zh: "将写成 [名称](网址) 的链接也显示为卡片。", en: "Also shows links written as [name](address) as cards." },
   words: [{ zh: "命名链接 标题链接 Markdown 链接 卡片", en: "named links markdown link label card" }, { zh: "写了标题的链接没变成卡片", en: "markdown link with title does not become card" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/namedLinks", read: (old: Json) => typeof old === "boolean" ? old : undefined }],
   says: {
@@ -126,7 +126,7 @@ export const refreshHours = rangeOption("refreshHours", 1, 168, 1, { zh: "小时
 });
 export const showInArchive = setting({
   id: "card.show-in-archive", agent: "asks", feature: "card.skip-archive", type: flag(), normal: false, for: "team", level: "advanced", at: "writing/card-load", order: 20,
-  name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" }, what: { zh: "在归档笔记中也将链接显示为卡片。默认关闭，以避免为旧笔记重复联网。", en: "Also shows links in archived notes as cards. It is off by default, so that old notes don't go online repeatedly." },
+  name: { zh: "归档笔记中的卡片", en: "Show cards in archived notes" }, what: { zh: "在归档笔记中也将链接显示为卡片。默认关闭，以避免为旧笔记重复联网。", en: "Also shows links in archived notes as cards. It is off by default, so that old notes don't go online repeatedly." },
   words: [{ zh: "归档 跳过 卡片不出来 旧笔记", en: "archive folder skip link cards missing old notes" }, { zh: "归档文件夹里的网页卡片不出来", en: "link cards do not show in archive folder" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/skipArchive", read: (old: Json) => typeof old === "boolean" ? !old : undefined }],
   says: {
@@ -136,7 +136,7 @@ export const showInArchive = setting({
 });
 export const pasteAsCard = setting({
   id: "card.paste-as-card", agent: "may", feature: "card.paste", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 20,
-  name: { zh: "粘贴网址时变成链接卡片", en: "Paste links as cards" }, what: { zh: "粘贴网址时自动生成链接卡片，并在旁边列出其他写法，包括保留原网址。", en: "Turns a pasted address into a link card and offers the other forms beside it, the plain address included." },
+  name: { zh: "粘贴网址的链接卡片", en: "Paste links as cards" }, what: { zh: "粘贴网址时自动生成链接卡片，并在旁边列出其他写法，包括保留原网址。", en: "Turns a pasted address into a link card and offers the other forms beside it, the plain address included." },
   words: [{ zh: "粘贴 网址 链接 自动转换 卡片", en: "paste url link auto convert card" }, { zh: "粘贴链接不想自动变成卡片", en: "stop pasted links turning into cards" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/pasteLinks", read: asFlag }],
   says: {
@@ -150,7 +150,7 @@ export const showIn = setting({
     both: { zh: "实时预览和阅读视图", en: "Live Preview and Reading view" }, reading: { zh: "仅阅读视图", en: "Reading view only" },
     preview: { zh: "仅实时预览", en: "Live Preview only" }, off: { zh: "只显示链接", en: "Plain links only" },
   }),
-  name: { zh: "链接卡片显示在哪里", en: "Where link cards appear" }, short: { zh: "显示在", en: "Shown in" }, what: { zh: "选择在哪些视图中将链接显示为卡片。只影响显示，笔记中保存的仍是链接。", en: "Chooses the views in which links appear as cards. It changes the display only; the note still holds the link." },
+  name: { zh: "链接卡片的显示位置", en: "Where link cards appear" }, short: { zh: "显示在", en: "Shown in" }, what: { zh: "选择在哪些视图中将链接显示为卡片。只影响显示，笔记中保存的仍是链接。", en: "Chooses the views in which links appear as cards. It changes the display only; the note still holds the link." },
   words: [{ zh: "链接卡片 网页卡片 推文 预览 嵌入 网址", en: "link card web card tweet embed preview url" }, { zh: "网页卡片不出来 链接没有变成卡片 卡片不显示", en: "link cards do not show web card missing" }],
   replaces: [
     { key: "team/orbit-tweet-card/setting/livePreview", read: (old: Json) => old === false ? "reading" : undefined },
@@ -288,7 +288,7 @@ export const xCommunityNotes = postOption("showNotes", {
 });
 export const xReplyTo = postOption("showReplyTo", {
   id: "card.x-reply-to", feature: "card.x-post", order: 70,
-  name: { zh: "X 帖子回复的是谁", en: "Whom an X post answers" }, short: { zh: "回复的是谁", en: "Whom it answers" }, what: { zh: "在帖子正文上方显示它所回复的对象。", en: "Shows above the text of a post whom it answers." },
+  name: { zh: "X 帖子的回复对象", en: "Whom an X post answers" }, short: { zh: "回复的是谁", en: "Whom it answers" }, what: { zh: "在帖子正文上方显示它所回复的对象。", en: "Shows above the text of a post whom it answers." },
   words: [{ zh: "回复 对象 推文", en: "reply context replying to" }, { zh: "想知道推文回复的是谁", en: "who does this tweet reply to" }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}回复的是谁。", en: "Link cards of X posts {show} whom they answer." },
@@ -341,7 +341,7 @@ export const getCard = operation({
 });
 export const fetchCard = operation({
   id: "card.fetch", feature: "card.load-policy", does: "reach", agent: "may", uses: [web],
-  name: { zh: "联网加载链接卡片", en: "Fetch link card online" },
+  name: { zh: "链接卡片的联网加载", en: "Fetch link card online" },
   what: { zh: "通过公开网页通道联网获取一张链接卡片的最新数据。", en: "Fetch fresh link card data over the public web channel." },
   input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `联网加载链接卡片：${url}` : `Fetch link card online: ${url}`),
