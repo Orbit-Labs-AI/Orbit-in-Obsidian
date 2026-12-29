@@ -21,8 +21,20 @@ const slots = (): Choices => ({ "": ["不显示", "Nothing"], "{{title}}": ["笔
 const slot = (key: Of<string>, name: Words) => ({ key, name, choices: slots, own: true }) as const;
 const fonts = (first: Words, cjk: boolean) => (doc: Document): Choices => ({ "": first, ...Object.fromEntries(fontChoices(cjk, doc).map(([id, label]) => [id, asWritten(label)])) });
 
+export const PAPER_CHOICES: Choices = {
+  A4: ["A4", "A4"],
+  A3: ["A3", "A3"],
+  A5: ["A5", "A5"],
+  B5: ["B5", "B5"],
+  Letter: ["美国信纸", "US Letter"],
+  Legal: ["美国法律用纸", "US Legal"],
+  Tabloid: ["美国小报", "US Tabloid"],
+  Custom: ["自定义大小", "Custom size"],
+  Single: ["单张长页", "One long page"],
+};
+
 export const paper: Group = { id: "paper", title: ["纸张", "Paper"], lines: [
-  { key: "pageSize", name: ["纸张", "Paper"], choices: { A4: ["A4", "A4"], A3: ["A3", "A3"], A5: ["A5", "A5"], B5: ["B5", "B5"], Letter: ["美国信纸", "US Letter"], Legal: ["美国法律用纸", "US Legal"], Tabloid: ["美国小报", "US Tabloid"], Custom: ["自定义大小", "Custom size"], Single: ["单张长页", "One long page"] } },
+  { key: "pageSize", name: ["纸张", "Paper"], choices: PAPER_CHOICES },
   { key: "customWidth", name: ["宽度", "Width"], unit: mm, from: 30, to: 3000, when: now => now.pageSize === "Custom" || now.pageSize === "Single" },
   { key: "customHeight", name: ["高度", "Height"], unit: mm, from: 30, to: MAX_PAGE_MM, when: now => now.pageSize === "Custom" },
   { key: "landscape", name: ["方向", "Orientation"], turns: [["纵向", "Portrait"], ["横向", "Landscape"]], when: now => now.pageSize !== "Custom" && now.pageSize !== "Single" },
@@ -66,7 +78,7 @@ export const more: readonly Group[] = [
     { key: "usePrintStyles", name: ["主题的打印样式", "Print styles of the theme"], note: ["加上主题和 CSS 片段专为打印准备的样式。", "Adds what the theme and your snippets keep for printing."] },
   ] },
 ];
-const folded = more.flatMap(({ lines }) => lines.map(({ key }) => key));
+const folded: readonly Key[] = ["openAfterExport", ...more.flatMap(({ lines }) => lines.map(({ key }) => key))];
 
 /** Every option as a value that a control writes. Numbers are kept as they are typed, and read within their limits. */
 export class Options {

@@ -1,6 +1,7 @@
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
+import { defaultPaperForLanguage } from "../word/themes.ts";
 import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
 
 export interface ExportFileResult {
@@ -33,6 +34,7 @@ export class ExportPdfModule {
   constructor(adapter: ExportHostAdapter, memory: ExportMemory) {
     this.adapter = adapter;
     this.#memory = memory;
+    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.getLanguage()) };
     this.engineHost = {
       ...adapter,
       cssCache: this.cssCache,
@@ -119,7 +121,7 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own);
+    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.getLanguage()));
     this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
   }
 

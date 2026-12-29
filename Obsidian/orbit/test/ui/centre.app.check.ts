@@ -366,12 +366,12 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-pdf");
         },
-        ".modal-container .modal.orbit-pdf-dialog",
-        [".modal-container .modal.orbit-pdf-dialog"],
-        () => hand.until("pdf preview settled", () => {
-          const m = document.querySelector<HTMLElement>(".modal-container .modal.orbit-pdf-dialog");
-          return Boolean(m && !m.classList.contains("is-updating"));
-        }),
+        ".orbit-dialog",
+        [".orbit-dialog"],
+        () => hand.until("pdf preview settled", () => Boolean(
+          document.querySelector(".orbit-dialog .orbit-export-page canvas")
+          && !document.querySelector(".orbit-dialog .orbit-loading-state"),
+        )),
       );
     } else {
       skipped.push({ page: "dialog/export-pdf", size: sz.name, reason: "command orbit:export.run-pdf unavailable on this form factor" });
@@ -385,12 +385,12 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-word");
         },
-        '.modal-container .modal.orbit-pdf-dialog[data-format="docx"]',
-        [".modal-container .modal.orbit-pdf-dialog"],
-        () => hand.until("word summary settled", () => {
-          const m = document.querySelector<HTMLElement>('.modal-container .modal.orbit-pdf-dialog[data-format="docx"]');
-          return Boolean(m && !m.querySelector(".orbit-word-loading"));
-        }),
+        ".orbit-dialog",
+        [".orbit-dialog"],
+        () => hand.until("word summary settled", () => Boolean(
+          document.querySelector(".orbit-dialog .orbit-export-sheet")
+          && !document.querySelector(".orbit-dialog .orbit-loading-state"),
+        )),
       );
     } else {
       skipped.push({ page: "dialog/export-word", size: sz.name, reason: "command orbit:export.run-word unavailable" });
