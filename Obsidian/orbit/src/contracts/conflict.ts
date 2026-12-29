@@ -2,7 +2,7 @@ import {
   checked, collection, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
-import { recordRule } from "./access.ts";
+import { recordRule } from "./access-records.ts";
 import type { Guard } from "./guard.ts";
 import { managedNotes } from "./docmodel.ts";
 import { fileKey } from "./document.ts";
