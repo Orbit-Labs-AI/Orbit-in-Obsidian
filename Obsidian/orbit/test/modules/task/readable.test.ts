@@ -4,6 +4,7 @@ import { createTask, tasks, type Task, type TaskKey } from "../../../src/contrac
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
+import { members, parseYaml, scanMarkdown } from "./old/old-build.ts";
 import { taskParts, two } from "./fixture.ts";
 import { desk } from "../docmodel/desk.ts";
 import { writePage, replacePage } from "../../../src/contracts/task-notes.ts";
@@ -55,6 +56,23 @@ test("only the marked part can change, not a BOM, a line break or words beside i
   assert.throws(() => pageChange(raw, raw), { code: "reserved" });
 });
 
+test("dev.23 never takes a title, name, table, quoted list, description or comment in the readable copy for new work", { tags: ["task.readable-copy", "task.comments-copy"] }, async () => {
+  const description = "Ask @linwei\n\n- [ ] Inspect\n\t1. [x] Nested\n> + [/] Partial\n\n| Who | Status |\n| --- | --- |\n| @maya | #decision-needed |";
+  const reply = "From @{林微}\n\n* [X] Review\n\n#待决策\n\n~~~\n- [ ] @bea";
+  const { alice, world } = await two({ project: "@lin Project", title: "Ship @linwei #decision", description, assignees: [{ to: "person", person: "maya" }] });
+  const text = firstPage(await world.finish(readable({
+    rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, today: "2026-12-29", say: name => name.en,
+    comments: async keys => new Map(keys.map(key => [key, reply])),
+  })));
+  assert.ok(scanMarkdown(path, description, parseYaml, members).length > 0);
+  assert.equal(scanMarkdown(path, text, parseYaml, members).length, 0);
+  assert.match(text, /☐ Inspect/);
+  assert.match(text, /☑ Nested/);
+  assert.match(text, /林微/);
+  assert.match(text, /maya/);
+  assert.doesNotMatch(text, /@/);
+});
+
 test("a solo page never lists a former colleague or another person's agent", { tags: ["task.readable-copy"] }, async () => {
   const { alice, world } = await two({ assignees: [
     { to: "person", person: "gh-bob" }, { to: "agent", person: "gh-bob", agent: "other" },
@@ -64,8 +82,8 @@ test("a solo page never lists a former colleague or another person's agent", { t
     rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, solo: "gh-alice",
     today: "2026-12-29", say: name => name.en, comments: async () => new Map(),
   }));
-  assert.doesNotMatch(page, /gh-bob|@other/);
-  assert.match(page, /@local/);
+  assert.doesNotMatch(page, /gh-bob|\bother\b/);
+  assert.match(page, /\blocal\b/);
 });
 
 test("recently finished work contributes only its title and ages out on day thirty", { tags: ["task.readable-copy"] }, async () => {

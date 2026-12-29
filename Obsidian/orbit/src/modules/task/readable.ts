@@ -5,6 +5,7 @@ import { writtenAt } from "../../shared/author.ts";
 import { daysBetween, localDay } from "../../shared/day.ts";
 import { closeFence } from "../../shared/markdown/close.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
+import { DECISION } from "../../shared/task-signs.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 
 export const path = "Orbit/Tasks.md";
@@ -38,6 +39,14 @@ export function pageChange(raw: string, body: string, reviewed?: string): Change
   return { from, to, insert: inside(body, line) };
 }
 
+function readOnlyMarkdown(text: string) {
+  return text.replaceAll("@", "＠")
+    .replaceAll("<!-- orbit-tasks:", "&lt;!-- orbit-tasks:")
+    .replace(new RegExp(DECISION, "gm"), tag => tag.replace("#", "＃"))
+    .replace(/((?:[-*+]|\d+[.)])[^\S\r\n]+)\[([^\]\r\n])\](?=\s|$)/gu, (_, lead: string, mark: string) =>
+      lead + (mark === " " ? "☐" : /x/i.test(mark) ? "☑" : "［" + mark + "］"));
+}
+
 interface Reading {
   readonly rows: Iterable<Task>;
   readonly eye: Eye;
@@ -67,7 +76,7 @@ export async function readable({ rows, eye, today, solo, say, comments }: Readin
     groups.set(heading, groupRows);
     const title = [...index.parents(key).map(parent => index.rows.get(parent)!.title), row.title].map(plain).join(" › ");
     const people = solo === undefined ? row.assignees : row.assignees.filter(one => one.to === "agent" && (one.person === "me" || one.person === solo));
-    const details = [say(statuses[row.status]), ...people.map(one => "@" + (one.to === "agent" ? one.agent : one.person))];
+    const details = [say(statuses[row.status]), ...people.map(one => one.to === "agent" ? one.agent : one.person)];
     if (row.due) details.push(row.due);
     for (const wait of index.waiting(key)) {
       const what = wait.on === "start" ? wait.day : wait.on === "prerequisite" ? wait.title : say({ en: "unresolved", zh: "未确定" });
@@ -82,5 +91,5 @@ export async function readable({ rows, eye, today, solo, say, comments }: Readin
   if (!groups.size) parts.push(say({ en: "No open tasks.", zh: "暂无未完成的任务。" }));
   for (const [heading, lines] of groups) parts.push("## " + plain(heading), ...lines);
   if (done.length) parts.push("## " + say({ en: "Finished in the last 30 days", zh: "最近 30 天完成" }), ...done.map(title => "- **" + plain(title) + "**"));
-  return parts.join("\n\n");
+  return readOnlyMarkdown(parts.join("\n\n"));
 }
