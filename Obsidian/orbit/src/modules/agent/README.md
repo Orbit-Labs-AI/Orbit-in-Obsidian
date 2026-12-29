@@ -2,18 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. Other people's agents, other devices and changes to anything but the answer are not part of it.
+Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. For a shared comment, [delivery](../delivery/README.md) verifies the request and supplies the permission to run here. Only the answer can be written.
 
 ## What holds
 
 - `agent.desk` lets Memory check that the person asked the currently active agent run. `agent.run-journal` gives only the local journal a run’s question and start and end times; this does not send a second request.
 
 - A dry run of `agent.create-request` shows the terms: model, level, account and destination. The seal of that plan covers all of them, the words, the place and the expiry. What is read for the question is judged when it leaves, as described [there](../alphaino/README.md#what-holds). If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
-- Only a click of the person in the window sends, and one click sends one request. An agent, a paste, a restored draft or an automatic step can't. Only the person of this device may ask or stop, and that is checked before the program is asked for anything.
+- A local request requires the person's click on this device. A remote one goes through `agent.receive-request` only with a current permission for the same request, digest and time limit. The person who owns the agent pays and may stop it. Both paths share admission, run, publication and recovery.
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.
 - A request's latest start is checked again right before the program runs, after everything has been saved.
 - Views show the newest 500 requests. An older one strips its details (items, terms and answer) and keeps its compact record for good, so a stopped or delivered key can never start again.
-- One request is worked on at a time. The next one is refused, not queued.
+- One request is worked on at a time. A second local request cannot start. A remote request waits for its turn until its latest start. When a run ends, the runner emits `agent.request-ended` without an identifier, question or answer.
 - After a restart nothing goes on by itself, and a seal of before is worth nothing. An open request ends as `interrupted`, or as `unclear` if the answer was being written.
 - The records stay on this device: state, terms and place. The words of a question never reach a disk. The program gets them from the call that was confirmed, as a private copy that nobody can change, and they are checked against their digest once more right before it starts. A preview or a refused call leaves no question in memory. The kernel hands over the approved words only after the request is saved, before the module sees the new record. Another preview cannot displace them while the save is in progress. What the program keeps while it works is described [there](../alphaino/README.md#what-holds).
 
@@ -36,7 +36,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 ## The answer
 
-[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff, packet)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `begin` takes the very handoff that `run` was given, not a copy: the author, the place and the rights of the answer come from the confirmed request behind it. `packet` and any later `draft.read(packet)` can only mark an answer as drawing on private sources. `follow(request, show)` gives the growing text to a view, and `undoing(request, caller)` the way to take a written answer back, or `null`.
+[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff, packet)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. For a remote reply, `draft.finish(stillShared)` checks the sources again at publication and at the write. If a source is no longer shared or readable, the answer stays on this device. `begin` takes the very handoff that `run` was given, not a copy: the author, the place and the rights of the answer come from the confirmed request behind it. `packet` and any later `draft.read(packet)` can only mark an answer as drawing on private sources. `follow(request, show)` gives the growing text to a view, and `undoing(request, caller)` the way to take a written answer back, or `null`.
 
 - The key is `<request>/reply`, and the author is the agent with its model and run. Before a write and after an error the kernel or the document model is asked what became of that key. So a crash leaves one answer or none, and somebody else's words under the key are never taken for the answer. In a note each press of the person has a key of its own, made from what was shown. If the answer used private material and was held back, confirming its insertion in a note is the person’s own edit.
 - A question in a comment is answered in its thread, one on an item in the comments of that item. In a note the answer goes below the passage, in one step of undo, and only if the passage still reads as it did when the question was asked. An answer meant to replace a passage always waits for the person.

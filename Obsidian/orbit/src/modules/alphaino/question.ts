@@ -40,7 +40,7 @@ export function sentOf(packet: ContextPacket): ContextPacket {
 }
 
 /** `said`: the words of the comment that asks, or null if the agent can't read it. `isCurrent` answers at once. */
-export interface Reading { readonly packet: ContextPacket; readonly said: string | null; isCurrent(): boolean }
+export interface Reading { readonly packet: ContextPacket; readonly said: string | null; isCurrent(phase?: "publishing"): boolean }
 export const askingIn = ({ about: [{ on }] }: Pick<Ask, "about">): string | null => on.to === "item" && on.item.startsWith("comment:") ? on.item : null;
 
 /** What the person confirmed: his comment with its words, or the item or passage itself. The address of a passage holds the hash of its words, so another one at that place has another address. */

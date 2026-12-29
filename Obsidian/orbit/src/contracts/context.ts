@@ -107,7 +107,7 @@ export interface Packer {
   /** All of a packet stood at one moment: what changes while it is composed is read again. */
   pack(as: Reader, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
   /** Whether the reader of this packet may still read everything that it was made of, sees it, and it stands as it was read. Answers at once, from the store and not from a notification. */
-  isCurrent(packet: ContextPacket): boolean;
+  isCurrent(packet: ContextPacket, phase?: "publishing"): boolean;
 }
 
 export const packer = point<Record<never, never>, Packer>({
