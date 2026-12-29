@@ -98,7 +98,8 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await until("its mark is back", () => [...document.querySelectorAll<HTMLElement>('[data-orbit-mark-owner="comment.marks"]')].some(one => one.innerText.includes("last paragraph")));
   }],
   ["a passage is chosen anew, says who chose it, and leads back to the original", async () => {
-    await pressed("choose", "Choose the passage again");
+    await hand.reach("what else can be done with the thread", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-thread-foot button")].filter(one => one.getClientRects().length && one.getAttribute("aria-label") === "More actions" || one.textContent!.trim() === "More actions").at(-1), VIEW);
+    await hand.press("choose", "Choose the passage again");
     await select("Somewhere else");
     await command("comment.open-new");
     await shows("the offer", "Somewhere else");
