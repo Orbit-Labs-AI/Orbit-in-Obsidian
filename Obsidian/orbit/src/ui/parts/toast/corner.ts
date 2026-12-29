@@ -36,7 +36,7 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[]) {
  * Puts the messages into the first corner in which the newest one covers nothing that can be pressed in front of the views, and tells
  * how many have room there; none, where no corner is free. While its corner is free it stays there, so that it does not wander.
  */
-export function settleIn(stack: HTMLElement, ground: Ground): { readonly fits: number; readonly fronts: readonly Element[] } {
+export function settleIn(stack: HTMLElement, ground: Ground): { readonly fits: number; readonly fronts: readonly Element[]; readonly bars: readonly Element[] } {
   const { elements, presses, bars } = ground.host.front(ground.win.peek()), fronts = [...inFront(ground), ...elements], { innerHeight } = ground.win.peek();
   const cards = [...stack.querySelectorAll<HTMLElement>(":scope > .orbit-toast-card")].reverse(), all = presses ? `${PRESSES}, ${presses}` : PRESSES, now = CORNERS.find(corner => corner === stack.dataset.corner);
   const roomFor = (corner: string) => {
@@ -51,5 +51,5 @@ export function settleIn(stack: HTMLElement, ground: Ground): { readonly fits: n
   for (const corner of fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : CORNERS) if ((fits = roomFor(corner))) break;
   if (!fits) stack.dataset.corner = CORNERS[0];
   delete stack.dataset.asks;
-  return { fits, fronts };
+  return { fits, fronts, bars };
 }
