@@ -39,7 +39,7 @@ export interface PagesHostAdapter {
   read(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytes(path: string, bytes: Uint8Array | null): Promise<void>;
-  process(path: string, origin: Origin, work: (found: string) => string | null): Promise<void>;
+  process(path: string, origin: Origin, work: (found: string) => string | null, ownBase?: string): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
   looseOf(path: string): readonly LooseWords[];
   departing(path: string): readonly LooseWords[];
@@ -67,6 +67,7 @@ interface Page {
   readonly leaving: Set<Leaving>;
   composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
   base: string | undefined;
+  joined?: boolean;
   closing: LooseWords[];
   torn: TornWrite | undefined;
   waiting: Origin | undefined;
@@ -415,6 +416,7 @@ export class PagesEngine {
       });
       if (outcome.is === "written") {
         page.base = this.#adapter.panesOf(page.path).length ? write : undefined;
+        page.joined = false;
         for (const item of panes) item.markSaved?.(write, target);
         this.#rest.markSaved(page.path, target);
       }
@@ -561,6 +563,7 @@ export class PagesEngine {
   async #saved(page: Page, plan: Plan, raw: string): Promise<void> {
     const panes = this.#adapter.panesOf(page.path);
     page.base = panes.length ? raw : undefined;
+    page.joined = false;
     page.closing = [];
     for (const words of plan.loose) words.saved?.(plan.text);
     for (const item of panes) item.markSaved?.(raw, plan.text);
@@ -611,6 +614,7 @@ export class PagesEngine {
     const told = this.#rest.latest(page.path) ?? panes[0]?.text() ?? plan.loose[0]?.base ?? null;
     if (panes.length) {
       if (!this.#show(page, panes, plan.text, "orbit.sync")) return false;
+      if (page.base !== disk && plan.text !== plain(disk)) page.joined = true;
       page.base = disk;
       page.closing = [];
       for (const key of clashKeys(plan.clashes).keys()) page.settled.add(key);
@@ -700,7 +704,7 @@ export class PagesEngine {
         if (wanted === null || wanted === found) return null;
         page.torn = { bom, was: recover(page, found), wanted };
         return inMark(wanted, bom);
-      });
+      }, origin === OTHER && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
       page.torn = undefined;
       return true;
     } catch (error) {
