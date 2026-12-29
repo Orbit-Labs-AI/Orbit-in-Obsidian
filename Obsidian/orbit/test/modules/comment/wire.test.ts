@@ -29,6 +29,7 @@ import {
   type FileRegister,
 } from "../../../src/contracts/document.ts";
 import {
+  drafts,
   editorModule,
   fields,
   setDraft,
@@ -38,6 +39,7 @@ import {
   offer,
   Refusal,
   switchModule,
+  undo,
   updateSettings,
   type Json,
   type Key,
@@ -366,6 +368,38 @@ test("open-new reads screens.note before opening dialog, ensures durable key via
   } finally {
     await h.dispose();
   }
+});
+
+test("opening an unregistered private note puts the file, discussion, answers and undo only in the private log", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async t => {
+  const path = "Notes/私有/Island.md";
+  const h = await createHarness({ initialNote: { path, selected: false } });
+  h.services.files.put(path, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit, register = await h.getRegister();
+  await h.world.finish(me.call(openNew, {}));
+  const item = register.keyOf(path);
+  assert.ok(item);
+  assert.equal(me.get(registeredFiles, item)?.$.private, true);
+  const { out: { thread, comment } } = await h.world.finish(me.call(createComment, { on: { item }, text: "Private words" }));
+  const reply = await h.world.finish(me.call(replyTo, { thread, after: comment, text: "Private answer" }));
+  assert.equal(me.get(comments, reply.out.comment)?.$.private, true);
+  await h.world.finish(me.call(undo, { act: reply.act! }));
+  assert.equal(me.get(comments, reply.out.comment), undefined);
+  await h.world.finish(me.call(resolveThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));
+  assert.equal(me.get(threads, thread)?.resolved, true);
+  await h.world.finish(me.call(reopenThread, { thread }));
+  const parts = [...draftOf(me.me, { reply: thread })], draft = JSON.stringify(parts);
+  await h.world.finish(me.call(setDraft, { draft, module: "comment", parts, preview: "Unsent", text: "Unsent private reply" }));
+  await h.reopenIn({ kind: "solo", name: "" });
+  const reopened = h.device.orbit.me;
+  assert.equal((await h.world.finish(reopened.text(drafts, draft, "text")))?.text, "Unsent private reply");
+  assert.equal(reopened.get(threads, thread)?.$.private, true);
+  assert.equal(reopened.get(threads, thread)?.resolved, null);
+  assert.equal(reopened.get(comments, comment)?.said.text, "Private words");
+  const disk = h.device.disk, common = disk.names("log/").map(name => disk.peek(name)).join("");
+  for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
 });
 
 test("solo registered note supports rapid double-send, reply, resolve, reopen, restart, @ text isolation, and leaves note untouched", async () => {

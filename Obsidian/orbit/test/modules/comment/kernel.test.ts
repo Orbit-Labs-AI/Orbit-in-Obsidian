@@ -244,12 +244,74 @@ test("selection and passage inputs refuse instead of widening to whole note, and
   assert.equal(one.allComments().length, 0);
 });
 
-test("private notes, unresolved targets and default unclassified module fail closed without writing", { tags: ["comment.write"] }, async () => {
+test("private roots, receipts, replies and state changes survive a restart without a shared word, key or act", { tags: ["comment.write", "comment.reply", "comment.resolve", "comment.send-once"] }, async () => {
   const { one } = await start(["me"]);
-  await assert.rejects(
-    one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private remark" }),
-    refused("private"),
-  );
+  const common = await one.call(createComment, { on: { item: NOTE_A }, text: "Shared plans" });
+  const { disk } = one.device;
+  const log = (prefix: string) => disk.names(prefix).map(file => disk.peek(file)).join("");
+  const before = log("log/");
+  assert.ok(before.includes("Shared plans"));
+  const input = { on: { item: PRIVATE_NOTE }, text: "私密日程 🌊", comment: commentOf("private-root") };
+  const { out: root, act } = await one.call(createComment, input, { key: "private-root" });
+  const { thread } = root;
+  const first = await one.call(replyTo, { thread, after: root.comment, text: "Only on this device" });
+  const current = () => ({ expect: one.thread(thread)!.$.revision });
+  const done = await one.call(resolveThread, { thread }, current());
+  assert.equal(one.thread(thread)?.resolved, true);
+  await one.call(undo, { act: done.act! }, current());
+  assert.equal(one.thread(thread)?.resolved, null);
+  await one.call(resolveThread, { thread }, current());
+  await one.call(reopenThread, { thread });
+  assert.equal(one.thread(thread)?.resolved, null);
+  await one.call(resolveThread, { thread }, current());
+  const reply = { thread, after: first.out.comment, text: "Private follow-up", comment: commentOf("private-reply") };
+  const sent = await one.call(replyTo, reply);
+  assert.equal(one.thread(thread)?.resolved, null);
+  assert.equal((await one.call(replyTo, reply)).out.comment, sent.out.comment);
+  await assert.rejects(one.call(replyTo, { ...reply, text: "Different" }), refused("taken"));
+  const another = await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Another private thread" });
+  one.device.cut("killed");
+  await one.open();
+  const retry = await one.call(createComment, input, { key: "private-root" });
+  assert.equal(retry.act, act);
+  assert.ok(retry.again);
+  assert.equal(one.thread(thread)?.$.private, true);
+  assert.equal(one.thread(another.out.thread)?.$.private, true);
+  assert.equal(one.thread(thread)?.last, sent.out.comment);
+  assert.equal(one.comment(sent.out.comment)?.after, first.out.comment);
+  assert.equal(one.comment(root.comment)?.said.text, input.text);
+  assert.deepEqual(one.allComments().filter(row => row.$.private).map(row => row.said.text).sort(), [input.text, "Only on this device", reply.text, "Another private thread"].sort());
+  const { me } = one.device.orbit;
+  assert.deepEqual([...me.all(threads, "shared")].map(row => row.thread), [common.out.thread]);
+  assert.deepEqual([...me.all(comments, "shared")].map(row => row.comment), [common.out.comment]);
+  assert.equal(log("log/"), before);
+  for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
+});
+
+test("neither a receipt nor an undo can cross a change of visibility in either direction", { tags: ["comment.send-once", "comment.resolve"] }, async () => {
+  for (const initial of ["private", "shared"] as const) {
+    let scope: "private" | "shared" = initial;
+    const { one } = await start(["me"], { moduleOptions: { privacy: () => scope } });
+    const input = { on: { item: NOTE_A }, text: "Keep these words", comment: commentOf("first") };
+    const { out: { thread } } = await one.call(createComment, input);
+    const closed = await one.call(resolveThread, { thread }, { expect: one.thread(thread)!.$.revision });
+    const before = committedActs(one.device).map(line => line.act);
+    scope = initial === "shared" ? "private" : "shared";
+    await assert.rejects(one.call(createComment, input), refused("private"));
+    await assert.rejects(one.call(replyTo, { thread, text: "Do not cross" }), refused("private"));
+    await assert.rejects(one.call(reopenThread, { thread }), refused("private"));
+    await assert.rejects(one.call(undo, { act: closed.act! }), refused("private"));
+    assert.deepEqual(committedActs(one.device).map(line => line.act), before);
+    assert.equal(one.comment(input.comment)?.said.text, input.text);
+    assert.equal(one.thread(thread)?.resolved, true);
+    scope = initial;
+    await one.call(reopenThread, { thread });
+    assert.equal(one.thread(thread)?.resolved, null);
+  }
+});
+
+test("unresolved targets and the default unclassified module fail closed without writing", { tags: ["comment.write"] }, async () => {
+  const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { item: UNRESOLVED_NOTE }, text: "Unresolved note remark" }),
     refused("private"),
@@ -298,8 +360,11 @@ test("reply, resolve, reopen and retries recheck thread privacy on private, unkn
     checked.length = 0;
     const opsBefore = committedActs(one.device).map(line => line.op);
 
-    await assert.rejects(one.call(createComment, { on: { item: NOTE_A }, text: "Secret root", comment: commentOf("sec-root") }, { key: "sec-root" }), refused("private"));
-    await assert.rejects(one.call(createComment, { on: { item: NOTE_A }, text: "Secret root", comment: commentOf("sec-root") }, { key: "sec-root" }), refused("private"));
+    if (now === "unknown") {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await assert.rejects(one.call(createComment, { on: { item: NOTE_A }, text: "Secret root", comment: commentOf("sec-root") }, { key: "sec-root" }), refused("private"));
+      }
+    }
     await assert.rejects(one.call(createComment, { on: { item: NOTE_A }, text: "Open root", comment: openRoot.out.comment }), refused("private"));
     await assert.rejects(
       one.call(replyTo, { thread: openRoot.out.thread, text: "Secret reply", comment: commentOf("sec-reply") }, { key: "sec-reply", expect: one.thread(openRoot.out.thread)!.$.revision }),
@@ -334,7 +399,7 @@ test("reply, resolve, reopen and retries recheck thread privacy on private, unkn
       refused("private"),
     );
 
-    assert.equal(checked.length, 11);
+    assert.equal(checked.length, now === "unknown" ? 11 : 9);
     assert.ok(checked.every(target => target === NOTE_A));
     one.device.cut("killed");
     await one.open();
@@ -354,6 +419,26 @@ test("reply, resolve, reopen and retries recheck thread privacy on private, unkn
   await assert.rejects(mixed.two.call(resolveThread, { thread: shared.out.thread }, { expect: mixed.two.thread(shared.out.thread)!.$.revision }), refused("private"));
   await assert.rejects(mixed.two.call(reopenThread, { thread: shared.out.thread }), refused("private"));
   assert.deepEqual(committedActs(mixed.two.device).map(line => [line.op, line.by.person]), [["comment.create", "gh-ann"]]);
+});
+
+test("a known destination takes a reply during partial arrival, but resolution still needs a complete thread", { tags: ["comment.reply", "comment.resolve"] }, async () => {
+  const { one, two, all, world, meet } = await start(["gh-ann", "gh-bo", "gh-cy"]);
+  const third = all[2]!;
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Seen by all" });
+  await meet();
+  await one.call(replyTo, { thread, text: "Arriving last" });
+  const sent = one.device.disk.names("log/");
+  for (const file of sent) two.device.disk.put(file, one.device.disk.peek(file)!);
+  await world.run();
+  await two.call(replyTo, { thread, text: "Already delivered" });
+  for (const file of two.device.disk.names("log/")) if (!sent.includes(file)) third.device.disk.put(file, two.device.disk.peek(file)!);
+  await world.run();
+  assert.ok(third.thread(thread)?.$.open.some(issue => issue.is === "incomplete"));
+  await third.call(replyTo, { thread, text: "While waiting" });
+  await third.call(reopenThread, { thread });
+  await assert.rejects(third.call(resolveThread, { thread }, { expect: third.thread(thread)!.$.revision }), refused("incomplete"));
+  await meet();
+  assert.deepEqual(third.allComments().map(row => row.said.text).sort(), ["Already delivered", "Arriving last", "Seen by all", "While waiting"]);
 });
 
 test("disputed thread destinations and target changes during async privacy lookup refuse without writing", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async () => {

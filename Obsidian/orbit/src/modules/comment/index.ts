@@ -1,14 +1,15 @@
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, forgetSelection, mostPassages, namesFit, openNew, openThread, reopenThread, replyTo, resolveThread, selections, setSelection, threadOf, threads,
-  type CommentPassages, type Said, type Thread, type ThreadKey,
+  type CommentPassages, type Said,
 } from "../../contracts/comment.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
-import { implement, Refusal, type Act, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { isDurableKey, sameSending, unsettled } from "./rules.ts";
+import { destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -20,19 +21,20 @@ export interface CommentWindow {
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
 }
 
-export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
+export type { PrivacyCheck };
 
 export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly currentPrivacy?: (on: Key) => TargetPrivacy;
   readonly same?: (a: Key, b: Key) => boolean;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
   readonly nameOf?: NameOfTarget;
 }
 
-interface About { readonly on: Key; readonly reads: readonly Evidence[] }
+interface About extends Destination { readonly reads: readonly Evidence[] }
 type Chosen = Of<typeof addPassage.input>["on"];
 
 const invalidTarget: Words = {
@@ -77,43 +79,7 @@ export function createCommentModule(options: CommentOptions = {}) {
   };
   const point = (tx: Tx, { on, reads }: About): readonly AnchorKey[] => reads.map(read => tx.do(createAnchor, { file: on as FileKey, read }).anchor);
 
-  const requireShared = async (target: Key, eye: Eye): Promise<Key> => {
-    const visibility = options.privacy ? await options.privacy(target, eye) : "unknown";
-    if (visibility !== "shared") throw new Refusal("private", commentRefusals.private);
-    return target;
-  };
-
-  const checkUndo = async (act: Act, eye: Eye) => {
-    const change = act.do.find(c => c.in === threads.id);
-    const row = change && eye.get(threads, change.id as ThreadKey);
-    if (!row || unsettled(row, ["on"])) throw new Refusal("private", commentRefusals.private);
-    await requireShared(row.on, eye);
-  };
-
-  const onSharedThread = <I extends { readonly thread: ThreadKey }, O = void>(
-    work: (tx: Tx, input: I, current: Thread) => O,
-    onMissing?: (tx: Tx, input: I) => void,
-  ) => ({
-    checkUndo,
-    async look(input: I, eye: Eye): Promise<Key | null> {
-      const row = eye.get(threads, input.thread);
-      if (!row) return null;
-      if (unsettled(row, ["on"])) throw new Refusal("private", commentRefusals.private);
-      return requireShared(row.on, eye);
-    },
-    do(tx: Tx, input: I, checkedTarget: Key | null): O {
-      const current = tx.get(threads, input.thread);
-      if (!current) {
-        onMissing?.(tx, input);
-        tx.need(threads, input.thread);
-      }
-      const live = current!;
-      if (checkedTarget !== live.on || unsettled(live, ["on"])) {
-        throw new Refusal("private", commentRefusals.private);
-      }
-      return work(tx, input, live);
-    },
-  });
+  const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
 
   return implement(commentModule, context => ({
     operations: {
@@ -123,10 +89,12 @@ export function createCommentModule(options: CommentOptions = {}) {
           if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
           if ("item" in on && !isDurableKey(on.item)) throw new Refusal("invalid", invalidTarget);
           const about = "item" in on ? { on: on.item, reads: [] } : await readChosen(on, eye);
-          await requireShared(about.on, eye);
-          return about;
+          const place = await check(about.on, eye);
+          if (place.private && about.reads.length) throw new Refusal("private", commentRefusals.privatePassage);
+          return { ...place, reads: about.reads };
         },
         do(tx, { text: body, names = [], comment: wanted }, about: About) {
+          const scope = { private: verify(about, about.on).private };
           const saidValue: Said = { text: body, names };
           if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
 
@@ -135,6 +103,9 @@ export function createCommentModule(options: CommentOptions = {}) {
             const there = tx.get(comments, wanted);
             if (there) {
               const existingThread = there.thread ? tx.get(threads, there.thread) : undefined;
+              if (there.$.private !== scope.private || existingThread && existingThread.$.private !== scope.private) {
+                throw new Refusal("private", commentRefusals.private);
+              }
               const reads = existingThread?.anchors.filter(anchor => tx.wrote(threads, existingThread.thread, "anchors", anchor)?.act === existingThread.$.made.act)
                 .map(anchor => tx.get(passages, anchor)?.read ?? null) ?? [];
               if (
@@ -155,13 +126,13 @@ export function createCommentModule(options: CommentOptions = {}) {
             ) {
               throw new Refusal("taken", commentRefusals.taken);
             }
-            tx.create(threads, { on: about.on, anchors: point(tx, about), last: wanted }, { key: thread });
-            tx.create(comments, { thread, after: null, said: saidValue }, { key: wanted });
+            tx.create(threads, { on: about.on, anchors: point(tx, about), last: wanted }, { ...scope, key: thread });
+            tx.create(comments, { thread, after: null, said: saidValue }, { ...scope, key: wanted });
             return { thread, comment: wanted };
           }
 
-          const thread = tx.create(threads, { on: about.on, anchors: point(tx, about), last: null });
-          const first = tx.create(comments, { thread, after: null, said: saidValue });
+          const thread = tx.create(threads, { on: about.on, anchors: point(tx, about), last: null }, scope);
+          const first = tx.create(comments, { thread, after: null, said: saidValue }, scope);
           tx.change(threads, thread, { last: first });
           return { thread, comment: first };
         },
@@ -192,10 +163,10 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openNew(input, eye);
       },
-      reopenThread: onSharedThread<Of<typeof reopenThread.input>>((tx, { thread }) => {
+      reopenThread: onThread<Of<typeof reopenThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: null });
       }),
-      replyTo: onSharedThread<Of<typeof replyTo.input>, Of<typeof replyTo.output>>(
+      replyTo: onThread<Of<typeof replyTo.input>, Of<typeof replyTo.output>>(
         (tx, { thread, after = null, about = null, text: body, names = [], comment: wanted }, current) => {
           if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
           const saidValue: Said = { text: body, names };
@@ -204,6 +175,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           if (wanted) {
             const there = tx.get(comments, wanted);
             if (there) {
+              if (there.$.private !== current.$.private) throw new Refusal("private", commentRefusals.private);
               if (sameSending({ comment: there, thread: current, reads: [] }, { thread, after, about, said: saidValue, by: tx.by })) {
                 return { comment: wanted };
               }
@@ -214,10 +186,11 @@ export function createCommentModule(options: CommentOptions = {}) {
 
           if (after !== null) {
             const parent = tx.need(comments, after);
+            if (parent.$.private !== current.$.private) throw new Refusal("private", commentRefusals.private);
             if (parent.thread !== thread) throw new Refusal("other-thread", commentRefusals["other-thread"]);
           }
           if (about !== null && !current.anchors.includes(about)) throw new Refusal("other-passage", commentRefusals["other-passage"]);
-          const made = tx.create(comments, { thread, after, about, said: saidValue }, wanted ? { key: wanted } : {});
+          const made = tx.create(comments, { thread, after, about, said: saidValue }, { private: current.$.private, ...wanted ? { key: wanted } : {} });
           tx.change(threads, thread, current.resolved === true ? { last: made, resolved: null } : { last: made });
           return { comment: made };
         },
@@ -234,11 +207,13 @@ export function createCommentModule(options: CommentOptions = {}) {
         async look({ thread, on }: Of<typeof addPassage.input>, eye: Eye): Promise<About> {
           const about = await readChosen(on, eye), row = eye.get(threads, thread);
           if (row && !same(row.on, about.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
-          await requireShared(row?.on ?? about.on, eye);
-          return about;
+          const place = await check(about.on, eye, row);
+          if (place.private) throw new Refusal("private", commentRefusals.privatePassage);
+          return { ...place, reads: about.reads };
         },
         do(tx, { thread }, about: About) {
           const row = tx.need(threads, thread);
+          verify(about, about.on, row);
           if (unsettled(row, ["on"]) || !same(row.on, about.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
           if (row.anchors.length + about.reads.length > mostPassages) throw new Refusal("too-many", commentRefusals["too-many"]);
           const anchors = point(tx, about);
@@ -261,7 +236,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         const row = tx.get(selections, selection);
         if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
-      resolveThread: onSharedThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
+      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: true });
       }),
     },
