@@ -248,20 +248,26 @@ test("it stays quiet while auto-guides are off, suppressed, or blocked by a dial
   assert.equal(card(doc), null, "an open menu holds the workspace");
   menu.remove();
 
-  const actionToast = doc.createElement("div");
-  actionToast.className = "orbit-toast-card";
-  const toastActions = doc.createElement("div");
-  toastActions.className = "orbit-toast-actions";
-  const undoBtn = doc.createElement("button");
-  undoBtn.className = "orbit-button";
-  undoBtn.textContent = "Undo";
-  toastActions.appendChild(undoBtn);
-  actionToast.appendChild(toastActions);
-  doc.body.appendChild(actionToast);
+  const lastingToast = doc.createElement("div");
+  lastingToast.className = "orbit-toast-card";
+  lastingToast.setAttribute("data-lasting", "");
+  lastingToast.setAttribute("data-tone", "warn");
+  doc.body.appendChild(lastingToast);
   openView(held.coach);
   await settle(env);
-  assert.equal(card(doc), null, "a notice waiting for an answer holds the workspace");
-  actionToast.remove();
+  assert.equal(card(doc), null, "a lasting or warning notice waiting for an answer holds the workspace");
+  lastingToast.remove();
+
+  const transientToast = doc.createElement("div");
+  transientToast.className = "orbit-toast-card";
+  transientToast.setAttribute("data-tone", "ink");
+  doc.body.appendChild(transientToast);
+  openView(held.coach);
+  await settle(env);
+  assert.ok(card(doc), "a transient ink notice does not block the first-entry guide (toast avoids popover via corner.ts)");
+  held.coach.stop();
+  transientToast.remove();
+  held.seen.clear();
 
   const writer = doc.createElement("input");
   doc.body.appendChild(writer);

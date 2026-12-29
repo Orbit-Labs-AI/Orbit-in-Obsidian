@@ -362,12 +362,7 @@ export class ModuleCoach {
     const doc = this.#deps.ground.win.peek().document;
     if (doc.querySelector(SHEET_SELECTOR)) return true;
     if ([...doc.querySelectorAll<HTMLElement>(STANDING_SELECTOR)].some(one => this.#shown(one))) return true;
-    const ownSkipped = this.#skipToast?.open ? (this.#language() === "zh" ? words.skipped[0] : words.skipped[1]) : null;
-    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]) .orbit-toast-actions .orbit-button")].some(one => {
-      if (!this.#shown(one)) return false;
-      if (ownSkipped && one.closest(".orbit-toast-card")?.textContent?.includes(ownSkipped)) return false;
-      return true;
-    })) return true;
+    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]):is([data-lasting], [data-tone='warn'], [data-tone='crit'])")].some(one => this.#shown(one))) return true;
     const focused = doc.activeElement as HTMLElement | null;
     if (focused && focused.matches?.(WRITING_SELECTOR)) {
       const emptySettingsFind = kind === "settings" && focused.matches(".orbit-setting-find input") && (focused as HTMLInputElement).value === "";
