@@ -727,6 +727,12 @@
     padding-block: calc((var(--orbit-setting-item-line) - 1.6em) / 2);
   }
 
+  .orbit-setting-row-said {
+    -webkit-user-select: text;
+    user-select: text;
+    white-space: pre-wrap;
+  }
+
   .orbit-setting-row-text,
   .orbit-setting-row-said,
   .orbit-setting-item-name,

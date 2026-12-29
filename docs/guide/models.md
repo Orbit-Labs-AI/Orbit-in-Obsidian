@@ -52,7 +52,7 @@ When you have several accounts at one provider, press Pay with on the row you wa
 
 ## When a model can't be used
 
-Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change limit**, **Choose a model**, or Pay with.
+Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change the limit**, **Choose a model**, or Pay with.
 
 ## Remove an account and its key
 

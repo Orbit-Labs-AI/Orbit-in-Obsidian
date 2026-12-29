@@ -9,7 +9,7 @@
 
 ## 选择用什么同步仓库
 
-收发修改只用一种方式。如果已经用 Obsidian Sync 收发，就让 Git 同步保持关闭。在电脑上，你仍然可以在 Obsidian Sync 之外开启**用 Git 备份**，把副本保存到 Git 仓库而不把远端修改写回本机，并从 Git 历史[查看以前的版本](versions.zh-CN.md#版本从哪里来)。
+收发修改只用一种方式。如果已经用 Obsidian Sync 收发，就让 Git 同步保持关闭。在电脑上，你仍然可以在 Obsidian Sync 之外开启**使用 Git 实时备份**，把副本保存到 Git 仓库而不把远端修改写回本机，并从 Git 历史[查看以前的版本](versions.zh-CN.md#版本从哪里来)。
 
 ## 设置 Obsidian Sync
 

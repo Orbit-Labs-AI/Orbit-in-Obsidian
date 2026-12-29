@@ -3,16 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createElement } from "preact";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { ModuleState, Setting, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
+import { instructions } from "../../../src/contracts/alphaino.ts";
 import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
-import { drawWhenOpen, drawPartRow, SettingRowView } from "../../../src/modules/config/rows.ts";
+import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -535,18 +535,16 @@ test("blank or invalid preference inputs keep their previous value before commit
   const openRow = async (stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting) => {
     const box = env.dom.document.createElement("div");
     env.dom.document.body.append(box);
-    const mounted = mount(env.host, box, () => createElement(SettingRowView, {
-      setting, stay, feature: { zh: "测试功能", en: "Test feature" },
-    }));
+    const unmount = drawSettingRow(env.host, stay, setting, { zh: "测试功能", en: "Test feature" })(box);
     env.flushFrames();
     const input = box.querySelector<HTMLInputElement>(".orbit-plain-field-input");
     assert.ok(input, `${setting.id} field opened`);
-    return { box, mounted, input };
+    return { box, unmount, input };
   };
   const closeRow = async (row: Awaited<ReturnType<typeof openRow>>) => {
     row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await settle();
-    row.mounted.end();
+    row.unmount();
     await settle();
     row.box.remove();
   };
@@ -619,6 +617,35 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   } finally {
     stop();
   }
+});
+
+test("a locked list still shows the saved draft unmodified without exposing add or remove controls", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), [folders] = loadRegisterSettings(["document.excluded-folders"]);
+  const { stay } = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "member" },
+    initial: { [folders!.id]: ["Templates"] },
+    locked: { [folders!.id]: { act: "act:1", at: 1, by: { kind: "person", id: "ada", name: "Ada" }, device: "desk" } },
+  });
+  const draft = "Fieldwork/Notes  to review";
+  env.keep.write(JSON.stringify(["config", folders!.id, stay.me]), { values: { value: draft }, since: { value: "" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, folders!, folders!.name)(box);
+  try {
+    assert.ok(box.querySelector(".orbit-setting-row-said")?.textContent?.includes(draft));
+    assert.equal(box.querySelectorAll(".orbit-setting-list-editor :is(input, button)").length, 0);
+    assert.deepEqual(stay.setting(folders!), ["Templates"]);
+  } finally { stop(); env.dispose(); }
+});
+
+test("a maintainer cannot offer a private AlphainO instruction as a team lock", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), { stay } = createStandinStay({ workspace: { kind: "team", name: "Team", role: "maintainer" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, instructions as never, instructions.name)(box);
+  try {
+    assert.equal(canLockValue(instructions, "Private"), false);
+    assert.equal(box.querySelectorAll(".orbit-setting-row-head button").length, 0);
+    assert.equal(box.querySelector(".orbit-setting-row-name")?.textContent, instructions.name.en);
+  } finally { stop(); env.dispose(); }
 });
 
 test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
