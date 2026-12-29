@@ -8,7 +8,7 @@ import type { Host, StandPlace } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { createStandInsExtension, standInMarks, standInsIn, type StandInMark } from "../../../src/ui/note-layer/stand-ins.ts";
 import { StandInRegistry } from "../../../src/ui/stand-ins.ts";
-import { fakeClock } from "../fakes.ts";
+import { fakeClock, fakeFrame } from "../fakes.ts";
 
 const setLive = StateEffect.define<boolean>();
 const liveField = StateField.define<boolean>({
@@ -71,6 +71,7 @@ function makeFakeHost() {
   } as unknown as Win;
   const life = new Life({ win: signal(win), clock, report: err => { throw err; } });
   const host: Host = {
+    ...fakeFrame(),
     language: signal("en"),
     clock,
     keep: { read: () => null, write: () => true },
