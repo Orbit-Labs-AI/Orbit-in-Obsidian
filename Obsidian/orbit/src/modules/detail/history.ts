@@ -58,7 +58,6 @@ export const drawHistory: Draw = (screen, stay) => {
       rows.value = [];
       more.value = null;
       partial.value = failed.value = false;
-      if (!view.historyOpen) return;
       busy.value = true;
       const stop = stay.answer(listChanges, { item: page.key, ...focus && { act: focus.act } }, out => {
         turn++;

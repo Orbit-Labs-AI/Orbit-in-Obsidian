@@ -39,7 +39,9 @@ test("a profile and its cursors stay bounded in UTF-8, with a lossless descripti
   const read = async (extra = {}): Promise<TaskProfile> => (await alice.me(getTask, { task: key, ...extra })).out;
   const first = await read();
   assert.ok(Buffer.byteLength(JSON.stringify(first)) < limits.profileBytes);
-  assert.equal(first.fields?.description.more, true);
+  assert.equal(first.fields?.description, null);
+  assert.equal(first.fields?.descriptionPreview?.length, description.length);
+  assert.ok(first.fields?.descriptionPreview && first.fields.descriptionPreview.start.length <= limits.firstWords);
   assert.equal((await alice.me(getDescription, { task: key })).out.text, description);
   for (const part of ["tags", "subtasks"] as const) {
     let page = first[part];
