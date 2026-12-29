@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { careContract, cleanShared, inspectShared } from "../../../../src/contracts/system-care.ts";
+import { careContract, cleanDevice, cleanShared, deviceIndexes, inspectShared } from "../../../../src/contracts/system-care.ts";
 import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
 import { syncStatus, transport, type Transport } from "../../../../src/contracts/sync.ts";
 import { oldVersion, start, transferHost } from "../../../../src/contracts/transfer.ts";
-import { contract, implement, offer, settingsParts, updateSettings } from "../../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, offer, settingsParts, updateSettings, type AgentEntry } from "../../../../src/kernel/index.ts";
 import { modules } from "../../../../src/modules/index.ts";
 import { careHandlers } from "../../../../src/modules/system/care/index.ts";
 import { sharedCare } from "../../../../src/platform/services/system-care.ts";
@@ -179,11 +179,14 @@ test("the final identity check refuses a still-open excluded index without a nor
 const care = contract({ id: "system", name: systemModule.name, signals: [diagnostic], ...careContract });
 async function team(t: TestContext, kind: "solo" | "team" = "team", supported = true) {
   const { world, disk, state, commits, source } = workspace();
+  const agent = contract({ id: "agent", uses: [agentEntry] });
+  let entry!: AgentEntry;
   const device = new Device(world, [
+    { of: agent, load: async () => ({ default: implement(agent, context => { entry = context.use(agentEntry); return {}; }) }) },
     ...modules.filter(({ of }) => ["docmodel", "guard", "sync", "transfer"].includes(of.id)),
     { of: care, load: async () => ({ default: implement(care, careHandlers) }) },
   ], "gh-ada");
-  const local = { old: false, held: false, during: () => {} };
+  const local = { old: false, held: false, during: () => {}, rebuild: async () => 0 };
   const road: Transport = {
     state: { phase: "settled", waiting: 0, since: null, says: null, cause: null },
     watch: () => () => {}, held: () => [], choices: () => null, place: () => null,
@@ -198,7 +201,7 @@ async function team(t: TestContext, kind: "solo" | "team" = "team", supported = 
   device.setup = () => ({
     person: device.person, workspace: { kind, name: "Local test" },
     environment: { carrier: "git", device: "computer", role: "maintainer" },
-    services: [offer(transport, road), ...supported ? [host] : [],
+    services: [offer(transport, road), offer(deviceIndexes, { rebuild: () => local.rebuild() }), ...supported ? [host] : [],
       offer(transferHost, { open() {}, inspect: async () => ({ installed: [], carrierRunning: false }),
         versions: { build: "0.1.0-dev.24", local: () => null,
           list: async folder => paths.filter(p => p.slice(0, p.lastIndexOf("/")) === folder),
@@ -225,7 +228,11 @@ async function team(t: TestContext, kind: "solo" | "team" = "team", supported = 
   const preview = async () => (await world.finish(orbit.me.call(inspectShared, {}, { press: orbit.press() }))).out;
   const accept = (id: string, confirm = true) => world.finish(orbit.me.call(cleanShared, { preview: id, confirm }, { press: orbit.press() }));
   const migrate = () => world.finish(orbit.me.call(start, {}, { press: orbit.press() }));
-  return { world, orbit, local, state, preview, accept, migrate, commits, visible: () => visible };
+  const openAgent = async () => {
+    await world.finish(orbit.part("agent").start());
+    return entry.open({ from: orbit.me, agent: { id: "helper" }, signal: life.signal, bounds: () => ({ yes: true }) });
+  };
+  return { world, orbit, local, state, preview, accept, migrate, commits, openAgent, visible: () => visible };
 }
 
 test("personal vaults and unsupported transports have no shared action even for a maintainer", { tags }, async t => {
@@ -236,6 +243,31 @@ test("personal vaults and unsupported transports have no shared action even for 
     await rejects(preview());
     equal(commits.length, 0);
   }
+});
+
+test("a concurrent agent rebuild cannot take over the maintainer's sync release after cleanup commits", { tags }, async t => {
+  const { world, orbit, local, preview, migrate, commits, openAgent } = await team(t);
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  local.old = true;
+  await migrate();
+  const id = (await preview()).preview!, agent = await openAgent();
+  const started = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
+  local.rebuild = async () => {
+    started.resolve();
+    await finished.promise;
+    return 1;
+  };
+  const cleanup = started.promise.then(() =>
+    orbit.me.call(cleanShared, { preview: id, confirm: true }, { press: orbit.press() })).finally(finished.resolve);
+  const [removed, rebuilt] = await world.finish(Promise.allSettled([cleanup, agent.call(cleanDevice, {})]));
+  deepStrictEqual(commits, [[marker, snapshot]]);
+  const { out } = await world.finish(orbit.me.call(syncStatus, {}));
+  equal(out.phase, "settled");
+  equal(out.holds, undefined);
+  equal(local.held, false);
+  ok(removed.status === "fulfilled" && removed.value.out.removed === 2);
+  ok(rebuilt.status === "fulfilled" && rebuilt.value.out.read === 1);
 });
 
 test("a commit stalled past the job deadline releases its own sync hold and lets the next cleanup run", { tags }, async t => {

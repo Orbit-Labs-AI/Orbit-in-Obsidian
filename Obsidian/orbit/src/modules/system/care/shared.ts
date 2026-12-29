@@ -93,7 +93,7 @@ export function sharedHandlers(context: Context) {
             const validNow = async () => valid() && (await evidence(turn, true))?.stamp === reviewed.stamp && valid();
             if (!await host.commit(reviewed.plan, validNow)) throw refused("stale");
           } finally {
-            await context.work.run({ lane: "now" }, async release => release.call(syncRelease, { token }));
+            await context.work.run({ lane: "now", ...(!turn.signal.aborted && { from: turn }) }, async release => release.call(syncRelease, { token }));
           }
         } catch (error) {
           throw notify(turn, error instanceof Refusal && error.code === "stale" ? "stale" : "failed");
