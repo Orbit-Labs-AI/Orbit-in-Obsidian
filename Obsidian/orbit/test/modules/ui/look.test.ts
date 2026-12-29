@@ -200,6 +200,12 @@ test("a device that gets the theme without its files, or an older one, has it wh
   assert.equal(old.obsidian.files.get(css), carried["theme.css"]);
   const none = await device({ own: "Minimal" });
   assert.equal(none.obsidian.files.has(css), false, "nothing is written for somebody who has his own theme");
+  none.obsidian.files.clear();
+  none.obsidian.customCss.setTheme("");
+  await none.world.run();
+  none.obsidian.arrives("Orbit");
+  await none.world.run();
+  assert.equal(none.obsidian.shown, carried["theme.css"], "also when the choice of another device arrives while Obsidian is open");
 });
 
 test("a theme picked in Obsidian holds, and the way back leads to the one that was there at the start", { tags: ["ui.look"] }, async () => {
@@ -246,6 +252,12 @@ test("the settings say what the window wears, whoever changed it, and mark Orbit
   assert.deepEqual(seen(), [[named(register.says.theme, "Things"), undefined]]);
   await plain.set("orbit");
   assert.deepEqual(row.now()[0]!.choose![0]!.caption, named(register.captions.theme, "Things"), "the way back is called by its name");
+  const { customCss } = plain.obsidian;
+  customCss.setTheme("");
+  await plain.world.run(plain.world.now + 20);
+  customCss.setTheme("Orbit");
+  await plain.world.run();
+  assert.deepEqual(seen(), [[register.says.orbit, undefined]], "there and back before Obsidian has loaded anything");
   row.stop();
   const times = row.times();
   await plain.set("own");

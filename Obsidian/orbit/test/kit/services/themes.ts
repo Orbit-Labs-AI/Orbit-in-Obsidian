@@ -1,7 +1,7 @@
 import type { App } from "obsidian";
 import type { Clock } from "../../../src/kernel/index.ts";
 
-type Heard = { readonly name: string; readonly hear: () => void };
+type Heard = { readonly name: string; readonly hear: (what?: string) => void };
 
 /** What of Obsidian 1.16.2 has to do with themes: its settings folder, its configuration and `customCss`, which loads a theme a tenth of a second after it was named. */
 export class ObsidianThemes {
@@ -38,7 +38,7 @@ export class ObsidianThemes {
     setTheme: (name: string) => {
       this.done.push("theme " + name);
       this.customCss.theme = name;
-      this.config["cssTheme"] = name;
+      if (this.config["cssTheme"] !== name) { this.config["cssTheme"] = name; this.trigger("config-changed", "cssTheme"); }
       void this.#load();
     },
   };
@@ -52,7 +52,13 @@ export class ObsidianThemes {
     this.customCss.loadedTheme = name;
   }
 
-  trigger(name: string): void { for (const one of [...this.#heard]) if (one.name === name) one.hear(); }
+  trigger(name: string, what?: string): void { for (const one of [...this.#heard]) if (one.name === name) one.hear(what); }
+  readonly #events = {
+    on: (name: string, hear: Heard["hear"]) => { const one = { name, hear }; this.#heard.add(one); return one; },
+    offref: (one: Heard) => { this.#heard.delete(one); },
+  };
+  /** The configuration of another device has arrived. */
+  arrives(theme: string): void { this.config["cssTheme"] = this.customCss.theme = theme; this.trigger("config-changed", "cssTheme"); void this.#load(); }
 
   install(name: string, sheet = `/* ${name} */`): void {
     this.folders.add(".obsidian/themes").add(`.obsidian/themes/${name}`);
@@ -78,6 +84,7 @@ export class ObsidianThemes {
   readonly app = {
     customCss: this.customCss,
     vault: {
+      ...this.#events,
       configDir: ".obsidian",
       getConfig: (key: string) => this.config[key],
       adapter: {
@@ -95,10 +102,7 @@ export class ObsidianThemes {
         }),
       },
     },
-    workspace: {
-      on: (name: string, hear: () => void) => { const one = { name, hear }; this.#heard.add(one); return one; },
-      offref: (one: Heard) => { this.#heard.delete(one); },
-    },
+    workspace: this.#events,
   } as unknown as App & { customCss?: unknown };
 
   /** Everything that a person would find changed. */

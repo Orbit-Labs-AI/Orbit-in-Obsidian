@@ -1,4 +1,4 @@
-import type { App } from "obsidian";
+import type { App, Events } from "obsidian";
 import { Refusal, type Clock } from "../../kernel/index.ts";
 import { themeChanged, themeFiles, type ThemeFile, type Themes } from "../../contracts/services.ts";
 import { switchTheme, type BorrowedReport } from "../borrowed.ts";
@@ -39,8 +39,9 @@ export function createObsidianThemes({ app, borrowed, clock, emit, signal }: {
     last = now;
     emit(themeChanged, now);
   };
-  const heard = workspace.on("css-change", tell);
-  signal.addEventListener("abort", () => workspace.offref(heard), { once: true });
+  /** The style sheet changes a moment later, and not at all if it was changed back by then or lacks its files. The configuration says it at once. */
+  const heard = workspace.on("css-change", tell), named = (vault as Events).on("config-changed", key => { if (key === "cssTheme") tell(); });
+  signal.addEventListener("abort", () => { workspace.offref(heard); vault.offref(named); }, { once: true });
 
   const textOf = async (path: string) => await adapter.exists(path) ? adapter.read(path) : null;
   const drop = async (path: string) => { if (await adapter.exists(path)) await adapter.remove(path); };
