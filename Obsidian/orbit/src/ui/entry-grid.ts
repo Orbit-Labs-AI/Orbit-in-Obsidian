@@ -1,7 +1,7 @@
 import { createElement } from "preact";
 import type { Child, Live, Ui } from "./component.ts";
 import type { Host } from "./host.ts";
-import { written } from "./rich-field/inline.ts";
+import { written } from "./written.ts";
 import { drawCell, isWords, type Cell, type Entries, type Fact, type Row } from "./entries.ts";
 import type { Line } from "./outline.ts";
 import type { ToolbarAction } from "./parts/toolbar/toolbar.ts";

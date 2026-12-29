@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { signal } from "@preact/signals";
 import { createElement } from "preact";
-import type { FieldsService, MarkdownHandle, ShowOptions } from "../../../src/contracts/editor.ts";
-import { withoutMarks } from "../../../src/shared/markdown/plain.ts";
-import { h } from "../../../src/ui/component.ts";
-import { entryName, type EntryLayout } from "../../../src/ui/entry-grid.ts";
-import { mount } from "../../../src/ui/mount.ts";
-import { Answers } from "../../../src/ui/parts/answers/answers.ts";
-import { written } from "../../../src/ui/rich-field/inline.ts";
-import { domHost } from "../dom-host.ts";
+import type { FieldsService, MarkdownHandle, ShowOptions } from "../../src/contracts/editor.ts";
+import { withoutMarks } from "../../src/shared/markdown/plain.ts";
+import { h } from "../../src/ui/component.ts";
+import { entryName, type EntryLayout } from "../../src/ui/entry-grid.ts";
+import { mount } from "../../src/ui/mount.ts";
+import { Answers } from "../../src/ui/parts/answers/answers.ts";
+import { written } from "../../src/ui/written.ts";
+import { domHost } from "./dom-host.ts";
 
 function stand(t: TestContext) {
   const env = domHost(), { document } = env.win, root = document.createElement("div");
@@ -39,7 +39,7 @@ function stand(t: TestContext) {
 
 const asked = (shown: { readonly options: ShowOptions }[]) => shown.map(one => [one.options.text, one.options.shape]);
 
-test("the words of an answer and the points for and against it are drawn in one line by the drawing of comments and messages", { tags: ["ui.answers"] }, t => {
+test("the words of an answer and the points for and against it are drawn in one line by the drawing of comments and messages", { tags: ["ui.formatted-words"] }, t => {
   const { host, root, shown } = stand(t);
   mount(host, root, () => h(Answers, { label: ["选项", "Answers"], chosen: [], answers: [{
     id: "git", words: ["用 **Git** 记 [历史](https://example.org/history) 和 `代码`", "Use **Git** for [history](https://example.org/history) and `code`"],
@@ -48,7 +48,7 @@ test("the words of an answer and the points for and against it are drawn in one 
   assert.deepEqual(asked(shown), [["Use **Git** for [history](https://example.org/history) and `code`", "line"], ["*fast*", "line"], ["one has to learn [[Note]]", "line"]]);
 });
 
-test("the name of a row is drawn in one line where the list says its names are formatted, and stays text where it does not", { tags: ["ui.list"] }, t => {
+test("the name of a row is drawn in one line where the list says its names are formatted, and stays text where it does not", { tags: ["ui.formatted-words"] }, t => {
   const { host, win, shown } = stand(t), row = { id: "1" }, say = (words: readonly [string, string]) => words[1];
   const how = (formatted: boolean, title?: () => string): EntryLayout => ({ name: () => "Ask [[Note]] about `code`", facts: [], picks: false, formatted, ...title && { title } });
   const draw = (layout: EntryLayout) => {
@@ -64,7 +64,7 @@ test("the name of a row is drawn in one line where the list says its names are f
   assert.deepEqual(asked(shown), [["Ask [[Note]] about `code`", "line"], ["Ask [[Note]] again", "line"]]);
 });
 
-test("a link in words that are only shown is never pressed", { tags: ["ui.list"] }, t => {
+test("a link in words that are only shown is never pressed", { tags: ["ui.formatted-words"] }, t => {
   const { win, host, root } = stand(t);
   let pressed = 0;
   root.addEventListener("click", () => { pressed++; });
@@ -74,7 +74,7 @@ test("a link in words that are only shown is never pressed", { tags: ["ui.list"]
   assert.deepEqual([pressed, event.defaultPrevented, link.isConnected], [0, true, true]);
 });
 
-test("where only plain text is possible the marks are left out", { tags: ["ui.list"] }, t => {
+test("where only plain text is possible the marks are left out", { tags: ["ui.formatted-words"] }, t => {
   const { bare, root } = stand(t);
   mount(bare, root, () => written("Use **Git** for [history](https://example.org/history) and `code`", bare));
   assert.equal(root.textContent, "Use Git for history and code");

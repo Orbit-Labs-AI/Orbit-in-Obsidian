@@ -1,9 +1,9 @@
-import { createElement } from "preact";
-import { withoutMarks } from "../../shared/markdown/plain.ts";
-import type { Child } from "../component.ts";
-import type { Host } from "../host.ts";
-import type { Life } from "../life.ts";
-import { Native } from "../native.ts";
+import { createElement, Fragment } from "preact";
+import { withoutMarks } from "../shared/markdown/plain.ts";
+import type { Child } from "./component.ts";
+import type { Host } from "./host.ts";
+import type { Life } from "./life.ts";
+import { Native } from "./native.ts";
 
 const PRESSES = ["click", "auxclick", "keydown"] as const;
 
@@ -20,4 +20,8 @@ export function written(text: string, host: Host): Child {
       }, { capture: true });
     },
   });
+}
+
+export function writtenEach(texts: readonly string[], between: string, host: Host): Child {
+  return createElement(Fragment, null, ...texts.flatMap((text, at) => [at > 0 && between, createElement(Fragment, { key: at }, written(text, host))]));
 }

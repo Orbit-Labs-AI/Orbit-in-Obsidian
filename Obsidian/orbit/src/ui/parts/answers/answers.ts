@@ -1,8 +1,8 @@
 import { createElement, createRef } from "preact";
 import { component, type Child, state } from "../../component.ts";
 import { Icon } from "../../icon.ts";
-import { written } from "../../rich-field/inline.ts";
 import { s } from "../../schema.ts";
+import { written } from "../../written.ts";
 import { fill, type Words } from "../../words.ts";
 
 /** While the answers are being written: the field that stands in place of the words, and what takes them away. */
