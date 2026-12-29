@@ -1,7 +1,5 @@
 import type { GuideBody, GuideLanguage } from "../../../shared/guide/index.ts";
 
-let serial = 0;
-
 function pickDrawingName(rawSrc: string, drawings: Readonly<Record<string, string>>, language: GuideLanguage): string | null {
   const clean = rawSrc.trim().replace(/^app:\/\/[^/]+\//i, "").replace(/^\.\//, "").split(/[?#]/, 1)[0]!;
   if (!clean.toLowerCase().endsWith(".svg") || clean.includes("/")) return null;
@@ -78,8 +76,7 @@ export function inlineGuideDrawings(container: HTMLElement, body: GuideBody, lan
     if (!svg || svg.tagName.toLowerCase() !== "svg" || parsed.querySelector("parsererror")) continue;
 
     sanitizeSvgTree(svg);
-    serial += 1;
-    const scopeClass = `orbit-guide-svg-${serial}`;
+    const scopeClass = `orbit-guide-svg-${replaced + 1}-${picked.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "img"}`;
     svg.classList.add("orbit-guide-svg", scopeClass);
     for (const styleEl of [...svg.querySelectorAll("style")]) {
       styleEl.textContent = scopeSvgThemeCss(styleEl.textContent ?? "", scopeClass);

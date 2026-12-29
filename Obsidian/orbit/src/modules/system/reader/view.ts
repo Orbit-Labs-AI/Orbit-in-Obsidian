@@ -1,4 +1,4 @@
-import { switchModule, updateSettings, type Item, type ModuleState, type Screen, type Stay } from "../../../kernel/index.ts";
+import { switchModule, updateSettings, type Draw, type Item, type ModuleState, type Screen, type Stay } from "../../../kernel/index.ts";
 import { guideTop, type GuideOpenInput, type GuideTopData } from "../../../contracts/system-reader.ts";
 import {
   adaptGuideMarkdown,
@@ -241,7 +241,7 @@ const GuideSurface = component({
   const query = state("");
   const tab = state<GuideTabState>(parseTabState(screen.look, initial));
   const modules = state<readonly ModuleState[]>([]);
-  const tops = state<readonly Item<GuideTopData, any>[]>([]);
+  const tops = state<readonly Item<GuideTopData, Draw>[]>([]);
   const rightsTurn = state(0);
 
   const currentScroll = (): number => screen.el.querySelector(".orbit-page-body")?.scrollTop ?? 0;
@@ -304,7 +304,7 @@ const GuideSurface = component({
 
   ui.life.own(stay.modules((all: readonly ModuleState[]) => { modules.value = all; }));
   ui.life.own(stay.rights(() => { rightsTurn.value += 1; }));
-  ui.life.own(stay.items(guideTop, (items: readonly Item<GuideTopData, any>[]) => { tops.value = items; }));
+  ui.life.own(stay.items(guideTop, (items: readonly Item<GuideTopData, Draw>[]) => { tops.value = items; }));
 
   ui.life.on(screen.el, "keydown", event => {
     const target = event.target as Element | null;
