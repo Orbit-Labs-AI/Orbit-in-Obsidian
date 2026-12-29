@@ -11,13 +11,13 @@ export const features = [
     id: "context.freshness",
     zh: "核对来源版本变化与缺失",
     en: "Detect changed and missing context sources",
-    what: "Gives each source a checkable revision, delivers sources changed since seen in their current state marked changed, and reports deleted or ambiguous targets as omitted.",
+    what: "Checks the revision of each source, including the last comment in a thread, and distinguishes an edit from a missing or ambiguous passage.",
   },
   {
     id: "context.pack",
     zh: "组装本地请求上下文包",
     en: "Pack context for one local request",
-    what: "Reads notes, passages, tables, discussions, tasks and projects as the caller and gives each source a citation for one local Ask.",
+    what: "Reads notes, passages, tables, comment threads, tasks and projects as the caller and gives each source a citation for one local Ask.",
   },
   {
     id: "context.privacy",
