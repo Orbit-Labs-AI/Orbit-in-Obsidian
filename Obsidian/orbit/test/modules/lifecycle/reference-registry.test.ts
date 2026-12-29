@@ -496,3 +496,49 @@ test("another person's comment thread stays on delete, and a thread deleted conc
   await d1.close();
   await d2.close();
 });
+
+test("a comment thread deleted concurrently by its author on a second device stays deleted on restore", { tags: ["lifecycle.reference-registry", "comment.delete", "lifecycle.restore"] }, async () => {
+  const world = new World(79);
+  const hub = new Hub(world);
+  const bridge1: ProbeBridge = { entries: new Map(), last: [] };
+  const bridge2: ProbeBridge = { entries: new Map(), last: [] };
+  const makeDev = (bridge: ProbeBridge) => new VaultDevice(world, [
+    lifecycleMod,
+    commentWireMod,
+    makeProbe(bridge),
+  ]);
+
+  const d1 = makeDev(bridge1);
+  const d2 = makeDev(bridge2);
+  d1.vault.seed(pathA, "# Launch");
+  d2.vault.seed(pathA, "# Launch");
+  const o1 = await d1.open();
+  const o2 = await d2.open();
+
+  const fileA = (await world.finish(o1.me.call(ensureFile, { path: pathA }))).out.file;
+  const thr = (await world.finish(o1.me.call(createComment, { on: { item: fileA }, text: "Concurrent author delete" }))).out.thread;
+  await world.finish(hub.meet(d1, "sync"));
+  await world.finish(hub.meet(d2, "sync"));
+
+  const delPrev = (await world.finish(o1.me.call(impact, { path: pathA, action: "delete" }))).out;
+  assert.equal(delPrev.records.find(r => r.id === thr)?.stays, null);
+  await world.finish(o1.me.call(deleteNote, { path: pathA, stamp: delPrev.stamp }, { expect: delPrev.expect }));
+  await world.run();
+
+  await world.finish(o2.me.call(runRefs, { keys: [fileA], action: "delete" }));
+  const thrOn2 = o2.me.get(threads, thr)!;
+  await world.finish(o2.me.call(deleteThread, { thread: thr }, { expect: [thrOn2.$.revision] }));
+
+  await world.finish(hub.meet(d1, "sync"));
+  await world.finish(hub.meet(d2, "sync"));
+  await world.finish(hub.meet(d1, "sync"));
+
+  d1.vault.create(pathA, "# Launch");
+  await world.run();
+
+  await world.finish(o1.me.call(runRefs, { keys: [fileA], action: "restore" }));
+  assert.equal(bridge1.last.find(r => r.id === thr), undefined);
+
+  await d1.close();
+  await d2.close();
+});
