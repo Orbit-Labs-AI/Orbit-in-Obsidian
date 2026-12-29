@@ -12,6 +12,8 @@ import type { HeldWhy } from "../../../contracts/sync.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
 interface Read { readonly seen: Seen; readonly bytes?: Buffer }
+interface PendingJoin { readonly base: string | null; readonly peer: string | null }
+interface Joined extends PendingJoin { readonly dir: string; readonly seen: string | null; readonly result: string | null }
 const absent = (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; };
 const stat = (file: string) => lstat(file, { bigint: true }).catch(absent);
 const stamp = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
@@ -39,6 +41,7 @@ export class Folder {
   readonly blocked = new Map<string, HeldWhy>();
   readonly #clean = new Map<string, { path: string; stamp: string } | null>();
   readonly #questions = new Map<string, string>();
+  readonly joining = new Map<string, Joined>();
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
@@ -285,7 +288,25 @@ export class Folder {
     return held;
   }
 
-  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean) {
+  async prior(path: string) {
+    const pending = this.joining.get(path);
+    if (!pending) return this.frozen(path);
+    if (!pending.seen) return null;
+    const found = await this.#read(join(pending.dir, "prior"), path);
+    if (!found?.bytes || found.seen.oid !== pending.seen) throw busy();
+    return found.bytes;
+  }
+
+  async confirmJoin(path: string) {
+    const pending = this.joining.get(path);
+    if (!pending) return;
+    if ((this.files.get(path)?.oid ?? null) !== pending.result || !await this.unchanged(path)) throw busy();
+    await rename(join(pending.dir, "done"), join(pending.dir, "confirmed"));
+    await flush(pending.dir);
+    this.joining.delete(path);
+  }
+
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean, review?: PendingJoin) {
     if (!await this.eligible(path, !!bytes)) throw busy();
     const file = join(this.#root, path), dir = join(this.#landing, randomUUID());
     await mkdir(dir, { recursive: true });
@@ -299,7 +320,12 @@ export class Folder {
       await clone(part, install);
     }
     const plan = await open(intent, "wx");
-    try { await plan.writeFile(JSON.stringify({ path, seen, next: bytes && inode((await stat(install))!) })); await plan.sync(); }
+    try {
+      await plan.writeFile(JSON.stringify({ path, seen, next: bytes && inode((await stat(install))!),
+        ...review && { review: { ...review, result: bytes && blobId(this.#format, bytes) } },
+      }));
+      await plan.sync();
+    }
     finally { await plan.close(); }
     await flush(dir);
     await written();
@@ -377,11 +403,12 @@ export class Folder {
     for (const id of await readdir(this.#landing)) {
       const dir = join(this.#landing, id), prior = join(dir, "prior");
       if (!/^[a-f0-9-]{36}$/.test(id) || !(await stat(dir))?.isDirectory()) continue;
-      const done = await readFile(join(dir, "done"), "utf8").catch(absent);
+      const confirmed = await readFile(join(dir, "confirmed"), "utf8").catch(absent);
+      const done = confirmed ?? await readFile(join(dir, "done"), "utf8").catch(absent);
       const plan = done ?? await readFile(join(dir, "intent"), "utf8").catch(absent);
       const moved = await stat(prior);
       if (!plan?.endsWith("}")) { if (!moved) this.#clean.set(dir, null); continue; }
-      const { path, seen, next } = JSON.parse(plan);
+      const { path, seen, next, review } = JSON.parse(plan);
       if (this.#clean.has(dir)) continue;
       if (!await this.eligible(path)) { doubtful.add(path); continue; }
       const file = join(this.#root, path), current = await stat(file);
@@ -393,6 +420,11 @@ export class Folder {
         if (changed || third || await stat(join(dir, "question"))) {
           await this.#keep(path, dir);
           doubtful.add(path);
+          continue;
+        }
+        if (installed && review && !confirmed) {
+          if (!done) await rename(join(dir, "intent"), join(dir, "done"));
+          this.joining.set(path, { dir, seen, base: review.base, peer: review.peer, result: review.result });
           continue;
         }
         if (installed) landed.push(path);

@@ -58,6 +58,15 @@ function snapshot(view: CanvasView) {
   return text;
 }
 
+export function readyCanvas(view: unknown) {
+  if (!checked(view) || !view.lastSavedData || !direct.has(view)) return false;
+  try { return same(scene(snapshot(view)), scene(view.lastSavedData)); }
+  catch (error) {
+    if (error instanceof Refusal || error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
 function weave(base: string, ours: string, theirs: string, history = false) {
   const merged = merge("canvas", { base, ours, theirs });
   let text = merged.text;

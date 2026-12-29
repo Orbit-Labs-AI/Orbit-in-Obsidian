@@ -1,5 +1,6 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
+import { conflictFiles } from "../../contracts/conflict.ts";
 import { transport } from "../../contracts/sync.ts";
 import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
@@ -43,7 +44,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
-  readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
+  readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves"> & Partial<Pick<PagesRuntime, "conflicts">>;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(newAuthor?: boolean): void;
@@ -249,10 +250,15 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], ...services, ...git ? [provide(transport, git)] : []],
+      services: [...setup.services ?? [], ...services,
+        ...options.pages?.conflicts ? [provide(conflictFiles, options.pages.conflicts)] : [],
+        ...git ? [provide(transport, git)] : []],
     });
     await orbit.settled;
-    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);
+    carrying = git?.start({
+      brought: files => { for (const { path } of files) brought(path); },
+      ...(options.pages?.conflicts && { join: options.pages.conflicts.join }),
+    }, lifetime.signal);
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {
       if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;

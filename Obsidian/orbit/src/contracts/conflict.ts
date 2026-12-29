@@ -182,7 +182,12 @@ export type Landing = { readonly path: string } & (
   | { readonly hold: HeldWhy }
   | { readonly bytes: Uint8Array | null; readonly records: readonly Key<"conflict">[] }
 );
-export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal) => Promise<readonly Landing[]>;
+export interface JoinTurn {
+  land(path: string, bytes: Uint8Array | null): Promise<boolean>;
+  copy(path: string): Promise<boolean>;
+  current(): boolean;
+}
+export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal, turn?: JoinTurn) => Promise<readonly Landing[]>;
 
 export type JoiningPort = CarrierPort & { readonly join?: JoinConflicts };
 
@@ -192,7 +197,7 @@ export interface ConflictFiles {
   local(signal: AbortSignal): Promise<readonly string[]>;
   syncCopy?(path: string): boolean;
   inspect(path: string, by: By, signal: AbortSignal): Promise<ConflictVersion>;
-  preserve(path: string, version: ConflictVersion, signal: AbortSignal): Promise<Of<typeof copy>>;
+  preserve(path: string, version: ConflictVersion, signal: AbortSignal, permit?: JoinTurn["copy"]): Promise<Of<typeof copy>>;
   replace(path: string, seen: ConflictVersion, next: Uint8Array | null, by: By, signal: AbortSignal,
     review?: { readonly guardKept: boolean; readonly check: () => void }): Promise<boolean>;
   dismissLocal?(id: string, binding: string, signal: AbortSignal): Promise<void>;

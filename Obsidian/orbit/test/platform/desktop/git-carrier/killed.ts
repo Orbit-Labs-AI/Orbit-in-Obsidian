@@ -43,7 +43,7 @@ const carrier = new GitCarrier({
   passed(now) { if (now === step && !--left) process.kill(process.pid, "SIGKILL"); },
 });
 const stop = new AbortController();
-void carrier.start({ brought() {}, clashed() {}, proven() {}, state() {} }, stop.signal);
+void carrier.start({ brought() {}, proven() {}, state() {} }, stop.signal);
 carrier.use(true, simpleGuard);
 await carrier.now(AbortSignal.timeout(15_000));
 process.stdout.write(carrier.state.phase);

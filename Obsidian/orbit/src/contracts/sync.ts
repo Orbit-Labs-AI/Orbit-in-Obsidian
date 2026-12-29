@@ -2,6 +2,7 @@ import {
   command, contract, flag, give, list, maybe, moment, one, operation, orNull, service, setting, shape, signal, statusItems, text, view, whole,
   type AnyOperation, type Name, type Of, type Service,
 } from "../kernel/index.ts";
+import type { JoinConflicts } from "./conflict.ts";
 import { guardReasons, type Guard } from "./guard.ts";
 import { surroundings } from "./services.ts";
 
@@ -40,7 +41,7 @@ export interface Carrier {
 
 export interface CarrierPort {
   brought(files: readonly { readonly path: string; readonly gone?: true; readonly author?: string }[], whole: boolean): void;
-  clashed?(path: string, base: Uint8Array | null, ours: Uint8Array, theirs: Uint8Array): void;
+  readonly join?: JoinConflicts;
   proven?(): void;
   state?(now: CarrierState): void;
 }

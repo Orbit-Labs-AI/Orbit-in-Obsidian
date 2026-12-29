@@ -119,7 +119,7 @@ export function conflictAccess(host: Host): ConflictAccess {
     return { by: source, bytes, sum };
   };
 
-  const preserve: ConflictFiles["preserve"] = async (path, version, signal) => {
+  const preserve: ConflictFiles["preserve"] = async (path, version, signal, permit) => {
     const allowed = live(path, signal);
     allowed();
     const bytes = version.bytes?.slice();
@@ -127,6 +127,8 @@ export function conflictAccess(host: Host): ConflictAccess {
     for (let i = 0; i < 32; i++) {
       const name = copyName(path, version, i);
       const check = live(name, signal);
+      if (permit && !await permit(name)) throw denied();
+      if (allowed().privacy(path) !== check().privacy(name)) throw denied();
       if (await vault.adapter.exists(name, false)) {
         const existing = vault.getFileByPath(name);
         if (existing?.path === name && same(bytes, new Uint8Array(await vault.readBinary(existing)))) {
@@ -237,9 +239,9 @@ export function conflictAccess(host: Host): ConflictAccess {
       signal.addEventListener("abort", stop, { once: true });
       return () => life.abort();
     },
-    async join(batch, signal) {
+    async join(batch, signal, turn) {
       if (!active) return batch.map(({ path }) => ({ path, hold: "clash" as const }));
-      return active.join(batch, AbortSignal.any([signal, active.signal]));
+      return active.join(batch, AbortSignal.any([signal, active.signal]), turn);
     },
   };
 }

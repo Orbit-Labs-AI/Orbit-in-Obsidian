@@ -1,6 +1,8 @@
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
+import type { JoinConflicts } from "../../../../src/contracts/conflict.ts";
+import { merge } from "../../../../src/shared/merge/index.ts";
 import type { Guard } from "../../../../src/contracts/guard.ts";
 import type { CarrierState } from "../../../../src/contracts/sync.ts";
 import type { Clock } from "../../../../src/kernel/index.ts";
@@ -34,7 +36,7 @@ export interface Side {
   git(...args: string[]): Promise<string>;
 }
 
-export type Setup = Partial<GitCarrierOptions> & { readonly guard?: Guard | null };
+export type Setup = Partial<GitCarrierOptions> & { readonly guard?: Guard | null; readonly join?: JoinConflicts };
 
 export async function shared(t: TestContext, first: Readonly<Record<string, string>> = { "Plan.md": "one\n" }) {
   const sides: Side[] = [];
@@ -59,14 +61,25 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
     return { root, device };
   }
 
-  async function open(name: string, { guard = simpleGuard, ...options }: Setup = {}): Promise<Side> {
+  async function open(name: string, { guard = simpleGuard, join: joined, ...options }: Setup = {}): Promise<Side> {
     const root = join(home, name), device = join(home, name + " device");
     const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock(), ...options });
     const brought: string[] = [], clashes: Side["clashes"] = [], states: CarrierState[] = [], stop = new AbortController();
     const text = (bytes: Uint8Array) => Buffer.from(bytes).toString();
     const ended = carrier.start({
       brought: files => { for (const { path, gone } of files) brought.push(gone ? "-" + path : path); },
-      clashed: (path, base, ours, theirs) => { clashes.push({ path, base: base && text(base), ours: text(ours), theirs: text(theirs) }); },
+      join: joined ?? (async (batch, _, turn) => Promise.all(batch.map(async ({ path, base, ours, theirs }) => {
+        if (ours.bytes && theirs.bytes) {
+          const words = { base: base && text(base), ours: text(ours.bytes), theirs: text(theirs.bytes) };
+          const combined = merge(path.endsWith(".canvas") ? "canvas" : "note", words);
+          if (!combined.clashes.length) {
+            const bytes = Buffer.from(combined.text);
+            if (await turn?.land(path, bytes)) return { path, bytes, records: [] };
+          }
+          clashes.push({ path, ...words });
+        }
+        return { path, hold: "clash" as const };
+      }))),
       proven() {}, state: now => { states.push(now); },
     }, stop.signal);
     carrier.use(true, guard);
