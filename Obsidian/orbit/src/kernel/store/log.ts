@@ -1,7 +1,7 @@
 import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
 import { targetKey, type PendingEraseDeviceInfo, type RedactResult } from "./erase.ts";
-import { ATTEST_OPS, type EraseRights } from "./erase-auth.ts";
+import { ATTEST_OPS, type EraseRights, type KeyVouch } from "./erase-auth.ts";
 import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
@@ -248,48 +248,48 @@ export class Log {
   async #hash(text: string): Promise<string> { return (await this.#host.hash(text)).slice(0, 20); }
   fullHash(text: string): Promise<string> { return this.#host.hash(text); }
 
-  async *sharedChanges(targets: ReadonlyMap<string, unknown>, handovers?: Act[]): AsyncIterable<Act> {
+  async *sharedChanges(targets: ReadonlyMap<string, unknown>, handovers?: Act[], vouches?: KeyVouch, signed: WeakSet<Act> = this.signed): AsyncIterable<Act> {
     for (const name of this.files.keys()) {
       if (!name.startsWith("log/")) continue;
-      const content = await this.#read(name, targets);
+      const content = await this.#read(name, targets, vouches, signed);
       if (typeof content === "string" || content.warning) continue;
       for (const act of content.acts) {
-        if (handovers && ATTEST_OPS.has(act.op) && !act.by.agent && this.signed.has(act)) handovers.push(act);
-        if (!act.erase && (!act.redacted || this.signed.has(act)) &&
+        if (handovers && ATTEST_OPS.has(act.op) && !act.by.agent && signed.has(act)) handovers.push(act);
+        if (!act.erase && (!act.redacted || signed.has(act)) &&
           act.do.some(change => targets.has(targetKey(change)))) yield act;
       }
     }
   }
 
-  async sharedMarkers(ids: ReadonlySet<ActId>): Promise<Act[]> {
+  async sharedMarkers(ids: ReadonlySet<ActId>, vouches?: KeyVouch, signed: WeakSet<Act> = this.signed): Promise<Act[]> {
     const found = new Map<ActId, Act>();
     for (const [name, file] of [...this.files]) {
       if (!name.startsWith("log/")) continue;
       if (found.size === ids.size) break;
       if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
-      const content = await this.#read(name);
+      const content = await this.#read(name, undefined, vouches, signed);
       if (typeof content === "string" || content.warning) continue;
       for (const act of content.acts) if (act.erase && ids.has(act.act)) found.set(act.act, act);
     }
     return [...found.values()];
   }
 
-  async #read(name: string, verify?: ReadonlyMap<string, unknown> | true): Promise<Content | string> {
+  async #read(name: string, verify?: ReadonlyMap<string, unknown> | true, vouches?: KeyVouch, signed?: WeakSet<Act>): Promise<Content | string> {
     let raw: string | undefined;
     const writer = this.#writer(name);
     try {
       if (writer === this.personal) raw = await this.#host.local.read(name);
       raw ??= await this.#host.disk.read(name);
     } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    return raw === undefined ? "missing file" : this.decode(name, raw, true, verify);
+    return raw === undefined ? "missing file" : this.decode(name, raw, true, verify, vouches, signed);
   }
-  async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true): Promise<Content> {
+  async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed): Promise<Content> {
     const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
     return decodeLog(name, raw, text => this.#host.hash(text), async (entry, seal, previous, group, damaged) => {
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice &&
         (entry.erase || entry.redacted || verify === true || verify && (ATTEST_OPS.has(entry.op) || entry.do.some(c => c.made && verify.has(targetKey(c))))) &&
-        await this.#host.keys?.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, this.rights?.vouches)) this.signed.add(entry);
+        await this.#host.keys?.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, vouches)) signed.add(entry);
       if (learn && seal.sum && this.#markers.has(seal.sum)) {
         if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
         this.origins.add(...splitId(entry.act));

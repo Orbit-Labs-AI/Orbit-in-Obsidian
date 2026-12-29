@@ -1,5 +1,5 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
-import { ATTEST_OPS, confirmed, evidenceFor, mayErase, reviewShared, sharedMarker, type EraseRights } from "./erase-auth.ts";
+import { ATTEST_OPS, confirmed, evidenceFor, mayErase, reviewShared, sharedMarker, unbackedByKey, type EraseRights } from "./erase-auth.ts";
 import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { Plan } from "../gate.ts";
@@ -188,19 +188,7 @@ export class Store {
   }
 
   async unbackedErases(): Promise<ReadonlyMap<ActId, string>> {
-    const accepted = this.acceptedErases();
-    if (!accepted.size || !this.log.rights) return new Map();
-    const markers = await this.log.sharedMarkers(new Set(accepted.keys()));
-    if (!markers.length) return new Map();
-    const backed = await reviewShared(this.log, markers, this.log.rights);
-    const backedIds = new Set<ActId>();
-    for (const [marker, sum] of backed) if (accepted.get(marker.act) === sum) backedIds.add(marker.act);
-    const missing = new Map<ActId, string>();
-    for (const marker of markers) {
-      const sum = accepted.get(marker.act);
-      if (sum && !backedIds.has(marker.act)) missing.set(marker.act, sum);
-    }
-    return missing;
+    return this.log.rights ? unbackedByKey(this.log, this.acceptedErases(), this.log.rights) : new Map();
   }
 
   shareErase(rights: EraseRights, signal: AbortSignal): () => void {

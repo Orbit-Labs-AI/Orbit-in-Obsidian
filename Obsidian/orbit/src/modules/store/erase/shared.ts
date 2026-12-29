@@ -13,6 +13,7 @@ export function sharedErase(context: Context, kernel: KernelErase): void {
     allows: of => content.has(of),
     maintains: person => roster?.maintains(person) ?? null,
     vouches: (key, device, person) => identity?.vouches(key, device, person) === true,
+    wasVouched: (key, device, person) => identity?.wasVouched ? identity.wasVouched(key, device, person) === true : identity?.vouches(key, device, person) === true,
   }, context.signal);
   context.defer(context.items(maintainers, ([item]) => {
     stop?.();

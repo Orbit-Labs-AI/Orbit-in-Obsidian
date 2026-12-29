@@ -384,7 +384,7 @@ test("administrator leave keeps self while accepted erases exist until successor
   equal(single.out.keptAdministrator, undefined);
 });
 
-test("real identity device removal automatically re-attests accepted erases for cases L, M, and N while refusing post-removal erases and agents", { tags: ["store.erase-shared", "guard.hand-over-maintainers", "identity.remove-device"] }, async t => {
+test("real identity device removal automatically re-attests accepted erases for cases L, M, and N while refusing post-removal erases, offline-removed maintainers, and agents", { tags: ["store.erase-shared", "guard.hand-over-maintainers", "identity.remove-device"] }, async t => {
   const records = contract({
     id: "records", collections: [tasks, comments],
     name: { en: "Records", zh: "记录" }, what: { en: "Shared records", zh: "共享记录" },
@@ -408,8 +408,10 @@ test("real identity device removal automatically re-attests accepted erases for 
       checkBinaryAttributes: async () => [],
       sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
     };
+    const keys = logKeys(host, person);
+    ok(keys);
     const orbit = await Orbit.open({
-      disk, local, clock, device: { id: host.id }, keys: logKeys(host, person),
+      disk, local, clock, device: { id: host.id }, keys,
       hash: async s => hash(s), privacy: { tell: () => {} },
       random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
     }, modules, {
@@ -541,4 +543,46 @@ test("real identity device removal automatically re-attests accepted erases for 
   equal(late.store.table(comments).get("comment:M"), undefined);
   equal(late.store.table(comments).get("comment:N"), undefined);
   equal(late.store.table(comments).get("comment:after")?.said.text, "must stay after bob1 removed");
+
+  const a1 = await openReal("admin", "P-Admin-1");
+  const a2 = await openReal("admin", "P-Admin-2");
+  const b1 = await openReal("bob", "P-Bob-1");
+  const c1 = await openReal("carol", "P-Carol-1");
+  const y1 = await openReal("cy", "P-Cy-1");
+  const group = [a1, a2, b1, c1, y1];
+  await syncAll(...group);
+  for (const x of group) for (const y of group) if (x !== y) await x.trust(y);
+  await syncAll(...group);
+
+  await a1.handOver({ add: ["bob", "carol"] });
+  await y1.comment("protected words from cy", "comment:P-bob");
+  await y1.comment("authorized erase before key loss", "comment:P-key");
+  await syncAll(...group);
+
+  await a1.erase("comment:P-key");
+  await syncAll(a1, a2, c1, y1);
+  await a1.handOver({ remove: ["bob"] });
+  await b1.erase("comment:P-bob");
+  await c1.receive(b1.files());
+  equal(c1.store.isErased(comments.id, "comment:P-bob"), true);
+  await c1.receive(a1.files());
+  equal(c1.files().some(f => decode(f).some(a => a.op === keepErases.id)), false);
+
+  await c1.remove(a1.host.key!);
+  await c1.remove(b1.host.key!);
+  const keepActs = c1.files().flatMap(f => decode(f)).filter(a => a.op === keepErases.id);
+  ok(keepActs.length > 0);
+  const bobEraseAct = b1.files().flatMap(f => decode(f)).find(a => a.erase && a.do.some(c => c.id === "comment:P-bob"))!.act;
+  ok(!keepActs.some(a => JSON.stringify(a).includes(bobEraseAct)));
+
+  const latePDisk = c1.disk.fork();
+  for (const [n, raw] of [...a1.files(), ...a2.files(), ...b1.files(), ...y1.files()]) {
+    if (!latePDisk.data.has(n)) latePDisk.data.set(n, raw);
+  }
+  const lateP = await openReal("late", "P-Late", latePDisk);
+  await lateP.trust(a2);
+  await lateP.trust(c1);
+  await lateP.trust(y1);
+  equal(lateP.store.table(comments).get("comment:P-key"), undefined);
+  equal(lateP.store.table(comments).get("comment:P-bob")?.said.text, "protected words from cy");
 });

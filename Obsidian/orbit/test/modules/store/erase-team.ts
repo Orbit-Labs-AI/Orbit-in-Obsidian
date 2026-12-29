@@ -3,10 +3,11 @@ import type { TestContext } from "node:test";
 import { eraseNow, previewErase } from "../../../src/contracts/erase.ts";
 import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { guardGit, handOverMaintainers, keepErases, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import type { MaintainerTermChange } from "../../../src/modules/guard/replay.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
-import { Orbit, contract, implement, offer, type Host, type Module } from "../../../src/kernel/index.ts";
+import { Orbit, contract, give, implement, offer, type Host, type Keys, type Module } from "../../../src/kernel/index.ts";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
 import { decode, keysOf, newKeys } from "../../kernel/store/adapter.ts";
 import { Disk, hash, random, Time, type File } from "../../kernel/store/disk.ts";
@@ -18,7 +19,14 @@ const records = contract({
   name: { en: "Records", zh: "记录" }, what: { en: "Shared records", zh: "共享记录" },
 });
 
-const parts: Module[] = [
+const testIdentity = contract({
+  id: "identity",
+  name: { en: "Identity", zh: "身份" },
+  what: { en: "Test identity", zh: "测试身份" },
+  gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
+});
+
+const baseParts: Module[] = [
   { of: records, load: async () => ({ default: implement(records, () => ({})) }) },
   { of: storeModule, load: () => import("../../../src/modules/store/index.ts") },
   { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
@@ -43,11 +51,58 @@ export function team(t: TestContext) {
   ) => {
     const disk = options.disk ?? new Disk(), local = options.local ?? new Disk(), clock = options.clock ?? new Time();
     const pair = await newKeys(), pick = random(++seed);
-    const keys = keysOf(pair, (id, act) => {
+    let selfDevice = "";
+    const knownFor = (id: string, device: string, who: string, includeRemoved: boolean): boolean => {
       const known = trusted.get(id);
-      const untrusted = (one: string) => one === known?.person || one === known?.device;
-      return known?.person === act.by.person && known.device === act.device && !revoked.has(known.person) && !revoked.has(known.device) && !options.distrusts?.some(untrusted) ? known : undefined;
+      if (!known || known.person !== who || known.device !== device) return false;
+      const untrusted = (one: string) => one === known.person || one === known.device;
+      if (options.distrusts?.some(untrusted)) return false;
+      return includeRemoved || (!revoked.has(known.person) && !revoked.has(known.device));
+    };
+    const rawKeys = keysOf(pair, (id, act) => {
+      const known = trusted.get(id);
+      return known?.person === act.by.person && known.device === act.device ? known : undefined;
     });
+    const keys: Keys = {
+      id: rawKeys.id,
+      sign: rawKeys.sign,
+      async check(text, seal, act, vouches) {
+        const allowed = seal.seal === pair.id
+          ? act.by.person === person && (!selfDevice || act.device === selfDevice)
+          : vouches
+            ? vouches(seal.seal, act.device, act.by.person)
+            : knownFor(seal.seal, act.device, act.by.person, false);
+        if (!allowed) return false;
+        return rawKeys.check(text, seal, act);
+      },
+    };
+    const identityMod: Module = {
+      of: testIdentity,
+      load: async () => ({
+        default: implement(testIdentity, context => {
+          const reads: IdentityReads = {
+            here: () => ({
+              device: context.device, key: pair.id, code: null, person: context.me, called: context.me, name: context.me,
+              agents: [], sure: true, restoredConflict: false, stoppedBy: [], stoppedKeys: [], waiting: 0, others: [],
+            }),
+            localAgents: () => [],
+            owner: () => null,
+            byline: () => ({ name: "", person: null, agent: null, sure: "open", you: false }),
+            who: id => id,
+            author: wrote => wrote.by?.person ?? null,
+            mine: () => [context.me],
+            places: () => [],
+            verify: async () => ({ ok: false, why: "broken" }),
+            isHere: () => false,
+            answers: () => false,
+            mayAsk: async () => ({ ok: false, why: "off" }),
+            vouches: (key, device, who) => knownFor(key, device, who, false),
+            wasVouched: (key, device, who) => knownFor(key, device, who, true),
+          };
+          return { gives: { "identity.reads": reads } };
+        }),
+      }),
+    };
     const gitMaintainers = options.maintainers ?? (options.admin ? [options.admin] : undefined);
     const git: GuardGit = {
       replayMaintainers: async () => ({
@@ -68,11 +123,12 @@ export function team(t: TestContext) {
       privacy: { tell: () => {} },
       random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
       ...(options.carrier && { carrier: options.carrier }),
-    }, parts, { workspace: { kind: "team", name: "Test" }, person, services: gitMaintainers ? [offer(guardGit, git)] : [] });
+    }, [identityMod, ...baseParts], { workspace: { kind: "team", name: "Test" }, person, services: gitMaintainers ? [offer(guardGit, git)] : [] });
     const roleStop = new AbortController();
     attachRole(orbit, roleStop.signal);
     t.after(async () => { roleStop.abort(); await orbit.close(); });
     const store = orbit.store;
+    selfDevice = store.device;
     trusted.set(pair.id, { person, device: store.device, open: pair.open });
     let guard: Guard | undefined;
     orbit.me.items(transferGuard, ([item]) => { guard = item?.code; });

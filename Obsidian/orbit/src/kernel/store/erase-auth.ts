@@ -5,10 +5,13 @@ import type { Log } from "./log.ts";
 
 export const ATTEST_OPS = new Set(["guard.hand-over-maintainers", "guard.keep-erases"]);
 
+export type KeyVouch = (key: string, device: string, person: string) => boolean;
+
 export interface EraseRights {
   allows(collection: string): boolean;
   maintains(person: string): boolean | null;
-  vouches(key: string, device: string, person: string): boolean;
+  vouches: KeyVouch;
+  wasVouched?: KeyVouch;
 }
 
 export function mayErase(rights: EraseRights | undefined, by: By, of: string, made: Stamp | undefined): boolean {
@@ -26,16 +29,22 @@ interface Evidence {
   readonly parents: Set<string>;
 }
 
-export async function evidenceFor(log: Log, targets: readonly Target[], handovers?: Act[]): Promise<Map<string, Evidence>> {
+export async function evidenceFor(
+  log: Log,
+  targets: readonly Target[],
+  handovers?: Act[],
+  vouches?: KeyVouch,
+  signed: WeakSet<Act> = log.signed,
+): Promise<Map<string, Evidence>> {
   const found = new Map<string, Evidence>();
   for (const target of targets) found.set(targetKey(target), { parents: new Set() });
-  for await (const act of log.sharedChanges(found, handovers)) {
+  for await (const act of log.sharedChanges(found, handovers, vouches, signed)) {
     for (const change of act.do) {
       const proof = found.get(targetKey(change));
       if (!proof) continue;
       proof.parents.add(act.act);
       if (!change.made) continue;
-      const author = log.signed.has(act) ? act.by.person : null;
+      const author = signed.has(act) ? act.by.person : null;
       if (proof.author === undefined || proof.author === author) proof.author = author;
       else proof.author = null;
     }
@@ -71,19 +80,52 @@ function attestedFrom(handovers: readonly Act[], rights: EraseRights): Map<ActId
   return attested;
 }
 
-export async function reviewShared(log: Log, markers: readonly Act[], rights: EraseRights): Promise<Map<Act, string>> {
+export async function reviewShared(
+  log: Log,
+  markers: readonly Act[],
+  rights: EraseRights,
+  vouches?: KeyVouch,
+  signed: WeakSet<Act> = log.signed,
+): Promise<Map<Act, string>> {
   const handovers: Act[] = [];
-  const found = await evidenceFor(log, markers.flatMap(act => act.do), handovers);
+  const found = await evidenceFor(log, markers.flatMap(act => act.do), handovers, vouches, signed);
   const attested = attestedFrom(handovers, rights);
   const approved = new Map<Act, string>();
   for (const marker of markers) {
     const sum = await log.fullHash(canonical(marker));
     const named = attested.get(marker.act)?.has(sum) === true;
-    if (!named && !log.signed.has(marker)) continue;
+    if (!named && !signed.has(marker)) continue;
     const admin = named || rights.maintains(marker.by.person) === true;
     if (named || marker.do.every(change => confirmed(change, found.get(targetKey(change))!, marker.by.person, admin))) {
       approved.set(marker, sum);
     }
   }
   return approved;
+}
+
+export async function unbackedByKey(
+  log: Log,
+  accepted: ReadonlyMap<ActId, string>,
+  rights: EraseRights,
+): Promise<Map<ActId, string>> {
+  if (!accepted.size || !rights.wasVouched) return new Map();
+  const currentSigned = new WeakSet<Act>();
+  const markers = await log.sharedMarkers(new Set(accepted.keys()), rights.vouches, currentSigned);
+  if (!markers.length) return new Map();
+  const backed = await reviewShared(log, markers, rights, rights.vouches, currentSigned);
+  const backedIds = new Set<ActId>();
+  for (const [marker, sum] of backed) if (accepted.get(marker.act) === sum) backedIds.add(marker.act);
+  const unbackedIds = new Set<ActId>();
+  for (const marker of markers) {
+    const sum = accepted.get(marker.act);
+    if (sum && !backedIds.has(marker.act)) unbackedIds.add(marker.act);
+  }
+  if (!unbackedIds.size) return new Map();
+  const priorSigned = new WeakSet<Act>();
+  const priorMarkers = await log.sharedMarkers(unbackedIds, rights.wasVouched, priorSigned);
+  if (!priorMarkers.length) return new Map();
+  const priorBacked = await reviewShared(log, priorMarkers, rights, rights.wasVouched, priorSigned);
+  const missing = new Map<ActId, string>();
+  for (const [marker, sum] of priorBacked) if (accepted.get(marker.act) === sum) missing.set(marker.act, sum);
+  return missing;
 }

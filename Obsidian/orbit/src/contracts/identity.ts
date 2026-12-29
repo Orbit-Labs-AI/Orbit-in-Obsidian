@@ -440,6 +440,7 @@ export interface IdentityReads {
     to: { readonly device: DeviceId; readonly key: KeyText; readonly agent: AgentId },
   ): Promise<AskCheck>;
   vouches(key: KeyText, device: DeviceId, person: PersonId): boolean;
+  wasVouched?(key: KeyText, device: DeviceId, person: PersonId): boolean;
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({
@@ -467,7 +468,7 @@ export interface IdentityHost {
 }
 
 export type FirstCard = Pick<Card, "name" | "form" | "called">;
-export type IdentityForCore = Pick<IdentityReads, "vouches" | "mine">;
+export type IdentityForCore = Pick<IdentityReads, "vouches" | "wasVouched" | "mine">;
 
 export const thisDevice = service<ThisDevice>(
   "host.this-device",

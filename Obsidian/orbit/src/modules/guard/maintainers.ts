@@ -370,7 +370,7 @@ export function createMaintainersPart(
       if (solo || maintains(context.me) !== true) return undefined;
       const missing = await context.unbackedErases();
       if (!missing.size) return undefined;
-      return [...context.acceptedErases()]
+      return [...missing]
         .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
         .slice(0, 10_000)
         .map(([act, sum]) => ({ act, sum }));

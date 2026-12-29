@@ -1,6 +1,8 @@
 import { equal } from "node:assert/strict";
 import { test } from "node:test";
 import { comments } from "../../../src/contracts/comment.ts";
+import { keepErases } from "../../../src/contracts/guard-team.ts";
+import { decode } from "../../kernel/store/adapter.ts";
 import { team } from "./erase-team.ts";
 
 const words = "private phone number of a customer";
@@ -99,4 +101,25 @@ test("N: an erase listed in a handover holds on a new device once the key that s
   await admin2.revoke(admin.store.device);
   const late = await open("late", { admin: "admin", disk: admin2.disk.fork(), distrusts: [admin.store.device] });
   equal(JSON.stringify(late.store.table(comments).get(id)?.said ?? null), "null", "once the key is gone");
+});
+
+test("P: an erase by a maintainer removed while offline is not signed into force by another maintainer's device", async t => {
+  const open = team(t), admin = await open("admin", { admin: "admin" }), bob = await open("bob", { admin: "admin" });
+  const carol = await open("carol", { admin: "admin" }), cy = await open("cy", { admin: "admin" });
+  const id = await cy.comment(words);
+  await admin.handOver({ add: ["bob", "carol"] });
+  await bob.receive([...cy.files(), ...admin.files()]);
+  await carol.receive([...cy.files(), ...admin.files()]);
+  await admin.handOver({ remove: ["bob"] });
+  await bob.erase(id, comments.id);
+  await carol.receive(bob.files());
+  equal(carol.store.isErased(comments.id, id), true, "carol accepted it while bob still counted as maintainer for her");
+  await carol.receive(admin.files());
+  const attested = carol.files().some(f => decode(f).some(a => a.op === keepErases.id));
+  const control = await open("control", { admin: "admin", disk: admin.disk.fork() });
+  for (const [n, raw] of bob.files()) if (!control.disk.data.has(n)) control.disk.data.set(n, raw);
+  const before = await open("before", { admin: "admin", disk: control.disk.fork() });
+  equal(before.store.table(comments).get(id)?.said.text, words, "control: without carol's files the removed maintainer's erase does not count");
+  const late = await open("late", { admin: "admin", disk: carol.disk.fork() });
+  equal(JSON.stringify({ attested, text: late.store.table(comments).get(id)?.said.text ?? null }), JSON.stringify({ attested: false, text: words }));
 });
