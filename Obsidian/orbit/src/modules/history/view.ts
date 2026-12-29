@@ -573,7 +573,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
                   ? { before: WORDS.earlierVersion, after: WORDS.currentNote }
                   : { before: prev ? WORDS.earlierVersion : WORDS.initialVersion, after: WORDS.selectedVersion },
                 ...(isCompareNow ? {
-                  decide: (passage: Passage, choice: Decision["choice"]) => {
+                  decide: async (passage: Passage, choice: Decision["choice"]) => {
                     if (choice === "before") return runRestore(restorePassage(passage, rawBefore.length - diffBefore.length, rawAfter.length - diffAfter.length));
                   },
                 } : {}),
