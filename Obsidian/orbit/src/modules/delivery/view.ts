@@ -87,7 +87,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
             h(StateMark, { state: mark[stage], label }),
             peer && sentence(name ? ["{person}（{device}）", "{person} ({device})"] : ["{device}", "{device}"], { person: asWritten(name), device: asWritten(peer.name) }, "side"),
             h(Time, { at }),
-            reason && sentence(reason, {}, "side"),
+            reason && sentence(reason, why === "day-limit" ? { person: asWritten(identity.byline({ by: { person: to.person }, device: to.device }).name) } : {}, "side"),
             canStop && h(Button, { label: ["撤回", "Withdraw"], onPress: act(press => stay.call(stop, { request, to: { key: to.key, device: to.device } }, { press })) }),
             ready && !waiting && rule === undefined && h(Button, { label: ["撤销许可", "Withdraw approval"], onPress: decide(false, true) }),
             rule !== undefined && h(Button, { label: rule ? ["不再允许这台设备", "Stop allowing this device"] : ["重新允许这台设备", "Allow this device again"], onPress: decide(rule ? null : true, false) })),

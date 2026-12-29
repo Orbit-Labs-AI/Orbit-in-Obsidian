@@ -47,7 +47,7 @@ Saves changes to your Git repository without bringing changes back. Use Obsidian
 | Type and limits | `boolean` |
 | Who may set it | This device only |
 | Level | Main |
-| When | Computer only |
+| When | Personal space; Computer only |
 
 | Value | Sentence |
 | --- | --- |
