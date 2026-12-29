@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
+import { IndexLock } from "./index-lock.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
@@ -129,6 +130,16 @@ class Repository extends Recorder {
   get root() { return this.#git.root; }
   get folder() { return this.#gitDir; }
   get common() { return this.#commonDir; }
+
+  staleLock(signal: AbortSignal) {
+    this.#git.requireFull();
+    return new IndexLock(this.folder).offer(this.#git.lifetime(signal));
+  }
+
+  clearStaleLock(version: string, signal: AbortSignal) {
+    this.#git.requireFull();
+    return new IndexLock(this.folder).clear(version, this.#git.lifetime(signal));
+  }
 
   async clearIndexLock() {
     this.#git.requireFull();
