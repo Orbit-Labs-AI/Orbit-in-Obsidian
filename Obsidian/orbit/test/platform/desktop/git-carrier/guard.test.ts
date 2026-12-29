@@ -424,3 +424,35 @@ test("a question about an unscanned path warms the answer for the next question"
     assert.equal(lookup?.(path), answer, path);
   }
 });
+test("a symlink file or folder that leads out of the vault never gets an ignore answer", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  const { symlink, mkdir, writeFile } = await import("node:fs/promises");
+  const outside = join(a.root, "..", "outside");
+  await mkdir(join(outside, "dir"), { recursive: true });
+  await writeFile(join(outside, "passwd.md"), "secret");
+  await symlink(join(outside, "passwd.md"), join(a.root, "link.md"));
+  await symlink(join(outside, "dir"), join(a.root, "linkdir"));
+  for (const path of ["link.md", "linkdir/passwd.md"]) {
+    assert.equal(await a.carrier.ignored(path), null, path);
+    assert.equal(lookup?.(path), null, path);
+  }
+});
+
+test("an answer cached while the rules change is dropped, and an invalid path does not poison the batch", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  a.carrier.touched(".gitignore");
+  assert.equal(await a.carrier.ignored("Stale.md"), false);
+  await a.write(".gitignore", "*.secret\nStale.md\n");
+  await a.now();
+  assert.equal(await a.carrier.ignored("Stale.md"), true);
+  assert.equal(lookup?.("bad\0warm.md"), null);
+  assert.equal(lookup?.("GoodWarm.md"), null);
+  for (let round = 0; round < 250 && lookup?.("GoodWarm.md") === null; round++) await new Promise(done => setTimeout(done, 20));
+  assert.equal(lookup?.("GoodWarm.md"), false);
+});

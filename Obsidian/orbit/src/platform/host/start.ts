@@ -43,11 +43,14 @@ import { vaultPrivacy } from "./privacy.ts";
 import { attachRole } from "./role.ts";
 import { guarded, offline, projection, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
+export function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
   renamed: (from: string, to: string, folder: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const brought = (path: string) => { if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length)); else arrived(path); };
+  const brought = (path: string) => {
+    if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length));
+    arrived(path);
+  };
   const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
@@ -415,7 +418,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
-        privacy: vaultPrivacy(git, method, signal, tell),
+        privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
         lacks: null, form: formBase, hash, random,
       };
       const opened = orbit = await open(host, {
@@ -529,7 +532,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
-      privacy: vaultPrivacy(git, method, signal, tell),
+      privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };

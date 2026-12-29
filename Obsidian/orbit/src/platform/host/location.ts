@@ -34,6 +34,7 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
     const roots = (await adapter.list("")).folders;
     for (const root of [orbitRoot, legacyOrbitRoot]) for (const spelling of new Set([...roots.filter(dir => dir.toLowerCase() === root.toLowerCase()), root])) {
       if (await adapter.stat(spelling + "/" + teamMarker)) return team;
+      if (await adapter.stat(spelling) && (await adapter.list(spelling)).files.some(file => file.slice(spelling.length + 1).toLowerCase() === teamMarker)) return team;
     }
     for (const [expected, sign] of signs(configDir)) {
       const [root, ...rest] = expected.split("/");
@@ -62,10 +63,11 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
   return { kind: "solo", name };
 }
 
-export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write">, tell: Tell): Promise<boolean> {
+export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mkdir">, tell: Tell): Promise<boolean> {
   const path = orbitRoot + "/" + teamMarker;
   try {
     if (await adapter.stat(path)) return false;
+    if (!await adapter.stat(orbitRoot)) await adapter.mkdir(orbitRoot);
     await adapter.write(path, '{"schema":1}\n');
     return true;
   } catch {

@@ -5,10 +5,10 @@ export interface PrivateFolderProof {
   privateFolderProof(signal: AbortSignal): Promise<"excluded" | "tracked" | "history" | "missing">;
 }
 
-export function vaultPrivacy(proof: PrivateFolderProof | undefined, method: string | undefined, signal: AbortSignal, tell: Tell): NonNullable<Host["privacy"]> {
+export function vaultPrivacy(proof: PrivateFolderProof | undefined, method: () => string | undefined, signal: AbortSignal, tell: Tell): NonNullable<Host["privacy"]> {
   return {
     tell,
-    sharedSync: method === "obsidian-sync",
-    ...(proof && method === "git" && { git: () => proof.privateFolderProof(signal) }),
+    get sharedSync() { return method() === "obsidian-sync"; },
+    get git() { return proof && method() === "git" ? () => proof.privateFolderProof(signal) : undefined; },
   };
 }
