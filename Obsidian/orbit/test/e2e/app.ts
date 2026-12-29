@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, win32 } from "node:path";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { assertIsolated, prepareProfile } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host, onInterrupt, profileProcesses, stopProcess, type ProcessRow, type QuitReport } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
+import { removeFolder, removeFolderSync } from "./cleanup.ts";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -247,8 +248,8 @@ export function verifyCleanQuit(quit: QuitProof): void {
 
 export function removeOnExit(folder: string): () => void {
   const clean = () => {
-    try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
-    catch (error) { console.error("Exit cleanup of " + folder + " failed:", error); }
+    const result = removeFolderSync(folder, { timeoutMs: 2_000, delayMs: 50 });
+    if (!result.removed) console.error("Exit cleanup of " + folder + " failed after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
   };
   process.on("exit", clean);
   return () => { process.removeListener("exit", clean); };
@@ -466,18 +467,10 @@ async function terminateOwnedPids(pids: Set<number>, waitMs: number): Promise<bo
   const liveNow = () => [...pids].filter(isPidAlive);
   if (liveNow().length === 0) return true;
   for (const pid of liveNow()) {
-    await stopProcess(pid, { force: false, tree: true });
+    await stopProcess(pid, { force: true, tree: true });
   }
   for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
-  }
-  if (liveNow().length > 0) {
-    for (const pid of liveNow()) {
-      await stopProcess(pid, { force: true, tree: true });
-    }
-    for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
-      await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
-    }
   }
   return liveNow().length === 0;
 }
@@ -706,20 +699,34 @@ export class OrbitAppSession {
     const pid = host.pid;
     const port = host.device.port;
     if (pid > 0) this.#ownedPids.add(pid);
-    for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
+    try {
+      for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
+    } catch (error) {
+      console.error("Could not list profile processes before quit: " + (error instanceof Error ? error.message : String(error)));
+    }
 
     let report: QuitReport;
     try {
       report = await host.quit();
+    } catch (error) {
+      console.error("Obsidian quit failed: " + (error instanceof Error ? error.message : String(error)));
+      report = { name: this.name, pid, how: "quit-failed", gone: false, portClosed: false };
     } finally {
       this.#host = null;
       this.#launched = false;
     }
 
     const ownedPidsGone = await terminateOwnedPids(this.#ownedPids, 5_000);
-    const remainingRows = await profileProcesses(this.userdata);
+    let remainingRows: ProcessRow[] = [];
+    let listed = true;
+    try {
+      remainingRows = await profileProcesses(this.userdata);
+    } catch (error) {
+      listed = false;
+      console.error("Could not list profile processes after quit: " + (error instanceof Error ? error.message : String(error)));
+    }
     const portClosed = report.portClosed && !(await isPortOpen(port));
-    const gone = report.gone && ownedPidsGone && remainingRows.length === 0 && !isPidAlive(pid);
+    const gone = listed && report.gone && ownedPidsGone && remainingRows.length === 0 && !isPidAlive(pid);
     const proof: QuitProof = {
       pid,
       port,
@@ -833,17 +840,33 @@ export class OrbitAppSession {
   async close(): Promise<CleanupProof> {
     this.#removeInterrupt();
     if (this.#launched && this.#host) {
-      await this.quit();
+      try {
+        await this.quit();
+      } catch (error) {
+        console.error("Session quit failed: " + (error instanceof Error ? error.message : String(error)));
+      }
     }
     if (!this.#leaseReleased) {
-      this.#leaseReleased = await releaseProfileLease(this.#lease).catch(() => false);
+      this.#leaseReleased = await releaseProfileLease(this.#lease).catch(error => {
+        console.error("Could not release profile lease " + this.#lease.path + ": " + (error instanceof Error ? error.message : String(error)));
+        return false;
+      });
+    }
+    let rows: ProcessRow[] = [];
+    let listed = true;
+    try {
+      rows = await profileProcesses(this.userdata);
+    } catch (error) {
+      listed = false;
+      console.error("Could not list profile processes during close: " + (error instanceof Error ? error.message : String(error)));
     }
     const allPidsGone = this.#quits.every(item => item.gone && item.ownedPidsGone && item.remainingProfilePids === 0)
-      && (await profileProcesses(this.userdata)).length === 0;
+      && listed && rows.length === 0;
     const allPortsClosed = this.#quits.every(item => item.portClosed);
     if (!this.#dirRemoved && allPidsGone) {
-      await rm(this.root, { recursive: true, force: true, maxRetries: 25, retryDelay: 250 });
-      this.#dirRemoved = true;
+      const result = await removeFolder(this.root);
+      if (!result.removed) console.error("Could not remove " + this.root + " after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
+      this.#dirRemoved = result.removed;
     }
     const dirGone = !existsSync(this.root);
     this.#closed = true;
@@ -917,8 +940,14 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
       log: options.log ?? (() => {}),
     });
   } catch (error) {
-    if (lease) await releaseProfileLease(lease).catch(() => {});
-    await rm(root, { recursive: true, force: true }).catch(() => {});
+    if (lease) {
+      const held = lease;
+      await releaseProfileLease(held).catch(releaseError => {
+        console.error("Could not release profile lease " + held.path + ": " + (releaseError instanceof Error ? releaseError.message : String(releaseError)));
+      });
+    }
+    const result = await removeFolder(root);
+    if (!result.removed) console.error("Could not remove " + root + " after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
     throw error;
   }
 }

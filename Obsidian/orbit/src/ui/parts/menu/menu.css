@@ -5,7 +5,7 @@
   }
 
   :not([data-stands="sheet"]) > .orbit-menu:has([data-places]) {
-    max-inline-size: 27em;
+    max-inline-size: 32em;
   }
 
   :is([data-side="after"], [data-side="before"]):has(> .orbit-menu) {
@@ -37,6 +37,12 @@
   .orbit-menu-section[data-places] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (hover: none) {
+    .orbit-menu-section[data-places] {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .orbit-menu-line,

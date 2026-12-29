@@ -17,9 +17,13 @@
   }
 
   .orbit-interactive-block-head-left {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 4px 8px;
     flex: 0 1 auto;
+  }
+
+  .orbit-interactive-block-head-left > .orbit-state-mark {
+    flex: none;
   }
 
   .orbit-interactive-block-heading {
