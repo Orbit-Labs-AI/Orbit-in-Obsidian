@@ -73,7 +73,10 @@ export class Line {
       Promise.all(this.farewell.map(message => this.tell(message))).then(() => later(() => this.close()), () => this.close());
     };
     if (signal.aborted) this.close();
-    else signal.addEventListener("abort", leave, { once: true, signal: this.#stop.signal });
+    else {
+      const done = AbortSignal.any([signal, this.#stop.signal]);
+      done.onabort = () => { done.onabort = null; if (!this.#stop.signal.aborted) leave(); };
+    }
   }
 
   /** Settles once the program runs, and refuses if it can't be started. */
