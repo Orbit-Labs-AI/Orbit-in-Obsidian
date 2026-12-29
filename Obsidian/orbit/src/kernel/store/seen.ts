@@ -1,4 +1,5 @@
-import { canonical, digest, parents, splitId, type Act, type ActId } from "./act.ts";
+import { jobOf } from "./erase.ts";
+import { parents, splitId, type Act, type ActId } from "./act.ts";
 import type { Stamp } from "../declare.ts";
 
 export class Seen {
@@ -79,6 +80,7 @@ export interface Receipt { act: ActId; sum: string; out: unknown; jobs: [string,
 export interface Ready { act: Act; past: boolean; twin: boolean }
 
 export class Order {
+  readonly erased = new Map<string, ActId>();
   seen = new Seen();
   personal = new Seen();
   privateIds = new Set<string>();
@@ -108,9 +110,7 @@ export class Order {
 
   #request(act: Act): boolean {
     if (!act.req) return false;
-    const sort = (ids: readonly string[] = []) => [...new Set(ids.map(this.name))].sort();
-    const job = digest(canonical(act.do.map(c => [c.in, c.id, !!c.made, sort(c.seen), c.old ?? null,
-      Object.keys(c.set).sort().map(p => [p, c.set[p], sort(c.over?.[p]), Object.entries(c.for?.[p] ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([k, ids]) => [k, sort(ids)])])])));
+    const job = jobOf(act, this.name);
     const had = this.keys.get(act.req) ?? { act: act.act, sum: act.sum!, out: act.out, jobs: [] };
     const twin = had.jobs.find(([work]) => job === work)?.[1], root = twin ?? act.act;
     if (twin) this.names.set(act.act, root); else had.jobs.push([job, root]);

@@ -5,7 +5,7 @@ import type { Entries } from "./entries.ts";
 import { applyMarkUpdates, type MarkChange } from "./marks.ts";
 
 const ACCEPTANCE = "Waiting for your acceptance", DAY = 86_400_000, HASH = /^[a-f0-9]{64}$/;
-const unreadable: Words = { zh: "这个旧文件读不出来，原样留着。", en: "This old file could not be read and stays as it is." };
+const unreadable: Words = { zh: "无法读取这个旧文件，原文件保持原样。", en: "This old file could not be read and stays as it is." };
 
 /** One row of a dev.23 to-do list, as the delivery file and the archived snapshots keep it. */
 export interface OldRow { readonly id: string; readonly kind?: string; readonly category?: string; readonly reason?: string; readonly targetId?: string; readonly commentId?: string }

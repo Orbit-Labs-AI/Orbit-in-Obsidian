@@ -228,6 +228,7 @@
   }
   .orbit-text:hover:not(.is-edited),
   .orbit-note-pick-action:hover,
+  button.orbit-note-mark-badge:hover,
   .orbit-note-mark-line[data-orbit-tone="resolved"],
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
@@ -434,25 +435,27 @@
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
     outline-color: var(--interactive-accent);
   }
+  /* A link keeps its own look; what is said about the note behind it stands after it. */
+  .orbit-note-mark.orbit-link-state {
+    background: none;
+    text-decoration: none;
+    cursor: inherit;
+  }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-block !important;
-    height: auto !important;
+    display: inline-block;
     margin-inline-start: 4px;
-    padding: 0 6px !important;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--button-radius);
-    background: var(--background-primary);
-    color: var(--text-muted);
+    padding: 0 4px;
+    border-radius: var(--radius-s);
+    color: var(--orbit-soft);
     font-family: var(--font-interface);
-    font-size: min(var(--font-ui-smaller), 0.75em) !important;
+    font-size: min(var(--font-ui-smaller), 0.75em);
     line-height: var(--line-height-normal);
     vertical-align: baseline;
-    cursor: pointer;
   }
   .orbit-note-mark-badge-icon svg {
-    width: 1em !important;
-    height: 1em !important;
+    inline-size: 1em;
+    block-size: 1em;
     vertical-align: -0.125em;
     margin-inline-end: 0.25em;
   }
@@ -462,10 +465,13 @@
   .orbit-note-mark-badge[data-orbit-label]::after {
     content: attr(data-orbit-text) / attr(data-orbit-label);
   }
-  .orbit-note-mark-badge:hover {
-    border-color: var(--background-modifier-border-hover);
-    background: var(--background-modifier-hover);
-    color: var(--text-normal);
+  /* What can be pressed is flat, sign and word in the accent; what only states a fact stays quiet. */
+  button.orbit-note-mark-badge {
+    color: var(--orbit-here);
+    cursor: pointer;
+  }
+  button.orbit-note-mark-badge:focus-visible {
+    outline-color: var(--orbit-focus);
   }
   /* No frame and no ground: what stands here belongs to the text above it, and an answer that grows here will be text itself. */
   .orbit-note-panel {
