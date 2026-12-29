@@ -1,0 +1,64 @@
+import { dialog, operation, service, settingsPart, shape, type Stop } from "../kernel/index.ts";
+import { clipboard, net } from "./services.ts";
+
+export const buildFiles = ["styles.css", "manifest.json", "main.js"] as const;
+export type BuildFile = typeof buildFiles[number];
+export interface Release {
+  readonly version: string;
+  readonly minAppVersion: string;
+  readonly files: Readonly<Record<BuildFile, { readonly size: number; readonly sha256: string }>>;
+}
+export const releaseRoot = "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases";
+export const versionPattern = /^0\.1\.(0|[1-9]\d{0,8})(?:-dev\.([1-9]\d{0,8}))?$/;
+export function newer(version: string, than: string): boolean {
+  const a = versionPattern.exec(version), b = versionPattern.exec(than);
+  return !!a && !!b && (Number(a[1]) > Number(b[1]) || a[1] === b[1] && Number(a[2] ?? Infinity) > Number(b[2] ?? Infinity));
+}
+
+export interface BuildHost {
+  readonly version: string;
+  installed(): Promise<string>;
+  accepts(minimum: string): boolean;
+  verify(release: Release, signal: AbortSignal): Promise<void>;
+  changed(run: () => void): Stop;
+  blocked(): boolean;
+  idle(run: () => void): Stop;
+  save(): Promise<void>;
+  restart(): boolean;
+  open(which: "notes" | "guide", version: string): void;
+}
+
+const delivery = "system.verified-build-delivery", reload = "system.deferred-reload", news = "system.release-announcements";
+export const builds = service<BuildHost>("system.builds", {
+  zh: "无法在这台设备上检查版本。", en: "This device cannot check for updates.",
+}, ["system"]);
+export const buildPart = settingsPart({ id: "system.build", feature: news, name: { zh: "版本与更新", en: "Version and updates" }, icon: "package" });
+export const buildDialog = dialog({ id: "system.version", name: buildPart.name, icon: buildPart.icon, feature: news, size: "small" });
+
+export const checkBuild = operation({
+  id: "system.check-build", feature: delivery, does: "reach", agent: "may", uses: [builds, net],
+  name: { zh: "检查更新", en: "Check for updates" },
+  what: { zh: "只从 Orbit 官方发布页获取版本清单和校验值，核对本机文件。", en: "Check local files against metadata and checksums from official Orbit releases only." },
+  says: (_, language) => language === "zh" ? "核对 Orbit 官方版本" : "Verify the official Orbit release",
+  input: shape({}), example: { input: {} },
+});
+export const restartBuild = operation({
+  id: "system.restart", feature: reload, does: "reach", agent: "may", uses: [builds],
+  name: { zh: "空闲时重启", en: "Restart when idle" },
+  what: { zh: "编辑和弹窗结束后，保存标签页并再次核对文件，然后重启 Obsidian。", en: "After edits and dialogs close, save tabs and verify the files again before restarting Obsidian." },
+  says: (_, language) => language === "zh" ? "空闲时重启 Obsidian" : "Restart Obsidian when idle",
+  input: shape({}), example: { input: {} },
+});
+const releaseAction = (id: `system.${string}`, name: { en: string; zh: string }, copy = false) => operation({
+  id, name, feature: news, does: "reach", agent: "may", uses: copy ? [clipboard] : [builds],
+  what: copy ? { zh: "复制已核实版本的更新说明，供智能体使用。", en: "Copy instructions for an agent to update to the verified version." }
+    : { zh: "在浏览器中打开 Orbit 的官方页面。", en: "Open the official Orbit page in your browser." },
+  says: (_, language) => name[language], input: shape({}), example: { input: {} },
+});
+export const copyUpdate = releaseAction("system.copy-update", { zh: "复制更新提示词", en: "Copy update prompt" }, true);
+export const releaseNotes = releaseAction("system.release-notes", { zh: "版本说明", en: "Release notes" });
+export const updateGuide = releaseAction("system.update-guide", { zh: "更新指南", en: "Update guide" });
+export const buildContract = {
+  operations: { checkBuild, copyUpdate, releaseNotes, restartBuild, updateGuide },
+  gives: [buildPart, buildDialog],
+} as const;
