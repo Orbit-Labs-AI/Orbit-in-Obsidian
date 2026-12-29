@@ -59,7 +59,7 @@ for (const zh of [false, true]) {
     const still = () => hand.until("the native page has settled", () =>
       !document.getAnimations().some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity));
     assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, sign), 0);
-    const folder = join(session.vault, "Orbit/log");
+    const folder = join(session.vault, "Orbit-Ob/log");
     const files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl"));
     const filesWithContent = await Promise.all(files.map(async file => ({ file, text: await readFile(join(folder, file), "utf8") })));
     const saved = filesWithContent.find(row => row.text.includes(title))!;
