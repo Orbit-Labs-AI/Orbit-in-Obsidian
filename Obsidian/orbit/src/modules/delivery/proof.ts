@@ -13,7 +13,7 @@ export const choiceOf = ({ from, to }: Pick<Route, "from" | "to">, once = "") =>
 export function decided(look: Reader, route: Route): boolean | undefined {
   const once = look.get(choices, choiceOf(route, idOf({ route, state: "sent" })));
   const rule = look.get(choices, choiceOf(route));
-  return once && (!rule || rule.$.last.n < once.$.last.n) ? once.allow : rule?.allow;
+  return (once && (!rule || rule.$.last.n < once.$.last.n) ? once : rule)?.allow ?? undefined;
 }
 
 export function keep(tx: Tx, message: Letter) {

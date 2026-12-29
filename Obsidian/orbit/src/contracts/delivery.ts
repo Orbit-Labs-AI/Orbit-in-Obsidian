@@ -46,7 +46,7 @@ export const problems = settingsPart({
 });
 export const choices = collection({
   id: "delivery.choices", feature: "delivery.check", place: "device", name: { zh: "异地请求的许可", en: "Permissions for remote requests" },
-  key: { id: text(100) }, fields: { allow: flag() },
+  key: { id: text(100) }, fields: { allow: maybe(flag()) },
 });
 
 export const send = operation({
@@ -66,8 +66,8 @@ export const stop = operation({
 export const allow = operation({
   id: "delivery.allow", feature: "delivery.check", does: "write", silent: true, agent: "never",
   name: { zh: "决定是否接受异地请求", en: "Decide who can ask this agent" },
-  what: { zh: "允许或拒绝这台可信设备请求 Agent 回答共享评论。指定一个请求时，只对它有效。", en: "Lets or stops a trusted device asking the agent to answer shared comments. With a request, the decision applies only to that request." },
-  input: shape({ key: publicKey, agent, allow: flag(), request: maybe(request) }),
+  what: { zh: "允许或拒绝这台可信设备请求 Agent 回答共享评论，或清除设备规则，改为下次再问。指定请求时，只能允许或拒绝这一次。", en: "Allows or declines requests from a trusted device. A null decision clears the device rule so the next request asks again. For a single request, choose allow or decline." },
+  input: shape({ key: publicKey, agent, allow: orNull(flag()), request: maybe(request) }),
   writes: [writes(choices, { create: true, fields: ["allow"] })],
 });
 export const status = operation({

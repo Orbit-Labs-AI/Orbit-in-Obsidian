@@ -10,18 +10,22 @@ import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { agent, Mac, note, pair, text } from "./pair.ts";
 
-async function line(t: TestContext, mac: Mac, language: "en" | "zh" = "en") {
+async function progress(t: TestContext, mac: Mac, language: "en" | "zh" = "en", key = "sending") {
   const { host, win, life, flushFrames, dispose, errors } = domHost();
   t.after(dispose);
   (host.language as ReturnType<typeof state<string>>).value = language;
   const el = win.document.createElement("div"), stay = mac.orbit.stay(mac.orbit.me, life.signal);
   stay.items(below, items => {
     const draw = items.find(item => item.module === "delivery")?.code?.draw;
-    if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf("sending") }, pressed: () => mac.orbit.press() });
+    if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf(key) }, pressed: () => mac.orbit.press() });
   });
   await mac.rest(); await new Promise(resolve => setImmediate(resolve)); flushFrames();
   assert.deepEqual(errors.map(String), []);
-  return el.textContent!;
+  return el;
+}
+
+async function line(t: TestContext, mac: Mac, language: "en" | "zh" = "en") {
+  return (await progress(t, mac, language)).textContent!;
 }
 
 async function devices(t: TestContext, solo = false) {
@@ -102,6 +106,38 @@ test("a broken signature is counted in Advanced, never attributed to the author 
   assert.equal(await line(t, alice), "");
   await bob.copy(alice);
   assert.equal((await bob.state(request)).state, "unheard");
+});
+
+test("taking permission back asks again; only a refusal rule declines a later request without asking", { tags: ["delivery.check", "agent.rules"] }, async t => {
+  const { bob, alice } = await pair(t);
+  await alice.permit(bob);
+  const first = await bob.send(alice);
+  await alice.copy(bob);
+  assert.equal((await alice.state(first.request)).state, "answered");
+  const row = await progress(t, alice);
+  const revoke = [...row.querySelectorAll("button")].find(button => button.textContent?.includes("Stop allowing this device"));
+  assert.ok(revoke);
+  revoke.click();
+  await alice.rest();
+  await alice.restart();
+  const next = await bob.send(alice, "again");
+  await alice.copy(bob);
+  assert.equal((await alice.state(next.request)).state, "arrived");
+  assert.equal(alice.program.runs.length, 1);
+  const waiting = await progress(t, alice, "en", "again");
+  assert.match(waiting.textContent!, /Your approval is needed/);
+  const refuse = [...waiting.querySelectorAll("button")].find(button => button.textContent?.includes("Always decline this device"));
+  assert.ok(refuse);
+  refuse.click();
+  await alice.rest();
+  const third = await bob.send(alice, "declined");
+  await alice.copy(bob);
+  await bob.copy(alice);
+  for (const { request } of [next, third]) assert.equal((await bob.state(request)).events.at(-1)?.why, "declined");
+  await alice.permit(bob);
+  await alice.copy(bob);
+  assert.equal((await alice.state(third.request)).state, "refused");
+  assert.equal(alice.program.runs.length, 1);
 });
 
 test("before Alice spends her account she sees Bob's name and his device, not an ID", { tags: ["delivery.check"] }, async t => {

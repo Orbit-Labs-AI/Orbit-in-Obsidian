@@ -235,10 +235,10 @@ export default implement(deliveryModule, context => {
       allow(tx, { key, agent, request, allow }) {
         const from = identity?.owner(key), sent = request && history(tx, request, context.device)[0];
         if (from?.standing !== "alive" || agent !== BUILT_IN) throw cannot("not-trusted");
-        if (request && (!sent || !identity?.isHere(sent.route.to) || sent.route.from.key !== key || sent.route.to.agent !== agent)) throw cannot("over");
+        if (request && (allow === null || !sent || !identity?.isHere(sent.route.to) || sent.route.from.key !== key || sent.route.to.agent !== agent)) throw cannot("over");
         const id = choiceOf({ from, to: { ...me(), agent } }, sent ? idOf(sent) : "");
         if (tx.get(choices, id)) tx.change(choices, id, { allow });
-        else tx.create(choices, { allow }, { key: id });
+        else if (allow !== null) tx.create(choices, { allow }, { key: id });
       },
       status({ request }, eye) {
         const events = history(eye, request, context.device), state = events.at(-1)?.state;
