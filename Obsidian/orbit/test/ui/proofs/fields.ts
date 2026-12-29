@@ -884,6 +884,57 @@ export const fields: readonly Proof[] = [
     assert.deepEqual((await seen()).tried, ["first: one-a中"]);
     await screen.run(() => { delete (window as unknown as { whose?: unknown }).whose; });
   } },
+  { name: "letters that an input method leaves behind when the window loses the focus are stored only once the person has come back to them", async run({ screen }) {
+    type Bench = { tried: string[]; mount: { end(): void } };
+    const input = "#behind input";
+    /** The window goes, and the field stays the active one. */
+    const goAway = () => screen.run((input: string) => { const field = document.querySelector(input)!; field.dispatchEvent(new FocusEvent("blur")); field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); }, input);
+    const begin = async (debounceMs: number) => {
+      await screen.run((debounceMs: number) => {
+        orbit.clear();
+        const value = orbit.state("one"), tried: string[] = [];
+        const mount = orbit.stand("behind", () => [orbit.h(orbit.PlainField, { label: ["名称", "Name"], value, debounceMs, onCommit: text => { tried.push(text); value.value = text; } }), orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} })], "width:420px;padding:16px");
+        Object.assign(window, { behind: { tried, mount } });
+      }, debounceMs);
+      await screen.rest(40);
+      await screen.click(await screen.at(input));
+      await screen.key("End");
+      await screen.type("-a");
+      await screen.compose("zhong");
+      await screen.rest(20);
+      await goAway();
+      /** Only then does Chrome end the composition, with its bare letters. */
+      await screen.type("zhong");
+      await screen.rest(260);
+      assert.deepEqual(await seen(), { tried: [], shown: "one-azhong" }, `the window is left, ${debounceMs} ms`);
+    };
+    const seen = () => screen.run((input: string) => ({ tried: [...(window as unknown as { behind: Bench }).behind.tried], shown: document.querySelector<HTMLInputElement>(input)?.value ?? null }), input);
+
+    for (const debounceMs of [0, 150]) {
+      await begin(debounceMs);
+      await goAway();
+      await screen.rest(260);
+      assert.deepEqual((await seen()).tried, [], "left a second time without a change");
+      for (let letter = 0; letter < 5; letter += 1) await screen.key("Backspace");
+      await screen.type("中");
+      if (debounceMs) await screen.rest(320); else await screen.key("Tab");
+      await screen.rest(40);
+      assert.deepEqual(await seen(), { tried: ["one-a中"], shown: "one-a中" }, `he goes on, ${debounceMs} ms`);
+
+      for (const leaves of ["Enter", "press"] as const) {
+        await begin(debounceMs);
+        if (leaves === "Enter") await screen.key("Enter"); else await screen.click(await screen.at("#behind button"));
+        await screen.rest(260);
+        assert.deepEqual(await seen(), { tried: ["one-azhong"], shown: "one-azhong" }, `${leaves} takes the letters as they stand, ${debounceMs} ms`);
+      }
+
+      await begin(debounceMs);
+      await screen.run(() => { (window as unknown as { behind: Bench }).behind.mount.end(); });
+      await screen.rest(260);
+      assert.deepEqual((await seen()).tried, ["one-a"], `the field goes, ${debounceMs} ms`);
+    }
+    await screen.run(() => { delete (window as unknown as { behind?: unknown }).behind; });
+  } },
   { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
     type Bench = { tried: string[]; answers: (() => void)[]; value: { value: string } };
     const begin = (slow: boolean, debounceMs = 0) => screen.run((slow: boolean, debounceMs: number) => {
