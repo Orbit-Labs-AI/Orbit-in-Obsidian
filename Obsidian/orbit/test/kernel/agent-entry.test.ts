@@ -109,7 +109,7 @@ test("a module can compose its silent writes, not a look or a write with a wider
     return { operations: {
       save(tx, { id }) { tx.create(rows, { note: id }, { key: id }); },
       pair(tx, input) { tx.do(save, input); tx.do(save, { id: input.id + "-second" }); },
-      inspect: kernel.looking({ async look() { looked = true; }, do() {} }),
+      inspect: { async look() { looked = true; }, do() {} },
       withLook() {}, mixed() {}, nested() {},
       async peek(input) { await ctx.work.run({ from: ctx.own, lane: "now" }, turn => turn.call(inspect, input)); },
     } };
@@ -185,7 +185,7 @@ test("a receipt job notifies in the module voice even after the run stops, unles
     heard.push([id, by.via, by.by.agent?.id, by.may(mail.save).yes, by.may(mail.publish).yes].join(":"));
     if (id !== "explicit") {
       await by.call(mail.save, { id: "heard-" + id });
-      await by.call(mail.publish, { id }).then(() => heard.push("published"), error => heard.push(error.code));
+      await by.call(mail.publish, { id }).then(() => heard.push("published"), error => heard.push((error as kernel.Refusal).code));
     }
   });
   const views: boolean[] = [];
@@ -215,7 +215,7 @@ test("the receiving module can keep a device receipt, not borrow the writer's au
       heard.push([id, caller.via, caller.may(mark).yes, caller.may(mail.save).yes, caller.may(add).yes].join(":"));
       void ctx.work.run({ lane: "now", from: caller }, async turn => {
         await turn.call(mark, { id });
-        await turn.call(add, { title: id }).then(() => heard.push("published"), error => heard.push(id + ":" + error.code));
+        await turn.call(add, { title: id }).then(() => heard.push("published"), error => heard.push(id + ":" + (error as kernel.Refusal).code));
       });
     };
     ctx.live(mail.rows, {}, (rows, _, by) => { if (rows.length) remember("watch", by); });

@@ -691,7 +691,7 @@ export class Orbit {
       all: (of, scope) => { own.observe(of.id); return watch.all(of, scope); },
     });
     this.#callers.set(voice, own);
-    const source = (from?: Speaker, use?: "job" | "emit") => {
+    const source = (from?: Speaker, use?: "job" | "emit"): Caller => {
       this.#gate.outside();
       const turn = from ? this.#callers.get(from) : use === "emit" && this.#voiceJobs.get(signal)?.size ? own : this.#source(caller);
       if (!turn || turn.signal.aborted) throw new Refusal("over", "the callback is over");
