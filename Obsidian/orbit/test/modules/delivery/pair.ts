@@ -74,7 +74,7 @@ export class Mac {
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
-      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.provider || of.id !== "standindoor")) : [sample],
+      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.tasks || of.id !== "project") && (!this.provider || of.id !== "standindoor")) : [sample],
       ...this.provider ? modules.filter(({ of }) => of.id === "auth" || of.id === "model") : [],
     ], { environment: { device: "computer" }, workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
       services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });

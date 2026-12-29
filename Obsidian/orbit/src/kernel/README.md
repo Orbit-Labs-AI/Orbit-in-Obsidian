@@ -41,6 +41,8 @@ The owner sees shared and private records in one view. Follow the [private recor
 
 Set `personOnly: true` on a device collection to hide its records from agents, including in the person’s own chat. Device storage alone does not restrict who can read a draft. Set `agent: "never"` on the operations that write it.
 
+A guard lists collections used only to check a proposed write in `writeReads`. They open with the guard, but a change there does not invalidate every visible row. Keep visibility dependencies in `reads` or declare them on the sight rule.
+
 In a module contract, `guards: true` starts a general access rule with the workspace. Use `guards: "shared"` to check a module’s own collections for every agent run. It starts at the usual time. The gate passes the current row to `Guard.sees` as a fourth argument. Until the module starts, or if it stops, the check refuses with `off` instead of reporting empty results. A shared answer cannot see a row refused by the rule. A private run can read it, but cannot then write to a shared log. The person does not use this extra rule. For material outside a record, `eye.readPrivate()` checks access and counts a private read if allowed.
 
 Build a shared index from the module’s `context`, which reads as this device’s person even during an agent call. During a shared run, even this context hides private records. A private run records any private read. Use the operation’s `eye` or `tx.visible` to check what the caller may see before returning a result. Use `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
