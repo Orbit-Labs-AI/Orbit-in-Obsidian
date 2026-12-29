@@ -1,8 +1,8 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Look, type Of, type Rec, type Words,
+  type Look, type Of, type Rec, type Speaker, type Words,
 } from "../kernel/index.ts";
-import type { State, Why } from "./agent.ts";
+import type { Handoff, State, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
@@ -596,3 +596,20 @@ export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly 
 export const programsHere = point<Record<never, never>, ProgramsHere>({
   id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
 });
+
+export interface PiTool { readonly name: string; readonly description: string; readonly parameters: Readonly<Record<string, unknown>> }
+export interface PiPicture { readonly data: string; readonly mimeType: string }
+export interface PiCall { readonly name: string; readonly input: Readonly<Record<string, unknown>> }
+/** What Pi gets instead of a door: the tools of the agent that asks. Each call comes back to it, and Pi waits for as long as that takes. */
+export interface PiTools {
+  readonly offered: readonly PiTool[];
+  invoke(call: PiCall, signal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }>;
+}
+/** `question` is asked when Pi is ready to take it, so that nothing leaves that was withdrawn while Pi started. */
+export interface PiErrand {
+  readonly handoff: Handoff;
+  readonly tools: PiTools | null;
+  may(me: Speaker): boolean;
+  question(): Promise<{ readonly text: string; readonly pictures?: readonly PiPicture[] } | { readonly why: Why }>;
+  say(whole: string): void;
+}
