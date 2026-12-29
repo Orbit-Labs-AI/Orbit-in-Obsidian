@@ -24,9 +24,9 @@ export const page: Draw = (screen, stay) => {
     const answer = state<Answer | null>(null), problem = state<Words | null>(null), refresh = state(0);
     const rows = derived(() => findRows(answer.value?.found ?? []));
     const pages = state<readonly string[]>([]);
-    let active = false, previous = initial.ask, top = initial.top;
+    let active = false, previous: Question | undefined, top = initial.top;
     const body = () => el.querySelector<HTMLElement>(".orbit-page-body");
-    const save = () => screen.keep?.({ ask: previous, top });
+    const save = () => { if (previous) screen.keep?.({ ask: previous, top }); };
     life.on(el, "scroll", event => {
       const scroller = body();
       if (scroller && event.target === scroller) { top = scroller.scrollTop; save(); }
@@ -45,7 +45,7 @@ export const page: Draw = (screen, stay) => {
     life.effect(() => {
       if (composing.value) return;
       const current = ask.value;
-      if (previous !== initial.ask || top === 0 || JSON.stringify(current) !== JSON.stringify(initial.ask)) top = 0;
+      if (previous) top = 0;
       previous = current;
       pages.value = [];
       save();
@@ -86,12 +86,13 @@ export const page: Draw = (screen, stay) => {
     return () => {
       const result = answer.value, failed = problem.value, current = ask.value;
       const next = () => { if (result?.next) { top = 0; pages.value = [...pages.peek(), result.next]; } };
+      const back = pages.value.length ? () => { top = 0; pages.value = pages.peek().slice(0, -1); } : undefined;
       const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
       const loading = !failed && !off && hasTerms(current) && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
       return h(Page, {
         title, heading: field(words), ...filters(current, names.value, apply),
-        foot: result && !off && foot(result, exit, next),
+        foot: result && !off && foot(result, exit, next, back),
       },
       failed || off ? h(FailedState, {
         cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,

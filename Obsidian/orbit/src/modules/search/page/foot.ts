@@ -1,5 +1,5 @@
 import { leftOut, type Answer } from "../../../contracts/search.ts";
-import { Button, fill, FootLine, h, pair, sentence, type Words } from "../../../ui/index.ts";
+import { Button, fill, FootLine, h, pair, popover, sentence, UnfoldingAction, type Words } from "../../../ui/index.ts";
 
 export const nothing = (answer: Answer): Words => answer.complete
   ? ["没有找到匹配的内容", "No matches"]
@@ -18,10 +18,18 @@ export function coverage({ looked, left }: Answer): Words {
 
 export const exitLabel: Words = ["用 Obsidian 搜索", "Search in Obsidian"];
 
-export function foot(answer: Answer, exit: () => void, next: () => void) {
+export function foot(answer: Answer, exit: () => void, next: () => void, back?: () => void) {
+  const details = popover({
+    title: ["搜索范围", "What was searched"],
+    draw: () => sentence(["{coverage}", "{coverage}"], { coverage: coverage(answer) }),
+  });
+  const label = fill(answer.left.length
+    ? ["{notes}/{of} 篇 · 有遗漏", "{notes}/{of} · Left out"]
+    : ["已查找 {notes}/{of} 篇", "{notes}/{of} notes"], answer.looked);
   return h(FootLine, {}, [
-    sentence(["{coverage}", "{coverage}"], { coverage: coverage(answer) }, "side"),
-    answer.next && h(Button, { label: ["下一页", "Next page"], onPress: next }),
-    h(Button, { label: exitLabel, onPress: exit }),
+    h(Button, { label, onPress: details }),
+    back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),
+    answer.next && h(UnfoldingAction, { label: ["下一页", "Next page"], icon: "chevron-right", words: "icon", onPress: next }),
+    h(UnfoldingAction, { label: exitLabel, icon: "search", words: "icon", onPress: exit }),
   ]);
 }

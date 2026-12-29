@@ -42,11 +42,22 @@
   .orbit-search .orbit-foot-line {
     border: none;
     padding-block: 4px;
-    gap: 4px 12px;
-    overflow-wrap: anywhere;
+    gap: 2px;
+    flex-wrap: nowrap;
   }
 
-  .orbit-search .orbit-foot-line > .orbit-sentence-pattern {
-    flex: 1 1 14em;
+  .orbit-search .orbit-foot-line > .orbit-button {
+    color: var(--orbit-soft);
+    margin-inline-end: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-inline-size: 0;
+    flex: 0 1 auto;
+  }
+
+  .orbit-search .orbit-page-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
   }
 }
