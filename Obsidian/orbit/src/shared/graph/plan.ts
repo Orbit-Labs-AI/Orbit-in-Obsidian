@@ -2,9 +2,11 @@ import { at, isOpen } from "./relations.ts";
 import type { Network } from "./network.ts";
 
 export type WorkingDay = (day: string, signedWorkingDayOffset: number) => string;
+export type MissingYears = (day: string, signedWorkingDayOffset: number) => readonly number[];
 export type GraphOptions = {
   readonly today: string;
   readonly calendar?: WorkingDay;
+  readonly missingYears?: MissingYears;
   readonly due?: string;
   readonly soonThrough?: string;
   readonly deleted?: ReadonlySet<string>;
@@ -12,7 +14,8 @@ export type GraphOptions = {
 
 export type PlanMissing =
   | { readonly code: "estimate" | "unresolved" | "cycle"; readonly ids: readonly string[] }
-  | { readonly code: "calendar" };
+  | { readonly code: "calendar" }
+  | { readonly code: "holidays"; readonly years: readonly number[] };
 export type Timing = { readonly start: string; readonly end: string; readonly slack: number };
 export type Plan = {
   readonly kind: "criticalPath" | "longestOpenChain";
@@ -88,9 +91,7 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
     if (network.cyclic.has(i)) cycle.push(task.id);
     if (!network.action[i]) continue;
     count++;
-    if (typeof task.estimate !== "number" || !Number.isFinite(task.estimate) || task.estimate <= 0) {
-      estimate.push(task.id);
-    }
+    if (!estimated(task)) estimate.push(task.id);
   }
   if (estimate.length) missing.push(Object.freeze({ code: "estimate", ids: Object.freeze(estimate) }));
   if (count && !options.calendar) missing.push(Object.freeze({ code: "calendar" }));
@@ -99,23 +100,19 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   return missing;
 }
 
-export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
-  const { index, tasks } = network.relations, size = network.before.length;
-  const target = goal === undefined ? undefined : index.get(goal);
-  let scope: Set<number> | undefined;
-  if (goal !== undefined) {
-    const task = target === undefined ? undefined : at(tasks, target);
-    scope = target === undefined || !task || !isOpen(task)
-      ? new Set() : network.walk(network.exit(target), network.before);
-  }
-  const origin = options.today;
-  const missing = inputs(network, options, scope);
-  if (goal !== undefined && target === undefined) {
-    missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
-  }
-  const dates = !missing.length && options.calendar ? workdays(origin, options.calendar) : undefined;
-  const begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
-  const last = new Int32Array(size).fill(-1), prior = new Int32Array(tasks.length).fill(-1);
+const estimated = ({ estimate }: { readonly estimate?: number }) => typeof estimate === "number" && Number.isFinite(estimate) && estimate > 0;
+
+/** All that lies before a goal; undefined for the whole work. */
+function reach(network: Network, goal: string | undefined): Set<number> | undefined {
+  if (goal === undefined) return;
+  const { index, tasks } = network.relations, target = index.get(goal);
+  return target === undefined || !isOpen(at(tasks, target)) ? new Set() : network.walk(network.exit(target), network.before);
+}
+
+/** Goes through the work in its order: when each task ends at the earliest, what decided that, and which one ends last. */
+function forward(network: Network, scope: Set<number> | undefined, length: (i: number) => number, release: (i: number) => number | undefined = () => undefined) {
+  const size = network.before.length, begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
+  const last = new Int32Array(size).fill(-1), prior = new Int32Array(network.relations.tasks.length).fill(-1);
   let end = -1;
   for (const i of network.order) {
     if (scope && !scope.has(i)) continue;
@@ -131,42 +128,72 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
       }
     }
     if (network.action[i]) {
-      const start = network.starts[i];
-      if (dates && start && start > origin && at(tasks, i).state !== "running") {
-        const release = dates.onOrAfter(start);
-        if (more(release, earliest)) {
-          earliest = release;
+      const released = release(i);
+      if (released !== undefined) {
+        if (more(released, earliest)) {
+          earliest = released;
           previous = -1;
-        } else if (same(release, earliest) && release > earliest) {
-          earliest = release;
-        }
+        } else if (same(released, earliest) && released > earliest) earliest = released;
       }
-      duration[i] = dates ? at(tasks, i).estimate! : 1;
+      duration[i] = length(i);
       prior[i] = previous;
       last[i] = i;
     } else last[i] = previous;
     begin[i] = earliest;
-    const value = earliest + at(duration, i);
-    finish[i] = value;
+    const value = finish[i] = earliest + at(duration, i);
     if (duration[i] && (end < 0 || more(value, at(finish, end)) || (same(value, at(finish, end)) && i < end))) end = i;
   }
+  const chain: string[] = [];
+  for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(network.relations.tasks, i).id);
+  return { begin, duration, finish, end, chain: chain.reverse() };
+}
 
-  const chain: string[] = [], deciding: string[] = [], timing = new Map<string, Timing>();
-  for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(tasks, i).id);
-  chain.reverse();
-  const frozenMissing = Object.freeze(missing);
+/** The longest open way to a goal, from what can be done now. Start days don't shorten it, unlike the chain of a plan, which begins with the task whose start day decides. */
+export type Chain = {
+  readonly tasks: readonly string[];
+  /** The sum of its estimates, only when every task on any way to the goal has one; then it is also the longest in days. */
+  readonly days: number | null;
+};
+export function chainFor(network: Network, goal?: string): Chain {
+  const { tasks } = network.relations, scope = reach(network, goal);
+  const known = tasks.every((task, i) => scope && !scope.has(i) || !network.gaps.has(i) && !network.cyclic.has(i) && (!network.action[i] || estimated(task)));
+  const { chain, finish, end } = forward(network, scope, i => known ? at(tasks, i).estimate! : 1);
+  return Object.freeze({ tasks: Object.freeze(chain), days: known && end >= 0 ? clean(at(finish, end), at(finish, end)) : null });
+}
+
+export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
+  const { index, tasks } = network.relations, size = network.before.length;
+  const target = goal === undefined ? undefined : index.get(goal), scope = reach(network, goal);
+  const origin = options.today;
+  const missing = inputs(network, options, scope);
+  if (goal !== undefined && target === undefined) {
+    missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
+  }
+  const dates = !missing.length && options.calendar ? workdays(origin, options.calendar) : undefined;
+  const { begin, duration, finish, end, chain } = forward(network, scope, i => dates ? at(tasks, i).estimate! : 1, i => {
+    const start = network.starts[i];
+    return dates && start && start > origin && at(tasks, i).state !== "running" ? dates.onOrAfter(start) : undefined;
+  });
+  const deciding: string[] = [], timing = new Map<string, Timing>();
   if (end < 0) {
     return Object.freeze({
       kind: "longestOpenChain",
       chain: Object.freeze(chain),
       deciding: Object.freeze(deciding),
-      missing: frozenMissing,
+      missing: Object.freeze(missing),
       timing,
     });
   }
 
-  // Addition-only backward pass avoids cancellation error from repeated subtraction off total.
   const total = at(finish, end);
+  const endOffset = Math.max(0, Math.ceil(snapInt(total)) - 1);
+  const missingHolidays = dates && options.missingYears
+    ? [...new Set([...options.missingYears(origin, 0), ...options.missingYears(origin, endOffset)])].sort((a, b) => a - b)
+    : [];
+  if (missingHolidays.length) {
+    missing.push(Object.freeze({ code: "holidays", years: Object.freeze(missingHolidays) }));
+  }
+  const certain = !!dates && !missingHolidays.length;
   const after = new Float64Array(size);
   for (let k = network.order.length - 1; k >= 0; k--) {
     const i = network.order[k]!;
@@ -180,7 +207,7 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
     const rawSlack = total - (value + at(after, i));
     const slack = rawSlack <= tol(total) ? 0 : clean(rawSlack, total);
     if (slack === 0) deciding.push(id);
-    if (dates) {
+    if (certain) {
       timing.set(id, Object.freeze({
         start: dates.day(Math.floor(snapInt(at(begin, i)))),
         end: dates.day(Math.ceil(snapInt(value)) - 1),
@@ -192,21 +219,23 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
   let expectedEnd: string | undefined;
   let due: string | undefined;
   let margin: number | undefined;
-  if (dates) {
-    expectedEnd = dates.day(Math.ceil(snapInt(total)) - 1);
+  if (certain) {
+    expectedEnd = dates.day(endOffset);
     const singleEnd = network.ends.length === 1 ? at(tasks, index.get(network.ends[0]!)!).due : undefined;
     due = target === undefined ? options.due ?? singleEnd : at(tasks, target).due ?? options.due;
     if (due) {
       const offset = dates.onOrAfter(due);
-      const rawMargin = offset + Number(dates.day(offset) === due) - total;
-      margin = clean(rawMargin, Math.max(Math.abs(offset) + 1, total));
+      if (!options.missingYears || !options.missingYears(origin, offset).length) {
+        const rawMargin = offset + Number(dates.day(offset) === due) - total;
+        margin = clean(rawMargin, Math.max(Math.abs(offset) + 1, total));
+      }
     }
   }
   return Object.freeze({
-    kind: dates ? "criticalPath" : "longestOpenChain",
+    kind: certain ? "criticalPath" : "longestOpenChain",
     chain: Object.freeze(chain),
     deciding: Object.freeze(deciding),
-    missing: frozenMissing,
+    missing: Object.freeze(missing),
     timing,
     ...(expectedEnd !== undefined ? { expectedEnd } : {}),
     ...(due !== undefined ? { due } : {}),

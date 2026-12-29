@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test } from "node:test";
 import type { App } from "obsidian";
 import { createLeavingController, createObsidianSurroundings, probeBorrowed } from "../../../src/platform/services/index.ts";
@@ -15,6 +16,7 @@ test("surroundings tracks all fields through one source and emits only on real c
     signal: stop.signal,
   });
 
+  assert.equal(env.service.form, "computer");
   assert.equal(env.service.dark, false);
   assert.equal(env.service.language, "zh");
   assert.equal(env.update({ dark: false }), false);
@@ -29,9 +31,10 @@ test("surroundings tracks all fields through one source and emits only on real c
   assert.equal(env.service.carrier, "obsidian-sync");
   assert.equal(seen.length, 2);
 
-  env.update({ fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
+  env.update({ form: "tablet", fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
   assert.equal(seen.length, 3);
   assert.deepEqual(seen[2], {
+    form: "tablet", platform: "tablet", system: "other", macKeys: false,
     language: "en",
     dark: true,
     fontSize: 18,
@@ -47,10 +50,16 @@ test("Obsidian Sync carries a vault only when it is connected to one, not becaus
   const { clock } = new Device(new World(11), []), stop = new AbortController();
   const carrier = (instance?: object) => {
     const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
-    return createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
+    return createObsidianSurroundings({ app, clock, device: hostDevice({}), borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
   };
-  assert.deepEqual([undefined, { dataLoaded: false, vaultId: null }, { dataLoaded: true, vaultId: "remote" }, { dataLoaded: true, vaultId: null }].map(carrier),
-    ["obsidian-sync", "obsidian-sync", "obsidian-sync", "git"]);
+  const instance = { initialized: true, vaultId: "remote" as string | null, getRemoteVaultId(): string | null { return this.vaultId; } };
+  assert.deepEqual([undefined, { ...instance, initialized: false }, instance, { ...instance, getRemoteVaultId: () => "other" }, { ...instance, vaultId: null }].map(carrier),
+    ["git", "git", "obsidian-sync", "git", "git"]);
+  const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
+  const { service } = createObsidianSurroundings({ app, clock, device: hostDevice({ isPhone: true }), borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
+  assert.equal(service.carrier, "obsidian-sync");
+  instance.vaultId = null;
+  assert.equal(service.carrier, null, "Obsidian says nothing on disconnect; whoever asks gets what holds now");
   stop.abort();
 });
 
@@ -102,6 +111,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
     app: fakeApp as any,
+    device: { form: "computer", platform: "mac", system: "mac", macKeys: true },
     clock: device.clock,
     borrowed,
     emit: (_sig, snap) => emitted.push(snap),
@@ -109,6 +119,16 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     detectGit: () => true,
   });
 
+  assert.equal(ctrl.service.form, "computer");
+  assert.equal(ctrl.service.platform, "mac");
+  assert.equal(ctrl.service.macKeys, true);
+  assert.equal(ctrl.service.carrier, "git");
+  const plugin = fakeApp.internalPlugins.plugins.sync;
+  plugin.enabled = true;
+  assert.equal(ctrl.service.carrier, "git");
+  Object.assign(plugin, { instance: { initialized: true, vaultId: "test", getRemoteVaultId: () => "test" } });
+  assert.equal(ctrl.service.carrier, "obsidian-sync");
+  plugin.enabled = false;
   assert.equal(ctrl.service.carrier, "git");
   assert.equal(ctrl.service.fontSize, 17);
   assert.equal(ctrl.service.reducedMotion, false);
@@ -154,7 +174,7 @@ test("leaving starts the draft writers and pending file drain together, without 
   assert.equal(world.now - start, 210);
 });
 
-test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
+test("leaving gives listeners three seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(11);
   const device = new Device(world, []);
   const life = new AbortController();
@@ -179,7 +199,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   const t0 = world.now;
   const first = await world.finish(ctrl.trigger());
   assert.equal(first.timedOut, false);
-  assert.equal(first.until, new Date(t0 + 2000).toISOString());
+  assert.equal(first.until, new Date(t0 + 3000).toISOString());
   assert.equal(world.now - t0, 50);
   assert.equal(seen.length, 1);
   assert.equal(errors.length, 1);
@@ -191,7 +211,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   assert.equal(secondPromise, dedupPromise);
   const second = await world.finish(secondPromise);
   assert.equal(second.timedOut, true);
-  assert.equal(world.now - t1, 2000);
+  assert.equal(world.now - t1, 3000);
   assert.equal(seen.length, 2);
 
   life.abort();

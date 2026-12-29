@@ -1,0 +1,82 @@
+import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { effects } from "./effects.ts";
+
+const yes: May = { yes: true };
+const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
+const ambiguous: May = { yes: false, code: "no-rule", says: { en: "More than one rule applies to this record.", zh: "这条记录有多项修改规则，无法确定权限。" } };
+
+function ownerRule(context: Context, owner: string, id: string): RecordRule["may"] {
+  let item: Item<unknown, RecordRule["may"]> | undefined;
+  return (change, by) => {
+    if (!item) {
+      const stop = context.items(recordRules, items => { item = items.find(one => one.module === owner && one.id === id); });
+      stop();
+    }
+    return item?.code?.(change, by) ?? waiting;
+  };
+}
+
+function guard(context: Context): Guard {
+  const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
+  let issue = 0;
+  const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
+  const stop = context.modules(parts => {
+    for (const owner of parts) for (const gift of owner.of.gives ?? []) {
+      if (gift.to !== recordRules || !("data" in gift)) continue;
+      const data = gift.data as NonNullable<typeof recordRules.data>;
+      const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
+      if (!owner.of.collections?.includes(rule.of)) {
+        report(new Error(`${owner.of.id} cannot give a rule for ${rule.of.id}`));
+        continue;
+      }
+      if (rules.has(rule.of.id)) {
+        report(new Error(`Duplicate record rule for ${rule.of.id}`));
+        rules.set(rule.of.id, null);
+      } else rules.set(rule.of.id, { owner, rule });
+    }
+  });
+  stop();
+
+  function check(by: By, changes: readonly Change[], restores: boolean): May {
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
+    let ask: ReturnType<typeof effects> | undefined;
+    for (const change of changes) {
+      const entry = rules.get(change.in);
+      if (entry === null) return ambiguous;
+      if (!entry || entry.rule.of.place === "device") continue;
+      const { owner, rule } = entry;
+      if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
+      ask ??= effects(context, changes, actor);
+      const answer = ask(rule, change);
+      if (answer instanceof Promise) void answer.catch(report);
+      if (answer?.yes === true) continue;
+      if (answer?.yes === false && typeof answer.code === "string" && typeof answer.says?.en === "string" && typeof answer.says.zh === "string") return answer;
+      report(new Error(`Invalid rule answer for ${change.in}`));
+      return waiting;
+    }
+    return yes;
+  }
+
+  let checked: { changes: readonly Change[]; by: By; answer: May } | undefined;
+  return {
+    sees: () => true,
+    reads: of => rules.get(of.id)?.rule.reads ?? [],
+    may({ by, changes, past, operation }) {
+      if (past || !changes?.length) return yes;
+      if (checked?.changes === changes && checked.by === by) return checked.answer;
+      try {
+        const answer = check(by, changes, operation === undo || operation === resolveConflict);
+        const entry = { changes, by, answer };
+        checked = entry;
+        void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });
+        return answer;
+      } catch (error) {
+        report(error);
+        return waiting;
+      }
+    },
+  };
+}
+
+export default implement(accessModule, context => ({ guard: guard(context) }));

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChangeSet, Text } from "@codemirror/state";
+import { diffHunks } from "../../../src/shared/hunks.ts";
 import { pickStands } from "../../../src/ui/rich-field/picks.ts";
-import { diffHunks, mergePicks, remapAllPicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
+import { mergePicks, remapAllPicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
 import type { Picked } from "../../../src/ui/rich-field/types.ts";
 import { standInMergeThree } from "./test-standins.ts";
 
@@ -107,7 +108,7 @@ test("remapPicks preserves both sides across fallback newline concatenation", ()
   assert.equal(merged.slice(combined[1]!.from, combined[1]!.to), "@陈一");
 });
 
-test("standInMergeThree handles B2.12 identity and EOF edits cleanly", () => {
+test("standInMergeThree handles B2.12 identity and EOF edits cleanly", { tags: ["editor.join-changes"] }, () => {
   assert.equal(standInMergeThree("hello", "hello", "hello world"), "hello world");
   assert.equal(standInMergeThree("hello", "hi", "hi"), "hi");
   assert.equal(standInMergeThree("hello", "hello world", "hello"), "hello world");

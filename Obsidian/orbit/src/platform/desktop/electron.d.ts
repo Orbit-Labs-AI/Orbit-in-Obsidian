@@ -26,6 +26,7 @@ declare module "electron" {
   export interface ElectronSaveDialogResult { canceled: boolean; filePath?: string; }
   export interface ElectronOpenDialogResult { canceled: boolean; filePaths?: string[]; }
   export interface ElectronRemote {
+    session?: { defaultSession?: { resolveProxy(url: string): Promise<string> } };
     getCurrentWindow(): unknown;
     readonly app?: { getPath(name: "userData"): string };
     BrowserWindow?: new (options: Record<string, unknown>) => RemoteBrowserWindow;
@@ -34,7 +35,8 @@ declare module "electron" {
       showOpenDialog(browserWindow: unknown, options: Record<string, unknown>): Promise<ElectronOpenDialogResult>;
     };
   }
-  export interface ElectronShell { openPath(targetPath: string): Promise<string> | void; }
+  export interface ElectronShell {
+    openExternal(url: string): Promise<void>; openPath(targetPath: string): Promise<string> | void; }
   export const ipcRenderer: ElectronIpcRenderer;
   export const shell: ElectronShell;
   export const remote: ElectronRemote | undefined;

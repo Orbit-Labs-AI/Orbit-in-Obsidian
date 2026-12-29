@@ -1,58 +1,99 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { GitChoice } from "../../../contracts/git-backup.ts";
 import type { Guard } from "../../../contracts/guard.ts";
-import { heldReasons, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
+import { automation, preferredGit, type RunningGit } from "../git-backup/automation.ts";
+import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
-import { Exchange, type Step } from "./exchange.ts";
+import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
+import { EditWindow, recordDelay, RemoteChecks } from "./timing.ts";
 import { explained, Trouble } from "./trouble.ts";
 
 export type { Step } from "./exchange.ts";
 
-export interface GitCarrierOptions {
+export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
+  readonly runningGit?: () => RunningGit | null;
+  readonly reloadGit?: () => Promise<void>;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
   readonly waits?: (path: string) => HeldWhy | null;
-  readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>;
   readonly obsidianSync?: () => boolean;
   readonly passed?: (step: Step) => void | Promise<void>;
 }
 
-const pauses = { record: 400, page: 3_000, pages: 15_000, shortest: 10_000, longest: 300_000, retry: 30_000, retries: 600_000, hold: 120_000 } as const;
-interface Opened { readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
+export async function withoutOldSync(options: GitCarrierOptions) {
+  const { root, configDir } = options;
+  const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
+    .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
+  if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
+  if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+  if (plugins.includes("obsidian-git") && (await automation(options)).active) throw new Trouble("plugins");
+}
+
+export async function ownWorktree({ root, clock }: GitCarrierOptions, repo: GitRepository, signal: AbortSignal) {
+  const [work, git] = await Promise.all([stat(root), stat(repo.folder)]);
+  if (work.dev !== git.dev) throw new Trouble("volume");
+  const release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
+  if (!release) throw new Trouble("locked");
+  return release;
+}
+
+export function accepts(choice: GitChoice, mode: "backup" | "sync") {
+  return choice[mode] === true && choice[mode === "sync" ? "backup" : "sync"] === false && choice.runner === "orbit"
+    && Number.isInteger(choice.interval) && choice.interval >= 5 && choice.interval <= 120
+    && typeof choice.branch === "string" && typeof choice.program === "string" && (choice.probe === null || typeof choice.probe === "function");
+}
+
+export interface BackupLoop {
+  touch(path: string, deleted: boolean): void;
+  held(): void;
+  round(all: boolean, signal: AbortSignal): Promise<number | null>;
+  close(): Promise<void>;
+}
+
+const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
+interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
+
+type Decision = { head: string; follow: boolean; signal: AbortSignal; accepted: boolean; done(accepted: boolean): void };
 
 export class GitCarrier implements Carrier, Transport {
   readonly most = most;
   readonly #is: GitCarrierOptions;
   #port: CarrierPort | undefined;
+  readonly #watchers = new Set<() => void>();
   #life: AbortSignal | undefined;
   #run: AbortController | undefined;
   #ended: Promise<void> = Promise.resolve();
   #opened: Opened | undefined;
   #state: CarrierState;
   #guard: Guard | null = null;
+  #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
   #wasOff = false;
-  #ask = false;
+  #requested = false;
+  #choice: GitChoice | null | undefined;
+  #look = false;
+  readonly #edits = new EditWindow();
   #all = false;
   #soon = Infinity;
-  #calm = Infinity;
-  #first = Infinity;
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
-  #pause: number = pauses.shortest;
-  #asked = -Infinity;
   #failures = 0;
+  #busy = 0;
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
+  #decision: Decision | undefined;
+  #backup: BackupLoop | undefined;
+  #recording = false;
 
   constructor(options: GitCarrierOptions) {
     this.#is = options;
@@ -72,81 +113,145 @@ export class GitCarrier implements Carrier, Transport {
   async start(port: CarrierPort, signal: AbortSignal): Promise<void> {
     this.#port = port;
     this.#life = signal;
-    this.#is.clock.woke(() => this.#arm(0, { ask: true, all: true }), signal);
+    this.#is.clock.woke(() => this.#arm(0, { all: true }), signal);
     if (this.#run) this.#begin(this.#run);
     await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
-    this.#run?.abort();
-    for (const tell of this.#waiters.splice(0)) tell();
+    this.#stop();
     await this.#ended;
   }
 
-  use(on: boolean, guard: Guard | null): void {
-    const previous = this.#guard;
-    this.#guard = guard;
-    if (previous !== guard && this.#run) {
-      previous?.ignoresChanged();
+  configure(choice: GitChoice | null): Promise<void> {
+    const was = this.#choice;
+    this.#choice = choice ?? null;
+    if (this.#run && (was?.program !== choice?.program || was?.branch !== choice?.branch
+        || was?.interval !== choice?.interval || was?.probe !== choice?.probe)) this.#stop();
+    const previous = this.#run, drained = this.#ended;
+    this.#apply();
+    return previous && this.#run === previous ? Promise.resolve() : drained;
+  }
+
+  use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
+    this.#requested = on;
+    this.#receive = receive;
+    if (this.#guard !== guard && this.#run) {
+      this.#guard?.ignoresChanged();
       if (on) guard?.ignoresChanged(this.#ignored);
       this.#arm(0, { all: true });
     }
-    if (!on && this.#run) this.#wasOff = true;
-    if (on === !!this.#run) return;
-    if (!on) {
-      this.#run!.abort();
-      for (const tell of this.#waiters.splice(0)) tell();
-      this.#run = undefined;
-      this.#show(this.#says(new Trouble("off")));
-      this.#port?.proven();
-      return;
-    }
+    this.#guard = guard;
+    this.#apply();
+  }
+
+  #apply() {
+    const choice = this.#choice;
+    const permitted = choice === undefined || !!choice && accepts(choice, "sync");
+    if (this.#backup) return;
+    if (!this.#requested || !permitted || this.#life?.aborted) return this.#stop();
+    if (this.#run) return;
     this.#run = new AbortController();
-    guard?.ignoresChanged(this.#ignored);
+    this.#guard?.ignoresChanged(this.#ignored);
     if (this.#life) this.#begin(this.#run);
   }
 
-  async now(signal: AbortSignal): Promise<void> {
+  #stop() {
     if (!this.#run) return;
-    const done = Promise.withResolvers<void>();
-    this.#waiters.push(done.resolve);
-    signal.addEventListener("abort", () => done.resolve(), { once: true });
-    this.#arm(0, { ask: true, all: true });
-    await done.promise;
+    this.#wasOff = true;
+    this.#run.abort();
+    this.#run = undefined;
+    this.#guard?.ignoresChanged();
+    this.#edits.reset();
+    this.#look = false;
+    this.#failures = this.#busy = 0;
+    for (const tell of this.#waiters.splice(0)) tell();
+    this.#show(this.#says(new Trouble("off")));
+    this.#port?.proven?.();
+  }
+
+  record(backup: BackupLoop, signal: AbortSignal): Promise<void> {
+    if (this.#run || this.#backup || this.#choice !== null) throw new Trouble("second");
+    this.#backup = backup;
+    this.#all = true;
+    this.#soon = -Infinity;
+    this.#ended = this.#ended.then(() => this.#loop(this.#life ? AbortSignal.any([signal, this.#life]) : signal, backup));
+    return this.#ended;
+  }
+
+  get onHold() { return this.#holds > 0; }
+
+  async recordNow(signal: AbortSignal): Promise<void> {
+    if (!this.#backup || this.#holds) return;
+    if (this.#recording) await this.#round;
+    else await this.#request(signal);
     signal.throwIfAborted();
   }
 
-  nudge(): void { this.#arm(pauses.record); }
+  async now(signal: AbortSignal): Promise<void> {
+    if (this.#run) await this.#request(signal);
+  }
 
-  touched(path: string, { folder = false, byOrbit = false } = {}): void {
-    if (!this.#run) return;
-    if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
-      this.#opened?.exchange.invalidateRules();
-      return this.#arm(pauses.record, { all: true });
-    }
-    if (neverMoves(path)) return;
-    if (folder) {
-      this.#opened?.exchange.invalidate(path);
-      this.#port?.state(this.state);
-      return this.#arm(pauses.page, { all: true });
-    }
-    if (this.#opened) this.#opened.exchange.touch(path, byOrbit); else this.#touched.add(path);
-    this.#port?.state(this.state);
-    if (path.startsWith("Orbit/")) return this.nudge();
-    const now = this.#is.clock.now();
-    this.#first = Math.min(this.#first, now + pauses.pages);
-    this.#calm = Math.min(this.#first, now + pauses.page);
+  async #request(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const done = Promise.withResolvers<void>();
+    const finish = () => done.resolve();
+    this.#waiters.push(finish);
+    signal.addEventListener("abort", finish, { once: true });
+    this.#arm(0, { all: true });
+    await done.promise;
+    signal.removeEventListener("abort", finish);
+    signal.throwIfAborted();
+  }
+
+  nudge(): void { this.#touch("Orbit/log/"); }
+
+  #touch(path: string) {
+    if (!this.#run && !this.#backup) return;
+    this.#edits.touch(path, this.#is.clock.now());
+    if (this.#edits.editing) this.#opened?.checks.edited();
     this.#bell.abort();
   }
 
-  attended(front = false): void {
-    if (this.#is.clock.now() - this.#asked >= (front ? Math.min(this.#pause, pauses.shortest) : this.#pause)) this.#arm(0, { ask: true });
+  touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
+    if (!this.#run && !this.#backup) return;
+    const reason = neverMoves(path);
+    if (reason === "excluded") return;
+    if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
+      this.#opened?.exchange.invalidateRules();
+      return this.#arm(recordDelay, { all: true });
+    }
+    if (reason === "hidden") return;
+    if (this.#backup) {
+      this.#all ||= folder;
+      this.#backup.touch(path, !folder && deleted);
+      return this.#touch(path);
+    }
+    if (folder) {
+      this.#opened?.exchange.invalidate(path);
+      this.#tell();
+      this.#all = true;
+      return this.#touch(path);
+    }
+    if (this.#opened) this.#opened.exchange.touch(path, byOrbit); else this.#touched.add(path);
+    this.#tell();
+    this.#touch(path);
   }
 
-  closed(): void { if ([...this.held()].some(([, why]) => why === "open")) this.#arm(pauses.record); }
+  attended(front = false, writing = false): void {
+    if (!this.#run || !this.#guard || !this.#opened) return;
+    if (writing) this.#opened.checks.edited();
+    if (this.#look || this.#holds || this.#edits.editing || this.#failures || this.#state.phase === "working") return;
+    if (!this.#opened.checks.due(front)) return;
+    this.#look = true;
+    this.#bell.abort();
+  }
 
-  online(): void { this.#failures = 0; this.#arm(0, { ask: true }); }
+  closed(): void { if ([...this.held()].some(([, why]) => why === "open")) this.#arm(recordDelay); }
+
+  online(): void { this.#failures = 0; this.#arm(0); }
 
   async hold(_why: Name, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     this.#holds++;
+    if (this.#backup) this.#bell.abort();
     void this.#is.clock.wait(pauses.hold, signal).then(() => { this.#holds--; this.#arm(0); });
     await this.#round;
   }
@@ -160,13 +265,40 @@ export class GitCarrier implements Carrier, Transport {
 
   place(path: string): FilePlace | null { return this.#run && this.#opened ? this.#opened.exchange.place(path) : { at: "here", why: null }; }
 
+  watch(told: () => void) { this.#watchers.add(told); return () => this.#watchers.delete(told); }
+
+  #tell() {
+    this.#port?.state?.(this.state);
+    for (const tell of this.#watchers) tell();
+  }
+
+  choices(path: string) { return this.#opened?.exchange.choices(path) ?? null; }
+
+  async choose(path: string, version: string, action: HeldAction, signal: AbortSignal) {
+    await this.#round;
+    signal.throwIfAborted();
+    const exchange = this.#opened?.exchange;
+    return !!this.#run && !!exchange && exchange.choose(path, version, action, () => this.now(signal));
+  }
+
+  keepBranch(head: string, signal: AbortSignal) { return this.#decide(head, false, signal); }
+  followAgain(head: string, signal: AbortSignal) { return this.#decide(head, true, signal); }
+
+  async #decide(head: string, follow: boolean, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!this.#run || this.#holds || this.#decision || this.#opened?.exchange.ownCommits?.head !== head) return false;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.#decision = { head, follow, signal, accepted: false, done: resolve };
+    this.#bell.abort();
+    return promise;
+  }
+
   *held(): Generator<readonly [string, HeldWhy]> {
     if (this.#run && this.#opened) yield* this.#opened.exchange.held;
   }
 
-  #arm(ms: number, { ask = false, all = false } = {}): void {
-    if (!this.#run) return;
-    this.#ask ||= ask;
+  #arm(ms: number, { all = false } = {}): void {
+    if (!this.#run && !this.#backup) return;
     this.#all ||= all;
     this.#soon = Math.min(this.#soon, this.#is.clock.now() + ms);
     this.#bell.abort();
@@ -174,83 +306,132 @@ export class GitCarrier implements Carrier, Transport {
 
   #begin(run: AbortController): void {
     const signal = AbortSignal.any([run.signal, this.#life!]);
-    this.#ask = this.#all = true;
+    this.#all = true;
     this.#soon = -Infinity;
     this.#ended = this.#ended.then(() => this.#loop(signal));
   }
 
-  async #loop(signal: AbortSignal): Promise<void> {
+  async #loop(signal: AbortSignal, backup?: BackupLoop): Promise<void> {
     const { clock } = this.#is;
     try {
       while (!signal.aborted) {
-        const ms = Math.min(this.#soon, this.#calm) - clock.now();
+        const decision = this.#decision;
+        if (decision) {
+          this.#decision = undefined;
+          try {
+            if (!backup && !this.#holds && !decision.signal.aborted) {
+              this.#round = this.#once(false, AbortSignal.any([signal, decision.signal]), decision);
+              await this.#round;
+            }
+          } finally { decision.done(decision.accepted); }
+          continue;
+        }
+        const ms = Math.min(this.#soon, this.#edits.due) - clock.now();
         if (ms > 0 || this.#holds) {
           this.#bell = new AbortController();
           const either = AbortSignal.any([signal, this.#bell.signal]);
-          if (this.#holds) this.#show(this.#says(new Trouble("held")));
+          if (this.#look && !this.#holds && this.#opened) {
+            const { checks, exchange } = this.#opened;
+            if (!this.#edits.editing && !this.#is.obsidianSync?.() && await checks.fetch(exchange.tip, either) && !either.aborted) this.#arm(0);
+            this.#look = false;
+            continue;
+          }
+          if (this.#holds) {
+            if (backup) backup.held(); else this.#show(this.#says(new Trouble("held")));
+          }
           await (ms === Infinity || this.#holds ? new Promise(resolve => either.addEventListener("abort", resolve, { once: true })) : clock.wait(ms, either));
           continue;
         }
-        const ask = this.#ask, all = this.#all, waiters = this.#waiters.splice(0);
-        this.#ask = this.#all = false;
-        this.#soon = this.#calm = this.#first = Infinity;
-        this.#round = this.#once(ask, all, signal);
-        await this.#round;
-        for (const tell of waiters) tell();
+        const all = this.#all, waiters = this.#waiters.splice(0);
+        this.#look = this.#all = false;
+        this.#soon = Infinity;
+        this.#edits.take(clock.now());
+        this.#recording = !!backup;
+        this.#round = backup ? backup.round(all, signal).then(delay => {
+          if (!signal.aborted && delay !== null) this.#arm(delay, { all: true });
+        }) : this.#once(all, signal);
+        try { await this.#round; }
+        finally {
+          this.#recording = false;
+          for (const tell of waiters) tell();
+        }
       }
-    } finally { await this.#close(); }
+    } finally {
+      this.#decision?.done(false);
+      this.#decision = undefined;
+      if (backup) {
+        this.#backup = undefined;
+        this.#edits.reset();
+        for (const tell of this.#waiters.splice(0)) tell();
+        await backup.close();
+      } else await this.#close();
+    }
   }
 
-  async #once(ask: boolean, all: boolean, signal: AbortSignal): Promise<void> {
+  async #once(all: boolean, signal: AbortSignal, decision?: Decision): Promise<void> {
     const { clock } = this.#is;
-    let unlock: (() => Promise<void>) | null = null, before: string | null = null;
-    this.#show({ ...this.#state, phase: "working", says: null });
+    let unlock: (() => Promise<void>) | null = null, state: CarrierState;
+    this.#show({ ...this.#state, phase: "working", says: null, cause: null });
     try {
       await this.#alone();
-      const { repo, exchange } = this.#opened ??= await this.#open(signal);
+      const { repo, exchange, checks } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
       if (!unlock) throw new Trouble("locked");
-      before = exchange.tip;
+      if (decision) {
+        decision.accepted = await exchange.decide(decision.head, decision.follow, signal);
+        this.#show(this.#says(null));
+        return;
+      }
+      const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
+      if (signal.aborted) return;
       this.#failures = 0;
-      const news = exchange.tip !== before;
-      if (news || ask) this.#asked = clock.now();
-      this.#pause = news ? pauses.shortest : ask ? Math.min(this.#pause * 2, pauses.longest) : this.#pause;
-      if (exchange.waiting && this.#soon === Infinity && this.#calm === Infinity) this.#arm(pauses.record);
-      this.#show(this.#says(null));
+      checks.checked(!!before && exchange.tip !== before);
+      if (exchange.waiting && this.#soon === Infinity && this.#edits.due === Infinity) this.#arm(recordDelay);
+      if (![...exchange.held.values()].includes("busy")) this.#busy = 0;
+      else if (this.#busy < 3) this.#arm(500 * 2 ** this.#busy++);
+      state = this.#says(null);
     } catch (error) {
       if (signal.aborted) return;
-      if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOSPC" || code === "EDQUOT") error = new GitError("no-space");
+      if (["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(code ?? "")) error = new Trouble("volume");
       const [phase] = explained(error);
-      this.#asked = clock.now();
+      this.#opened?.checks.checked(false);
+      if (error instanceof Trouble && error.kind === "policy") {
+        await this.#close();
+        this.#guard?.ignoresChanged(this.#ignored);
+        this.#all = true;
+      }
       if (all) this.#all = true;
       if (!this.#opened || this.#opened.exchange.waiting || phase === "working" || phase === "paused") {
         const wait = phase === "working" || phase === "paused" ? 5_000 : pauses.retry;
-        if (phase !== "not-set-up" && phase !== "stopped") this.#arm(Math.min(wait * 2 ** this.#failures++, pauses.retries), { ask: true });
+        if (phase !== "not-set-up" && phase !== "stopped") this.#arm(Math.min(wait * 2 ** this.#failures++, pauses.retries));
       }
-      this.#show(this.#says(error));
+      state = this.#says(error);
     } finally { await unlock?.(); }
+    if (!signal.aborted) this.#show(state);
   }
 
   async #open(signal: AbortSignal): Promise<Opened> {
     const { root, clock, waits = () => null, passed = () => {} } = this.#is;
-    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
+    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir, gitPath: await preferredGit(this.#is, this.#choice?.program) });
     let release;
     try {
-      release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
-      if (!release) throw new Trouble("locked");
+      release = await ownWorktree(this.#is, repo, signal);
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
       const settings = await copy.bind(this.#wasOff, signal);
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
-        get guard() { return owner.#guard!; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common),
+        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
+        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();
-      return { repo, exchange, release };
+      const checks = new RemoteChecks(clock, settings.remote, this.#choice ?? undefined);
+      return { repo, exchange, checks, release };
     } catch (error) {
       try { await release?.(); } finally { await repo.dispose(); }
       throw error;
@@ -258,11 +439,8 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async #alone(): Promise<void> {
-    const { root, configDir, obsidianSync } = this.#is;
-    const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
-      .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
-    if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
-    if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+    await withoutOldSync(this.#is);
+    const { obsidianSync } = this.#is;
     if (obsidianSync?.()) throw new Trouble("second");
     if (!this.#guard) throw new Trouble("unguarded");
   }
@@ -277,19 +455,41 @@ export class GitCarrier implements Carrier, Transport {
 
   #says(error: unknown): CarrierState {
     const waiting = this.#opened?.exchange.waiting ?? 0;
+    const ownCommits = this.#run && this.#opened?.exchange.ownCommits;
     const at = (phase: CarrierState["phase"], says: Name | null): CarrierState => {
       const since = this.#state?.phase === phase && this.#state.since ? this.#state.since : new Date(this.#is.clock.now()).toISOString();
-      return { phase, waiting, since, says };
+      const kind = error instanceof Trouble || error instanceof GitError ? error.kind : null;
+      return { phase, waiting, since, says, ...ownCommits && { ownCommits }, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
-    const held = [...this.held()].length;
-    return at("settled", held ? { zh: held + " 个文件暂未同步", en: held === 1 ? "1 file is held back" : held + " files are held back" } : null);
+    const exchange = this.#opened?.exchange;
+    if (ownCommits && !ownCommits.kept) {
+      const reason = heldReasons[ownCommits.reason];
+      return at("settled", {
+        zh: "此分支有无法共享的本地提交。" + reason.zh,
+        en: "This branch has commits of its own that can't be shared. " + reason.en,
+      });
+    }
+    if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
+      zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
+      en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
+    });
+    if (exchange?.apart && !ownCommits) return at("settled", {
+      zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
+      en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
+    });
+    const held = [...this.held()], first = held[0];
+    if (!first) return at("settled", null);
+    const reason = heldReasons[first[1]];
+    return at("settled", {
+      zh: held.length + " 个文件未同步。" + (held.length > 1 ? "首项原因：" : "") + reason.zh,
+      en: held.length + (held.length === 1 ? " file held back. " : " files held back. First reason: ") + reason.en,
+    });
   }
 
   #show(now: CarrierState): void {
-    const old = this.#state;
     this.#state = now;
-    if (old.phase !== now.phase || old.waiting !== now.waiting || old.says?.en !== now.says?.en) this.#port?.state(now);
+    this.#tell();
   }
 }

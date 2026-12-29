@@ -40,6 +40,7 @@ export function createFakeNet(options: {
     service: controller.service,
     get stats() { return controller.stats; },
     get enabled() { return controller.enabled; },
+    get switchedOff() { return controller.switchedOff; },
     setEnabled: controller.setEnabled,
     dispose: controller.dispose,
     requests,

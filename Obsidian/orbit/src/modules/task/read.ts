@@ -3,12 +3,13 @@ import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
   type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
-import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
+import { previewText, stripPreview } from "../../shared/whole-text.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, need, type Work } from "./work.ts";
@@ -56,7 +57,10 @@ function bounded(profile: TaskProfile) {
     result[part] = { rows: [], more: "*" };
     if (bytes(result) < limits.profileBytes) return result;
   }
-  if (result.fields) result.fields = { ...result.fields, description: { text: "", more: !!result.fields.description.text } };
+  if (result.fields) {
+    const stripped = stripPreview(result.fields.descriptionPreview?.length ?? result.fields.description?.length ?? 0);
+    result.fields = { ...result.fields, description: stripped.whole, descriptionPreview: stripped.preview };
+  }
   return result;
 }
 
@@ -91,7 +95,7 @@ function facts(row: Task, index: TaskIndex<Task>, today: string) {
   };
 }
 
-function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
+export function belongs(row: Task, index: TaskIndex<Task>, eye: Pick<Eye, "get" | "nameOf">) {
   const key = index.project(row.key);
   const project = key ? eye.get(projects, key) : undefined;
   const note = project?.note;
@@ -119,14 +123,14 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     const { title, rank, status, due } = index.rows.get(key)!;
     return { place: JSON.stringify([rank, key]), row: { key, title, status, due, ready: index.ready.has(key) } };
   }).sort(ordered);
-  const text = words?.text ?? "";
+  const text = words?.text ?? "", shown = previewText(text, limits.firstWords);
   const { title, status, priority, start, due, estimate, archived } = row;
   const waiting = !part || part === "waiting" ? index.waiting(key) : [];
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
-      title, status, priority, start, due, estimate, archived, created: writtenAt(row.$.made), private: row.$.private,
-      description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
+      title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
+      description: shown.whole, descriptionPreview: shown.preview,
     },
     project: part ? null : belongs(row, index, eye),
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
@@ -171,7 +175,7 @@ export function reads(work: Work): Reads {
       need(eye, task);
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
-      return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
+      return { text, digest: digest(text), revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
     },
     deletedPlaces(_, eye) {
       let all = 0;
@@ -235,7 +239,7 @@ export function reads(work: Work): Reads {
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
-            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
+            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import { hash } from "./disk.ts";
 import assert from "node:assert/strict";
-import { open, defective } from "./adapter.ts";
+import { logRoot, open, defective } from "./adapter.ts";
 
-test("only whole groups survive damaged, unknown, hand-edited, empty and future files", async () => {
+test("only whole groups survive damaged, unknown, hand-edited, empty and future files", { tags: ["store.held-records"] }, async () => {
   const a = await open(1);
   const { act } = await a.create("first");
   const file = a.file(act!);
@@ -29,7 +29,7 @@ test("every unsigned group has an independent checksum; a cut joined file retain
   const before = a.file(one.act!)[1], after = a.file(two.act!)[1];
   const [line, end] = before.trimEnd().split("\n");
   assert.deepEqual(end ? JSON.parse(end) : undefined, { seal: "", of: 1, sum: hash(line + "\n").slice(0, 20) });
-  const joined = "log/recovery/joined." + hash(before + after).slice(0, 20) + ".jsonl";
+  const joined = logRoot + "recovery/joined." + hash(before + after).slice(0, 20) + ".jsonl";
   await b.receive([[joined, before + after.slice(0, -12)]]);
   assert.deepEqual(b.tasks().map(row => row.title), ["one"]);
   assert.equal((await b.status()).unread[0]?.[0], joined);

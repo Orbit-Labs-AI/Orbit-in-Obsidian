@@ -28,6 +28,7 @@ async function readLayeredStyles(file: string): Promise<string> {
 }
 
 function defaultScratch(): string {
+  if (process.env.ORBIT_APP_BUILD) return os.tmpdir();
   if (process.env["FIELD_SCRATCH"]) return process.env["FIELD_SCRATCH"];
   const round = path.join(os.homedir(), ".cache/orbit-test");
   if (existsSync(round)) return path.join(round, "tmp/rich-field-check");
@@ -457,8 +458,11 @@ export async function startLab(options: StartOptions): Promise<LabHost> {
   if (team) {
     await cp(teamBuild, env.build, { recursive: true });
   }
-  const device = env.devices[0];
-  if (!device) throw new Error("No e2e device created");
+  const first = env.devices[0];
+  if (!first) throw new Error("No e2e device created");
+  const device = process.env.ORBIT_APP_BUILD
+    ? { ...first, port: await (await import("../../../e2e/app.ts")).allocateLoopbackPort() }
+    : first;
   const made = await bundlePlugins(adversary);
   await installPlugins(device.vault, made);
 

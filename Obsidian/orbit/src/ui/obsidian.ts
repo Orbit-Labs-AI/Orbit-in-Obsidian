@@ -1,8 +1,11 @@
 import { signal } from "@preact/signals";
-import { Scope, getIcon, type App } from "obsidian";
+import { Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
+import { canRegisterPath } from "../contracts/document.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
+import { keyboardPx, watchInput } from "./layers.ts";
+import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
@@ -19,10 +22,46 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
 export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
+  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
+  let typed = false;
+  const update = (pressed: boolean) => {
+    if (!Platform.isMobile && !Platform.isPhone && !Platform.isTablet) return;
+    const height = keyboardPx(win);
+    if (height > 0) typed = Platform.isIosApp && height <= 100;
+    else if (pressed) typed = true;
+    const next = deviceHands(Platform, typed, height);
+    if (hands.peek().form !== next.form || hands.peek().keyboard !== next.keyboard) hands.value = next;
+  };
+  const steps = new WeakMap<Window, () => void>();
   const host: Host = {
+    hands,
+    back(win, step) {
+      steps.set(win, step);
+      const end = whenActive(app, around.clock, win, () => joinBack(app, win, PopoverSuggest, () => steps.get(activeWindow)?.()));
+      return () => { steps.delete(win); end(); };
+    },
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
+    pageWarning: signal(null),
+    *notes() {
+      const pending = [app.vault.getRoot().children.values()];
+      while (pending.length) {
+        const next = pending.at(-1)!.next();
+        if (next.done) { pending.pop(); continue; }
+        const file = next.value;
+        if (file instanceof TFolder) {
+          if (canRegisterPath(file.path)) pending.push(file.children.values());
+        } else if (file instanceof TFile && file.extension.toLowerCase() === "md" && canRegisterPath(file.path)) {
+          const also = parseFrontMatterAliases(app.metadataCache.getFileCache(file)?.frontmatter);
+          yield {
+            get path() { return app.vault.getFileByPath(file.path) === file ? file.path : ""; },
+            changed: file.stat.mtime, ...(also?.length && { also }),
+          };
+        }
+      }
+    },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
     keep: {
@@ -47,12 +86,21 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
     front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
+    clearDrawers(win) {
+      if (win.document.body.classList.contains("is-sidebar-web-view")) return;
+      if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;
+      for (const split of [app.workspace.leftSplit, app.workspace.rightSplit]) {
+        if (split && !split.collapsed) split.collapse();
+      }
+    },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
   };
+  watchInput(host, win, () => update(true));
+  for (const type of ["resize", "keyboardDidShow", "keyboardDidHide", "focus"]) life.on(win as EventTarget, type, () => update(false));
   return host;
 }
 
@@ -61,12 +109,12 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
  * that comes forward because another one was closed gets no focus event, and Obsidian names it only after it has told of the closing.
  * The window of its settings closes without telling: until the scope stands, a key pressed in our window goes to `take` directly.
  */
-function whenActive(app: App, clock: Clock, win: Win, start: () => End, take: (event: KeyboardEvent) => boolean): End {
+function whenActive(app: App, clock: Clock, win: Win, start: () => End, take?: (event: KeyboardEvent) => boolean): End {
   if (activeWindow === win) return start();
   let end: End | null = null, waits: End | null = null;
   const key = (event: KeyboardEvent) => {
     if (activeWindow === win) begin();
-    if (!take(event)) return;
+    if (!take?.(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };

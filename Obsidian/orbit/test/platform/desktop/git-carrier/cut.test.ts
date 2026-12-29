@@ -6,11 +6,64 @@ import { test } from "node:test";
 import { shared, type Side } from "./two.ts";
 
 const file = join(import.meta.dirname, "killed.ts");
-const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1) => new Promise<string | null>((resolve, reject) => {
-  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth)], { stdio: ["ignore", "ignore", "inherit"] });
+const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1, pane = "") => new Promise<string | null>((resolve, reject) => {
+  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth), pane], { stdio: ["ignore", "ignore", "inherit"] });
   child.once("error", reject);
   child.once("exit", (_, signal) => resolve(signal));
 });
+
+for (const [pane, step] of [["closed", "displaced"], ["open", "installed"], ["typing", "written"], ["composing", "brought"]] as const) {
+  test("Pages survives a kill at " + step + " with the note " + pane, { tags: ["sync.delivery-status"], skip: process.platform === "win32" }, async t => {
+    const old = "one\n\ntwo\n", next = "one\n\ntwo from Ann\n";
+    const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    await a.write("Plan.md", next);
+    await a.now();
+    assert.equal(await killed(b, step, 1, pane), "SIGKILL");
+    assert.equal(await b.read("Plan.md"), step === "installed" ? next : step === "displaced" ? null : old);
+    const again = await s.open("B");
+    assert.equal((await again.now()).phase, "settled");
+    assert.equal(await again.read("Plan.md"), next);
+    assert.equal(await s.there("Plan.md"), next.trimEnd());
+    assert.equal(await again.git("status", "--porcelain"), "");
+  });
+}
+
+test("a kill after moving a note and before receiving its changed text resumes at the new name", { tags: ["document.pulled-renames"], skip: process.platform === "win32" }, async t => {
+  const old = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n", next = old + "six\n";
+  const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.stop();
+  await a.remove("Plan.md");
+  await a.write("Moved.md", next);
+  await a.now();
+  assert.equal(await killed(b, "renamed"), "SIGKILL");
+  assert.equal(await b.read("Moved.md"), old);
+  const again = await s.open("B", { async carriedMoves() { return assert.fail("move already landed"); } });
+  assert.equal((await again.now()).phase, "settled");
+  assert.equal(await again.read("Plan.md"), null);
+  assert.equal(await again.read("Moved.md"), next);
+  assert.equal(await s.there("Moved.md"), next.trimEnd());
+  assert.equal(await again.git("status", "--porcelain"), "");
+});
+
+for (const boundary of ["planned", "displaced", "installed", "indexed"]) {
+  test("restart recovers a kill at " + boundary + " without a person intervening", { tags: ["git.interrupted-pull", "sync.exact-commit"], skip: process.platform === "win32" }, async t => {
+    const s = await shared(t, { "work.txt": "base" }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    await a.write("work.txt", "peer");
+    await a.now();
+    assert.equal(await killed(b, boundary), "SIGKILL");
+    if (boundary === "indexed") { await a.write("next.txt", "later"); await a.now(); }
+    const again = await s.open("B");
+    assert.equal((await again.now()).phase, "settled");
+    assert.equal(await again.read("work.txt"), "peer");
+    assert.equal(await again.git("status", "--porcelain"), "");
+    assert.equal(await again.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  });
+}
 
 for (const step of ["displaced", "landed", "pushed"] as const) {
   test("an edit made after a kill at " + step + " survives reopening", { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
@@ -26,7 +79,9 @@ for (const step of ["displaced", "landed", "pushed"] as const) {
     const state = await again.now();
     assert.equal(await again.read("work.txt"), "later edit");
     if (step === "displaced") {
-      assert.equal(state.phase, "stopped");
+      assert.equal(state.phase, "settled");
+      assert.equal(again.carrier.place("work.txt")?.why, "uncertain");
+      assert.ok((await readdir(again.root)).some(name => name.includes("Orbit kept")));
       assert.equal(await s.there("work.txt"), "first edit");
     } else {
       assert.equal(state.phase, "settled");

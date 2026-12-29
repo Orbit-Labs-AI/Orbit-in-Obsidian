@@ -1,0 +1,47 @@
+{"old":"discuss/dashboard.active-folders","to":"metrics.active-folders"}
+{"old":"discuss/dashboard.agent-writing","to":"metrics.agent-writing"}
+{"old":"discuss/dashboard.attachments","to":"metrics.attachments"}
+{"old":"discuss/dashboard.bulk-writing","to":"metrics.bulk-writing"}
+{"old":"discuss/dashboard.chart-table","to":"metrics.chart-table"}
+{"old":"discuss/dashboard.collaboration","to":"metrics.collaboration"}
+{"old":"discuss/dashboard.comment-count","to":"metrics.comment-count"}
+{"old":"discuss/dashboard.commits","to":"metrics.commits"}
+{"old":"discuss/dashboard.completed","to":"metrics.completed"}
+{"old":"discuss/dashboard.daily","to":"metrics.daily"}
+{"old":"discuss/dashboard.day-focus","to":"metrics.day-focus"}
+{"old":"discuss/dashboard.decisions","to":"metrics.decisions"}
+{"old":"discuss/dashboard.folder-links","to":"metrics.folder-links"}
+{"old":"discuss/dashboard.heatmap","to":"metrics.heatmap"}
+{"old":"discuss/dashboard.hours","to":"metrics.hours","why":"Keep individual active hours private and default to team aggregates under Advanced."}
+{"old":"discuss/dashboard.keywords","to":"metrics.keywords"}
+{"old":"discuss/dashboard.layout","to":"metrics.layout"}
+{"old":"discuss/dashboard.member-scope","to":"metrics.member-scope"}
+{"old":"discuss/dashboard.notification-count","to":"metrics.notification-count"}
+{"old":"discuss/dashboard.outside-words","to":"metrics.outside-words"}
+{"old":"discuss/dashboard.overview","to":"metrics.overview"}
+{"old":"discuss/dashboard.pages","to":"metrics.pages"}
+{"old":"discuss/dashboard.personal-changes","to":"metrics.personal-changes"}
+{"old":"discuss/dashboard.personal-reviews","to":"metrics.personal-reviews"}
+{"old":"discuss/dashboard.ranking","to":"metrics.ranking","why":"Keep member comparison under authorized advanced views rather than exposing an activity leaderboard by default."}
+{"old":"discuss/dashboard.score","to":"metrics.score"}
+{"old":"discuss/dashboard.score-breakdown","to":"metrics.score"}
+{"old":"discuss/dashboard.sources","to":"metrics.sources"}
+{"old":"discuss/dashboard.statistics","to":"metrics.statistics"}
+{"old":"discuss/dashboard.trend","to":"metrics.trend"}
+{"old":"discuss/dashboard.words","to":"metrics.words"}
+{"old":"discuss/metrics.agent-read","to":"metrics.agent-read"}
+{"old":"discuss/metrics.attribution","to":"metrics.sources"}
+{"old":"discuss/metrics.cache-invalidation","to":"metrics.incremental"}
+{"old":"discuss/metrics.daily-score","to":"metrics.daily-score"}
+{"old":"discuss/metrics.git-word-delta","to":"metrics.git-word-delta"}
+{"old":"discuss/metrics.heat-history","to":"metrics.heatmap"}
+{"old":"discuss/metrics.incremental","to":"metrics.incremental"}
+{"old":"discuss/metrics.keywords","to":"metrics.keywords"}
+{"old":"discuss/metrics.partial-results","to":"metrics.partial-results"}
+{"old":"discuss/metrics.period-score","to":"metrics.period-score"}
+{"old":"discuss/metrics.personal-score","to":"metrics.personal-score"}
+{"old":"discuss/metrics.personal-word-delta","to":"metrics.personal-word-delta"}
+{"old":"discuss/metrics.score-population","to":"metrics.score-population"}
+{"old":"discuss/metrics.team-facts","to":"metrics.team-facts"}
+{"old":"identity/dashboard.member-insights","to":"metrics.ranking","why":"Keep member comparison under authorized advanced views rather than exposing an activity leaderboard by default."}
+{"old":"kernel/metrics.bridge-stats","to":"metrics.agent-read"}

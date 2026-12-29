@@ -10,6 +10,31 @@ function orbitTempDirs(): string[] {
 }
 
 describe("desktop PDF backend resource hygiene", () => {
+  it("gives Word the same window, last folder and overwrite guards as PDF and proposes portable names", { tags: ["export.word", "export.pdf-batch"] }, async () => {
+    const choices: Record<string, unknown>[] = [];
+    const owner = {};
+    const electron = {
+      remote: {
+        getCurrentWindow: () => owner,
+        dialog: {
+          async showSaveDialog(window: unknown, options: Record<string, unknown>) {
+            assert.ok(window === owner);
+            choices.push(options);
+            return { canceled: false, filePath: String(options.defaultPath) };
+          },
+        },
+      },
+    };
+    const desktop = createDesktopPdfBackend({ loadElectron: async () => electron as unknown as typeof import("electron") });
+    const missing = path.join(os.tmpdir(), "orbit-no-such-folder");
+    assert.equal(await desktop.pickSavePath("CON", missing, "docx"), "_CON.docx");
+    assert.equal(await desktop.pickSavePath("a. ", os.tmpdir()), path.join(os.tmpdir(), "a.pdf"));
+    assert.equal(await desktop.pickSavePath("Notes.DOCX", missing, "docx"), "Notes.DOCX");
+    assert.deepEqual(choices[0]?.filters, [{ name: "Word", extensions: ["docx"] }]);
+    assert.deepEqual(choices[1]?.filters, [{ name: "PDF", extensions: ["pdf"] }]);
+    for (const choice of choices) assert.deepEqual(choice.properties, ["showOverwriteConfirmation", "createDirectory"]);
+  });
+
   it("removes temp folders, IPC listeners, timers and closes the hidden window on success, failure, timeout and mid-print close", async () => {
     const beforeDirs = new Set(orbitTempDirs());
     const newDirs = () => orbitTempDirs().filter(name => !beforeDirs.has(name));

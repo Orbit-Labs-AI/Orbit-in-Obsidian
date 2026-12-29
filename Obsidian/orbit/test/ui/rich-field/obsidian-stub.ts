@@ -1,8 +1,15 @@
 import { registerHooks } from "node:module";
+import { StateField } from "@codemirror/state";
+
+const STUB_KEY = Symbol.for("orbit.obsidianStubFields");
+(globalThis as Record<symbol, unknown>)[STUB_KEY] = {
+  editorInfoField: StateField.define<unknown>({ create: () => ({ file: null }), update: value => value }),
+  editorLivePreviewField: StateField.define<boolean>({ create: () => true, update: value => value }),
+};
 
 let installed = false;
 
-const OBSIDIAN_STUB_SOURCE = `
+export const OBSIDIAN_STUB_SOURCE = `
 export class Component {
   _loaded = false;
   _cleanups = [];
@@ -46,6 +53,12 @@ export class Notice {
     Notice.messages.push(this.message);
   }
 }
+export class PopoverSuggest {
+  scope = new Scope();
+  constructor(app) { this.app = app; }
+  open() { this.app.keymap.pushScope(this.scope); }
+  close() { this.app.keymap.popScope(this.scope); }
+}
 export class Scope {
   parent;
   keys = [];
@@ -60,6 +73,8 @@ export class Scope {
     if (at >= 0) this.keys.splice(at, 1);
   }
 }
+export function parseFrontMatterAliases(frontmatter) { return frontmatter?.aliases ?? null; }
+export class TFolder { children = []; }
 export class TFile {
   vault;
   path;
@@ -78,14 +93,33 @@ export class TFile {
     this.basename = dot >= 0 ? this.name.slice(0, dot) : this.name;
   }
 }
+const __fields = globalThis[Symbol.for("orbit.obsidianStubFields")];
+export const editorInfoField = __fields.editorInfoField;
+export const editorLivePreviewField = __fields.editorLivePreviewField;
+export class MarkdownView {
+  file = null;
+  editor = null;
+  containerEl = null;
+  getMode() { return "source"; }
+}
 export class EditorSuggest {
   app;
   scope = new Scope();
   suggestEl = { nodeType: 1, ownerDocument: null, prepend() {} };
-  suggestions = { values: [], selectedItem: 0 };
-  constructor(app) { this.app = app; }
+  suggestions = {
+    values: [],
+    selectedItem: 0,
+    setSuggestions(values) {
+      this.values = [...values];
+      this.selectedItem = 0;
+    },
+    setSelectedItem(index) {
+      this.selectedItem = index;
+    },
+  };
+  constructor(app) { this.app = app; this.isOpen = false; }
   setInstructions() {}
-  close() {}
+  close() { this.isOpen = false; }
 }
 export class FuzzySuggestModal {
   app;
@@ -111,7 +145,7 @@ export function parseLinktext(linktext) {
   if (hash < 0) return { path: String(linktext), subpath: "" };
   return { path: String(linktext).slice(0, hash), subpath: String(linktext).slice(hash) };
 }
-export const Platform = { isMacOS: process.platform === "darwin", isMobile: false };
+export const Platform = { isMacOS: process.platform === "darwin", isIosApp: false, isMobile: false, isPhone: false, isTablet: false };
 export const Keymap = {
   isModifier(event, mod) {
     if (mod === "Mod") return Boolean(event.metaKey || event.ctrlKey);
@@ -121,6 +155,13 @@ export const Keymap = {
     return Boolean(event && (event.metaKey || event.ctrlKey));
   },
 };
+export class MarkdownRenderChild extends Component {
+  containerEl;
+  constructor(containerEl) {
+    super();
+    this.containerEl = containerEl;
+  }
+}
 export const MarkdownRenderer = {
   async render() {},
 };
@@ -134,6 +175,7 @@ export const MarkdownPreviewRenderer = {
 };
 export function htmlToMarkdown(html) { return String(html); }
 export function setIcon() {}
+export function getIcon() { return null; }
 export function prepareFuzzySearch(query) {
   const needle = String(query).toLowerCase();
   return text => {

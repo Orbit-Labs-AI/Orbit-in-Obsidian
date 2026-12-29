@@ -3,70 +3,54 @@
     display: grid;
   }
 
-  .orbit-disclosure-head {
+  .orbit-disclosure-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 4px 12px;
-  }
-
-  .orbit-disclosure-head > .orbit-unfolding-action {
-    margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
-  }
-
-  @media (hover: none) {
-    .orbit-disclosure-head > .orbit-unfolding-action {
-      margin-inline-end: 0;
-    }
-  }
-
-  .orbit-disclosure-heading {
-    font: inherit;
-  }
-
-  .orbit-disclosure-title {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 6px;
+    gap: 0 20px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -8px;
-    padding: 3px 8px;
+  }
+
+  .orbit-disclosure-word {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: calc(100% + 16px);
+    min-block-size: var(--orbit-target);
+    margin-inline: -8px;
+    padding: 3px 4px 3px 8px;
     border-radius: var(--orbit-round);
-    font-weight: 600;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
     line-height: 1.5;
+    text-align: start;
     cursor: pointer;
   }
 
-  .orbit-disclosure-title:hover {
+  .orbit-disclosure-says {
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-disclosure-word:is(:hover, [data-open]) {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-disclosure-word:hover {
     background: var(--orbit-near);
   }
 
-  .orbit-disclosure-title > .orbit-chip {
-    margin-inline-start: 8px;
-    font-weight: 400;
-  }
-
-  .orbit-disclosure-sign {
-    display: flex;
-    color: var(--orbit-soft);
+  .orbit-disclosure-word > .orbit-icon {
+    font-size: 0.875em;
     transition: rotate var(--orbit-quick);
   }
 
-  .orbit-disclosure[data-open] .orbit-disclosure-sign {
+  .orbit-disclosure-word[data-open] > .orbit-icon {
     rotate: 90deg;
-  }
-
-  .orbit-disclosure-note {
-    max-inline-size: 44em;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
   }
 
   .orbit-disclosure-body {
     display: grid;
-    padding-block: 10px 4px;
+    padding-block: 6px 4px;
     animation: orbit-come var(--orbit-quick);
   }
 }

@@ -21,9 +21,9 @@ export default implement(taskPart, context => {
   if (context.setting("page") === "yes") keepPage(context, { path: "Tasks.md", of: tasks, write: async rows => taskPage(rows, await context.texts(tasks, rows.filter(task => task.body.length).map(task => task.id), "body")) });
   return {
   operations: {
-    createTask: { do(tx, { people, ...values }) {
+    createTask: { do(tx, { people, private: mine = false, ...values }) {
       if (values.parent) tx.need(tasks, values.parent);
-      return { id: tx.create(tasks, { ...values, status: "open", people: people ?? [] }) };
+      return { id: tx.create(tasks, { ...values, status: "open", people: people ?? [] }, { private: mine }) };
     } },
     changeTask: { do(tx, { id, people, waitsFor, ...patch }) {
       const before = tx.need(tasks, id);
@@ -47,8 +47,8 @@ export default implement(taskPart, context => {
       if (tx.need(tasks, id).status !== "done") throw new Refusal("invalid", "only finished work can be accepted");
       tx.change(tasks, id, { accepted: tx.by.person });
     } },
-    takeOverTasks: { do(tx, { id, by, at, previous, ...values }) {
-      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", ...((by || at) && { made: { ...(by && { by: { person: by } }), ...(at && { at }) } }), ...(previous && { previous }), values });
+    takeOverTasks: { do(tx, { id, by, at, previous, private: mine = false, ...values }) {
+      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", ...((by || at) && { made: { ...(by && { by: { person: by } }), ...(at && { at }) } }), ...(previous && { previous }), values }, undefined, mine);
       return { taken: Number(result === "taken") };
     } },
     findTasks: { do(tx, { words, status, most = 100 }) {

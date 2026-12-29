@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { collection, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { each, flag, key, maybe, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
-import { decode, open, type Device } from "./adapter.ts";
+import { decode, logRoot, open, type Device } from "./adapter.ts";
 import { Disk, hash, turn, type File } from "./disk.ts";
 
 const note = collection({ id: "judge.notes", feature: "judge.write", key: { key: key("note") },
@@ -54,7 +54,7 @@ test("what arrives while records are being read from the log is in the records",
   const c = await open(4, { disk: phone.disk.fork() }, false);
   let go = () => {}, held = false;
   const gate = new Promise<void>(resolve => { go = resolve; });
-  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith("log/" + phone.id)) { held = true; await gate; } };
+  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith(logRoot + phone.id)) { held = true; await gate; } };
   const loading = c.loadTasks();
   await until(() => held);
   for (const [path, body] of [...laptop.files(), ...colleague.files()]) c.disk.data.set(path, body);
@@ -70,13 +70,29 @@ test("what arrives while records are being read from the log is in the records",
   assert.deepEqual([titles(c), titles(restarted)], [titles(fresh), titles(fresh)]);
 });
 
-test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", async () => {
+test("an unlisted local log stays named while unreadable and clears on recovery", { tags: ["store.late-files"] }, async () => {
+  const a = await open(1);
+  await a.create("one");
+  const two = await a.create("two");
+  await a.save();
+  const disk = a.disk.fork(), list = disk.list.bind(disk), path = a.file(two.act!)[0]!;
+  disk.list = async folder => (await list(folder)).filter(name => name !== path);
+  disk.hook = (kind, file) => { if (kind === "read" && file === path) throw new Error("EACCES"); };
+  const b = await open(3, { disk, local: a.local.fork() });
+  assert.deepEqual(titles(b), ["one", "two"]);
+  assert.ok(b.store.log.unread.has(path));
+  delete disk.hook;
+  await b.status();
+  assert.ok(!b.store.log.unread.has(path));
+});
+
+test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
   await a.create("two");
   const c = await open(2, { disk: a.disk.fork() }, false);
   let failed = false;
-  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith("log/")) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
+  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith(logRoot)) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
   await c.loadTasks();
   const named = c.store.log.unread.size;
   await c.receive();
@@ -177,7 +193,7 @@ test("a call that was cancelled before it was written is not reported as missing
   const a = await open(1), stop = new AbortController();
   let go = () => {};
   const gate = new Promise<void>(resolve => { go = resolve; });
-  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith("log/")) await gate; };
+  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith(logRoot)) await gate; };
   const first = a.create("one");
   await until(() => a.store.log.waiting === 1);
   await turn();

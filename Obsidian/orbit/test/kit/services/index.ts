@@ -1,6 +1,6 @@
 import { offer, type Clock, type Module, type Orbit, type Service, type Setup, files } from "../../../src/kernel/index.ts";
-import { createLeavingController, createSignalBridge, type LeavingController, type SignalBridge } from "../../../src/platform/services/index.ts";
-import { clipboard, net, printing, processes, saveAs, secrets, surroundings, workers, type Surroundings } from "../../../src/contracts/services.ts";
+import { createLeavingController, createPrivateFiles, createSignalBridge, type LeavingController, type SignalBridge } from "../../../src/platform/services/index.ts";
+import { clipboard, net, printing, privateFiles, processes, saveAs, secrets, surroundings, workers, type Surroundings } from "../../../src/contracts/services.ts";
 import { createFakeClipboard, createFakePrinting, createFakeSaveAs, type FakeClipboard, type FakePrinting, type FakeSaveAs } from "./capabilities.ts";
 import { MemoryFiles } from "./files.ts";
 import { createFakeNet, type FakeNet } from "./net.ts";
@@ -11,13 +11,14 @@ import { createFakeWorkers, type FakeWorkers } from "./workers.ts";
 
 export * from "./files.ts";
 export * from "./surroundings.ts";
+export * from "./themes.ts";
 export * from "./net.ts";
 export * from "./secrets.ts";
 export * from "./processes.ts";
 export * from "./workers.ts";
 export * from "./capabilities.ts";
 
-export type ServiceKey = "files" | "surroundings" | "net" | "secrets" | "processes" | "workers" | "clipboard" | "saveAs" | "printing";
+export type ServiceKey = "files" | "surroundings" | "net" | "secrets" | "processes" | "workers" | "clipboard" | "saveAs" | "printing" | "privateFiles";
 
 export interface TestServicesKit {
   readonly bridge: SignalBridge;
@@ -104,6 +105,7 @@ export function createTestServices(options: {
   if (!omit.has("clipboard")) entries.push(offer(clipboard, fakeClipboard.service));
   if (!omit.has("saveAs")) entries.push(offer(saveAs, fakeSaveAs.service));
   if (!omit.has("printing")) entries.push(offer(printing, fakePrinting.service));
+  if (!omit.has("privateFiles")) entries.push(offer(privateFiles, createPrivateFiles(() => attachedOrbit?.store)));
 
   return {
     bridge,

@@ -110,11 +110,11 @@ Agent 绝不能自作主张写这条批准，也不能为了让检查通过而�
 
 ## 统一插件的发布草稿
 
-只有维护者指定已有标签并手动触发时，[草稿工作流](../.github/workflows/draft-release.yml)才会运行。合并不会触发它，它也不会创建或移动标签。默认分支和带标签的提交中都须有这份工作流。标签就是 `orbit` 清单里的版本号，不加前缀。开发版标签应指向 `next` 第一父提交链上的提交，正式版标签须指向 `main` 上的合并提交。
+只有维护者指定已有标签并手动触发时，[草稿工作流](../.github/workflows/draft-release.yml)才会运行。合并不会触发它，它也不会创建或移动标签。默认分支和带标签的提交中都须有这份工作流。标签格式为 `orbit-v<version>`，其中 `<version>` 与 `orbit` 清单里的版本号一致。开发版标签应指向 `next` 第一父提交链上的提交，正式版标签须指向 `main` 上的合并提交。
 
-在本地核对标签后，运行 `gh workflow run draft-release.yml --ref "$TAG"`。只读构建任务核对标签，按锁文件安装依赖且不执行安装脚本，检查类型、模块边界和预算，然后运行 `npm run build -- --out bundle`。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" bundle` 预先执行相同的保护检查。只接受 `main.js`、`manifest.json` 和可选的 `styles.css`。
+在本地核对标签后，运行 `gh workflow run draft-release.yml --ref "$TAG"`。只读构建任务核对标签，按锁文件安装依赖且不执行安装脚本，检查类型、模块边界和预算，将插件构建到工作树之外的临时目录，运行 `node Obsidian/installer/package-release.mjs --edition orbit --label "$VERSION" --from "$BUILD_DIR" --out "$RELEASE_DIR"` 打包发布文件，再用 `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"` 核验打包目录。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"` 预先执行相同的保护检查。只接受完整的打包发布文件集：`main.js`、`manifest.json`、`styles.css`、`orbit-<version>.zip`、四个安装程序（`install.sh`、`install.ps1`、`Install-Orbit.command`、`Install-Orbit.cmd`）、两份安装程序压缩包（`orbit-installer-macos-linux.zip`、`orbit-installer-windows.zip`）、`release.json` 和 `SHA256SUMS`。
 
-[GitHub 构建证明](https://github.com/actions/attest/tree/v4.2.2#usage)适用于公开仓库，私有仓库则需要 Enterprise Cloud。仓库仍为免费套餐下的私有仓库时，工作流在验证后停止，不生成草稿。公开后，由单独的任务生成文件证明，只有标签仍指向同一提交时才创建草稿。手工发布前请检查每个文件，用 `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` 核实来源，补全双语发布说明。
+[GitHub 构建证明](https://github.com/actions/attest/tree/v4.2.2#usage)适用于公开仓库，私有仓库则需要 Enterprise Cloud。仓库仍为免费套餐下的私有仓库时，工作流在验证后停止，不生成草稿。公开后，由单独的任务在生成文件证明前和创建草稿前分别确认 `refs/tags/$TAG` 仍指向同一提交。手工发布前请检查每个文件，用 `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` 核实来源，补全双语发布说明。
 
 ## 手工发布
 

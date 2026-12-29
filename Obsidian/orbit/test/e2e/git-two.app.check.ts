@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -27,8 +27,115 @@ async function reads(app: OrbitAppSession, thread: string, comment: string, word
     if (!(await call(app, "comment.open", { thread, comment }).catch(() => null))) return false;
     return app.host.eval((words: string) => document.body.innerText.includes(words), words);
   });
-  const picture = await app.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
-  if (process.env.ORBIT_E2E_SHOTS) await writeFile(join(process.env.ORBIT_E2E_SHOTS, app.name + ".png"), picture.data, "base64");
+  await picture(app);
+}
+
+async function picture(app: OrbitAppSession, name = app.name) {
+  if (!process.env.ORBIT_E2E_SHOTS) return;
+  const image = await app.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+  await writeFile(join(process.env.ORBIT_E2E_SHOTS, name + ".png"), image.data, "base64");
+}
+
+async function sync(app: OrbitAppSession) {
+  return until(app.name + " completes a round", async () => (await call(app, "sync.now", {})).phase === "settled");
+}
+
+async function write(app: OrbitAppSession, path: string, text: string | null) {
+  await app.host.eval(async (path: string, text: string | null) => {
+    const { vault } = (window as any).app, file = vault.getFileByPath(path);
+    if (text === null) await vault.delete(file);
+    else if (file) await vault.modify(file, text);
+    else await vault.create(path, text);
+  }, path, text);
+}
+
+async function read(app: OrbitAppSession, name: string, expected: string) {
+  return until(app.name + " sees " + name + ": " + expected, async () => app.host.eval(async (path: string, text: string) => {
+    const { vault } = (window as any).app, file = vault.getFileByPath(path);
+    return !!file && await vault.read(file) === text;
+  }, name, expected));
+}
+
+async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
+  const path = "Page.md";
+  await sync(ben);
+  await read(ben, path, "from Ann\n");
+  await ben.host.eval(async (path: string) => {
+    const { vault, workspace } = (window as any).app;
+    await workspace.getLeaf("tab").openFile(vault.getFileByPath(path), { active: true, state: { mode: "source" } });
+  }, path);
+  await Promise.all([write(ann, path, "Ann changed the open page.\n"), write(ben, "Other.md", "Ben writes here.\n")]);
+  await sync(ann);
+  await sync(ben);
+  await sync(ann);
+  await read(ann, "Other.md", "Ben writes here.\n");
+  await read(ben, path, "Ann changed the open page.\n");
+  await until("the open editor has Ann’s new words", () => ben.host.eval((path: string) => {
+    const leaves = (window as any).app.workspace.getLeavesOfType("markdown");
+    return leaves.some((leaf: any) => leaf.view.file?.path === path && leaf.view.editor?.getValue() === "Ann changed the open page.\n");
+  }, path));
+  const kept = await ben.host.eval(async (path: string) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const inspect = async (name: string, input = {}) => (await orbit.me.call(orbit.named("guard." + name), input, { press: orbit.press() })).out;
+    const copies = (await inspect("list-versions")).versions.filter((v: any) => v.path === path && v.reason === "carrier");
+    return { count: copies.length, text: copies.length ? (await inspect("show-version", { id: copies[0].id })).text : null };
+  }, path);
+  assert.deepEqual(kept, { count: 1, text: "from Ann\n" });
+  said("different notes crossed; the open editor changed and the guard has the exact previous words");
+  await picture(ben, "open");
+  const cursor = await ben.host.eval(async (path: string) => {
+    const { workspace } = (window as any).app;
+    const { view } = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === path);
+    const { editor } = view;
+    editor.setCursor({ line: 0, ch: 0 });
+    editor.replaceSelection("Ben typed. ");
+    await view.save();
+    view.containerEl.dataset.beforeRename = "same";
+    return editor.getCursor();
+  }, path);
+  await sync(ben);
+  await sync(ann);
+  const typed = "Ben typed. Ann changed the open page.\n", moved = "Renamed.md";
+  await read(ann, path, typed);
+  await ann.host.eval(async (from: string, to: string) => {
+    const { vault } = (window as any).app;
+    await vault.rename(vault.getFileByPath(from), to);
+  }, path, moved);
+  await sync(ann);
+  await sync(ben);
+  await read(ben, moved, typed);
+  const following = await ben.host.eval((to: string) => {
+    const { workspace } = (window as any).app;
+    const view = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === to)?.view;
+    if (!view) return null;
+    const before = view.editor.getCursor();
+    view.editor.undo();
+    return { same: view.containerEl.dataset.beforeRename, before, after: view.editor.getValue() };
+  }, moved);
+  assert.deepEqual(following, { same: "same", before: cursor, after: "Ann changed the open page.\n" });
+  said("the renamed tab kept its cursor and undo");
+  await picture(ben, "renamed");
+  await Promise.all([write(ann, "Both.md", "Together.\n"), write(ann, "Stay.md", "Before deletion.\n")]);
+  await sync(ann);
+  await sync(ben);
+  await read(ben, "Both.md", "Together.\n");
+  await read(ben, "Stay.md", "Before deletion.\n");
+  await rm(join(tmp, "Ben.git"));
+  await Promise.all([write(ben, "Both.md", "Ben’s version.\n"), write(ben, "Stay.md", "Ben kept writing.\n"), write(ben, "Offline.md", "Ben offline.\n")]);
+  assert.equal((await call(ben, "sync.now", {})).phase, "offline");
+  await Promise.all([write(ann, "Both.md", "Ann’s version.\n"), write(ann, "Stay.md", null)]);
+  await sync(ann);
+  await symlink(server, join(tmp, "Ben.git"), "junction");
+  await sync(ben);
+  await sync(ann);
+  await read(ann, "Offline.md", "Ben offline.\n");
+  await read(ann, "Stay.md", "Ben kept writing.\n");
+  await read(ben, "Stay.md", "Ben kept writing.\n");
+  await read(ann, "Both.md", "Ann’s version.\n");
+  await read(ben, "Both.md", "Ben’s version.\n");
+  assert.equal(await git(server, "show", "main:Both.md"), "Ann’s version.");
+  assert.equal((await call(ben, "sync.status", { file: "Both.md" })).file.at, "held-back");
+  said("after reconnecting, both versions survived, the edit won over deletion and the other note arrived");
 }
 
 async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
@@ -52,8 +159,10 @@ try {
   const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
     const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
     apps.push(app);
+    const road = join(tmp, name + ".git");
+    await symlink(server, road, "junction");
     await git(app.vault, "init", "-q", "-b", "main");
-    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
+    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
     await git(app.vault, "fetch", "-q", "origin");
     await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
     await app.launch({ enableOrbit: true });
@@ -90,10 +199,7 @@ try {
   said("Ann reads the answer");
   await writeFile(join(ann.vault, "Page.md"), "from Ann\n");
   await until("the page is elsewhere", async () => (await call(ann, "sync.status", { file: "Page.md" }).catch(() => null))?.file?.at === "elsewhere");
-  await call(ben, "sync.now", {});
-  const waits = await call(ben, "sync.status", { file: "Page.md" });
-  assert.equal(waits.file.at, "held-back");
-  said("a page goes out by itself; at Ben's it waits: " + waits.file.says.en);
+  await notes(ann, ben);
   assert.equal((await git(server, "ls-tree", "-r", "--name-only", "main")).split("\n").some(name => name.startsWith(".obsidian") || name.includes("private")), false);
   for (const app of [ann, ben]) assert.deepEqual(app.host.consoleErrors.filter((one: string) => /orbit/i.test(one)), []);
   said("done");

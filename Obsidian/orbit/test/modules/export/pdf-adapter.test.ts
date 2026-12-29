@@ -58,15 +58,16 @@ export class TFolder {
   isRoot() { return this.path === "" || this.path === "/"; }
 }
 state.TFolder = TFolder;
-export function debounce(fn) { return Object.assign((...a) => fn(...a), { cancel() {} }); }
 export function getFrontMatterInfo() { return { exists: false, frontmatter: "" }; }
-export function getLanguage() { return state.language; }
+export function getLanguage() { return "en"; }
 export async function loadPdfJs() { return {}; }
 export function parseLinktext(text) { return { path: text, subpath: "" }; }
 export function parseYaml() { return null; }
 export function requireApiVersion() { return true; }
 export function setIcon() {}
-export function setTooltip() {}
+export async function loadMathJax() {}
+export async function finishRenderMath() {}
+export function renderMath() { return {}; }
 `;
 
 const state: MockObsidianControl = {
@@ -92,8 +93,8 @@ const hooks = registerHooks({
   },
 });
 
+const { createObsidianWordAdapter } = await import("../../../src/platform/word-adapter.ts");
 const adapterMod = await import("../../../src/platform/export-adapter.ts");
-const { DEFAULT_SETTINGS } = await import("../../../src/modules/export/pdf/settings.ts");
 const { ExportPdfModule } = await import("../../../src/modules/export/pdf/module.ts");
 
 function createFakePlugin(opts: {
@@ -102,6 +103,7 @@ function createFakePlugin(opts: {
   plugins?: Record<string, { settings?: { language?: string } }>;
   failBackupWrite?: boolean;
   failDataWrite?: boolean;
+  readErrors?: Record<string, (Error | null)[]>;
 } = {}) {
   const disk = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(opts.files ?? {})) {
@@ -116,10 +118,19 @@ function createFakePlugin(opts: {
   const cleanups: (() => void)[] = [];
 
   const vaultAdapter = {
+    async list(dir: string) {
+      const prefix = dir === "/" ? "" : dir + "/";
+      return { files: [...disk.keys()].filter(key => key.startsWith(prefix)), folders: [] };
+    },
     async exists(p: string): Promise<boolean> {
       return disk.has(p);
     },
     async read(p: string): Promise<string> {
+      const queued = opts.readErrors?.[p];
+      if (queued?.length) {
+        const next = queued.shift();
+        if (next) throw next;
+      }
       const bytes = disk.get(p);
       if (!bytes) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       return new TextDecoder().decode(bytes);
@@ -151,6 +162,7 @@ function createFakePlugin(opts: {
       vault: {
         configDir: ".obsidian",
         adapter: vaultAdapter,
+        createBinary: (name: string, data: ArrayBuffer) => vaultAdapter.writeBinary(name, data),
         getName: () => "TestVault",
         getConfig: () => undefined,
         getAbstractFileByPath: (p: string) => noteMap.get(p) ?? null,
@@ -187,126 +199,96 @@ function createFakePlugin(opts: {
   return { plugin: plugin as unknown as Plugin, disk, writtenPaths, cleanups, noteMap };
 }
 
-const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = DEFAULT_SETTINGS;
+describe("createObsidianExportAdapter over a vault: old files, patch and notes", () => {
+  it("does not replace a case twin or create a Windows device name when the phone saves Word", { tags: ["export.word"] }, async () => {
+    const { plugin } = createFakePlugin({ files: { "Exports/RÉSUMÉ.docx": "old", "Exports/_CON.docx": "old" } });
+    const adapter = createObsidianWordAdapter(plugin);
+    const bytes = new Uint8Array([1, 2, 3]);
+    assert.equal(await adapter.saveWordToVault("Résumé. ", bytes, "Exports"), "Exports/Résumé 2.docx");
+    assert.equal(await adapter.saveWordToVault("CON.docx", bytes, "Exports"), "Exports/_CON 2.docx");
+    assert.equal(await adapter.saveWordToVault("lpt9.report", bytes), "_lpt9.report.docx");
+    assert.equal(await plugin.app.vault.adapter.read("Exports/_CON.docx"), "old");
+    assert.deepEqual(new Uint8Array(await plugin.app.vault.adapter.readBinary("Exports/_CON 2.docx")), bytes);
+  });
 
-describe("createObsidianExportAdapter real vault, language, recovery, patch, and TFile handling", () => {
-  it("resolves English from obsidian.getLanguage() and moment.locale() without any stored language choice", () => {
-    const prevWin = globalThis.window;
-    const prevMoment = (globalThis as Record<string, unknown>).moment;
+  it("reads what the old plugin and this plugin's own file say, the newer one first, and writes neither", { tags: ["export.pdf-replace"] }, async () => {
+    const { plugin, writtenPaths } = createFakePlugin({
+      files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ replaceBuiltin: false, pageSize: "Letter", customCss: "h1{color:red}" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) },
+    });
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), { replaceBuiltin: false, pageSize: "A5", customCss: "h1{color:red}" });
+    assert.deepEqual(writtenPaths, []);
+  });
+
+  it("does not let a damaged file hide a good one", async () => {
+    const { error } = console;
+    console.error = () => {};
     try {
-      (globalThis as Record<string, unknown>).window = {
-        localStorage: { getItem: () => null },
-        open: () => null,
-      };
-      (globalThis as Record<string, unknown>).moment = Object.assign(() => ({ format: () => "" }), { locale: () => "en" });
-      const { plugin } = createFakePlugin();
-      const adapter: ExportHostAdapter = adapterMod.createObsidianExportAdapter(plugin);
-
-      state.language = "en";
-      assert.equal(adapter.getLanguage(), "en");
-
-      state.language = "";
-      assert.equal(adapter.getLanguage(), "en");
-
-      (globalThis as Record<string, unknown>).moment = Object.assign(() => ({ format: () => "" }), { locale: () => "" });
-      assert.equal(adapter.getLanguage(), "zh-CN");
-
-      const { plugin: prefPlugin } = createFakePlugin({ plugins: { orbit: { settings: { language: "en" } } } });
-      assert.equal(adapterMod.createObsidianExportAdapter(prefPlugin).getLanguage(), "en");
-    } finally {
-      (globalThis as Record<string, unknown>).window = prevWin;
-      (globalThis as Record<string, unknown>).moment = prevMoment;
-    }
+      const badOwn = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false }), ".obsidian/plugins/orbit/data.json": "{ not valid" } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badOwn.plugin).readOldChoices(), { pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false });
+      const badLegacy = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": "{ not valid", ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badLegacy.plugin).readOldChoices(), { pageSize: "A5" });
+      const nonObjectSection = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: "broken" }) } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(nonObjectSection.plugin).readOldChoices(), { pageSize: "Letter" });
+    } finally { console.error = error; }
   });
 
-  it("reads legacy orbit-pdf/data.json through the vault adapter without writing back to it", async () => {
-    const legacyRaw = JSON.stringify({ pageSize: "Letter", scale: 85, customCss: "h1{color:red}", openAfterExport: false });
-    const { plugin, disk, writtenPaths } = createFakePlugin({
-      files: { ".obsidian/plugins/orbit-pdf/data.json": legacyRaw },
+  it("does not let an invalid field in the newer file hide a valid field in orbit-pdf", async () => {
+    const { plugin } = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({
+          replaceBuiltin: false,
+          customCss: "p{color:red}",
+          pageSize: "Letter",
+          scale: 85,
+          margin: "narrow",
+          landscape: false,
+          unknownKey: 42,
+        }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({
+          exportPdf: {
+            replaceBuiltin: "no",
+            customCss: false,
+            pageSize: "Huge",
+            scale: "wide",
+            margin: 99,
+            landscape: true,
+            extra: 1,
+          },
+        }),
+      },
     });
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
-    const loaded = await adapter.loadSettings();
-    assert.equal(loaded.state, "ok");
-    assert.equal(loaded.data?.pageSize, "Letter");
-    assert.equal(loaded.data?.scale, 85);
-    assert.equal(loaded.data?.customCss, "h1{color:red}");
-    assert.equal(loaded.data?.openAfterExport, false);
-
-    await adapter.saveSettings({ ...memory, pageSize: "A5" });
-    assert.equal(new TextDecoder().decode(disk.get(".obsidian/plugins/orbit-pdf/data.json")!), legacyRaw);
-    assert.equal(writtenPaths.some(p => p.includes("orbit-pdf")), false);
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), {
+      replaceBuiltin: false,
+      customCss: "p{color:red}",
+      pageSize: "Letter",
+      scale: 85,
+      margin: "narrow",
+      landscape: true,
+    });
   });
 
-  it("finds the two old choices in either file, also after another device has written the memory of the dialog", async () => {
-    const legacyRaw = JSON.stringify({ replaceBuiltin: false, customCss: "h1{color:red}" });
-    const { plugin, disk } = createFakePlugin({
-      files: { ".obsidian/plugins/orbit-pdf/data.json": legacyRaw, ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5", customCss: "p{color:blue}" } }) },
+  it("rejects a temporary read failure so a later read can recover, while treating ENOENT as missing", async () => {
+    const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    const { plugin } = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter", scale: 85 }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }),
+      },
+      readErrors: { ".obsidian/plugins/orbit/data.json": [busy] },
     });
     const adapter = adapterMod.createObsidianExportAdapter(plugin);
-    const pick = async () => { const { replaceBuiltin, customCss } = await adapter.readOldChoices(); return { replaceBuiltin, customCss }; };
-    assert.deepEqual(await pick(), { replaceBuiltin: false, customCss: "p{color:blue}" });
-    await adapter.saveSettings({ ...memory, pageSize: "A3" });
-    assert.deepEqual(await pick(), { replaceBuiltin: false, customCss: "p{color:blue}" });
-    const stored = JSON.parse(new TextDecoder().decode(disk.get(".obsidian/plugins/orbit/data.json")!)).exportPdf;
-    assert.deepEqual([stored.pageSize, stored.customCss, "replaceBuiltin" in stored], ["A3", "p{color:blue}", false]);
-  });
+    await assert.rejects(() => adapter.readOldChoices(), error => error === busy);
+    assert.deepEqual(await adapter.readOldChoices(), { pageSize: "A5", scale: 85 });
 
-  it("notifies once for a damaged data.json, keeps one hash-named copy across repeated clicks, and repairs on next save", async () => {
-    state.notices.length = 0;
-    state.language = "en";
-    const broken = "{ not valid json";
-    const { plugin, disk } = createFakePlugin({
-      files: { ".obsidian/plugins/orbit/data.json": broken },
+    const vanished = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    const race = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }),
+      },
+      readErrors: { ".obsidian/plugins/orbit/data.json": [vanished] },
     });
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
-
-    const first = await adapter.loadSettings();
-    assert.equal(first.state, "unreadable");
-    assert.equal(state.notices.length, 1);
-    assert.equal(state.notices[0]!.timeout, 0);
-    assert.match(state.notices[0]!.message, /cannot be read/);
-    assert.match(state.notices[0]!.message, /data.unreadable-[0-9a-f]{12}.json/);
-
-    const backupsAfterLoad = Array.from(disk.keys()).filter(k => k.includes("data.unreadable-"));
-    assert.equal(backupsAfterLoad.length, 1);
-    assert.equal(new TextDecoder().decode(disk.get(backupsAfterLoad[0]!)!), broken);
-
-    const second = await adapter.loadSettings();
-    assert.equal(second.state, "unreadable");
-    assert.equal(state.notices.length, 1);
-    assert.equal(Array.from(disk.keys()).filter(k => k.includes("data.unreadable-")).length, 1);
-
-    const outcome = await adapter.saveSettings({ ...memory, landscape: true });
-    assert.equal(outcome, "ok");
-    assert.equal(Array.from(disk.keys()).filter(k => k.includes("data.unreadable-")).length, 1);
-    const repaired = JSON.parse(new TextDecoder().decode(disk.get(".obsidian/plugins/orbit/data.json")!));
-    assert.equal(repaired.exportPdf.landscape, true);
-
-    const outcome2 = await adapter.saveSettings({ ...memory, landscape: false });
-    assert.equal(outcome2, "ok");
-    assert.equal(Array.from(disk.keys()).filter(k => k.includes("data.unreadable-")).length, 1);
-  });
-
-  it("refuses to overwrite a damaged data.json when no backup copy can be kept", async () => {
-    state.notices.length = 0;
-    state.language = "en";
-    const broken = "{ broken again";
-    const { plugin, disk } = createFakePlugin({
-      files: { ".obsidian/plugins/orbit/data.json": broken },
-      failBackupWrite: true,
-    });
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
-
-    const loaded = await adapter.loadSettings();
-    assert.equal(loaded.state, "unreadable");
-    assert.equal(state.notices.length, 1);
-    assert.match(state.notices[0]!.message, /could not be copied/);
-
-    await assert.rejects(
-      () => adapter.saveSettings({ ...memory, pageSize: "A3" }),
-      /no copy of it could be kept/,
-    );
-    assert.equal(new TextDecoder().decode(disk.get(".obsidian/plugins/orbit/data.json")!), broken);
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(race.plugin).readOldChoices(), { pageSize: "Letter" });
   });
 
   it("restores MarkdownView.prototype.printToPdf to the exact original function when unpatched", () => {
@@ -336,17 +318,12 @@ describe("createObsidianExportAdapter real vault, language, recovery, patch, and
     const mdFile = noteMap.get("Notes/One.md")!;
     const pngFile = noteMap.get("Notes/pic.png")!;
 
-    assert.deepEqual(adapter.resolveNote?.(mdFile), {
-      kind: "note",
-      path: "Notes/One.md",
-      basename: "One",
-      extension: "md",
-    });
-    assert.equal(adapter.resolveNote?.(pngFile), null);
+    assert.deepEqual([adapter.getNoteByPath(mdFile.path)?.basename, adapter.getNoteByPath(pngFile.path)], ["One", null]);
 
     const written = new Map<string, Uint8Array>();
     const mod = new ExportPdfModule({
       ...adapter,
+      getLanguage: () => "en",
       availability: () => ({ available: true }),
       desktop: async () => ({
         zlib: { inflate: b => b, deflate: b => b },
@@ -355,13 +332,10 @@ describe("createObsidianExportAdapter real vault, language, recovery, patch, and
         pickFolder: async () => null,
         openPath() {},
         writeFile: async (p, bytes) => { written.set(p, bytes); },
-        listDirNames: async () => [],
-        isAbsolutePath: () => true,
-        normalizePath: p => p,
-        joinPath: (...parts) => parts.join("/"),
+        folder: async () => { throw new Error("unused"); },
         dirnamePath: p => p,
       }),
-    });
+    }, { read: () => null, write: async () => {} });
     mod.setDocumentFactory((files, title) => ({
       files,
       title,

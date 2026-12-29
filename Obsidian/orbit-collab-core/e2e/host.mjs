@@ -1,5 +1,5 @@
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
+import { writeFile, mkdir, rm, open as openFile, readFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,7 @@ export const VEIL_WAIT_MS = 4000;
 export const VEIL_POLL_MS = 40;
 const HIDDEN = VISIBLE ? [] : ['-j'];
 const BINARY = process.platform === 'darwin' ? path.join(OBSIDIAN_APP, 'Contents/MacOS/Obsidian') : (process.env.ORBIT_E2E_OBSIDIAN_BIN || 'obsidian');
+const obsidianBinary = () => process.platform === 'darwin' ? BINARY : (process.env.ORBIT_E2E_OBSIDIAN_BIN || BINARY);
 export const PROCESS_POLL_MS = 250;
 export const LAUNCH_WAIT_MS = 30000;
 export const DEVTOOLS_WAIT_MS = 30000;
@@ -28,6 +29,20 @@ export const ESCAPE_PRESSES = 3;
 export const PS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 export const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
 const PS_ARGS = Object.freeze(['-axo', 'pid=,ppid=,time=,rss=,command=']);
+const WINDOWS_PROCESS_SCRIPT = [
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+  '$rows = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object {',
+  '  [pscustomobject]@{',
+  '    pid = [int]$_.ProcessId',
+  '    ppid = [int]$_.ParentProcessId',
+  '    cpuSeconds = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 10000000.0',
+  '    rssBytes = [int64]$_.WorkingSetSize',
+  '    command = [string]$_.CommandLine',
+  '  }',
+  '})',
+  "if ($rows.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $rows -Compress }",
+].join('\n');
+export const WINDOWS_PS_ARGS = Object.freeze(['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PROCESS_SCRIPT, 'utf16le').toString('base64')]);
 const PROCESS_ROW = /^(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/;
 const OVERLAYS = '.modal-container, .menu, .suggestion-container, .orbit-ui-popover, .orbit-ui-overlay';
 const KIT_OVERLAYS_KEY = 'orbit.overlays.v1';
@@ -36,7 +51,7 @@ const runAsync = promisify(execFile);
 const VEIL_MAIN = `(() => {
   if (globalThis.__orbitE2eVeil) return true;
   const { app, BrowserWindow } = process.mainModule.require('electron');
-  const hide = () => { try { if (!app.isHidden()) app.hide(); } catch {} };
+  const hide = () => { try { if (typeof app.isHidden === 'function' && !app.isHidden()) app.hide(); } catch {} };
   const veil = win => { try { win.setOpacity(0); win.setIgnoreMouseEvents(true); win.on('show', hide); } catch {} };
   BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;
   BrowserWindow.prototype.focus = function () {};
@@ -152,20 +167,133 @@ export function parseProcessTable(text) {
     .map(([, pid, ppid, time, rss, command]) => ({ pid: Number(pid), ppid: Number(ppid), cpuSeconds: cpuSecondsOf(time), rssBytes: Number(rss) * 1024, command }));
 }
 
-export function ownsProcess(command, userdata) {
-  const marker = `--user-data-dir=${userdata}`;
-  for (let index = command.indexOf(marker); index >= 0; index = command.indexOf(marker, index + 1)) {
-    const next = command[index + marker.length];
-    if (next === undefined || /\s/.test(next)) return true;
+export function parseWindowsProcessTable(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return [];
+  let parsed;
+  try { parsed = JSON.parse(trimmed); } catch { return []; }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const rows = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const pid = Number(item.pid), ppid = Number(item.ppid);
+    const command = typeof item.command === 'string' ? item.command : '';
+    if (!Number.isInteger(pid) || pid <= 0 || !command) continue;
+    rows.push({
+      pid,
+      ppid: Number.isInteger(ppid) && ppid >= 0 ? ppid : 0,
+      cpuSeconds: Number.isFinite(Number(item.cpuSeconds)) ? Number(item.cpuSeconds) : 0,
+      rssBytes: Number.isFinite(Number(item.rssBytes)) ? Number(item.rssBytes) : 0,
+      command,
+    });
+  }
+  return rows;
+}
+
+function normalizeForPlatform(value, platform) {
+  const text = String(value);
+  return platform === 'win32' ? text.replaceAll('/', '\\').toLowerCase() : text;
+}
+
+export function ownsProcess(command, userdata, platform = process.platform) {
+  const text = normalizeForPlatform(command, platform);
+  const target = normalizeForPlatform(userdata, platform);
+  const prefix = '--user-data-dir=';
+  for (let index = text.indexOf(prefix); index >= 0; index = text.indexOf(prefix, index + 1)) {
+    const quotedWhole = index > 0 && text[index - 1] === '"';
+    let valueStart = index + prefix.length;
+    const quotedValue = text[valueStart] === '"';
+    if (quotedValue) valueStart += 1;
+    if (!text.startsWith(target, valueStart)) continue;
+    const after = valueStart + target.length;
+    const next = text[after];
+    if (quotedWhole || quotedValue) {
+      if (next === '"' && (text[after + 1] === undefined || /\s/.test(text[after + 1]))) return true;
+    } else if (next === undefined || /\s/.test(next)) {
+      return true;
+    }
   }
   return false;
 }
 
-export function mainProcessOf(rows, userdata, binary = BINARY) {
-  return rows.find(row => ownsProcess(row.command, userdata) && row.command.startsWith(binary) && !/--type=/.test(row.command)) || null;
+function matchesBinary(command, binary, platform = process.platform) {
+  const raw = String(command).trimStart();
+  const normBin = normalizeForPlatform(String(binary).replace(/^"|"$/g, ''), platform);
+  const normCmd = normalizeForPlatform(raw, platform);
+  if (normCmd.startsWith('"')) {
+    const closing = normCmd.indexOf('"', 1);
+    return closing > 1 && normCmd.slice(1, closing) === normBin;
+  }
+  if (platform === 'win32') {
+    if (!normCmd.startsWith(normBin)) return false;
+    const next = normCmd[normBin.length];
+    return next === undefined || /\s/.test(next);
+  }
+  return normCmd.startsWith(normBin);
+}
+
+export function mainProcessOf(rows, userdata, binary = obsidianBinary(), platform = process.platform) {
+  return rows.find(row => ownsProcess(row.command, userdata, platform) && matchesBinary(row.command, binary, platform) && !/--type=/.test(row.command)) || null;
+}
+
+export function launchArgs({ userdata, port, platform = process.platform }) {
+  const args = [];
+  if (platform === 'darwin') args.push('-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES');
+  args.push(`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`);
+  if (platform !== 'win32') args.push('--use-mock-keychain');
+  args.push(
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-background-timer-throttling',
+    `--host-resolver-rules=${OFFLINE_RULES}`,
+  );
+  return args;
+}
+
+export function taskkillArgs(pid, { force = false, tree = true } = {}) {
+  const args = ['/PID', String(pid)];
+  if (tree) args.push('/T');
+  if (force) args.push('/F');
+  return args;
+}
+
+export async function stopProcess(pid, { force = false, tree = true, platform = process.platform, exec = runAsync, kill = process.kill } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (platform === 'win32') {
+    try {
+      await exec('taskkill.exe', taskkillArgs(pid, { force, tree }), { windowsHide: true });
+      return;
+    } catch {
+      if (force) {
+        try { kill(pid); } catch {}
+      }
+      return;
+    }
+  }
+  try { kill(pid, force ? 'SIGKILL' : 'SIGTERM'); } catch {}
+}
+
+export function stopProcessSync(pid, { force = true, tree = true, platform = process.platform, execSync = execFileSync, kill = process.kill } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (platform === 'win32') {
+    try {
+      execSync('taskkill.exe', taskkillArgs(pid, { force, tree }), { stdio: 'ignore', windowsHide: true });
+      return;
+    } catch {
+      if (force) {
+        try { kill(pid); } catch {}
+      }
+      return;
+    }
+  }
+  try { kill(pid, force ? 'SIGKILL' : 'SIGTERM'); } catch {}
 }
 
 export async function listProcesses() {
+  if (process.platform === 'win32') {
+    const { stdout } = await runAsync('powershell.exe', WINDOWS_PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true });
+    return parseWindowsProcessTable(stdout);
+  }
   const { stdout } = await runAsync('ps', PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES });
   return parseProcessTable(stdout);
 }
@@ -188,14 +316,28 @@ export async function profileProcesses(userdata, sampler = processes) {
 
 export function profilePids(userdata) {
   let out = '';
-  try { out = execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES }); } catch { return []; }
+  try {
+    if (process.platform === 'win32') {
+      out = execFileSync('powershell.exe', WINDOWS_PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true });
+      return parseWindowsProcessTable(out).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid).map(row => row.pid);
+    }
+    out = execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES });
+  } catch { return []; }
   return parseProcessTable(out).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid).map(row => row.pid);
 }
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = pid => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error?.code === 'EPERM'; }
+};
 
 const live = new Set();
 function emergencyKill() {
-  for (const host of live) for (const pid of profilePids(host.device.userdata)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+  for (const host of live) {
+    const pids = new Set(profilePids(host.device.userdata));
+    if (host.pid > 0) pids.add(host.pid);
+    for (const pid of pids) stopProcessSync(pid, { force: true, tree: true });
+  }
 }
 process.once('exit', emergencyKill);
 let interruptHandler = null;
@@ -239,23 +381,42 @@ export class Host {
     if (await portOpen(port)) throw new Error(`Port ${port} is already in use; refusing to start ${this.name}.`);
     if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
-    const args = ['-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES', `--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
-      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', `--host-resolver-rules=${OFFLINE_RULES}`];
+    const args = launchArgs({ userdata, port });
+    const binary = obsidianBinary();
     live.add(this);
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
+    let spawnError = null;
     if (process.platform === 'darwin') {
       execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args], { env: environmentWithoutGit() });
     } else {
+      const env = { ...environmentWithoutGit(), HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' };
+      if (process.platform === 'win32') {
+        const roaming = path.join(home, 'AppData', 'Roaming');
+        const local = path.join(home, 'AppData', 'Local');
+        await mkdir(roaming, { recursive: true });
+        await mkdir(local, { recursive: true });
+        env.APPDATA = roaming;
+        env.LOCALAPPDATA = local;
+      }
       const out = await openFile(log, 'a');
-      const child = spawn(BINARY, args, { env: { ...environmentWithoutGit(), HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
-      child.unref();
+      try {
+        const child = spawn(binary, args, { env, detached: true, windowsHide: !VISIBLE, stdio: ['ignore', out.fd, out.fd] });
+        child.once('error', error => { spawnError = error; });
+        child.unref();
+      } finally {
+        await out.close();
+      }
     }
     for (const end = Date.now() + LAUNCH_WAIT_MS; !this.pid && Date.now() < end;) {
-      this.pid = mainProcessOf(await processes.sample(), userdata)?.pid || 0;
+      if (spawnError) throw new Error(`${this.name}: could not spawn ${binary}: ${spawnError.message}`);
+      this.pid = mainProcessOf(await processes.sample(), userdata, binary)?.pid || 0;
       if (!this.pid) await sleep(PROCESS_POLL_MS);
     }
-    if (!this.pid) throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log}).`);
+    if (!this.pid) {
+      const tail = (await readFile(log, 'utf8').catch(() => '')).trim().slice(-1200);
+      throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log})${tail ? `: ${tail}` : '.'}`);
+    }
     const version = await this.devtoolsVersion();
     if (earlyAttach) this.early = await this.attachEarly(version.webSocketDebuggerUrl);
     const prepared = await this.prepareFirstWindow();
@@ -301,21 +462,25 @@ export class Host {
     };
   }
   async targets() { return (await fetch(`http://127.0.0.1:${this.device.port}/json`)).json(); }
-  async attach(target) {
+  async attach(target, { native = false } = {}) {
     this.cdp?.close();
     this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
-    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
-    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     this.cdp.on('Runtime.exceptionThrown', params => this.consoleErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'exception'));
     this.cdp.on('Runtime.consoleAPICalled', params => { if (params.type === 'error') this.consoleErrors.push(params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 500)); });
+    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
+    if (native) return;
+    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     await this.raw(this.documentScript);
+  }
+  async vaultTarget() {
+    const vaultName = path.basename(this.device.vault);
+    return (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName) && /^app:\/\/obsidian\.md\/index\.html(?:[?#]|$)/.test(t.url));
   }
   async openVault() {
     const vaultName = path.basename(this.device.vault);
-    const vaultTarget = async () => (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName)) || null;
     let target = null;
-    for (const end = Date.now() + (this.early ? LAUNCH_WAIT_MS : 0); !target && Date.now() < end;) { target = await vaultTarget(); if (!target) await sleep(PROCESS_POLL_MS); }
+    for (const end = Date.now() + (this.early ? LAUNCH_WAIT_MS : 0); !target && Date.now() < end;) { target = await this.vaultTarget(); if (!target) await sleep(PROCESS_POLL_MS); }
     if (!target) {
       let starter = null;
       for (let i = 0; i < 80 && !starter; i++) { starter = (await this.targets()).find(t => t.type === 'page'); if (!starter) await sleep(250); }
@@ -326,7 +491,7 @@ export class Host {
         catch (error) { if (!/closed/.test(error.message)) throw error; }
         cdp.close();
       }
-      for (let i = 0; i < 120 && !target; i++) { target = await vaultTarget(); if (!target) await sleep(250); }
+      for (let i = 0; i < 120 && !target; i++) { target = await this.vaultTarget(); if (!target) await sleep(250); }
     }
     if (!target) throw new Error(`${this.name}: the vault window did not open.`);
     await this.attach(target);
@@ -375,8 +540,7 @@ export class Host {
     return state;
   }
   async reattach() {
-    const vaultName = path.basename(this.device.vault);
-    const target = (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName));
+    const target = await this.vaultTarget();
     if (!target) throw new Error(`${this.name}: vault window not found`);
     await this.attach(target);
   }
@@ -516,8 +680,21 @@ export class Host {
     if (this.cdp && !this.cdp.closed) { this.cdp.send('Runtime.evaluate', { expression: quit }, 5000).catch(() => {}); report.how = 'app.quit'; }
     const gone = async () => !(await profileProcesses(userdata)).length && !(this.pid && alive(this.pid));
     const waitGone = async ms => { for (const end = Date.now() + ms; Date.now() < end;) { if (await gone()) return true; await sleep(PROCESS_POLL_MS); } return gone(); };
-    if (!await waitGone(QUIT_WAIT_MS)) { report.how = 'SIGTERM'; for (const row of await profileProcesses(userdata)) { try { process.kill(row.pid, 'SIGTERM'); } catch {} } await waitGone(SIGNAL_WAIT_MS); }
-    if (!await gone()) { report.how = 'SIGKILL'; for (const row of await profileProcesses(userdata)) { try { process.kill(row.pid, 'SIGKILL'); } catch {} } await waitGone(SIGNAL_WAIT_MS); }
+    const remainingPids = async () => {
+      const pids = new Set((await profileProcesses(userdata)).map(row => row.pid));
+      if (this.pid && alive(this.pid)) pids.add(this.pid);
+      return [...pids];
+    };
+    if (!await waitGone(QUIT_WAIT_MS)) {
+      report.how = process.platform === 'win32' ? 'taskkill' : 'SIGTERM';
+      for (const pid of await remainingPids()) await stopProcess(pid, { force: false, tree: true });
+      await waitGone(SIGNAL_WAIT_MS);
+    }
+    if (!await gone()) {
+      report.how = process.platform === 'win32' ? 'taskkill /F' : 'SIGKILL';
+      for (const pid of await remainingPids()) await stopProcess(pid, { force: true, tree: true });
+      await waitGone(SIGNAL_WAIT_MS);
+    }
     this.cdp?.close();
     report.gone = await gone();
     for (const end = Date.now() + PORT_CLOSE_WAIT_MS; Date.now() < end && await portOpen(port);) await sleep(PROCESS_POLL_MS);

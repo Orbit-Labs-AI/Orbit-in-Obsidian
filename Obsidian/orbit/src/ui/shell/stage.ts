@@ -7,8 +7,8 @@ import { mount, type Mounted } from "../mount.ts";
 import { EmptyState } from "../parts/empty-state/empty-state.ts";
 import { FailedState } from "../parts/failed-state/failed-state.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
-import { fill, type Words } from "../words.ts";
-import { absence, explain, pair, retry, type Absence } from "./absence.ts";
+import { fill, pair, type Words } from "../words.ts";
+import { absence, explain, retry, type Absence } from "./absence.ts";
 import type { Pressed } from "./press.ts";
 import { reasonOf } from "./refusal.ts";
 import type { AnyWay } from "./ways.ts";
@@ -65,13 +65,13 @@ export function taken(type: Type<unknown> | undefined, given: unknown): Taken {
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** What a saved layout still gives. What no longer fits stays in the layout; the surface opens without it, or is lost if it cannot. Layouts of dev.23 hold their fields bare, beside others that nobody reads now. */
-export function restored(type: Type<unknown> | undefined, state: unknown): { readonly kept: Readonly<Record<string, unknown>>; readonly input: unknown; readonly lost: boolean } {
-  const kept = isObject(state) ? state : {}, fields = type?.fields;
+export function restored(type: Type<unknown> | undefined, state: unknown): { readonly kept: Readonly<Record<string, unknown>>; readonly input: unknown; readonly lost: boolean; readonly look: string | undefined } {
+  const { look: key, ...kept } = isObject(state) ? state : {}, fields = type?.fields, look = typeof key === "string" ? key : undefined;
   const given = "input" in kept ? kept.input : fields ? Object.fromEntries(Object.entries(kept).filter(([name]) => Object.hasOwn(fields, name))) : kept;
   const found = taken(type, given);
-  if (found.ok) return { kept: found.value === undefined ? {} : { input: found.value }, input: found.value, lost: false };
+  if (found.ok) return { kept: found.value === undefined ? {} : { input: found.value }, input: found.value, lost: false, look };
   const without = taken(type, undefined);
-  return { kept, input: without.ok ? without.value : undefined, lost: !without.ok };
+  return { kept, input: without.ok ? without.value : undefined, lost: !without.ok, look };
 }
 
 export const giftKey = (what: Pick<Given, "kind" | "id">) => `${what.kind}:${what.id}`;

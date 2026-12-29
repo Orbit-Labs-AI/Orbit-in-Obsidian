@@ -3,11 +3,22 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    min-block-size: var(--orbit-target);
     gap: 4px 12px;
   }
 
   .orbit-action-row-end {
     display: flex;
-    margin-inline: auto -10px;
+    align-items: center;
+    gap: 4px 12px;
+    margin-inline-start: auto;
+  }
+
+  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:first-child {
+    margin-inline-start: 0;
+  }
+
+  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {
+    margin-inline-end: -10px;
   }
 }

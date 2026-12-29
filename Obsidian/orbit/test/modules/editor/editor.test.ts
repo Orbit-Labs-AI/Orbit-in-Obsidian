@@ -7,7 +7,10 @@ import {
   editorModule,
   editorStatus,
   fields,
+  focusPanel,
   listDrafts,
+  noteMarks,
+  notePanels,
   setDraft,
   triggers,
   type BoundFields,
@@ -23,7 +26,9 @@ import {
   collection,
   contract,
   give,
+  agentEntry,
   implement,
+  type Context,
   leaving,
   long,
   offer,
@@ -142,7 +147,7 @@ async function openDevice(
   return { device, orbit, fake };
 }
 
-test("editor.fields is one shared service across modules, binds life, and editor stays fixed on", async () => {
+test("editor.fields is one shared service across modules, binds life, and editor stays fixed on", { tags: ["editor.live-field", "editor.composer", "editor.live-field-fallback"] }, async () => {
   const world = new World(1);
   const { seen, talkProbe, workProbe, talkModule, workModule } = consumerPair();
   const { device, orbit, fake } = await openDevice(world, [editor, talkModule, workModule], { language: "en" });
@@ -312,29 +317,47 @@ test("two windows share one draft live and leaving flushes before pause elapses"
   await device.close();
 });
 
-test("words typed within the pause are there again after Orbit leaves, closes and opens", async () => {
-  const world = new World(31);
-  const first = consumerPair();
-  const { device, orbit, fake } = await openDevice(world, [editor, first.talkModule]);
-  await world.finish(orbit.me.call(first.talkProbe, {}));
-  const key: DraftKey = ["comment", "ada", "new", "last-words"];
-  const options: ComposerOptions = { label: "Comment", draft: key, send: async () => ({ done: true }) };
-  const box = first.seen.talk!(createFakeLife()).composer(fake.parent(), options);
-  await world.run(world.now + 20);
-  fake.typeIn(box, "Saved words");
-  await world.run(world.now + 100);
-  fake.typeIn(box, "Saved words and the last ones");
-  await world.finish(orbit.leaving());
-  await device.close();
+function refuseDraftWrites(device: Device, refuse: (attempt: number) => boolean) {
+  const write = device.local.write.bind(device.local);
+  let attempts = 0;
+  device.local.write = async (path, text) => {
+    if (path.includes("device.editor.drafts") && refuse(++attempts)) throw new Error("device full");
+    return write(path, text);
+  };
+  return () => attempts;
+}
 
-  const second = consumerPair();
-  const reopened = await openDevice(world, [editor, second.talkModule], { device });
-  await world.finish(reopened.orbit.me.call(second.talkProbe, {}));
-  const again = second.seen.talk!(createFakeLife()).composer(reopened.fake.parent(), options);
-  await world.run(world.now + 20);
-  assert.equal(again.field.text, "Saved words and the last ones");
-  await reopened.device.close();
-});
+for (const failure of ["none", "first", "middle", "last", "persistent"] as const) {
+  test(`editor.composer: leave and reopen within the typing pause, refused write: ${failure}`, { tags: ["editor.composer"] }, async () => {
+    const world = new World(31);
+    const first = consumerPair();
+    const { device, orbit, fake } = await openDevice(world, [editor, first.talkModule]);
+    await world.finish(orbit.me.call(first.talkProbe, {}));
+    const key: DraftKey = ["comment", "ada", "new", "last-words"];
+    const options: ComposerOptions = { label: "Comment", draft: key, send: async () => ({ done: true }) };
+    const box = first.seen.talk!(createFakeLife()).composer(fake.parent(), options);
+    await world.run(world.now + 20);
+    const fault = { none: 0, first: 1, middle: 2, last: 3, persistent: 3 }[failure];
+    const attempts = refuseDraftWrites(device, n => failure === "persistent" ? n >= fault : n === fault);
+    fake.typeIn(box, "Saved");
+    await world.run(world.now + 100);
+    fake.typeIn(box, "Saved words");
+    await world.run(world.now + 200);
+    fake.typeIn(box, "Saved words and the last ones");
+    await world.finish(orbit.leaving());
+    assert.equal(attempts(), { none: 3, first: 3, middle: 3, last: 4, persistent: 5 }[failure]);
+    assert.equal(orbit.problems.some(problem => problem.where === leaving.id), failure === "persistent");
+    await device.close();
+
+    const second = consumerPair();
+    const reopened = await openDevice(world, [editor, second.talkModule], { device });
+    await world.finish(reopened.orbit.me.call(second.talkProbe, {}));
+    const again = second.seen.talk!(createFakeLife()).composer(reopened.fake.parent(), options);
+    await world.run(world.now + 20);
+    assert.equal(again.field.text, failure === "persistent" ? "Saved words" : "Saved words and the last ones");
+    await reopened.device.close();
+  });
+}
 
 test("a stopped editor refuses to save or delete, so a field never calls unwritten words kept", async () => {
   const world = new World(32);
@@ -410,7 +433,16 @@ test("with 200 drafts kept, a new one takes the place of the longest unedited on
   const compose = (n: number) =>
     fieldsHere.composer(fake.parent(), { label: "Comment", draft: keyOf(n), send: async () => ({ done: true }) });
   compose(1);
+  const read = compose(2);
   await world.run(world.now + 20);
+  const replace = { draft: idOf(200), module: "comment", preview: "new", text: "new", replace: idOf(2) };
+  const expect = orbit.me.get(drafts, idOf(2))!.$.revision;
+  await assert.rejects(world.finish(orbit.me.call(setDraft, replace, { expect })), { code: "full" });
+  assert.equal(orbit.me.get(drafts, idOf(2))?.preview, "Draft 2");
+  const before = orbit.me.get(drafts, idOf(2))!.at;
+  read.unload();
+  await world.run(world.now + 20);
+  assert.equal(orbit.me.get(drafts, idOf(2))!.at, before, "looking at a draft is not an edit");
   fake.typeIn(compose(200), "Draft 200");
   await world.run(world.now + 400);
 
@@ -419,6 +451,44 @@ test("with 200 drafts kept, a new one takes the place of the longest unedited on
   assert.ok(orbit.me.get(drafts, idOf(1)), "the draft with the oldest edit is open and stays");
   assert.equal(orbit.me.get(drafts, idOf(2)), undefined, "the longest unedited closed draft makes room");
   assert.ok(orbit.me.get(drafts, idOf(200)));
+  await device.close();
+});
+
+test("editor.composer: replacement validates first and commits both drafts or neither", { tags: ["editor.composer"] }, async () => {
+  const world = new World(36);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const start = world.now;
+  const put = (n: number, text = "Draft " + n) =>
+    world.finish(fake.store().put({ key: ["comment", String(n)], text, at: new Date(start + n).toISOString() }));
+  for (let n = 0; n < 200; n++) await put(n);
+  const replace = JSON.stringify(["comment", "0"]);
+  const expect = orbit.me.get(drafts, replace)!.$.revision;
+  await put(0, "Edited again");
+  await assert.rejects(
+    world.finish(orbit.me.call(setDraft, { draft: "new", module: "comment", preview: "new", text: "new", replace }, { expect })),
+    { code: "changed" },
+  );
+  const changes: string[] = [];
+  orbit.me.on(draftChanged, event => { changes.push(event.kind); });
+  const attempts = refuseDraftWrites(device, n => n === 1);
+  await assert.rejects(put(200, "x".repeat(200_001)), /at most 200000/);
+  assert.equal(attempts(), 0);
+  await assert.rejects(put(200), /device full/);
+  assert.equal(changes.length, 0);
+  assert.equal([...orbit.me.all(drafts)].length, 200);
+  await device.close();
+  const reopened = await openDevice(world, [editor], { device });
+  const store = reopened.fake.store();
+  assert.equal((await world.finish(store.get(["comment", "0"])))?.text, "Edited again");
+  assert.equal(await world.finish(store.get(["comment", "200"])), undefined);
+  reopened.orbit.me.on(draftChanged, event => { changes.push(event.kind); });
+  const before = attempts();
+  await world.finish(store.put({ key: ["comment", "200"], text: "new", at: new Date(world.now).toISOString() }));
+  assert.equal(attempts() - before, 1, "both drafts change in one device write");
+  assert.deepEqual(changes, ["deleted", "saved"]);
+  assert.equal([...reopened.orbit.me.all(drafts)].length, 200);
+  assert.equal(await world.finish(store.get(["comment", "0"])), undefined);
+  assert.equal((await world.finish(store.get(["comment", "200"])))?.text, "new");
   await device.close();
 });
 
@@ -452,48 +522,144 @@ test("with 200 drafts kept and all of them open, a new field says that its words
   await device.close();
 });
 
-test("drafts older than 90 days are purged automatically while newer and open drafts stay", async () => {
-  const world = new World(4);
-  const { device, orbit } = await openDevice(world, [editor]);
-  const dayMs = 86_400_000;
-  const oldAt = new Date(world.now - 91 * dayMs).toISOString();
-  const freshAt = new Date(world.now - 10 * dayMs).toISOString();
+test("editor.composer: recording a send does not date an undated draft or expire it on restart", { tags: ["editor.composer"] }, async () => {
+  const world = new World(42);
+  const { device, fake } = await openDevice(world, [editor]);
+  const key: DraftKey = ["comment", "undated"];
+  await world.finish(fake.store().put({ key, text: "Old words", at: new Date(world.now).toISOString() }));
+  await device.close();
+  const path = "kernel/device.editor.drafts";
+  const file = JSON.parse(device.local.peek(path)!);
+  for (const row of file.rows) row[4] = row[4].filter(([field]: [string]) => field !== "at");
+  for (const stamp of file.stamps) delete stamp.at;
+  device.local.put(path, JSON.stringify(file));
 
-  await world.finish(
-    orbit.me.call(setDraft, {
-      draft: JSON.stringify(["comment", "old"]),
-      module: "comment",
-      parts: ["comment", "old"],
-      preview: "Ancient draft",
-      text: "Ancient draft",
-      at: oldAt,
-    }),
-  );
-  await world.finish(
-    orbit.me.call(setDraft, {
-      draft: JSON.stringify(["comment", "fresh"]),
-      module: "comment",
-      parts: ["comment", "fresh"],
-      preview: "Fresh draft",
-      text: "Fresh draft",
-      at: freshAt,
-    }),
-  );
-
+  const restored = await openDevice(world, [editor], { device });
+  const store = restored.fake.store();
+  const found = await world.finish(store.get(key));
+  assert.equal(found?.at, "");
+  await world.finish(store.put({ ...found!, sending: "offline" }));
   await device.close();
 
+  device.skew += 91 * 86_400_000;
   const reopened = await openDevice(world, [editor], { device });
   await world.run(world.now + 100);
+  const saved = await world.finish(reopened.fake.store().get(key));
+  assert.equal(saved?.text, "Old words");
+  assert.equal(saved?.sending, "offline");
+  assert.equal(saved?.at, "");
   const listed = await world.finish(reopened.orbit.me.call(listDrafts, {}));
-  assert.deepEqual(
-    listed.out.drafts.map(d => d.preview),
-    ["Fresh draft"],
-    "drafts older than 90 days are removed while fresh drafts remain",
-  );
+  assert.equal(listed.out.drafts[0]?.updatedAt, undefined);
+  await device.close();
+});
+
+test("editor.composer: a draft that was on its way when the app was killed is back with its picks, its base and the agreed send", { tags: ["editor.composer", "store.drafts"] }, async () => {
+  const world = new World(46);
+  const { device, fake } = await openDevice(world, [editor]);
+  const key: DraftKey = ["comment", "ada", "killed"], at = new Date(world.now).toISOString();
+  const pick = { id: "p1", trigger: "mention.name", value: "agent:AlphainO", text: "@AlphainO", from: 6, to: 15 };
+  const draft = { key, text: "Hello @AlphainO, 看一下", at, picks: [pick], base: { text: "Hello", revision: "r1" }, sending: "send-1", question: "agreed" as const };
+  await world.finish(fake.store().put(draft));
+  void fake.store().put({ ...draft, text: draft.text + " and this" }).catch(() => {});
+  await world.run(world.now + 1);
+  device.cut("killed");
+  const reopened = await openDevice(world, [editor], { device });
+  const back = await world.finish(reopened.fake.store().get(key));
+  assert.ok([draft.text, draft.text + " and this"].includes(back!.text), "one of the two, whole");
+  assert.deepEqual({ ...back, text: "" }, { ...draft, text: "" });
   await reopened.device.close();
 });
 
-test("contributed editor.trigger items are registered eagerly and removed when their module switches off", async () => {
+const DAY = 86_400_000;
+const previews = async (world: World, orbit: Orbit) =>
+  (await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.map(draft => draft.preview).sort();
+const daysOfUse = async (world: World, device: Device, days: number) => {
+  for (let day = 0; day < days; day++) {
+    device.skew += DAY;
+    device.wake();
+    await world.run(world.now + 50);
+  }
+};
+
+test("editor.composer: a closed draft goes after 90 days of use without a change, an open or edited one stays", { tags: ["editor.composer"] }, async () => {
+  const world = new World(4);
+  const { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const write = (name: string, text: string) =>
+    world.finish(fake.store().put({ key: ["comment", name], text, at: new Date(world.now + device.skew).toISOString() }));
+  await write("old", "Old words");
+  await write("edited", "First words");
+  const box = seen.talk!(createFakeLife()).composer(fake.parent(), { label: "Comment", draft: ["comment", "open"], send: async () => ({ done: true }) });
+  await world.run(world.now + 20);
+  fake.typeIn(box, "Open words");
+
+  await daysOfUse(world, device, 60);
+  await write("edited", "Newer words");
+  await daysOfUse(world, device, 25);
+  assert.deepEqual(await previews(world, orbit), ["Newer words", "Old words", "Open words"]);
+  await daysOfUse(world, device, 10);
+  assert.deepEqual(await previews(world, orbit), ["Newer words", "Open words"]);
+  await device.close();
+});
+
+test("editor.composer: a clock that jumps removes no draft, whether it is put right again or stays wrong", { tags: ["editor.composer"] }, async () => {
+  const world = new World(44);
+  const { device, fake } = await openDevice(world, [editor]);
+  await world.finish(fake.store().put({ key: ["comment", "words"], text: "Words of today", at: new Date(world.now).toISOString() }));
+  await device.close();
+  const start = async () => {
+    const opened = await openDevice(world, [editor], { device });
+    await world.run(world.now + 100);
+    device.wake();
+    await world.run(world.now + 100);
+    const left = await previews(world, opened.orbit);
+    await opened.device.close();
+    return left;
+  };
+
+  device.skew += 91 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "the first start after the jump");
+  assert.deepEqual(await start(), ["Words of today"], "and the next on the same wrong day");
+  device.skew += 3 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "also when the clock stays wrong");
+  device.skew -= 94 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "and when it is put right");
+
+  device.skew -= 2500 * DAY;
+  const early = await openDevice(world, [editor], { device });
+  await world.finish(early.fake.store().put({ key: ["comment", "early"], text: "Written before the clock was set", at: new Date(world.now + device.skew).toISOString() }));
+  await early.device.close();
+  device.skew += 2500 * DAY;
+  assert.deepEqual(await start(), ["Words of today", "Written before the clock was set"]);
+});
+
+test("editor.composer: words saved while old drafts are cleared out stay, and a field never opens on words that are going", { tags: ["editor.composer"] }, async () => {
+  const world = new World(45);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const put = (name: string, text: string, days = 0) =>
+    fake.store().put({ key: ["comment", name], text, at: new Date(world.now + device.skew - days * DAY).toISOString() });
+  for (const name of ["before", "during", "opened"]) await world.finish(put(name, "Due: " + name, 200));
+  await daysOfUse(world, device, 89);
+  assert.deepEqual(await previews(world, orbit), ["Due: before", "Due: during", "Due: opened"]);
+
+  const write = device.local.write.bind(device.local);
+  let during: Promise<unknown[]> | undefined;
+  device.local.write = async (path, text) => {
+    if (path.includes("device.editor.drafts") && !text.includes("Due: opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
+    return write(path, text);
+  };
+  const before = put("before", "Typed just before");
+  await daysOfUse(world, device, 1);
+  await world.finish(before);
+  assert.ok(during, "the old drafts were cleared out");
+  const [, opened] = await world.finish(during);
+  assert.equal(opened, undefined, "the field opens empty, as the disk is");
+  assert.deepEqual(await previews(world, orbit), ["Typed during it", "Typed just before"]);
+  await device.close();
+});
+
+test("contributed editor.trigger items are registered eagerly and removed when their module switches off", { tags: ["editor.insert-menu"] }, async () => {
   const world = new World(5);
   const mentionTrigger = give(triggers, {
     id: "mention.at",
@@ -550,7 +716,7 @@ test("editor module is fixed and stays on when switchModule attempts to disable 
   assert.equal(orbit.problems.length, 0, "no shutdown errors in kernel after switchModule");
 });
 
-test("editor.delete-draft deletes an existing draft and refuses missing", async () => {
+test("editor.delete-draft deletes an existing draft and refuses missing", { tags: ["editor.find-drafts"] }, async () => {
   const world = new World(6);
   const { device, orbit } = await openDevice(world, [editor]);
   const draftId = JSON.stringify(["comment", "del-1"]);
@@ -787,3 +953,131 @@ test("drafts keep a real multi-field kernel revision, long vault-path draft key 
   life.end();
   await device.close();
 });
+
+/** A device on which runs of agents may list drafts and nothing else. */
+async function openWithRuns(world: World, more: readonly Module[] = []) {
+  const agents = contract({ id: "agent", name: { zh: "智能体", en: "Agent" }, uses: [agentEntry] });
+  let context: Context | undefined;
+  const opened = await openDevice(world, [editor, ...more, { of: agents, load: async () => ({ default: implement(agents, given => { context = given; return {}; }) }) }]);
+  await world.finish(opened.orbit.part("agent").start());
+  await world.finish(opened.orbit.part("editor").start());
+  const run = (id: string) => context!.use(agentEntry).open({ from: opened.orbit.me, agent: { id }, signal: new AbortController().signal,
+    bounds: ({ operation }) => operation === listDrafts ? { yes: true } : { yes: false, code: "not-allowed", says: { zh: "不可", en: "No" } } });
+  return { ...opened, run };
+}
+
+test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"] }, async () => {
+  const world = new World(36), { device, orbit, fake, run } = await openWithRuns(world);
+  const [ao, bo] = [run("ao"), run("bo")];
+  for (let wait = 0; wait < 40; wait++) {
+    const key: DraftKey = ["comment", "ada", "n" + wait], reads = [ao.call(listDrafts, {}), bo.call(listDrafts, {})];
+    const saved = (async () => { for (let i = 0; i < wait; i++) await null; await fake.store().put({ key, text: "Draft " + wait, at: new Date(world.now).toISOString() }); })();
+    await world.finish(Promise.all([...reads, saved]));
+    assert.ok(orbit.me.get(drafts, JSON.stringify(key)), "after " + wait + " steps");
+  }
+  await device.close();
+});
+
+test("editor.composer: what a person types while a run of an agent is at work in the editor is on the disk", { tags: ["editor.composer"] }, async () => {
+  const world = new World(47), { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake, run } = await openWithRuns(world, [talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const box = seen.talk!(createFakeLife()).composer(fake.parent(), { label: "Comment", draft: ["comment", "ada", "typed"], send: async () => ({ done: true }) });
+  await world.run(world.now + 20);
+  const agent = run("ao");
+  for (let wait = 0; wait < 40; wait++) {
+    const listing = agent.call(listDrafts, {}), words = `Typed ${wait} steps into the run`;
+    for (let i = 0; i < wait; i++) await null;
+    fake.typeIn(box, words);
+    await world.finish(listing);
+    assert.ok(device.local.peek("kernel/device.editor.drafts")?.includes(words), words);
+  }
+  await device.close();
+});
+
+test(
+  "contributed editor.note-marks and editor.note-panels register eagerly in order and clear cleanly across 10 off/on cycles",
+  { tags: ["editor.live-field"] },
+  async () => {
+    const world = new World(88);
+    const markLate = give(noteMarks, {
+      id: "talk.marks-late",
+      feature: "talk.marks",
+      data: { order: 20 },
+    });
+    const markEarly = give(noteMarks, {
+      id: "talk.marks-early",
+      feature: "talk.marks",
+      data: { order: 5 },
+    });
+    const askPanel = give(notePanels, {
+      id: "talk.ask-panel",
+      feature: "talk.panels",
+      data: { order: 1 },
+    });
+    const talkContract = contract({
+      id: "talk-notes",
+      name: { zh: "笔记讨论", en: "Note talk" },
+      what: { zh: "向笔记注册标记与段落下方浮层。", en: "Contributes note marks and panels." },
+      needs: [editorModule],
+      gives: [markLate, markEarly, askPanel],
+    });
+    const talkModule: Module = {
+      of: talkContract,
+      load: async () => ({
+        default: implement(talkContract, () => ({
+          gives: {
+            "talk.marks-late": { watch: () => () => {} },
+            "talk.marks-early": { watch: () => () => {} },
+            "talk.ask-panel": { watch: () => () => {} },
+          },
+        })),
+      }),
+    };
+
+    const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+    await world.run(world.now + 50);
+
+    assert.deepEqual(fake.noteMarkIds(), ["talk.marks-early", "talk.marks-late"]);
+    assert.deepEqual(fake.notePanelIds(), ["talk.ask-panel"]);
+
+    for (let round = 0; round < 10; round++) {
+      await world.finish(
+        orbit.me.call(switchModule, { module: "talk-notes", on: false, for: "device" }, { press: orbit.press() }),
+      );
+      await world.run(world.now + 20);
+      assert.deepEqual(fake.noteMarkIds(), []);
+      assert.deepEqual(fake.notePanelIds(), []);
+
+      await world.finish(
+        orbit.me.call(switchModule, { module: "talk-notes", on: true, for: "device" }, { press: orbit.press() }),
+      );
+      await world.run(world.now + 20);
+      assert.deepEqual(fake.noteMarkIds(), ["talk.marks-early", "talk.marks-late"]);
+      assert.deepEqual(fake.notePanelIds(), ["talk.ask-panel"]);
+    }
+
+    await device.close();
+    assert.equal(fake.disposed(), true);
+  },
+);
+
+test(
+  "editor.focus-panel runs through the kernel reach handler and forwards to the mounted host",
+  { tags: ["editor.submit-keys"] },
+  async () => {
+    const world = new World(78);
+    const { device, orbit, fake } = await openDevice(world, [editor]);
+
+    const empty = await world.finish(orbit.me.call(focusPanel, {}, { press: orbit.press() }));
+    assert.deepEqual(empty.out, { focused: false });
+    assert.equal(fake.focusPanelCalls(), 1);
+
+    fake.setFocusPanelResult(true);
+    const hit = await world.finish(orbit.me.call(focusPanel, {}, { press: orbit.press() }));
+    assert.deepEqual(hit.out, { focused: true });
+    assert.equal(fake.focusPanelCalls(), 2);
+
+    await device.close();
+  },
+);

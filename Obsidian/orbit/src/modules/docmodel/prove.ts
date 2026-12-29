@@ -1,5 +1,5 @@
 import { between, climbQuotes, edgesOf, find, findWords, hashOf, idOf, placeOf, quoteDepth, read, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
-import type { FileKey, Moves, Place, Point, Spot } from "../../shared/markdown/place.ts"
+import type { FileKey, Moves, Place, Point, Spot, Step } from "../../shared/markdown/place.ts"
 import { cellByColumn, columnName, columnOf } from "../../shared/markdown/table.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { byWhole, hash, isLandmark, isUnit, unitsOf, wholeOf } from "../../shared/markdown/units.ts"
@@ -14,10 +14,14 @@ type PlainProven =
 
 export const asProven = (value: PlainProven): Proven => value as Proven
 const goneP = (near: Block | null): Proven => asProven({ state: "gone", near })
-const unsureP = (blocks: readonly Block[]): Proven => asProven({ state: "unsure", candidates: blocks.map(block => spotOf([block])) as unknown as [Spot, ...Spot[]] })
+const unsureP = (blocks: readonly Block[]): Proven => {
+  const [first, ...rest] = blocks
+  return first ? asProven({ state: "unsure", candidates: [spotOf([first]), ...rest.map(block => spotOf([block]))] }) : goneP(null)
+}
 const unsureSpotsP = (candidates: readonly [Spot, ...Spot[]]): Proven => asProven({ state: "unsure", candidates })
 
 export const HERE = "" as FileKey
+export const WHOLE_NOTE = HERE as string as Place
 
 const LITERAL = new Set(["code", "formula", "comment", "html", "properties"])
 const EDGE = "0000", NOBODY = "zzzz", RUN = 3
@@ -170,7 +174,7 @@ function cellSlot(tree: MarkdownTree, row: Block, index: number): Span {
 }
 
 /** Strictly follows a proven spot through seen edits ONLY. No likeness, no copy/seat guessing. */
-export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves): Proven {
+export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves<Step>): Proven {
   if (before === after && !moves.steps.length) return asProven({ state: "same", at: spot, by: "edits" })
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
     const cell = spot.blocks[0], row = before.locate(cell).parent

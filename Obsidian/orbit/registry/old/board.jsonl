@@ -33,7 +33,7 @@
 {"old":"work/board.older","to":"board.show-closed","why":"Older entries are no longer packed away: showing them is a choice of the view."}
 {"old":"work/board.open","to":"board.open","why":"Opening from ribbon, command, link and menu is one operation with one input."}
 {"old":"work/board.progress","to":"board.progress"}
-{"old":"work/board.refresh","why":"Every change of a record reaches the board by itself; fetching now is an operation of sync."}
+{"old":"work/board.refresh","to":"board.refresh","why":"Automatic updates do not replace a manual local reread after missed changes."}
 {"old":"work/board.related","to":"board.today","why":"“Related to me” was a switch over all tabs that made grouping by person useless; it is a page now, and the view My tasks."}
 {"old":"work/board.reviews-tab","to":"board.kinds","why":"Four tabs with four sets of controls were four boards."}
 {"old":"work/board.search","to":"board.search"}

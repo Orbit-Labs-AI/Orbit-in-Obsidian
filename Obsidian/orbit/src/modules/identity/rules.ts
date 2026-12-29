@@ -1,0 +1,685 @@
+import { readReceipt } from "../../contracts/git-backup.ts";
+import { card as cardType, GITHUB_LOGIN, heardRoom, personOfLogin } from "../../contracts/identity.ts";
+export { personOfLogin };
+import type {
+  AgentId,
+  AskCheck,
+  By,
+  Byline,
+  Card,
+  DeviceId,
+  DeviceOwner,
+  DeviceRow,
+  ElsewhereEntry,
+  FirstCard,
+  KeyText,
+  LocalAgent,
+  OldName,
+  PersonId,
+  Place,
+  Signed,
+  Source,
+  Verdict,
+  Wrote,
+} from "../../contracts/identity.ts";
+import { isOpaqueId } from "../../shared/author.ts";
+
+export interface Me {
+  readonly key: KeyText;
+  readonly device: DeviceId;
+  readonly person: PersonId;
+}
+
+export interface Row {
+  readonly source: Source;
+  readonly self: boolean;
+  readonly answer: "yes" | "words" | "no" | null;
+  readonly whose: PersonId | null;
+  readonly gone: boolean;
+  readonly card: Card | null;
+  readonly agents: readonly LocalAgent[] | null;
+  readonly heard: Readonly<Record<KeyText, readonly KeyText[]>>;
+  readonly kept: readonly KeyText[];
+  readonly conflict: boolean;
+}
+
+export type List = ReadonlyMap<Source, Row>;
+export type Found = ReadonlyMap<KeyText, Proven>;
+
+export const DEFAULT_AGENTS: readonly LocalAgent[] = [{ id: "alphaino", name: "AlphainO", answers: false }];
+
+export const isOld = (source: Source): source is OldName => source.startsWith("old:");
+export const isUnsigned = (source: Source): boolean => source.startsWith("unsigned:");
+export const unsignedKey = (device: DeviceId): KeyText => `unsigned:${device}`;
+
+const join = (a: readonly string[], b: readonly string[]): readonly string[] =>
+  b.every(one => a.includes(one)) ? a : [...new Set([...a, ...b])].sort();
+
+const base64 = (text: string) =>
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), letter => letter.charCodeAt(0));
+
+export async function fits(purpose: string, { line, key, signature }: Signed): Promise<boolean> {
+  if (!/^[\w-]{43}$/.test(key) || !/^[\w-]{86}$/.test(signature)) return false;
+  try {
+    const by = await crypto.subtle.importKey("raw", base64(key), "Ed25519", false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", by, base64(signature), new TextEncoder().encode(`orbit/${purpose}/1\n${line}`));
+  } catch {
+    return false;
+  }
+}
+
+const readJson = (line: string): Record<string, unknown> | null => {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const enabled = (agents: readonly LocalAgent[], agent: AgentId): boolean => {
+  const entries = agents.filter(one => one.id === agent);
+  return entries.length === 1 && entries[0]!.answers;
+};
+
+const agreed = (agents: readonly LocalAgent[], versions: readonly Card[]): readonly LocalAgent[] =>
+  agents.map(one => ({ ...one, answers: one.answers && versions.every(card => enabled(card.agents, one.id)) }));
+
+const removalsIn = ({ gone, heard }: Card): readonly { readonly key: KeyText; readonly by: KeyText | null }[] =>
+  gone.flatMap(key => (heard && Object.hasOwn(heard, key) ? heard[key]! : [null]).map(by => ({ key, by })));
+
+export class Proven {
+  readonly card: Card;
+  readonly signatures: readonly string[];
+  readonly versions: readonly Card[];
+
+  private constructor(card: Card, signatures: readonly string[], versions: readonly Card[]) {
+    this.card = card;
+    this.signatures = signatures;
+    this.versions = versions;
+  }
+
+  static async read(signed: Signed): Promise<Proven | null> {
+    const said = (await fits("identity", signed)) ? readJson(signed.line) : null;
+    if (!said) return null;
+    const checked = cardType.check(Object.fromEntries(Object.keys(cardType.fields).map(name => [name, said[name]])));
+    return checked.ok && checked.value.key === signed.key ? new Proven(checked.value, [signed.signature], [checked.value]) : null;
+  }
+
+  static together(versions: readonly Proven[]): Proven | undefined {
+    const [shown] = versions;
+    if (!shown || versions.length === 1) return shown;
+    const cards = versions.map(one => one.card);
+    return new Proven({
+      ...shown.card,
+      n: Math.max(...cards.map(card => card.n)),
+      agents: agreed(shown.card.agents, cards),
+      knows: shown.card.knows.filter(key => cards.every(card => card.knows.includes(key) && !card.gone.includes(key))),
+      gone: [...new Set(cards.flatMap(card => card.gone))].sort(),
+    }, [...new Set(versions.flatMap(one => one.signatures))].sort(), cards);
+  }
+
+  is(card: Card): boolean {
+    return this.signatures.length === 1 && isSame(this.card, card);
+  }
+
+  acknowledgedBy(card: Card): boolean {
+    return this.is(card) || isSame(card.settles, this.signatures);
+  }
+}
+
+export function codeOf(key: KeyText): string {
+  const signs = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const bits = [...base64(key).subarray(0, 8)].map(byte => byte.toString(2).padStart(8, "0")).join("");
+  return Array.from({ length: 12 }, (_, at) => signs[parseInt(bits.slice(at * 5, at * 5 + 5), 2)]).join("").replace(/(.{4})(?=.)/g, "$1 ");
+}
+
+const heardOf = (list: List, me: Me, key: KeyText): readonly KeyText[] => {
+  const heard = list.get(me.key)?.heard ?? {};
+  return Object.hasOwn(heard, key) ? heard[key]! : [];
+};
+
+export const isGone = (list: List, me: Me, key: KeyText): boolean =>
+  !!list.get(key)?.gone || heardOf(list, me, key).some(by => list.get(by)?.self);
+
+export function stops(list: List, me: Me, key: KeyText): readonly KeyText[] {
+  const kept = list.get(key)?.kept ?? [];
+  return heardOf(list, me, key).filter(by => !kept.includes(by));
+}
+
+export const hasLeft = (own: Row): boolean => own.gone || own.answer === "no";
+
+export const agentsOf = (own: Row): readonly LocalAgent[] => own.agents ?? own.card?.agents ?? DEFAULT_AGENTS;
+
+export function standing(list: List, me: Me, key: KeyText): "alive" | "waiting" | "stopped" | "gone" {
+  const row = list.get(key);
+  if (isGone(list, me, key)) return "gone";
+  if (row?.answer !== "yes" || row.self) return "waiting";
+  return stops(list, me, key).length ? "stopped" : "alive";
+}
+
+/** What arrives can only stop, and it stays. Whose word counts is read from the list as it was before, so the order of arrival changes nothing. */
+export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys()): Map<Source, Row> {
+  const own = list.get(me.key)!;
+  const next = new Map(list), heard = new Map(Object.entries(own.heard));
+  let { conflict } = own, agents = agentsOf(own);
+  for (const speaker of speakers) {
+    const heads = found.get(speaker), row = list.get(speaker);
+    if (!heads || !row || (!row.self && (row.answer !== "yes" || isGone(list, me, speaker)))) continue;
+    if (speaker === me.key) {
+      if (heads.acknowledgedBy(own.card!)) continue;
+      const before = agents, others = heads.versions.filter(one => !isSame(one, own.card));
+      agents = agreed(before, others);
+      conflict ||= !isSame(agents, before)
+        || others.some(one => one.n >= own.card!.n || one.gone.some(key => !isGone(list, me, key) && !heardOf(list, me, key).length));
+    } else if (row.card?.device === heads.card.device && row.card.person === heads.card.person) {
+      const isNewer = heads.card.n > row.card.n;
+      next.set(speaker, { ...row, card: isNewer ? heads.card : { ...row.card, agents: agreed(row.card.agents, [heads.card]) } });
+    }
+    for (const { key, by } of heads.versions.flatMap(removalsIn)) {
+      const about = list.get(key), whose = key === me.key ? me.person : about?.whose ?? null, before = heard.get(key) ?? [];
+      if (about?.gone || (!about && !found.has(key)) || (!row.self && whose !== null && whose !== row.whose)) continue;
+      const isKnown = by !== null && (row.self || ((list.has(by) || found.has(by)) && !list.get(by)?.self));
+      const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
+      if (hasRoom) heard.set(key, join(before, [isKnown ? by : speaker]));
+    }
+  }
+  return next.set(me.key, { ...own, agents, conflict, heard: Object.fromEntries([...heard].sort(([a], [b]) => (a < b ? -1 : 1))) });
+}
+
+export type No = "unknown" | "gone" | "self" | "taken" | "look-again";
+
+const deviceIdTaken = (list: List, me: Me, source: Source, card: Card, whose: PersonId): boolean => {
+  if (card.device === me.device || (card.person === me.person && whose !== me.person)) return true;
+  for (const other of list.values()) {
+    if (other.source === source || !other.card || other.whose === null) continue;
+    if (other.card.device === card.device || (other.card.person === card.person && other.whose !== whose)) return true;
+  }
+  return false;
+};
+
+export function trust(
+  list: List,
+  me: Me,
+  key: KeyText,
+  found: Proven | undefined,
+  whose: PersonId,
+  seen: readonly KeyText[],
+): Row | No {
+  if (key === me.key) return "self";
+  if (isGone(list, me, key)) return "gone";
+  if (!found) return "unknown";
+  if (deviceIdTaken(list, me, key, found.card, whose)) return "taken";
+  const open = stops(list, me, key), row = list.get(key) ?? blank(key, null);
+  if (open.some(one => !seen.includes(one))) return "look-again";
+  return { ...row, answer: "yes", whose, card: found.card, kept: join(row.kept, open) };
+}
+
+export function remove(list: List, me: Me, key: KeyText, found?: Proven): Row | No {
+  if (key === me.key) return "self";
+  const row = list.get(key) ?? (found && blank(key, found.card));
+  return row ? { ...row, gone: true } : "unknown";
+}
+
+export function confirmSelf(list: List, me: Me, seen: readonly KeyText[]): Row | No {
+  const open = stops(list, me, me.key), own = list.get(me.key)!;
+  if (open.some(one => !seen.includes(one))) return "look-again";
+  return { ...own, kept: join(own.kept, open), conflict: false };
+}
+
+export const blank = (source: Source, card: Card | null): Row => ({
+  source,
+  self: false,
+  answer: null,
+  whose: null,
+  gone: false,
+  card,
+  agents: null,
+  heard: {},
+  kept: [],
+  conflict: false,
+});
+
+export function claim(list: List, me: Me, source: Source, found: Proven | undefined, mine: boolean): Row | No {
+  if (source === me.key) return "self";
+  const row = list.get(source);
+  const old = isOld(source);
+  if (!row && !old && !found) return "unknown";
+  if (mine && row?.answer === "yes") return row;
+  const card = old ? null : row?.card ?? found?.card ?? null;
+  if (mine && !old && card && deviceIdTaken(list, me, source, card, me.person)) return "taken";
+  return {
+    ...(row ?? blank(source, card)),
+    card,
+    answer: mine ? "words" : "no",
+    whose: mine ? me.person : null,
+  };
+}
+
+/** The list of a key that has none yet. A hand that started anew as the same person carries everything over; otherwise only names stay, never a right. */
+export function begin(me: Me, first: FirstCard, before: List = new Map(), previous?: KeyText): Map<Source, Row> {
+  const rows = [...before.values()], was = rows.find(row => row.self && (!previous || row.source === previous));
+  const whole = !!previous && !!was?.gone && was.answer === "yes" && !was.conflict;
+  const card: Card = {
+    n: 0, key: me.key, device: me.device, person: me.person, name: was?.card?.name ?? first.name, form: first.form,
+    called: was?.card?.called ?? first.called, agents: [], knows: [], gone: [],
+  };
+  return new Map([
+    ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
+    [me.key, {
+      ...blank(me.key, card), self: true, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
+      agents: (was ? agentsOf(was) : DEFAULT_AGENTS).map(one => ({ ...one, answers: false })),
+    }],
+  ]);
+}
+
+export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): Card {
+  const own = list.get(me.key)!, { key, device, person, name, form, called } = own.card!;
+  const others = [...new Set([...list.keys(), ...Object.keys(own.heard)])].filter(one => one !== me.key && !isOld(one) && !isUnsigned(one));
+  const out = others.filter(one => isGone(list, me, one) || stops(list, me, one).length > 0).slice(0, 500).sort();
+  const heard = out.filter(one => !isGone(list, me, one)).slice(0, 50).map(one => [one, stops(list, me, one).slice(0, 5)] as const);
+  const says = {
+    key, device, person, name, form, called,
+    agents: agentsOf(own).map(one => ({ ...one, answers: answers(list, me, one.id) })),
+    knows: others.filter(one => standing(list, me, one) === "alive").slice(0, 500).sort(),
+    gone: out,
+    ...(heard.length > 0 && { heard: Object.fromEntries(heard) }),
+  };
+  if (now && (!heads || heads.acknowledgedBy(now))) {
+    const { n: _, settles: __, ...said } = now;
+    if (isSame(said, says)) return now;
+  }
+  return { n: Math.max(now?.n ?? 0, heads?.card.n ?? 0) + 1, ...says, ...(heads && { settles: heads.signatures }) };
+}
+
+export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean): Row =>
+  before === "me" ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost } : { ...own, answer: "no", whose: null, conflict: false };
+
+const writerOf = (list: List, device: DeviceId | null): Row | undefined => {
+  if (device === null) return undefined;
+  let fallback: Row | undefined;
+  for (const row of list.values()) {
+    if (isOld(row.source) || row.card?.device !== device || row.whose === null) continue;
+    if (row.answer === "yes") return row;
+    if (!fallback) fallback = row;
+  }
+  return fallback;
+};
+
+export function who(
+  list: List,
+  me: Me,
+  id: PersonId,
+  written: { readonly device: DeviceId | null; readonly old?: unknown },
+): PersonId | null {
+  if (written.old) return null;
+  if (written.device !== me.device && writerOf(list, written.device)?.answer !== "yes") return null;
+  if (id === me.person) return id;
+  return (
+    [...list.values()].find(row => row.answer === "yes" && (row.card?.person === id || row.whose === id))?.whose ?? null
+  );
+}
+
+export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
+  if (wrote.old || !wrote.by) return null;
+  if (wrote.device === me.device) return wrote.by.person === me.person ? me.person : null;
+  const row = writerOf(list, wrote.device);
+  return row?.answer === "yes" && row.card?.person === wrote.by.person ? row.whose : null;
+}
+
+const oldFromOf = (old: unknown): string => {
+  if (typeof old === "object" && old !== null && "from" in old && typeof (old as { from?: unknown }).from === "string") {
+    return (old as { from: string }).from;
+  }
+  return "old";
+};
+
+export const oldName = (from: string, name: string): OldName => `old:${from.split("/")[0]}:${name}`;
+
+const agentDisplayName = (id: AgentId, agents: readonly LocalAgent[] = []): string => {
+  const found = agents.find(one => one.id === id)?.name?.trim() ?? "";
+  if (found && !isOpaqueId(found, [id])) return found;
+  if (id.toLowerCase() === "alphaino") return "AlphainO";
+  return "";
+};
+
+const oldAgentDisplayName = (id: AgentId): string => {
+  if (id.startsWith("old:")) {
+    const raw = id.slice(4).trim();
+    return raw && !isOpaqueId(raw) ? raw : "";
+  }
+  if (id.toLowerCase() === "alphaino") return "AlphainO";
+  return "";
+};
+
+const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
+  let fallback: Row | undefined;
+  for (const row of list.values()) {
+    if (row.self || isOld(row.source) || row.whose === null) continue;
+    if (row.answer !== "yes" && row.answer !== "words") continue;
+    if (row.whose !== person && row.card?.person !== person) continue;
+    if (row.answer === "yes" && row.card?.called?.trim()) return row;
+    if (!fallback || (row.answer === "yes" && fallback.answer !== "yes")) fallback = row;
+  }
+  return fallback;
+};
+
+export function oldDisplayName(from: string, rawPerson: string, language: "zh" | "en" = "en"): string {
+  if (rawPerson === ME && from.split("/")[0] === "personal") {
+    return language === "zh" ? "早先的 Personal 版" : "Earlier Personal version";
+  }
+  if (rawPerson.startsWith("gh-")) {
+    const stripped = rawPerson.slice(3);
+    return isOpaqueId(stripped) ? "" : stripped;
+  }
+  if (rawPerson.startsWith("old:")) {
+    const stripped = rawPerson.slice(4);
+    return isOpaqueId(stripped) ? "" : stripped;
+  }
+  if (rawPerson === UNKNOWN || isOpaqueId(rawPerson)) return "";
+  return rawPerson;
+}
+
+export function byline(
+  list: List,
+  me: Me,
+  first: FirstCard,
+  wrote: Wrote,
+  claimOf: (device: DeviceId, person: PersonId) => Card | undefined,
+  language: "zh" | "en" = "en",
+): Byline {
+  const { by, device, old } = wrote;
+  if (!by) return { you: false, name: "", person: null, agent: null, sure: old ? "as-written" : "open" };
+  const selfCard = (list.get(me.key) ?? begin(me, first).get(me.key)!).card!;
+  if (old) {
+    const from = oldFromOf(old);
+    const row = list.get(oldName(from, by.person));
+    const person = row?.whose ?? null;
+    const mine = person === me.person;
+    const named = by.agent
+      ? { name: oldAgentDisplayName(by.agent.id), model: by.agent.model ?? null, mine }
+      : null;
+    const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
+    return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
+  }
+  if (device === me.device) {
+    if (by.person !== me.person) {
+      const named = by.agent ? { name: agentDisplayName(by.agent.id), model: by.agent.model ?? null, mine: false } : null;
+      return { you: false, name: "", person: null, agent: named, sure: "open" };
+    }
+    const named = by.agent
+      ? {
+          name: agentDisplayName(by.agent.id, selfCard.agents),
+          model: by.agent.model ?? null,
+          mine: true,
+        }
+      : null;
+    return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "known" };
+  }
+  const row = device !== null ? writerOf(list, device) : knownPersonRow(list, by.person);
+  if (row && (device === null || row.card?.person === by.person)) {
+    const person = row.whose;
+    const mine = person === me.person;
+    const named = by.agent
+      ? {
+          name: agentDisplayName(by.agent.id, row.card?.agents ?? []),
+          model: by.agent.model ?? null,
+          mine,
+        }
+      : null;
+    const name = mine ? selfCard.called : row.card?.called || row.card?.name || "";
+    return {
+      you: mine && !named,
+      name,
+      person,
+      agent: named,
+      sure: row.answer === "yes" ? "known" : "named",
+    };
+  }
+  const claimed = device === null ? undefined : claimOf(device, by.person);
+  const named = by.agent
+    ? {
+        name: agentDisplayName(by.agent.id, claimed?.agents ?? []),
+        model: by.agent.model ?? null,
+        mine: false,
+      }
+    : null;
+  return { you: false, name: claimed?.name ?? "", person: null, agent: named, sure: "open" };
+}
+
+export function owner(list: List, me: Me, first: FirstCard, key: KeyText): DeviceOwner | null {
+  if (key === me.key) {
+    const own = list.get(me.key)?.card ?? first;
+    return { key: me.key, device: me.device, person: me.person, mine: true, name: own.name, standing: "this" };
+  }
+  const row = list.get(key);
+  if (!row?.card || row.answer !== "yes" || row.whose === null) return null;
+  const st = standing(list, me, key);
+  if (st === "waiting") return null;
+  return { key, device: row.card.device, person: row.whose, mine: row.whose === me.person, name: row.card.name, standing: st };
+}
+
+export async function verify(now: () => List, me: Me, purpose: string, signed: Signed): Promise<Verdict> {
+  const said = (await fits(purpose, signed)) ? readJson(signed.line) : null;
+  const by = said?.["by"] as Partial<By> | undefined;
+  if (!said) return { ok: false, why: "broken" };
+  const list = now();
+  const is = standing(list, me, signed.key);
+  const row = list.get(signed.key);
+  if (purpose === "git-backup") {
+    if (!readReceipt(signed.line)) return { ok: false, why: "broken" };
+    if (signed.key === me.key && row?.self && !hasLeft(row) && !row.conflict && !isGone(list, me, me.key) && !stops(list, me, me.key).length) {
+      return { ok: true, key: me.key, device: me.device, person: me.person, mine: true, agent: null };
+    }
+  }
+  if (is !== "alive" || !row?.card || row.whose === null) return { ok: false, why: is === "alive" ? "waiting" : is };
+  if (purpose !== "git-backup" && (said["device"] !== row.card.device || by?.person !== row.card.person)) return { ok: false, why: "other-name" };
+  return { ok: true, key: signed.key, device: row.card.device, person: row.whose, mine: row.whose === me.person, agent: by?.agent?.id ?? null };
+}
+
+export function answers(list: List, me: Me, agent: AgentId, key: KeyText = me.key): boolean {
+  const row = list.get(key);
+  if (!row || isUnsigned(me.key)) return false;
+  if (key !== me.key) return standing(list, me, key) === "alive" && enabled(row.card?.agents ?? [], agent);
+  return !hasLeft(row) && !row.conflict && !stops(list, me, key).length && enabled(agentsOf(row), agent);
+}
+
+export async function mayAsk(
+  now: () => List,
+  me: Me,
+  purpose: string,
+  signed: Signed,
+  to: { readonly device: DeviceId; readonly key: KeyText; readonly agent: AgentId },
+): Promise<AskCheck> {
+  const verdict = await verify(now, me, purpose, signed);
+  if (!verdict.ok) return verdict;
+  if (isUnsigned(me.key) || to.key !== me.key || to.device !== me.device) return { ok: false, why: "elsewhere" };
+  if (!answers(now(), me, to.agent)) return { ok: false, why: "off" };
+  return { ok: true, key: verdict.key, device: verdict.device, person: verdict.person, mine: verdict.mine, agent: to.agent };
+}
+
+export const places = (list: List, me: Me): readonly Place[] => {
+  if (isUnsigned(me.key)) return [];
+  return [...list.values()].flatMap(({ source, card, whose }) =>
+    !card || whose === null || source === me.key
+      ? []
+      : card.agents
+          .filter(one => answers(list, me, one.id, source))
+          .map(({ id, name }) => ({ agent: id, name, person: whose, device: card.device, key: card.key, on: card.name, mine: whose === me.person })),
+  );
+};
+
+export const mine = (list: List, me: Me): readonly PersonId[] => [
+  ...new Set([
+    me.person,
+    ...[...list.values()]
+      .filter(row => row.whose === me.person && standing(list, me, row.source) === "alive" && row.card)
+      .map(row => row.card!.person),
+  ]),
+];
+
+export function vouches(list: List, me: Me, key: KeyText, device: DeviceId, person: PersonId): boolean {
+  const row = list.get(key);
+  return row?.card?.device === device && row.card.person === person
+    && (key === me.key ? !hasLeft(row) : standing(list, me, key) === "alive");
+}
+
+export function waitingCount(list: List, me: Me, claimKeys: Iterable<KeyText>): number {
+  const all = new Set<KeyText>();
+  for (const key of claimKeys) if (!isOld(key) && !isUnsigned(key)) all.add(key);
+  for (const row of list.values()) if (!isOld(row.source) && !isUnsigned(row.source)) all.add(row.source);
+  let count = 0;
+  for (const key of all) {
+    if (key === me.key || isGone(list, me, key)) continue;
+    if ((list.get(key)?.answer ?? null) === null) count += 1;
+  }
+  return Math.min(1000, count);
+}
+
+const elsewhereFor = (
+  list: List,
+  me: Me,
+  source: KeyText,
+  cards: ReadonlyMap<KeyText, Card>,
+): readonly ElsewhereEntry[] => {
+  const peers = new Set<KeyText>();
+  for (const row of list.values()) {
+    if (row.source !== me.key && !isOld(row.source) && !isUnsigned(row.source) && row.source !== source && !isGone(list, me, row.source)) {
+      peers.add(row.source);
+    }
+  }
+  for (const key of cards.keys()) {
+    if (key !== me.key && key !== source && !isOld(key) && !isUnsigned(key) && !isGone(list, me, key)) peers.add(key);
+  }
+  const entries: { readonly trusted: boolean; readonly entry: ElsewhereEntry }[] = [];
+  for (const peerKey of peers) {
+    const peerRow = list.get(peerKey);
+    const peerCard = peerRow?.card ?? cards.get(peerKey);
+    if (!peerCard) continue;
+    const peerStanding = standing(list, me, peerKey);
+    const trusted = !!peerRow && (peerStanding === "alive" || peerStanding === "stopped") && peerRow.whose === me.person;
+    const knowsMe = trusted && peerCard.knows.includes(me.key);
+    let state: ElsewhereEntry["state"];
+    if (trusted) {
+      if (peerCard.knows.includes(source)) state = "lets";
+      else if (peerCard.gone.includes(source) || knowsMe) state = "stopped";
+      else state = "unknown";
+    } else {
+      state = "unknown";
+    }
+    entries.push({ trusted, entry: { source: peerKey, device: peerCard.name, state, knowsMe } });
+  }
+  entries.sort((a, b) =>
+    a.trusted !== b.trusted
+      ? (a.trusted ? -1 : 1)
+      : a.entry.device < b.entry.device
+        ? -1
+        : a.entry.device > b.entry.device
+          ? 1
+          : a.entry.source < b.entry.source
+            ? -1
+            : 1,
+  );
+  return entries.slice(0, 100).map(one => one.entry);
+};
+
+export function rows(
+  list: List,
+  me: Me,
+  first: FirstCard,
+  found: Iterable<Proven>,
+  seenAt?: (key: KeyText) => string | null,
+): readonly DeviceRow[] {
+  const cards = new Map<KeyText, Card>();
+  for (const one of found) cards.set(one.card.key, one.card);
+  const knownSources: Source[] = [];
+  if (!list.has(me.key)) knownSources.push(me.key);
+  for (const row of list.values()) {
+    if (!isOld(row.source)) knownSources.push(row.source);
+  }
+  const seen = new Set<Source>(knownSources);
+  const unanswered: KeyText[] = [];
+  for (const key of cards.keys()) {
+    if (!seen.has(key) && !isOld(key)) {
+      seen.add(key);
+      unanswered.push(key);
+    }
+  }
+  unanswered.sort();
+  const ordered: Source[] = [...knownSources, ...unanswered].slice(0, 1000);
+  return ordered.map(source => {
+    const isSelf = source === me.key;
+    const row = list.get(source);
+    const card = isSelf ? (row ?? begin(me, first).get(me.key)!).card! : row?.card ?? cards.get(source);
+    const is = standing(list, me, source);
+    const status: DeviceRow["is"] = isSelf
+      ? "this"
+      : is === "gone" || is === "stopped"
+        ? is
+        : is === "alive"
+          ? row!.whose === me.person
+            ? "mine"
+            : "other"
+          : row?.answer === "words"
+            ? "was-mine"
+            : row?.answer === "no"
+              ? "not-mine"
+              : "waiting";
+    const stoppedBy = [...stops(list, me, source)];
+    const code = !isUnsigned(source) && card ? codeOf(source) : null;
+    return {
+      source,
+      name: card?.name ?? (isOld(source) ? source.slice(source.indexOf(":", 4) + 1) : ""),
+      form: card?.form ?? null,
+      code,
+      is: status,
+      whose: row?.whose ?? null,
+      stoppedBy,
+      knowsMe: !isSelf && !!card?.knows.includes(me.key),
+      removedMe: !isSelf && heardOf(list, me, me.key).includes(source),
+      removedBefore: status === "waiting" && [...cards.values()].some(one => one.key !== me.key && one.person === me.person && one.gone.includes(source)),
+      former: !isSelf && card?.person === me.person,
+      person: card?.person ?? null,
+      elsewhere: isSelf ? [] : elsewhereFor(list, me, source, cards),
+      lastSeen: seenAt?.(source) ?? null,
+    };
+  });
+}
+
+export const ME: PersonId = "me";
+export const UNKNOWN: PersonId = "unknown";
+export const agentOfHarness = (harness: string): AgentId => `old:${harness}`;
+export const harnessOf = (agent: AgentId) => (agent.startsWith("old:") ? agent.slice(4) : null);
+export const sameReceiver = (a: AgentId, b: AgentId) =>
+  a === b || (harnessOf(a) !== null && harnessOf(a)?.toLowerCase() === harnessOf(b)?.toLowerCase());
+
+export function loginFromEmail(email: unknown): string | null {
+  if (typeof email !== "string") return null;
+  const trimmed = email.trim();
+  const match = /^(?:\d+\+)?([^@\s<>]+)@users\.noreply\.github\.com$/i.exec(trimmed);
+  if (!match) return null;
+  const login = match[1]!.toLowerCase();
+  return GITHUB_LOGIN.test(login) ? login : null;
+}
+
+export interface OldAuthors {
+  readonly edition: "team" | "personal";
+  readonly authors: readonly string[];
+  readonly agent?: { readonly harness: string; readonly model: string } | null;
+}
+
+export function readOldAuthors({ edition, authors, agent: label }: OldAuthors): readonly By[] {
+  const names = authors.filter(one => one !== "agent");
+  const people = new Set(
+    names.map(one => (edition === "team" ? personOfLogin(one) : one === "me" || one === "local" ? ME : `old:${one}`)),
+  );
+  const agent = label
+    ? { id: agentOfHarness(label.harness), model: label.model }
+    : authors.includes("agent")
+      ? { id: UNKNOWN }
+      : undefined;
+  if (agent && !people.size) people.add(UNKNOWN);
+  return [...people].map(person => (agent ? { person, agent } : { person }));
+}

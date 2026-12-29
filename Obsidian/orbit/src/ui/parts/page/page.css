@@ -5,32 +5,89 @@
 
   .orbit-page {
     --orbit-page-edge: 64px;
+    --orbit-page-bottom: var(--view-bottom-spacing, 0px);
     display: grid;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     block-size: 100%;
+    /* What Obsidian's own views leave free for its floating bar on a phone, or the measured bar obstruction. */
+    padding-block-end: var(--orbit-page-bottom);
+  }
+
+  .orbit-page:has(> .orbit-alert-bar) {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .orbit-page > .orbit-alert-bar {
+    margin-inline: var(--orbit-page-edge);
   }
 
   .orbit-page-top {
     display: grid;
-    grid-template: "head tools" auto "says says" auto "controls controls" auto / minmax(0, 1fr) auto;
+    grid-template: "head find tools" auto "says says says" auto "controls controls controls" auto "gathers gathers gathers" auto / minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: 6px 16px;
+    row-gap: 6px;
     padding: 24px var(--orbit-page-edge) 10px;
   }
 
   .orbit-page-head {
     grid-area: head;
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 12px;
+    gap: 12px;
+    min-inline-size: 0;
   }
 
   .orbit-page-title {
+    min-inline-size: 0;
+    overflow: hidden;
     font-size: var(--orbit-title);
     font-weight: 600;
     line-height: 1.3;
-    overflow-wrap: anywhere;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-page-title:has(> button) {
+    overflow: visible;
+  }
+
+  .orbit-page-title > button.orbit-button:only-child {
+    display: inline-flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 0.25em;
+    max-inline-size: calc(100% + 12px);
+    min-block-size: auto;
+    padding: 0 6px;
+    margin-inline: -6px;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+  }
+
+  .orbit-page-title > button > .orbit-button-words {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-page-title > button > svg {
+    flex: none;
+    inline-size: 0.72em;
+    block-size: 0.72em;
+    color: var(--orbit-soft);
+  }
+
+  @media (hover: none) {
+    .orbit-page-title > button.orbit-button:only-child {
+      min-block-size: var(--orbit-target);
+    }
+  }
+
+  .orbit-page-beside {
+    flex: none;
+    white-space: nowrap;
   }
 
   .orbit-page-beside,
@@ -45,14 +102,125 @@
     align-items: center;
     justify-content: end;
     gap: 8px;
+    margin-inline-start: 16px;
   }
 
   .orbit-page-tools > .orbit-button {
     flex: none;
+    white-space: nowrap;
+  }
+
+  .orbit-page-find {
+    grid-area: find;
+    display: flex;
+    align-items: center;
+    margin-inline-start: 16px;
+  }
+
+  .orbit-page-field {
+    flex: 1;
+    inline-size: 200px;
+    min-inline-size: 9em;
+  }
+
+  .orbit-page-seek[data-on] > .orbit-button {
+    background: var(--orbit-near);
+    box-shadow: inset 0 -2px var(--orbit-here);
+  }
+
+  .orbit-page-seek,
+  .orbit-page-close,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding], [data-typing]) .orbit-page-field {
+    display: none;
+  }
+
+  /* While the steps are tried, a field that somebody types in stays on the page and takes no room. */
+  .orbit-page-top[data-typing]:is([data-fold="2"], [data-fold="3"]) .orbit-page-field {
+    position: absolute;
+    inline-size: 0;
+    min-inline-size: 0;
+  }
+
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding]) .orbit-page-seek,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] .orbit-page-close {
+    display: block;
+  }
+
+  .orbit-page-close .orbit-button-words,
+  .orbit-page-seek .orbit-button-words,
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button[data-tone="quiet"]:has(> .orbit-icon) > .orbit-button-words,
+  .orbit-page-top[data-fold="3"] > .orbit-page-tools > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
+    gap: 2px;
+    margin-inline-start: 10px;
+  }
+
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
+    margin-inline-start: 2px;
+  }
+
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button,
+  .orbit-page-find .orbit-button {
+    min-inline-size: var(--orbit-target);
+    margin-inline-start: 0;
+  }
+
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]):not(:first-child) {
+    margin-inline-start: 6px;
+  }
+
+  .orbit-page-top[data-below] {
+    grid-template: "head head" auto "find tools" auto "says says" auto "controls controls" auto "gathers gathers" auto / minmax(0, 1fr) auto;
+  }
+
+  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .orbit-page-top[data-below] > .orbit-page-find {
+    margin-inline-start: 0;
+  }
+
+  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]):not([data-finding]) > .orbit-page-find {
+    margin-inline-start: calc(10px - (var(--orbit-target) - 1em) / 2);
+  }
+
+  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
+    justify-content: start;
+  }
+
+  .orbit-page-top[data-below] > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
+    margin-inline-start: auto;
+  }
+
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
+    grid-area: 1 / 1 / 2 / -1;
+    margin-inline-start: 0;
+  }
+
+  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
+    grid-row: 2 / 3;
+  }
+
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-tools,
+  .orbit-page-top:not([data-below]):is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-head {
+    visibility: hidden;
   }
 
   .orbit-page-says {
     grid-area: says;
+  }
+
+  .orbit-page-says > .orbit-action-row {
+    column-gap: 4px;
   }
 
   .orbit-page-controls {
@@ -61,6 +229,23 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 20px;
+  }
+
+  .orbit-page-gathers {
+    grid-area: gathers;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+
+  .orbit-page-gathered,
+  .orbit-page-top[data-gathered] > .orbit-page-gathers {
+    display: none;
+  }
+
+  .orbit-page-top[data-gathered] .orbit-page-gathered {
+    display: block;
   }
 
   .orbit-page-control {
@@ -115,18 +300,6 @@
   @container orbit (inline-size < 510px) {
     .orbit-page {
       --orbit-page-edge: 14px;
-    }
-
-    .orbit-page-top {
-      grid-template: "head" auto "tools" auto "says" auto "controls" auto / minmax(0, 1fr);
-    }
-
-    .orbit-page-tools {
-      justify-content: start;
-    }
-
-    .orbit-page-tools > :first-child:not(:last-child) {
-      flex: 1 1 0;
     }
   }
 }

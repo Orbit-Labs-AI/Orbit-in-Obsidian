@@ -24,10 +24,8 @@ test("when even the least widths have no room it scrolls, and then nothing is na
   assert.deepEqual([facts, title >= 16, over > 0], [[13, 5, 8, 10], true, true]);
 });
 
-test("what a person has set is never touched: the title keeps the width that he left it, or takes the rest", () => {
-  const fixed = all.map(part => ({ need: part.need, least: part.need }));
-  assert.deepEqual(shares(fixed, 50, { fixed: true, title: 18 }), { title: 18, facts: [13, 5, 8, 10] });
-  assert.equal(shares(fixed, 90, { fixed: true, title: 18 }).title, 54);
+test("what a person has set is never touched: every column and the title keep it, in a narrow place and in a wide one", () => {
+  for (const room of [50, 90]) assert.deepEqual(shares(all, room, { fixed: true, title: 18 }), { title: 18, facts: [13, 5, 8, 10] });
 });
 
 test("a title made wide in a wider place is capped when room shrinks so facts stay readable, and comes back when widened", () => {

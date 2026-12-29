@@ -1,7 +1,10 @@
 import {
   checked,
   collection,
+  command,
   contract,
+  deviceSettings,
+  each,
   either,
   files,
   flag,
@@ -9,21 +12,39 @@ import {
   key,
   list,
   maybe,
+  moment,
   one,
   operation,
   orNull,
   point,
   Refusal,
+  service,
   setting,
+  settings,
   shape,
+  dialog,
   signal,
   text,
+  way,
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import { privacy } from "./context-privacy.ts";
+import { managedNotes } from "./docmodel.ts";
+import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
+import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
+
+export function canRegisterPath(path: string): boolean {
+  const parts = vaultParts(path);
+  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+}
+
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  if (!canRegisterPath(path)) return "unknown";
+  return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
+}
 
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
@@ -35,10 +56,16 @@ const filePath = text(1_000, {
   zh: "以斜杠分隔的仓库内相对路径",
 });
 
+interface KnownFile {
+  readonly key: FileKey;
+  readonly keys: readonly FileKey[];
+  readonly private?: boolean;
+}
+
 export type FileState =
-  | { readonly is: "here"; readonly key: FileKey; readonly path: string; readonly file: FileInfo; readonly keys: readonly FileKey[] }
-  | { readonly is: "on-its-way"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
-  | { readonly is: "deleted"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
+  | (KnownFile & { readonly is: "here"; readonly path: string; readonly file: FileInfo })
+  | (KnownFile & { readonly is: "on-its-way"; readonly path: string | null })
+  | (KnownFile & { readonly is: "deleted"; readonly path: string | null })
   | { readonly is: "unknown"; readonly key: FileKey };
 
 export interface RegisterChange {
@@ -47,11 +74,12 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
-  keyOf(path: string): FileKey | undefined;
-  about(key: FileKey): FileState;
-  canonical(key: FileKey): FileKey;
-  keysOf(target: FileKey | string): readonly FileKey[];
-  same(a: FileKey, b: FileKey): boolean;
+  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  keyOf(path: string, eye: Look): FileKey | undefined;
+  about(key: FileKey, eye: Look): FileState;
+  canonical(key: FileKey, eye: Look): FileKey;
+  keysOf(target: FileKey | string, eye: Look): readonly FileKey[];
+  same(a: FileKey, b: FileKey, eye: Look): boolean;
   watch(listener: () => void): () => void;
 }
 
@@ -65,10 +93,11 @@ export const registeredFiles = collection({
     path: filePath,
     gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
     sameAs: maybe(fileKey),
+    sharedKeys: each(fileKey, 100),
     missingAt: maybe(filePath),
     replaces: maybe(fileKey),
   },
-  quiet: ["path", "gone", "missingAt", "sameAs"],
+  quiet: ["path", "gone", "missingAt", "sameAs", "sharedKeys"],
 });
 
 export const fileSnapshot = collection({
@@ -98,23 +127,29 @@ export const registerChanged = signal<RegisterChange>({
 const fileAnswer = either(
   shape({
     is: one(["here"]),
-    key: fileKey,
+    key: orNull(fileKey),
+    private: maybe(flag()),
     path: filePath,
     keys: list(fileKey, 100),
     bytes: whole(0, 1_000_000_000_000),
     changed: whole(0, 10_000_000_000_000),
+    archived: maybe(flag({ en: "It lies in the archive", zh: "文件在归档中" })),
   }),
   shape({
     is: one(["on-its-way"]),
-    key: fileKey,
+    key: orNull(fileKey),
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
   shape({
     is: one(["deleted"]),
-    key: fileKey,
+    key: orNull(fileKey),
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
+    at: maybe(moment({ en: "When the deletion was recorded", zh: "何时记下删除" })),
+    by: maybe(text(200, { en: "Whose device recorded it", zh: "由谁的设备记下" })),
   }),
   shape({
     is: one(["unknown"]),
@@ -141,7 +176,8 @@ export const ensureFile = operation({
     file: fileKey,
     created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
   }),
-  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
+  refuses: { private: { en: "Orbit cannot safely register this file. Check where the file is stored and who shares it.", zh: "无法安全登记此文件，请检查文件位置和共享范围。" } },
+  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -175,6 +211,7 @@ export const updateRegister = operation({
     zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
   },
   input: shape({
+    privateMoves: maybe(list(shape({ file: fileKey, to: orNull(filePath) }), 5_000)),
     moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
     deleted: maybe(list(filePath, 5_000)),
     missing: maybe(list(filePath, 5_000)),
@@ -187,9 +224,10 @@ export const updateRegister = operation({
     restored: whole(0, 5_000),
     merged: whole(0, 5_000),
   }),
-  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
-  says: ({ moved, deleted, missing, restored, merged }, language) => {
-    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+  with: [ensureFile],
+  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
+  says: ({ moved, deleted, missing, restored, merged, privateMoves }, language) => {
+    const count = (privateMoves?.length ?? 0) + (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
     return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
   },
 });
@@ -213,47 +251,158 @@ export const saveSnapshot = operation({
 
 const folders = list(text(200), 100);
 const folderHint = { en: "Enter folder paths relative to the vault.", zh: "请输入相对于仓库根目录的文件夹路径。" };
+const folderList = checked(folders.json, (raw, path) => {
+  const names = folders.check(raw, path).map(name => name.replaceAll("\\", "/").replace(/\/$/, ""));
+  if (names.some(name => name.split("/").some(part => !part || part === "." || part === ".." || /[\0:]/.test(part)))) throw new Refusal("invalid", folderHint);
+  return [...new Set(names)];
+}, folderHint);
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 20,
-  type: checked(folders.json, (raw, path) => {
-    const names = folders.check(raw, path).map(name => name.replaceAll("\\", "/").replace(/\/$/, ""));
-    if (names.some(name => name.split("/").some(part => !part || part === "." || part === ".." || /[\0:]/.test(part)))) throw new Refusal("invalid", folderHint);
-    return [...new Set(names)];
-  }, folderHint),
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
+  type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不在这些文件夹里创建或修改笔记。仍可阅读和评论。", en: "Orbit does not create or change notes here. You can still read and comment." },
+  what: { zh: "Orbit 不会在这些文件夹中查找任务和提及，也不会自动改动笔记。你仍可自行编辑或请自己的智能体在私密对话中修改。", en: "Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
-    one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },
-    some: { zh: "Orbit 不写入{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit leaves notes in {<first> and <more|other folder|other folders>} unchanged." },
+    one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
+    some: { zh: "Orbit 不会自动修改{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit skips automatic edits in {<first> and <more|other folder|other folders>}." },
   },
   replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
 });
 
+export const watchedFolders = setting({
+  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 10,
+  type: folderList, normal: [],
+  name: { zh: "扫描的文件夹", en: "Scanned folders" },
+  what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
+  says: {
+    none: { zh: "Orbit 读取{整个仓库}里的笔记。", en: "Orbit reads the notes in {the whole vault}." },
+    one: { zh: "Orbit 只读取{<first>}里的笔记。", en: "Orbit reads only the notes in {<first>}." },
+    some: { zh: "Orbit 只读取{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit reads only the notes in {<first> and <more|other folder|other folders>}." },
+  },
+  words: [
+    { zh: "扫描 范围 监听 文件夹 复选框 没扫到", en: "watched folders scan scope checkboxes missing not found" },
+    { zh: "笔记里的任务没出现在看板上", en: "note tasks do not appear on board" },
+  ],
+  replaces: ["team/orbit-board", "personal/orbit-personal"].map(old => ({
+    key: old + "/setting/watchedFolders",
+    read: (kept: unknown) => Array.isArray(kept) && !kept.includes("") ? kept.filter((one): one is string => typeof one === "string") : [],
+  })),
+});
+
+export const unread = {
+  hidden: { zh: "它在隐藏文件夹里。", en: "It lies in a hidden folder." },
+  archive: { zh: "它在归档中。", en: "It lies in the archive." },
+  excluded: { zh: "它在排除的文件夹里。", en: "It lies in an excluded folder." },
+  outside: { zh: "它不在 Orbit 扫描的文件夹里。", en: "It lies outside the folders that Orbit scans." },
+} as const;
+export type Unread = keyof typeof unread;
+/** Which notes Orbit looks through for tasks, mentions and reviews: one answer for every module. */
+export interface NoteScope {
+  /** Null: Orbit reads this note. */
+  why(path: string): Unread | null;
+  /** The setting or the archive changed; what was read before may count no longer. */
+  watch(listener: () => void): () => void;
+}
+export interface VaultIgnores {
+  ignored(path: string): boolean;
+  watch(listener: () => void): Stop;
+}
+export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
+  en: "Obsidian's excluded files cannot be read on this device.",
+  zh: "此设备无法读取 Obsidian 的已排除文件列表。",
+}, ["document"]);
+
+export const noteScope = point<Record<never, never>, NoteScope>({
+  id: "document.scope", feature: "document.scan-scope", name: { zh: "扫描哪些笔记", en: "Notes that Orbit reads" }, eager: true,
+});
+export const checkNote = operation({
+  id: "document.check", feature: "document.scan-scope", does: "read", agent: "may",
+  name: { zh: "检查这篇笔记是否会被扫描", en: "Check whether Orbit reads this note" },
+  what: { zh: "说明 Orbit 是否在这篇笔记里寻找任务和提及；如果不会，说明原因和该改的设置。", en: "Says whether Orbit looks for tasks and mentions in this note and, if not, why and which setting decides it." },
+  input: shape({ path: filePath }),
+  output: shape({ reads: flag(), why: orNull(one(unread)), setting: orNull(text(80)) }),
+  example: { input: { path: "Notes/Plan.md" } },
+});
+
+export const nameProblems = {
+  empty: { zh: "请输入标题。", en: "Enter a title." },
+  character: { zh: "标题里不能有 \\ / : * ? \" < > |，它们在部分设备上无法用于文件名。", en: "A title can’t contain \\ / : * ? \" < > |, which some devices refuse in file names." },
+  ending: { zh: "标题不能以句点或空格结尾，Windows 不支持。", en: "A title can’t end in a period or a space, which Windows refuses." },
+  reserved: { zh: "Windows 保留了这个名称，请换一个标题。", en: "Windows reserves this name. Choose another title." },
+  long: { zh: "标题太长，请缩短。", en: "The title is too long. Shorten it." },
+  taken: { zh: "这个文件夹里已有同名笔记。", en: "This folder already has a note with this title." },
+  "no-folder": { zh: "没有这个文件夹。", en: "There is no such folder." },
+  "left-alone": { zh: "Orbit 不在这个文件夹里创建笔记。可以在设置中更改排除的文件夹。", en: "Orbit creates no notes in this folder. You can change the excluded folders in the settings." },
+} as const;
+const title = text(300, { zh: "标题，也是文件名，不带 .md", en: "The title, which is also the name of the file, without .md" });
+const where = text(1_000, { zh: "放在哪个文件夹；给出笔记时用它所在的文件夹，空白表示仓库根目录", en: "In which folder; a note stands for its folder, and empty means the top of the vault" });
+export const checkName = operation({
+  id: "document.check-name", feature: "document.create-attributed", does: "read", agent: "may", uses: [files],
+  name: { zh: "检查新笔记的标题和位置", en: "Check title and place of a new note" },
+  what: { zh: "说明笔记会建在哪里，或标题和文件夹有什么问题。适用于所有系统的规则都会检查。", en: "Says where the note would be made, or what is wrong with title or folder. The rules of every system count." },
+  input: shape({ title, path: maybe(where) }),
+  output: shape({ path: orNull(filePath), problem: orNull(one(nameProblems)) }),
+  example: { input: { title: "Harbour plan", path: "Projects" } },
+});
+export const createNote = operation({
+  id: "document.create", feature: "document.agent-create-update", does: "reach", agent: "may", uses: [files], inNotes: true,
+  name: { zh: "新建笔记", en: "New note" },
+  what: { zh: "在一个文件夹里新建笔记，从不覆盖已有文件。团队中可以同时写上合著者。", en: "Makes a note in a folder and never replaces a file. In a team it can name co-authors at once." },
+  input: shape({
+    title, path: maybe(where),
+    text: maybe(text(1_000_000, { zh: "正文 Markdown；不写就是空笔记", en: "Its Markdown; left out, the note is empty" })),
+    authors: maybe(list(text(80), 50, { zh: "合著者，仅用于团队；本人和 Agent 由 Orbit 记下", en: "Co-authors, in a team only; Orbit records the person and the agent by itself" })),
+    key: maybe(text(200, { zh: "这次新建的名称；重复请求时只建一次", en: "A name for this piece of work: asked twice, the note is made once" })),
+  }),
+  output: shape({
+    path: filePath, version: text(80, { zh: "正文版本，供 docmodel.patch 使用", en: "Version of the text, for docmodel.patch" }),
+    missed: list(text(80), 50, { zh: "没能写入属性的合著者", en: "Co-authors who couldn’t be written into the properties" }),
+  }),
+  refuses: nameProblems,
+  says: ({ title, path }, language) => language === "zh" ? `新建笔记“${title}”${path ? `，放在“${path}”` : ""}` : `Make the note "${title}"${path ? ` in "${path}"` : ""}`,
+  example: { input: { title: "Harbour plan", path: "Projects", text: "First thoughts." } },
+  replaces: ["team/orbit-identity/operation/document.create"],
+});
+export const newNoteDialog = dialog({
+  id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
+  main: createNote, input: shape({ path: maybe(where) }),
+});
 export const documentModule = contract({
   id: "document",
   fixed: true,
-  name: { en: "File register", zh: "文件登记" },
+  guards: "shared",
+  name: { en: "Notes and files", zh: "笔记与文件" },
   what: {
-    en: "Gives every vault file a lasting key that survives renames, folder moves, restarts, and offline devices.",
-    zh: "为仓库中的每个文件提供跨改名、移动、重启与多设备保持不变的持久编号。",
+    en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
+    zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
+  reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
-  settings: [excludedFolders],
-  operations: { ensureFile, getFile, saveSnapshot, updateRegister },
+  settings: [excludedFolders, watchedFolders],
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
-  points: [fileRegister],
+  points: [fileRegister, noteScope],
   gives: [
+    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
+    newNoteDialog,
+    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
+    give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",
       feature: "document.move-tracking",
       data: {},
     }),
+    give(noteScope, {
+      id: "document.scope",
+      feature: "document.scan-scope",
+      data: {},
+    }),
   ],
   skill: {
-    en: "Use document.get-key to look up a file key or resolve a key to its current path. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet.",
-    zh: "查询文件编号或由编号解析当前路径时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）。",
+    en: "Preview a title with document.check-name. Call document.create with a key for safe retries, then use its version with docmodel.patch. Report any missed co-authors. Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
+    zh: "用 document.check-name 预览路径。调用 document.create 时传入 key 可安全重试；修改正文时将返回的版本传给 docmodel.patch。告知用户哪些合著者未能添加。查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
   },
 });
 

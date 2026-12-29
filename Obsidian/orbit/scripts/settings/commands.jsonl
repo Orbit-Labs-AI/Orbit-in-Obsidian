@@ -2,6 +2,8 @@
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
 {"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
+{"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
+{"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"}}
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
 {"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
@@ -11,10 +13,14 @@
 {"id":"config.open","name":{"zh":"在设置中查找","en":"Find in settings"}}
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
 {"id":"decision.open","name":{"zh":"打开决策","en":"Open decisions"},"replaces":["team/orbit-decisions/command/open-decision"]}
-{"id":"editor.list-drafts","name":{"zh":"列出未发送草稿","en":"List unsent drafts"}}
+{"id":"editor.focus-panel","name":{"zh":"聚焦笔记面板","en":"Focus note panel"},"when":"a note is open"}
+{"id":"editor.open-drafts","name":{"zh":"打开未发送草稿","en":"Open unsent drafts"}}
 {"id":"export.open","name":{"zh":"导出这篇笔记","en":"Export this note"},"when":"a note is open","replaces":["personal/orbit-pdf/command/export"]}
-{"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open and something was exported before; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
+{"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
+{"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
+{"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
+{"id":"graph.open","name":{"zh":"打开依赖图","en":"Open the dependency graph"}}
 {"id":"history.open","name":{"zh":"打开这篇笔记的修改记录","en":"Open the edit history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
 {"id":"identity.open","name":{"zh":"打开身份与设备","en":"Open identity and devices"},"replaces":["team/orbit-identity/command/open-identity","team/orbit-identity/command/publish-member-card"]}
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
@@ -25,10 +31,14 @@
 {"id":"lifecycle.archive","name":{"zh":"归档这篇笔记","en":"Archive this note"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
 {"id":"lifecycle.restore","name":{"zh":"恢复这篇归档的笔记","en":"Restore this archived note"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
+{"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
-{"id":"project.open","name":{"zh":"打开项目","en":"Open projects"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
+{"id":"project.open","name":{"zh":"打开项目","en":"Open projects"}}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
+{"id":"review.approve","name":{"zh":"通过","en":"Approve"},"when":"a note is open"}
+{"id":"review.reopen","name":{"zh":"重新打开审阅","en":"Reopen review"},"when":"a note is open"}
+{"id":"review.submit","name":{"zh":"提交审阅","en":"Submit for review"},"when":"a note is open"}
 {"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent section"},"when":"split view is on; the file is in the other section","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
 {"id":"split.move-to-human","name":{"zh":"把这个文件换到人工分区","en":"Put this file into the Human section"},"when":"split view is on; the file is in the other section","replaces":["team/orbit-split-explorer/command/move-to-human","personal/orbit-split-explorer/command/move-to-human"]}
 {"id":"split.open-agent","name":{"zh":"打开 Agent 栏","en":"Open the Agent pane"},"when":"split view is on","replaces":["team/orbit-split-explorer/command/show-agent-section","personal/orbit-split-explorer/command/show-agent-section"]}
@@ -39,6 +49,9 @@
 {"id":"sync.run","name":{"zh":"立即同步","en":"Sync now"},"when":"this device syncs with Git","replaces":["team/orbit-sync/command/sync-now"]}
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
 {"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
+{"id":"transfer.open","name":{"zh":"查看旧版插件","en":"Review legacy plugins"}}
+{"id":"ui.use-orbit-look","name":{"zh":"使用 Orbit 的外观","en":"Use Orbit's own look"}}
+{"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
 {"old":"team/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"personal/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"team/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}

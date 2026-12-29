@@ -3,7 +3,7 @@
 {"old":"discuss/detail.notify-open-mode","to":"detail.open-mode"}
 {"old":"kernel/detail.internal-navigation","to":"detail.item"}
 {"old":"work/detail.dialog","to":"detail.item"}
-{"old":"work/detail.discussion","to":"detail.thread"}
+{"old":"work/detail.discussion","to":"comment.in-item","why":"The details host the same discussion and composer as every other entry point."}
 {"old":"work/detail.focus-comment","to":"detail.place"}
 {"old":"work/detail.from-notice","to":"detail.item"}
 {"old":"work/detail.old-dialog","why":"It has not existed since Personal 0.0.10; the one dialog does what it did."}

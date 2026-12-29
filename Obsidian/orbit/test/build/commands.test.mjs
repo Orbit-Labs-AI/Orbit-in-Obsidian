@@ -20,14 +20,24 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
     "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
+    "Obsidian/orbit/src/kernel/brand.ts": readFileSync(new URL("../../src/kernel/brand.ts", import.meta.url)),
+    "Obsidian/orbit/src/shared/day.ts": readFileSync(new URL("../../src/shared/day.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
+    "Obsidian/orbit/src/shared/usage.ts": readFileSync(new URL("../../src/shared/usage.ts", import.meta.url)),
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/app.ts": readFileSync(new URL("../e2e/app.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/hand.ts": readFileSync(new URL("../e2e/hand.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
+    "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
   const dir = join(root, "Obsidian/orbit");
-  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true });
+  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
   symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
   const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };
   const git = (...args) => execFileSync("git", args, options);
@@ -50,6 +60,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   npm("build", /manifest\.json: .*exceed/);
   assert.ok(!existsSync(join(dir, "dist")));
   npm("check:docs", /broken docs/);
+  npm("measure", /No idle receipts/, "--mode", "combine");
 
   writeFileSync(join(dir, "src/orphan.ts"), "export const orphan = 1");
   const unread = npm("test:changed", null, "--base", "HEAD");

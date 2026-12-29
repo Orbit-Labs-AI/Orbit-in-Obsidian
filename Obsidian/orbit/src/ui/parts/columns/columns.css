@@ -135,8 +135,12 @@
   .orbit-columns-strip > .orbit-columns-title {
     max-block-size: 14em;
     overflow: hidden;
+  }
+
+  .orbit-columns-strip > :is(.orbit-columns-title, .orbit-columns-late) {
     writing-mode: vertical-rl;
     text-orientation: mixed;
+    white-space: nowrap;
   }
 
   .orbit-columns-tabs {
@@ -150,6 +154,37 @@
     overflow-y: hidden;
     border-block-end: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
+  }
+
+  .orbit-columns-beyond-before,
+  .orbit-columns-beyond-after {
+    position: sticky;
+    z-index: 1;
+    flex: none;
+    display: none;
+    align-items: center;
+    inline-size: 2.75em;
+    color: var(--orbit-soft);
+    cursor: pointer;
+  }
+
+  .orbit-columns-beyond-before {
+    inset-inline-start: 0;
+    justify-content: start;
+    margin-inline-end: -3.875em;
+    background: linear-gradient(to right, var(--orbit-ground) 45%, transparent);
+  }
+
+  .orbit-columns-beyond-after {
+    inset-inline-end: 0;
+    justify-content: end;
+    margin-inline-start: -3.875em;
+    background: linear-gradient(to left, var(--orbit-ground) 45%, transparent);
+  }
+
+  .orbit-columns-tabs[data-before] > .orbit-columns-beyond-before,
+  .orbit-columns-tabs[data-after] > .orbit-columns-beyond-after {
+    display: flex;
   }
 
   .orbit-columns-tab {
@@ -343,6 +378,7 @@
   }
 
   .orbit-columns-foot {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -354,9 +390,18 @@
   }
 
   .orbit-columns-foot[data-more] {
-    border-block-start: 1px solid var(--orbit-line);
     color: var(--orbit-here);
     cursor: pointer;
+  }
+
+  .orbit-columns-foot[data-more]::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: 3em;
+    background: linear-gradient(to top, var(--orbit-ground) 35%, transparent);
+    pointer-events: none;
   }
 
   .orbit-columns[data-single] .orbit-columns-foot {

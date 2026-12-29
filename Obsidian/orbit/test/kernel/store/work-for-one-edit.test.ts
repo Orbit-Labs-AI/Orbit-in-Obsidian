@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tasks } from "../../kit/world/contracts/tasks.ts";
-import { open, dataset } from "./adapter.ts";
+import { logRoot, open, dataset } from "./adapter.ts";
 import { Disk, turn } from "./disk.ts";
 
 for (const size of (process.env.ORBIT_SIZE ? [Number(process.env.ORBIT_SIZE)] : [10_000])) {
@@ -21,6 +21,7 @@ for (const size of (process.env.ORBIT_SIZE ? [Number(process.env.ORBIT_SIZE)] : 
     const d = await open(21, { disk, local }, false);
     await d.loadTasks();
     assert.equal(d.task(id(size))?.status, "open");
+    assert.equal(d.task(id(size))?.$.private, logRoot.startsWith("private/"));
     const warm = { reads: disk.counts.read, listed: disk.counts.listed, localReads: local.counts.read, localBytes: local.counts.bytesRead };
     await d.start("tasks");
     const stop = new AbortController();
@@ -44,6 +45,7 @@ for (const size of (process.env.ORBIT_SIZE ? [Number(process.env.ORBIT_SIZE)] : 
     const idle = { pageBytes: disk.counts.bytesWritten, checkpointBytes: local.counts.bytesWritten, checkpointWrites: local.counts.write };
     disk.reset();
     assert.equal((await d.history(id(size))).length, 2);
+    if (logRoot.startsWith("private/")) assert.equal(disk.data.has("Tasks.md"), false);
     const history = { filesRead: disk.counts.read, bytesRead: disk.counts.bytesRead };
     t.diagnostic(JSON.stringify({ size, initial, firstView, warm, edit, idle, history }));
     assert.ok(edit.readsOfRow < 100 && edit.compared < 100 && edit.tested < 100, JSON.stringify(edit));

@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import fs, { cp, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { memoryProfile } from "./profile.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Orbit } from "../../../src/kernel/index.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
@@ -15,30 +17,26 @@ import { changeTask, createTask, tasks } from "../../kit/world/contracts/tasks.t
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-function memoryProfile() {
-  const db = new Map<string, unknown>();
-  return (prefix: string) => ({
-    async read(keys: readonly string[]) {
-      const result = new Map<string, unknown>();
-      for (const key of keys) if (db.has(prefix + "/" + key)) result.set(key, structuredClone(db.get(prefix + "/" + key)));
-      return result;
-    },
-    async write(put: ReadonlyMap<string, unknown>, remove: readonly string[] = []) {
-      for (const key of remove) db.delete(prefix + "/" + key);
-      for (const [key, value] of put) db.set(prefix + "/" + key, structuredClone(value));
-    },
-    async keys(start: string) {
-      const full = prefix + "/" + start;
-      return [...db.keys()].filter(key => key.startsWith(full)).map(key => key.slice(prefix.length + 1));
-    },
-  });
-}
-
-for (const inPlace of [false, true]) test(`restoring a vault keeps drafts and key without poisoning later edits (in place: ${inPlace})`, async t => {
+async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; reuseInode?: boolean }) {
+  const { inPlace, reuseInode = false } = options;
   const root = await mkdtemp(join(tmpdir(), "orbit-restore-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const vault = join(root, "Vault"), backup = join(root, "Backup");
   await mkdir(vault, { recursive: true });
+  const originalStat = await stat(vault, { bigint: true });
+  let forcedBirth = originalStat.birthtimeNs > 0n ? originalStat.birthtimeNs : 1_000_000_000_000_000_000n;
+  if (reuseInode) {
+    const realStat = fs.stat;
+    fs.stat = (async (target: Parameters<typeof fs.stat>[0], opts?: Parameters<typeof fs.stat>[1]) => {
+      const info = await realStat(target, opts as never);
+      if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint && String(target) === vault) {
+        return Object.assign(Object.create(Object.getPrototypeOf(info)), info, { dev: originalStat.dev, ino: originalStat.ino, birthtimeNs: forcedBirth });
+      }
+      return info;
+    }) as typeof fs.stat;
+    syncBuiltinESMExports();
+    t.after(() => { fs.stat = realStat; syncBuiltinESMExports(); });
+  }
   const storeFor = memoryProfile(), signal = new AbortController().signal, clock = new Time();
 
   async function openVault(path: string, profile = storeFor) {
@@ -77,6 +75,12 @@ for (const inPlace of [false, true]) test(`restoring a vault keeps drafts and ke
 
   await rm(inPlace ? join(vault, "Orbit") : vault, { recursive: true, force: true });
   await cp(backup, vault, { recursive: true });
+  if (reuseInode) {
+    const realRestored = await fs.lstat(vault, { bigint: true });
+    forcedBirth = realRestored.birthtimeNs > 0n && realRestored.birthtimeNs !== forcedBirth
+      ? realRestored.birthtimeNs
+      : forcedBirth + 1_000_000n;
+  }
   if (!inPlace) {
     const prompted = await openVault(vault);
     assert.equal(prompted.reg.offer?.samePath, true);
@@ -101,4 +105,11 @@ for (const inPlace of [false, true]) test(`restoring a vault keeps drafts and ke
   assert.equal(warmTitle, "New edit after restore");
   assert.equal(coldTitle, "New edit after restore");
   assert.deepEqual(coldMissing, []);
-});
+}
+
+for (const inPlace of [false, true]) {
+  test(`restoring a vault keeps drafts and key without poisoning later edits (in place: ${inPlace})`, t => runRestoreScenario(t, { inPlace }));
+}
+
+test("restoring a vault over a reused inode still asks and keeps drafts and key without poisoning later edits", t =>
+  runRestoreScenario(t, { inPlace: false, reuseInode: true }));

@@ -59,6 +59,36 @@ test("only the person in the window does what only a person may do", async () =>
   strictEqual(orbit.store.table(tasks).get(id)?.accepted, "ada");
 });
 
+test("two confirmations of one creation in flight get the same act and answer, not two creations", { tags: ["ops.dispatch"] }, async () => {
+  const { world, orbit } = await start(31), input = { title: "Once" };
+  const { plan } = await world.finish(orbit.me.call(createTask, input, { dry: true }));
+  const confirm = (title = input.title, person = "ada") => orbit.as({ person }, "window").call(createTask, { title }, { plan: plan!.seal });
+  const [first, second, changed, other] = await world.finish(Promise.allSettled([confirm(), confirm(), confirm("Other"), confirm(input.title, "bob")]));
+  ok(first.status === "fulfilled" && second.status === "fulfilled");
+  ok(first.value.act);
+  deepStrictEqual(second.value, first.value);
+  for (const attempt of [changed, other]) ok(attempt.status === "rejected" && attempt.reason.code === "plan-changed");
+  strictEqual((await world.finish(collect(orbit))).filter(act => act.op === createTask.id).length, 1);
+  await rejects(world.finish(confirm()), reason("conflict"));
+});
+
+test("simultaneous confirmations share a refusal, but a later attempt is checked anew", { tags: ["ops.dispatch"] }, async () => {
+  const send = operation({ id: "post.send", feature: "post.send", name: { en: "Send", zh: "发送" }, what: { en: "Send", zh: "发送" },
+    does: "reach", agent: "may", input: shape({}), says: () => "send" });
+  const of = contract({ id: "post", operations: { send } });
+  let runs = 0;
+  const { world, orbit } = await start(32, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    send: { async run() { if (++runs === 1) throw new Refusal("busy", "not now"); } },
+  } })) }) }]);
+  const { plan } = await world.finish(orbit.me.call(send, {}, { dry: true }));
+  const confirm = () => orbit.me.call(send, {}, { plan: plan!.seal });
+  const both = await world.finish(Promise.allSettled([confirm(), confirm()]));
+  deepStrictEqual(both.map(one => one.status === "rejected" && one.reason.code), ["busy", "busy"]);
+  strictEqual(runs, 1);
+  await world.finish(confirm());
+  strictEqual(runs, 2);
+});
+
 test("a repeated call does nothing twice: at once, later, after a restart, and on a second device", async () => {
   const { world, mac, orbit } = await start(3), call = { title: "Once" }, key = "k1";
   const [first, second] = await world.finish(Promise.all([orbit.me.call(createTask, call, { key }), orbit.me.call(createTask, call, { key })]));
@@ -109,7 +139,7 @@ test("a change names what the person saw; only that is compared", { tags: ["stor
   strictEqual(orbit.store.table(tasks).get(id)?.status, "doing");
 });
 
-test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", async () => {
+test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", { tags: ["ops.undo", "store.deletion-receipts"] }, async () => {
   const { world, orbit } = await start(6), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
   const { out: { id } } = await say(me.call(postComment, { on: "page:x", text: "Fix it" }));
   const { act, out: { task } } = await say(me.call(commentToTask, { id }));
@@ -155,6 +185,43 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
     }
     strictEqual(orbit.store.log.files.size, files + 1, "only the switch itself was written");
   }
+});
+
+for (const place of ["device", "space"] as const) test(`saved callbacks for ${place} run once in order after a real commit and before immediate readers`, { tags: ["ops.request-errors"] }, async t => {
+  const rows = collection({ id: "marks", feature: "marks.add", place, key: { id: text(40) }, fields: { name: text(20) } });
+  const add = operation({ name: "marks.add", does: "write", words: { en: "Add", zh: "添加" }, input: shape({ name: text(20) }) });
+  const part = contract({ id: "marks", words: { en: "Marks", zh: "记号" }, collections: [rows], operations: { add } });
+  const seen: string[] = [], broken = new Error("listener failed");
+  const marks: Module = { of: part, load: async () => ({ default: implement(part, () => ({ operations: {
+    add: { do(tx, { name }) {
+      tx.onSaved(() => { seen.push(name); });
+      tx.onSaved(() => { throw broken; });
+      tx.onSaved(() => { seen.push("last"); });
+      if (name === "refuse") throw new Refusal("invalid", "not a mark");
+      if (name !== "nothing") tx.create(rows, { name });
+    } },
+  } })) }) };
+  const world = new World(23), mac = new Device(world, [...modules, marks], "ada"), host = mac.host.bind(mac);
+  mac.host = () => ({ ...host(), clock: { ...mac.clock, frame: async () => {} } });
+  const orbit = await mac.open();
+  t.after(() => mac.close());
+  const stop = orbit.me.live(rows, {}, values => { if (values.length) seen.push("live"); });
+  const input = { name: "chosen" };
+  await world.finish(orbit.me.call(add, input, { dry: true }));
+  await world.finish(orbit.me.call(add, { name: "nothing" }));
+  await rejects(world.finish(orbit.me.call(add, { name: "refuse" })), reason("invalid"));
+  (place === "device" ? mac.local : mac.disk).fails = 1;
+  await rejects(world.finish(orbit.me.call(add, { name: "no space" })));
+  await world.run();
+  deepStrictEqual(seen, []);
+  const options = { key: "once" };
+  await world.finish(orbit.me.call(add, input, options));
+  await world.run();
+  await world.finish(orbit.me.call(add, input, options));
+  await world.run();
+  stop();
+  deepStrictEqual(seen, ["chosen", "last", "live"]);
+  strictEqual(orbit.problems.filter(({ error }) => error === broken).length, 1);
 });
 
 test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {

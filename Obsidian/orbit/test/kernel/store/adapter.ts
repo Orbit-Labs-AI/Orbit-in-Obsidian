@@ -14,6 +14,10 @@ import { carrier } from "../../kit/world/carriers.ts";
 import type { Host } from "../../../src/kernel/store/host.ts";
 import { Disk, hash, random, Time, type File } from "./disk.ts";
 
+export const privateProof = process.env.ORBIT_STORE_LOG === "private";
+export const logRoot = privateProof ? "private/log/" : "log/";
+const mounted = (path: string) => path.replace(/^log\//, logRoot);
+
 type Hooks = { follow: (act: Act) => Promise<void> };
 function probe(h: Hooks, id: string): Module {
   return {
@@ -27,7 +31,7 @@ export type Comment = Rec<typeof comments>;
 export const encode = (acts: unknown[], name = "log/import/joined"): File => {
   const lines = acts.map(a => JSON.stringify(a)).join("\n") + "\n";
   const text = lines + JSON.stringify({ seal: "", of: acts.length, sum: hash(lines).slice(0, 20) }) + "\n";
-  return [name + "." + hash(text).slice(0, 20) + ".jsonl", text];
+  return [mounted(name) + "." + hash(text).slice(0, 20) + ".jsonl", text];
 };
 export const decode = ([, text]: File) => text.trim().split("\n").map(s => JSON.parse(s) as Act).filter(a => a.act);
 export const taskPagePath = "Tasks.md";
@@ -41,7 +45,7 @@ export function defective(file: File, kind: "foreign" | "future" | "futureCollec
   const changes = act!.do.map(c => kind === "futureCollection" ? { ...c, set: { ...c.set, priority: "future" } } : { ...c, set: { $gone: 9 } });
   return encode([{ ...act, do: changes }, ...others.flatMap(decode)]);
 }
-export const carried = (file: string) => file.startsWith("log/") && !file.includes("/.") && file.endsWith(".jsonl");
+export const carried = (file: string) => file.startsWith(logRoot) && !file.includes("/.") && file.endsWith(".jsonl");
 export const options = (id: string, values: Record<string, unknown>): Options => ({ expect: { ["tasks/" + id]: values } });
 
 export async function open(seed: number, setup: Setup = {}, preload = true) {
@@ -70,15 +74,19 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
   }, [...modules, ...extra], { workspace: { kind: "solo", name: "" }, person, services: [offer(notes, pages)] });
   const { store, me } = orbit;
+  if (privateProof) {
+    const commit = store.commit.bind(store);
+    store.commit = (what, signal, device, mine) => commit(what, signal, device, mine || what.do.every(c => c.made));
+  }
   await orbit.caughtUp();
   await orbit.still();
   const load = async () => { await store.load(tasks); await store.load(comments); };
   if (preload) await load();
   const files = (): File[] => [...disk.data].filter(([name]) => carried(name));
   const receive = async (batch: readonly File[] = [], remove: string[] = []) => {
-    for (const path of remove) disk.data.delete(path);
-    for (const [path, value] of batch) disk.data.set(path, value);
-    disk.notify(batch.length === 1 && !remove.length ? batch[0]![0] : undefined);
+    for (const path of remove) disk.data.delete(mounted(path));
+    for (const [path, value] of batch) disk.data.set(mounted(path), value);
+    disk.notify(batch.length === 1 && !remove.length ? mounted(batch[0]![0]) : undefined);
     await orbit.still();
   };
   const file = (id: string) => {
@@ -105,7 +113,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     head: (id: string, field: string) => all().heads(id, field)[0]?.stamp,
     watch: (where: (t: Task) => boolean, show: (rows: readonly Task[]) => void, signal: AbortSignal,
       order?: (a: Task, b: Task) => number) => store.live(tasks, { where, ...(order && { order }), limit: 200 }, show, signal),
-    create: (title: string, opt?: Options, agent?: string) => speaker(agent).call(createTask, { title }, opt),
+    create: (title: string, opt?: Options, agent?: string) => speaker(agent).call(createTask, { title, ...(privateProof && { private: true }) }, opt),
     edit: (id: string, patch: Partial<Pick<Task, "status" | "title" | "people" | "waitsFor" | "body">>, opt?: Options, agent?: string) =>
       speaker(agent).call(changeTask, { id, ...patch }, opt),
     move: (id: string, parent: string) => me.call(moveBranch, { id, parent }),
@@ -113,11 +121,11 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     accept: (id: string, agent?: string) => speaker(agent).call(acceptTask, { id }),
     undo: (act: string, agent?: string) => speaker(agent).call(undo, { act }),
     post: (text: string, answers?: string, opt?: Options, agent?: string) =>
-      speaker(agent).call(postComment, { on: "note", text, ...(answers && { answers }) }, opt),
+      speaker(agent).call(postComment, { on: "note", text, ...(privateProof && { private: true }), ...(answers && { answers }) }, opt),
     react: (id: string, mood: string) => me.call(reactToComment, { id, mood }),
     convert: (id: string) => me.call(commentToTask, { id }),
-    via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title }),
-    importTasks: (page: string) => takeOver(me, page),
+    via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title, ...(privateProof && { private: true }) }),
+    importTasks: (page: string) => takeOver(me, page, undefined, privateProof),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
     toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {

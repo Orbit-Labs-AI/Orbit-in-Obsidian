@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Orbit, offer, settingsParts, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
+import {
+  enableObsidianSyncOtherTypes,
+  obsidianSync,
+  obsidianSyncModule,
+  openObsidianSyncSettings,
+  type ObsidianSyncAdapter,
+} from "../../../src/contracts/obsidian-sync.ts";
+import { linesFromReport } from "../../../src/modules/obsidian-sync/index.ts";
+import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/adapter.ts";
+import { createFakeClock, createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
+
+function memoryDisk(): Host["disk"] {
+  const files = new Map<string, string>();
+  return {
+    async list(folder) {
+      const prefix = folder ? folder + "/" : "";
+      return [...files.keys()].filter(k => k.startsWith(prefix));
+    },
+    async read(path) { return files.get(path); },
+    async write(path, text) { files.set(path, text); },
+    async writeWhole(path, text) { files.set(path, text); },
+    async flush() {},
+    async rename(from, to) {
+      const text = files.get(from);
+      if (text !== undefined) { files.set(to, text); files.delete(from); }
+    },
+    async remove(path) { files.delete(path); },
+    watch() {},
+  };
+}
+
+function makeHost(clock = createFakeClock()): Host {
+  return {
+    disk: memoryDisk(),
+    local: memoryDisk(),
+    clock,
+    random: n => "a".repeat(n),
+    async hash(text) { return String(text.length).padStart(20, "0"); },
+  };
+}
+
+test("obsidian-sync module renders truthful settings line and updates live when other types is enabled", { tags: ["obsidian-sync.settings-status"] }, async () => {
+  const clock = createFakeClock();
+  const fake = createFakeObsidianSyncApp({
+    allowTypes: ["image", "audio", "pdf", "video"],
+  });
+  const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
+  const orbit = await Orbit.open(
+    makeHost(clock),
+    [{ of: obsidianSyncModule, load: () => import("../../../src/modules/obsidian-sync/index.ts") }],
+    {
+      workspace: { kind: "solo", name: "TestVault" },
+      services: [offer<ObsidianSyncAdapter>(obsidianSync, adapter)],
+    },
+  );
+
+  try {
+    let partLines: readonly Line[] = [];
+    let entry: Item<PageData, Lines> | undefined;
+    const stopItems = orbit.me.items(settingsParts, items => {
+      entry = items.find(item => item.id === "obsidian-sync.state");
+    });
+    stopItems();
+    assert.ok(entry);
+    const draw = await entry.load();
+    const stopLines = draw(orbit.me, next => { partLines = next; });
+
+    const firstBefore: Line | undefined = partLines[0];
+    assert.equal(firstBefore?.kind, "todo");
+    if (firstBefore?.kind === "todo") {
+      assert.match(firstBefore.says.en, /Sync all other types/);
+      assert.match(firstBefore.says.zh, /同步所有其他文件类型/);
+      assert.equal(firstBefore.act && "by" in firstBefore.act ? firstBefore.act.by.id : null, "obsidian-sync.enable-other-types");
+    }
+
+    await assert.rejects(async () => { await orbit.me.call(enableObsidianSyncOtherTypes, {}); }, { code: "person-only" });
+
+    await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
+    const firstAfter: Line | undefined = partLines[0];
+    assert.equal(firstAfter?.kind, "says");
+    if (firstAfter?.kind === "says") {
+      const statusPlace = firstAfter.places["status"];
+      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.en : "", /connected and idle on this device/);
+      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /本机.*已连接/);
+    }
+
+    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    fake.instance.filter.allowTypes.clear();
+    fake.emit("status-change");
+    await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
+    const excluded = partLines.slice()[0];
+    assert.ok(excluded?.kind === "todo");
+    assert.match(excluded.says.en, /excludes.*task.*comment/);
+    assert.match(excluded.says.zh, /任务.*评论/);
+    await orbit.me.call(openObsidianSyncSettings, {});
+    assert.equal(fake.openSettingsCount, 1);
+
+    if (typeof stopLines === "function") stopLines();
+  } finally {
+    await orbit.close();
+    adapter.dispose();
+  }
+  assert.equal(fake.listenerCount(), 0);
+});
+
+test("a quiet line for no Sync and for ordinary activity; only a repairable problem gets a warning", { tags: ["obsidian-sync.settings-status"] }, () => {
+  for (const options of [{ vaultId: null }, { syncing: true }, { initial: true }, { pause: true }]) {
+    const fake = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ...options });
+    const sync = createObsidianSyncAdapter({ app: fake.app, clock: createFakeClock() });
+    const lines = linesFromReport(sync.inspect());
+    assert.equal(lines[0]?.kind, options.pause ? "todo" : "says");
+    if (options.vaultId === null) assert.equal(lines[1]?.kind, "act");
+    sync.dispose();
+  }
+});
+
+test("obsidian-sync module shows not-set-up truthfully and refuses actions when borrowed APIs are missing", { tags: ["obsidian-sync.settings-status"] }, async () => {
+  const clock = createFakeClock();
+  const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null });
+  fake.omitMember("syncOpenSettings");
+  const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
+  const orbit = await Orbit.open(
+    makeHost(clock),
+    [{ of: obsidianSyncModule, load: () => import("../../../src/modules/obsidian-sync/index.ts") }],
+    {
+      workspace: { kind: "solo", name: "TestVault" },
+      services: [offer<ObsidianSyncAdapter>(obsidianSync, adapter)],
+    },
+  );
+
+  try {
+    await assert.rejects(async () => { await orbit.me.call(openObsidianSyncSettings, {}); }, { code: "off" });
+    await assert.rejects(async () => { await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() }); }, { code: "off" });
+  } finally {
+    await orbit.close();
+    adapter.dispose();
+  }
+});

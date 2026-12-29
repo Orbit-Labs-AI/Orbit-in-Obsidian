@@ -1,6 +1,8 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
-import { act, amongOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen } from "../../../src/contracts/detail.ts";
+import { act, amongOf, cameOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen, type Values } from "../../../src/contracts/detail.ts";
+import { taskItem } from "../../../src/contracts/task.ts";
+import { repeat } from "../../../src/contracts/repeat.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
 import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
 import { seeded } from "../../kit/world/world.ts";
@@ -20,9 +22,9 @@ const spec: Omit<ItemData, "kind"> = {
   },
   sentences: [{ for: "team", has: ["due"], words: words("{state}, kept by {who}, due {due}.") }, { has: ["due"], words: words("{state}, due {due}.") }, { words: words("{state}.") }],
   parts: {
-    text: lamp.part({ name: name("Text"), place: "main", order: 100, as: "text", empty: name("Say more") }),
-    parts: lamp.part({ name: name("Parts"), place: "main", order: 200, as: "rows", add: { name: name("Add a part"), chosen: write } }),
-    talk: lamp.part({ name: name("Talk"), place: "beside", order: 900, as: "own" }),
+    text: lamp.part({ name: name("Text"), place: "centre", order: 100, as: "text", empty: name("Say more") }),
+    parts: lamp.part({ name: name("Parts"), place: "folded", order: 200, as: "rows", add: { name: name("Add a part"), chosen: write } }),
+    talk: lamp.part({ name: name("Talk"), place: "folded", order: 900, as: "own" }),
   },
 };
 const data = lamp.item(spec);
@@ -44,13 +46,13 @@ test("every field stands in exactly one place or is offered, whatever has a valu
     const workspace = pick(["solo", "team"] as const), names = Object.keys(data.fields);
     const parts: Record<string, PartData> = data.parts, values = Object.fromEntries(names.filter(() => chance() < 0.5).map(name => [name, "x"]));
     const filled = new Set(Object.keys(parts).filter(() => chance() < 0.4)), allowed = new Set([...names, ...Object.keys(parts)].filter(() => chance() < 0.7));
-    const seen = arrange(data, parts, values, filled, name => allowed.has(name), workspace), said = placesOf(seen.sentence.words.en);
+    const seen = arrange(data, parts, values, filled, name => allowed.has(name), workspace), said = placesOf(seen.words.en);
     for (const [name, one] of Object.entries(data.fields)) {
       if (["title", "path", "text", "rows"].includes(one.in)) continue;
       const places = [said, seen.facts, seen.advanced, seen.add].flat().filter(place => place === name).length;
       strictEqual(places, one.for && one.for !== workspace ? 0 : hasValue(values[name]) || one.shown || one.in === "advanced" || allowed.has(name) || said.includes(name) ? 1 : 0, `${workspace}: ${name}`);
     }
-    for (const part of filled) strictEqual([...seen.main, ...seen.beside].filter(name => name === part).length, 1);
+    for (const part of filled) strictEqual([...seen.centre, ...seen.folded].filter(name => name === part).length, 1);
     for (const offered of seen.add) ok(allowed.has(offered), `${offered} is offered, and he may not`);
   }
 });
@@ -66,6 +68,7 @@ test("the control follows from the type, also of a value that may be missing", (
   const all = { line: text(9), long: long(9), choice: one({ a: name("A"), b: name("B") }), switch: flag(), number: number(0, 9), day: maybe(day()), one: maybe(key("task")), many: each(key("task"), 9), words: each(text(9), 9) };
   deepStrictEqual(Object.values(all).map(controlOf), Object.keys(all));
   strictEqual(controlOf(maybe(one({ a: name("A") }))), "choice");
+  strictEqual(controlOf(maybe(repeat)), "repeat");
   strictEqual(controlOf(each(shape({ to: text(9) }), 9, member => member.to)), "many");
   throws(() => controlOf(shape({ a: flag() })), /no control/);
 });
@@ -110,7 +113,7 @@ test("a key belongs to the input method first, then to the text, then to the row
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
   ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
-  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["write", "write", "read", "read"]);
+  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["reach", "write", "write", "read", "read"]);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing
@@ -127,4 +130,16 @@ test("a box in the text is ticked in the line that was shown, and in no other", 
   strictEqual(ticked(text, { line: 3, words: "draw it", checked: true }), text.replace("1. [ ]", "1. [x]"));
   strictEqual(ticked(text, { line: 4, words: "quoted", checked: true }), text.replace("> - [ ]", "> - [x]"));
   deepStrictEqual([ticked(text, { line: 1, words: "other", checked: true }), ticked(text, { line: 5, words: "here", checked: true }), ticked(text, { line: 9, words: "", checked: true })], [null, null, null]);
+});
+
+test("a fact that is set and has its own words is one more clause of the sentence; what is empty isn't there", () => {
+  const has = (values: Values, placed = false) => arrange(taskItem, taskItem.parts, values, new Set(), () => true, "solo", placed).words;
+  deepStrictEqual(has({ due: "2027-01-01" }), { zh: "{state}，{due}截止。", en: "{state}, due {due}." });
+  deepStrictEqual(has({ due: "2027-01-01", priority: "high" }, true), { zh: "{state}，{due}截止，{priority}优先级，属于{where}。", en: "{state}, due {due}, {priority} priority, in {where}." });
+});
+
+test("the line that says a step is done names what went along and what stayed", () => {
+  const after = { zh: "已移到回收站", en: "Moved to the trash" }, along = { name: { zh: "连同 2 个子任务", en: "with 2 subtasks" }, items: [] };
+  deepStrictEqual(cameOf({ after }), after);
+  deepStrictEqual(cameOf({ after, along, says: [{ words: { zh: "“{name}”留下", en: "{name} stays" }, with: { name: "Cover" } }] }), { zh: "已移到回收站，连同 2 个子任务；“Cover”留下", en: "Moved to the trash, with 2 subtasks; Cover stays" });
 });

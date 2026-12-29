@@ -7,6 +7,7 @@ import { pastFirstPage } from "../../e2e/hand.ts";
 const SEED_NOTE_PATH = "Note.md";
 const SEED_NOTE_BODY = "# Seed Note\n\nOriginal untouched note content.\n";
 const DRAFT_WORDS = "Unfinished draft \u672a\u5b8c\u6210\u8349\u7a3f 2026-24";
+const QUIT_WORDS = " saved on quit";
 const LAST_WORDS = " and the words of the last moment";
 const DRAFT_KEY = ["comment", "e2e", "new", "draft-1"] as const;
 
@@ -49,6 +50,14 @@ export async function runEditorAppCheck() {
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
     assert.deepEqual(inspect1.consoleErrors, [], "no console errors after initial load");
+
+    // Wait for boot initialization (including device card log created on first boot) before snapshotting vault files
+    await session.host.eval(async () => {
+      const w = globalThis as unknown as { app: { plugins: { plugins: Record<string, { ready?: Promise<unknown> }> } } };
+      await w.app.plugins.plugins["orbit"]?.ready;
+    });
+    const filesAfterBoot = await listNonConfigFiles(session.vault);
+    assert.ok(filesAfterBoot.includes(SEED_NOTE_PATH), "seed note must still exist after boot");
 
     const phase1 = await session.host.eval(
       async ({ draftKey, draftWords }: { draftKey: readonly string[]; draftWords: string }) => {
@@ -155,7 +164,7 @@ export async function runEditorAppCheck() {
     assert.equal(phase1.status.openFields, 2, "editor.status must report both open fields");
 
     const filesBeforeKill = await listNonConfigFiles(session.vault);
-    assert.deepEqual(filesBeforeKill, [SEED_NOTE_PATH], "no note or synced Orbit file may be created while typing");
+    assert.deepEqual(filesBeforeKill, filesAfterBoot, "no note or synced Orbit file may be created while typing");
     const seedDiskBeforeKill = await session.readVaultFile(SEED_NOTE_PATH);
     assert.equal(seedDiskBeforeKill.sha256, seedDiskBefore.sha256, "seed note must remain byte-identical");
 
@@ -173,8 +182,8 @@ export async function runEditorAppCheck() {
     assert.equal(inspect2.orbit.loaded, true, "orbit plugin must load on restart");
     assert.deepEqual(inspect2.consoleErrors, [], "no console errors after restart");
 
-    const phase2 = await session.host.eval(
-      async ({ draftKey, lastWords }: { draftKey: readonly string[]; lastWords: string }) => {
+    const editAfterRestart = (lastWords: string, quit: boolean) => session.host.eval(
+      async ({ draftKey, lastWords, quit }: { draftKey: readonly string[]; lastWords: string; quit: boolean }) => {
         const w = globalThis as unknown as {
           app: {
             plugins: {
@@ -244,6 +253,7 @@ export async function runEditorAppCheck() {
         type(lastWords.slice(0, 4));
         await new Promise(resolve => setTimeout(resolve, 50));
         type(lastWords.slice(4));
+        if (quit) return restoredText as string;
         const composerEl = composer.el as HTMLElement;
         const connectedBeforeDisable = composerEl.isConnected;
         const suggestsBeforeDisable = w.app.workspace.editorSuggest?.suggests?.length ?? 0;
@@ -289,11 +299,17 @@ export async function runEditorAppCheck() {
           refusedCode,
         };
       },
-      { draftKey: DRAFT_KEY, lastWords: LAST_WORDS },
+      { draftKey: DRAFT_KEY, lastWords, quit },
     );
 
-    assert.equal(phase2.restoredText, DRAFT_WORDS, "draft text must survive hard process kill and restart");
-    assert.equal(phase2.reopenedText, DRAFT_WORDS + LAST_WORDS, "words typed within the pause must survive switching the plugin off and on");
+    const afterKill = await editAfterRestart(QUIT_WORDS, true);
+    const { quit } = await session.relaunch({ enableOrbit: true });
+    assert.equal(quit.how, "app.quit");
+    assert.equal(afterKill, DRAFT_WORDS, "draft text must survive hard process kill and restart");
+    const phase2 = await editAfterRestart(LAST_WORDS, false);
+    assert.ok(typeof phase2 !== "string");
+    assert.equal(phase2.restoredText, DRAFT_WORDS + QUIT_WORDS, "type and quit immediately, then recover the last edit on restart");
+    assert.equal(phase2.reopenedText, phase2.restoredText + LAST_WORDS, "words typed within the pause must survive switching the plugin off and on");
     assert.equal(phase2.connectedBeforeDisable, true, "composer element must be connected while plugin is enabled");
     assert.equal(phase2.connectedAfterDisable, false, "composer element must be unloaded and detached when plugin is switched off");
     assert.equal(phase2.runningAfterDisable, false, "plugin.running must be cleared after plugin is switched off");
@@ -305,8 +321,12 @@ export async function runEditorAppCheck() {
       "Triggers EditorSuggest must be removed from workspace on disable",
     );
 
-    const filesAfter = await listNonConfigFiles(session.vault);
-    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "no note or synced Orbit file may exist after restart and disable");
+    const filesAfter: string[] = [];
+    for (const path of await listNonConfigFiles(session.vault)) {
+      const acts = path.startsWith("Orbit/log/") ? ((await session.readVaultFile(path)).text ?? "").trim().split("\n").map(line => JSON.parse(line)).filter(line => "op" in line) : [];
+      if (!acts.length || acts.some(act => act.op !== "layout.save-tab-handoff" && !String(act.op).startsWith("identity."))) filesAfter.push(path);
+    }
+    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "beside the note only boot/tab handoff logs may exist after restart and disable");
     const seedDiskAfter = await session.readVaultFile(SEED_NOTE_PATH);
     assert.equal(seedDiskAfter.sha256, seedDiskBefore.sha256, "seed note must remain untouched throughout");
 
@@ -325,6 +345,8 @@ export async function runEditorAppCheck() {
       pidBeforeKill: launch1.pid,
       pidAfterRestart: launch2.pid,
       phase1,
+      afterKill,
+      quit,
       phase2,
       filesBefore,
       filesAfter,

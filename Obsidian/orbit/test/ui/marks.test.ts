@@ -5,7 +5,7 @@ import type { Host } from "../../src/ui/host.ts";
 import { Life } from "../../src/ui/life.ts";
 import { minute } from "../../src/ui/minute.ts";
 import { keysOn } from "../../src/ui/parts/key-hint/key-hint.ts";
-import { ago, due } from "../../src/ui/parts/time/said.ts";
+import { ago, due, whole } from "../../src/ui/parts/time/said.ts";
 import { fitting } from "../../src/ui/parts/toolbar/toolbar.ts";
 import { counted } from "../../src/ui/words.ts";
 import { fakeClock } from "./fakes.ts";
@@ -31,6 +31,16 @@ test("a due date tells its distance while it matters, and is overdue only from t
   assert.deepEqual(said("2027-01-03"), ["1月3日，还有 5 天", "3 Jan, in 5 days", "ink"]);
   assert.deepEqual(said("2027-01-29"), ["1月29日", "29 Jan", "ink"]);
   assert.deepEqual(said("2026-12-27", true), ["12月27日", "27 Dec", "ink"]);
+});
+
+test("an impossible day stays as written instead of rolling into March or becoming overdue", () => {
+  for (const at of ["2026-02-30", "2026-02-29T12:00:00+08:00"]) {
+    const text = [at, at];
+    assert.deepEqual(due(at, now, false), { text, tone: "ink" });
+    assert.deepEqual(ago(at, now), { text, tone: "ink" });
+    assert.deepEqual(whole(at), text);
+  }
+  assert.deepEqual(due("2024-02-29", new Date(2024, 1, 28, 23).getTime(), false).text, ["明天 2月29日", "tomorrow 29 Feb"]);
 });
 
 test("a due date keeps its distance across the night in which clocks change", () => {

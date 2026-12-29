@@ -1,0 +1,311 @@
+import {
+  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+} from "../kernel/index.ts";
+import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import { below, comments, threads } from "./comment.ts";
+import { tasks } from "./task.ts";
+import type { Reader } from "./context.ts";
+import { parts } from "./detail.ts";
+import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
+
+export const BUILT_IN = "alphaino";
+
+const item = text<Key>(400);
+const replies = whole(0, 1_000_000);
+const terms = shape({
+  model: text(400),
+  thinking: orNull(text(80)),
+  account: text(400),
+  destination: text(400),
+  seal: text(400),
+});
+export type Terms = Of<typeof terms>;
+
+export const refusals = {
+  "not-trusted": { zh: "目前只能请求自己的 Agent", en: "Only your own agent can be asked for now" },
+  "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
+  unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
+  limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
+  over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" },
+  reused: { zh: "这个请求已经交给 Agent，内容不能再改", en: "The agent already has this request; it can’t be changed" },
+  "too-long": { zh: "内容太长，Agent 无法处理", en: "This is too long for the agent" },
+  rule: { zh: "你的设置不允许这样请求", en: "Your settings don’t allow this request" },
+} as const satisfies Partial<Record<CannotAsk, Words>>;
+export const cannot = (code: keyof typeof refusals, says: Words = refusals[code]): Refusal => new Refusal(code, says, { cannot: code });
+
+const other = {
+  no: { zh: "你选择了返回，没有发给 Agent", en: "You went back; nothing was sent to the agent" },
+  closed: { zh: "窗口已关闭，没有发给 Agent", en: "The window was closed; nothing was sent to the agent" },
+};
+
+export function whyNot(why: string, { dropped = [], says }: Pick<Stopped, "dropped" | "says"> = {}): Words {
+  if (says) return says;
+  const said = { ...stops, ...refusals, ...other }[why as Stopped["stopped"] & keyof typeof stops] ?? stops.unusable, names = [...new Set(dropped.map(({ text }) => text))];
+  return { zh: said.zh.replace("{names}", names.join("、")), en: said.en.replace("{names}", names.join(", ")) };
+}
+
+export const states = {
+  working: { zh: "处理中", en: "Working" },
+  publishing: { zh: "正在写入回答", en: "Writing the answer" },
+  answered: { zh: "已答复", en: "Answered" },
+  failed: { zh: "没有完成", en: "Not finished" },
+  stopped: { zh: "已停止", en: "Stopped" },
+} as const satisfies Record<string, Words>;
+export type State = keyof typeof states;
+export const isActive = (state: State): boolean => state === "working" || state === "publishing";
+
+export const reasons = {
+  expired: { zh: "请求在开始处理之前已经过期，没有发出任何内容", en: "The request expired before it started; nothing was sent" },
+  interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答。请再问一次。", en: "Orbit or the agent closed while it was working; no answer was written. Ask again." },
+  unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
+  unavailable: { zh: "Agent 没能完成回答，请再问一次。", en: "The agent couldn’t finish. Ask again." },
+  limit: { zh: "Agent 本月的费用已达到你设的上限，请下个月再问。", en: "You’ve reached your monthly spending limit for the agent. Ask again next month." },
+  provider: { zh: "模型服务暂时不再接受请求，可以稍后再问", en: "The model provider takes no more questions at the moment; you can ask again later" },
+  "rate-limit": { zh: "服务商限制了请求频率，请稍后再问。", en: "The provider is limiting requests. Ask again later." },
+  payment: { zh: "服务商要求付费，请查看账号余额。", en: "The provider requires payment. Check your account credit." },
+  service: { zh: "模型服务出错，请稍后再问。", en: "The model service returned an error. Ask again later." },
+  denied: { zh: "服务商拒绝访问，请检查账号是否有权使用这个模型。", en: "The provider denied access. Check whether your account can use this model." },
+  refused: { zh: "服务商拒绝了这个请求，请换个问法。", en: "The provider declined this request. Rephrase your question." },
+  "key-refused": { zh: "服务商不接受这个密钥，请更换账号的 API 密钥。", en: "The provider didn’t accept the API key. Replace it in the account settings." },
+  account: { zh: "当前没有可用的模型账号，请检查账号设置。", en: "No model account is ready. Check your account settings." },
+  gone: { zh: "所选模型不可用，请换一个模型。", en: "This model isn’t available. Choose another model." },
+  "no-choice": { zh: "还没选择模型，请先选一个模型。", en: "No model is selected. Choose one for this question." },
+  level: { zh: "当前的思考档位不可用，请选一个模型支持的档位。", en: "The thinking level isn’t available. Choose a level this model supports." },
+  longest: { zh: "回答长度上限不适合这个模型，请调整「一次回答最长」。", en: "The answer limit doesn’t fit this model. Adjust Longest answer." },
+  "too-large": { zh: "请求过大，请缩短问题。", en: "The request is too large. Shorten your question." },
+  pictures: { zh: "模型无法处理这些图片，请去掉图片再问。", en: "The model can’t use these images. Ask without them." },
+  "net-off": { zh: "网络访问已关闭，问题未发出。请开启网络访问。", en: "Network access is switched off. The question wasn’t sent. Turn on network access." },
+  offline: { zh: "设备离线，问题未发出。请重新联网。", en: "This device is offline. The question wasn’t sent. Reconnect to the internet." },
+  unreachable: { zh: "连不上模型服务，问题未发出。请检查网络连接。", en: "The model service couldn’t be reached. The question was not sent. Check your connection." },
+  "stream-cut": { zh: "回答中断了，请再问一次。", en: "The answer was interrupted. Ask again." },
+  busy: { zh: "另一个请求正在处理，这个没有开始", en: "Another request was being worked on, so this one didn’t begin" },
+  model: { zh: "没有收到回答，请再问一次。", en: "No answer came back from the model. Ask again." },
+  steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
+  time: { zh: "超过时间上限", en: "It took longer than one run may take" },
+  changed: { zh: "提问之后，条件、问题或所问的原文有变化，或 Agent 已不能读取，没有再发出任何内容", en: "The terms, the question or its passage changed, or the agent may no longer read them; nothing more was sent" },
+  rule: { zh: "有规则不允许把这个问题发给模型，此后没有再发出任何内容", en: "A rule doesn’t allow this question to go to a model; nothing was sent after that" },
+  cut: { zh: "回答达到了长度上限，请让模型简短回答。", en: "The answer reached its length limit. Ask for a shorter answer." },
+  "no-answer": { zh: "Agent 没有给出回答，请换个问法。", en: "The agent gave no answer. Rephrase your question." },
+  "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
+} as const satisfies Record<string, Words>;
+export type Why = keyof typeof reasons;
+
+export const requests = collection({
+  id: "agent.requests",
+  feature: "agent.progress",
+  name: { zh: "给 Agent 的请求", en: "Requests to the agent" },
+  place: "device",
+  key: { request: key("request") },
+  fields: {
+    state: one(states),
+    why: maybe(one(reasons)),
+    on: list(item, 1_000),
+    digest: text(80),
+    until: text(40),
+    terms: maybe(terms),
+    session: text(80),
+    run: maybe(key("run")),
+    answer: maybe(item),
+    unread: maybe(replies),
+  },
+});
+export type RequestRow = Rec<typeof requests>;
+export type RunKey = Key<"run">;
+
+export const createRequest = operation({
+  id: "agent.create-request",
+  feature: "agent.request",
+  does: "write",
+  silent: true,
+  shown: true,
+  agent: "never",
+  name: { zh: "请求 Agent", en: "Ask the agent" },
+  what: { zh: "把一个完整的请求交给这台设备上自带的 Agent；先试运行看清条件，再由本人点击确认。", en: "Hands one whole request to the built-in agent on this device: a dry run shows the terms, then the person’s own click sends it." },
+  input: shape({ ask: asked, until: moment({ zh: "最晚开始时间", en: "Nobody begins after this" }) }),
+  output: shape({
+    device: text(400),
+    pays: text(200),
+    stays: one(["device"]),
+    starts: one(["at-once"]),
+    change: one({ suggest: { zh: "只回答，不改动其他内容", en: "Only answers; changes nothing else" } }),
+    ...terms.fields,
+  }),
+  writes: [writes(requests, { create: true })],
+  refuses: refusals,
+});
+
+export const stopRequest = operation({
+  id: "agent.stop-request",
+  feature: "agent.stop",
+  does: "write",
+  agent: "may",
+  name: { zh: "停止请求", en: "Stop the request" },
+  says: (_, language) => language === "zh" ? "停止请求" : "Stop the request",
+  what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late." },
+  input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }) }),
+  writes: [writes(requests, { create: true, fields: ["state", "on", "terms", "answer"] })],
+  refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
+});
+
+export const moveRequest = operation({
+  id: "agent.move-request",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "记录请求的进度", en: "Record the progress of a request" },
+  what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
+  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread"] })],
+  refuses: { over: refusals.over },
+});
+
+export const settleRequest = operation({
+  id: "agent.settle-request",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "补记已写入的回答", en: "Record an answer that is in its place" },
+  what: { zh: "回答确实已在原处时，由 Orbit 自己补记；停止过的请求保持停止。", en: "Recorded only by Orbit itself once the answer is proven to stand in its place; a request that was stopped stays stopped." },
+  input: shape({ request: key("request"), answer: orNull(item) }),
+  writes: [writes(requests, { fields: ["state", "why", "answer"] })],
+  refuses: { over: refusals.over },
+});
+
+/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. */
+export interface Handoff {
+  readonly request: RequestKey;
+  readonly run: RunKey;
+  readonly session: string;
+  readonly by: By;
+  readonly ask: Ask;
+  readonly terms: Terms;
+  readonly signal: AbortSignal;
+  readonly as: Reader;
+  unread(replies: number): void;
+  publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
+}
+export interface Driver {
+  terms(request: NewRequest, as: Reader): Promise<Terms>;
+  run(handoff: Handoff): Promise<Why | null>;
+}
+/** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */
+export interface DriverData { readonly agent: string; readonly sends?: AnyOperation }
+export const drivers = point<DriverData, Driver>({
+  id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
+});
+
+export const desk = point<Record<never, never>, { readonly session: string }>({
+  id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
+});
+
+/** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
+export interface RequestAct { readonly name: Words; run(event: Event): void; readonly ready?: () => boolean }
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
+export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
+  id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
+});
+
+/** Stands below an answer wherever it was written, in a chat, a thread or a note: what it rests on, what the agent would remember of it. `screen.input` is `AnswerShown`. */
+export interface AnswerShown { readonly request: RequestKey }
+export const belowAnswer = point<{ readonly order: number }, { readonly draw: Draw }>({
+  id: "agent.below-answer", feature: "agent.progress", name: { zh: "回答下方的内容", en: "What stands below an answer" }, eager: true,
+});
+
+export const agentModule = contract({
+  id: "agent",
+  name: { zh: "Agent", en: "Agents" },
+  what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
+  collections: [answers, requests],
+  reads: [comments, threads, tasks],
+  uses: [agentEntry],
+  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
+  points: [answering, belowAnswer, desk, drivers, requestsView],
+  gives: [
+    answerGift,
+    give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
+    give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
+    give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
+    settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
+  ],
+});
+
+export interface RequestSeen {
+  readonly request: RequestKey;
+  readonly state: State;
+  readonly why: Why | null;
+  readonly at: string;
+  readonly model: string | null;
+  readonly answer: Key | null;
+  readonly unread: number;
+}
+export const brokeOff = (state: State): Why => state === "working" ? "interrupted" : "unclear";
+export function seen(row: RequestRow, session: string | null): RequestSeen {
+  const lost = isActive(row.state) && row.session !== session;
+  return {
+    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
+    state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
+  };
+}
+
+export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestSeen[]) => void): Stop {
+  let rows: readonly RequestRow[] | undefined, session: string | null | undefined;
+  const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
+  const stops = [
+    stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
+    stay.live(requests, { where: row => row.request === on || row.on[0] === on }, found => { rows = found; tell(); }),
+  ];
+  return () => { for (const stop of stops) stop(); };
+}
+
+export const standsAs = (row: Pick<RequestRow, "state" | "digest" | "until">, { ask, until }: NewRequest): "here" | "over" | "reused" =>
+  row.state === "stopped" ? "over" : row.digest === ask.digest && row.until === until && isWhole(ask) ? "here" : "reused";
+
+const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
+  "plan-changed": "plan-changed", off: "off", unknown: "unavailable", failed: "unavailable", "too-long": "unavailable",
+};
+const isBusy = (error: unknown): boolean => error instanceof Refusal && error.code === "stale";
+const isOwn = (error: unknown): error is Refusal & { readonly detail: { readonly cannot: CannotAsk } } => error instanceof Refusal && !!(error.detail as { readonly cannot?: CannotAsk } | null)?.cannot;
+const ownSays = (error: unknown): Words | undefined => isOwn(error) && error.says !== refusals[error.detail.cannot as keyof typeof refusals] ? error.says : undefined;
+const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => isOwn(error) ? error.detail.cannot : error instanceof Refusal ? ofKernel[error.code] ?? null : null;
+
+export function requestsBy(stay: Speaker & Pick<Watch, "get">, press: () => Gesture | undefined): Requests {
+  const rowOf = (request: RequestKey): RequestRow | null | undefined => {
+    try { return stay.get(requests, request) ?? null; } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
+  };
+  const had = (request: NewRequest): null | "over" | "reused" | undefined => {
+    const row = rowOf(request.ask.request), stands = row && standsAs(row, request);
+    return stands === "here" ? null : stands || undefined;
+  };
+  const offer: Requests["offer"] = async request => {
+    try { const { out, plan } = await stay.call(createRequest, request, { dry: true }); return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" }; }
+    catch (error) {
+      const code = codeOf(error), says = ownSays(error);
+      if (!code || code === "plan-changed") throw error;
+      return { cannot: code, ...(says && { says }) };
+    }
+  };
+  return {
+    offer,
+    async create(request, seal) {
+      const before = had(request);
+      if (before !== undefined) return before;
+      try {
+        await stay.call(createRequest, request, { plan: seal, press: press() });
+        return null;
+      } catch (error) {
+        if (isBusy(error)) await offer(request);
+        const now = had(request);
+        if (now !== undefined) return now;
+        const code = codeOf(error), says = ownSays(error);
+        if (!code) throw error;
+        return says && code !== "plan-changed" ? { cannot: code, says } : code;
+      }
+    },
+    known(request) { const row = rowOf(request); return row ? "here" : row === null ? "never" : "unsure"; },
+    async stop(request) { for (;;) try { return void await stay.call(stopRequest, { request }); } catch (error) { if (!isBusy(error)) throw error; } },
+  };
+}

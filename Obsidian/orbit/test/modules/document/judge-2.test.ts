@@ -72,8 +72,8 @@ for (const order of ["files first", "log first"] as const) test("a rename and a 
   await sync();
   await bob.close(); await bob.open();
   await sync();
-  strictEqual(where((await ada.register()).about(k)), "here Plan 2025.md", "ada");
-  strictEqual(where((await bob.register()).about(k)), "here Plan 2025.md", "bob");
+  strictEqual(where((await ada.register()).about(k, ada.orbit.me)), "here Plan 2025.md", "ada");
+  strictEqual(where((await bob.register()).about(k, bob.orbit.me)), "here Plan 2025.md", "bob");
   strictEqual(await tryGive(bob, "Plan 2025.md"), k, "bob comments on the renamed note");
   notStrictEqual((await tryGive(bob, "Plan.md")).slice(0, 7), "refused", "bob comments on the new note");
 });
@@ -89,7 +89,7 @@ test("a swap arrives as contents before the log", async () => {
   await still(); await sync(); await sync();
   for (const d of [ada, bob]) {
     const reg = await d.register();
-    strictEqual(where(reg.about(a)), "here B.md"); strictEqual(where(reg.about(b)), "here A.md");
+    strictEqual(where(reg.about(a, d.orbit.me)), "here B.md"); strictEqual(where(reg.about(b, d.orbit.me)), "here A.md");
   }
 });
 
@@ -104,7 +104,7 @@ for (const origin of [other, carrier]) {
     bob.vault.rename("Draft.md", "Plan.md", origin); await still();
     await sync(); await sync();
     await bob.close(); await bob.open(); await sync();
-    strictEqual(where((await bob.register()).about(k)), "here Plan.md", "bob");
+    strictEqual(where((await bob.register()).about(k, bob.orbit.me)), "here Plan.md", "bob");
     strictEqual(await tryGive(bob, "Plan.md"), k);
   });
 
@@ -116,7 +116,7 @@ for (const origin of [other, carrier]) {
     bob.vault.create("Plan.md", "plan", origin, 5000); await still();
     await sync();
     await bob.close(); await bob.open(); await sync();
-    strictEqual(where((await bob.register()).about(k)), "here Plan.md", "bob");
+    strictEqual(where((await bob.register()).about(k, bob.orbit.me)), "here Plan.md", "bob");
     strictEqual(await tryGive(bob, "Plan.md"), k);
   });
 
@@ -128,7 +128,7 @@ for (const origin of [other, carrier]) {
     await still(); await sync();
     for (const d of [ada, bob]) { await d.close(); await d.open(); }
     await sync();
-    strictEqual((await bob.register()).about(k).is, "deleted");
+    strictEqual((await bob.register()).about(k, bob.orbit.me).is, "deleted");
   });
 }
 
@@ -137,7 +137,7 @@ test("undo of a comment that brought a deleted key back, after a second comment"
   const k = (await world.finish(ada.orbit.me.call(add, { path: "Plan.md", body: "zero" }))).out.file;
   await sync();
   bob.vault.remove("Plan.md"); await still(); await sync();
-  strictEqual((await ada.register()).about(k).is, "deleted");
+  strictEqual((await ada.register()).about(k, ada.orbit.me).is, "deleted");
   const back = await world.finish(ada.orbit.me.call(add, { path: "Plan.md", body: "mine" }));
   strictEqual(back.out.file, k);
   bob.vault.create("Plan.md", "plan", other, 1000);
@@ -147,7 +147,7 @@ test("undo of a comment that brought a deleted key back, after a second comment"
   const result = await world.finish(ada.orbit.me.call(undo, { act: back.act! }));
   console.log("undo:", JSON.stringify(result.out));
   await sync();
-  strictEqual(where((await ada.register()).about(k)), "here Plan.md");
+  strictEqual(where((await ada.register()).about(k, ada.orbit.me)), "here Plan.md");
   deepStrictEqual([...ada.orbit.me.all(comments)].map(c => c.body).sort(), ["bob", "zero"]);
 });
 
@@ -157,9 +157,9 @@ test("log says deleted, this device starts while the file still stands there", a
   await sync();
   ada.vault.remove("Plan.md"); await still(); await sync();
   await bob.close(); await bob.open(); await sync();
-  console.log("bob after start:", where((await bob.register()).about(k)), "| ada:", where((await ada.register()).about(k)));
+  console.log("bob after start:", where((await bob.register()).about(k, bob.orbit.me)), "| ada:", where((await ada.register()).about(k, ada.orbit.me)));
   bob.vault.remove("Plan.md", other); await still(); await sync();
-  strictEqual((await ada.register()).about(k).is, "deleted");
+  strictEqual((await ada.register()).about(k, ada.orbit.me).is, "deleted");
 });
 
 for (const mode of ["net move", "deleted, then created", "restart between"] as const) test("bob comments on the renamed note before the log arrives, " + mode, async () => {
@@ -183,8 +183,8 @@ for (const mode of ["net move", "deleted, then created", "restart between"] as c
   await sync();
   for (const [name, d] of [["ada", ada], ["bob", bob]] as const) {
     const reg = await d.register();
-    strictEqual(where(reg.about(k)), "here Plan 2025.md", name + ", the old comments");
-    strictEqual(where(reg.about(early)), "here Plan 2025.md", name + ", bob's comment");
+    strictEqual(where(reg.about(k, d.orbit.me)), "here Plan 2025.md", name + ", the old comments");
+    strictEqual(where(reg.about(early, d.orbit.me)), "here Plan 2025.md", name + ", bob's comment");
     notStrictEqual((await tryGive(d, "Plan 2025.md")).slice(0, 7), "refused", name + " comments again");
   }
 });

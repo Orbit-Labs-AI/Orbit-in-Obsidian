@@ -1,0 +1,212 @@
+import {
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
+} from "../../contracts/agent.ts";
+import type { Reader } from "../../contracts/context.ts";
+import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
+
+const PREVIEWS = 128, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
+const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
+const ANY_END_IS_HEARD = Promise.resolve();
+export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
+  signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
+
+type Write = Parameters<Handoff["publish"]>[0];
+/** `planned`: when the terms were shown that the press agreed to. */
+interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms }
+interface Run {
+  readonly request: RequestKey;
+  readonly run: RunKey;
+  readonly driver: string | undefined;
+  readonly stop: AbortController;
+  readonly deadline: number;
+  why: Why | null;
+  ended: boolean;
+  unread: number;
+  written?: Promise<void>;
+}
+
+export class Runs {
+  readonly session: string;
+  readonly #context: Context;
+  readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
+  readonly #asked = new Map<RunKey, Asked>();
+  readonly #begun = new Set<string>();
+  readonly #moving = new Set<string>();
+  readonly #outer = new WeakMap<Handoff, Speaker>();
+  #drivers: readonly Item<DriverData, Driver>[] = [];
+  #live: Run | undefined;
+
+  constructor(context: Context, session: string) { this.#context = context; this.session = session; }
+
+  async open(): Promise<void> {
+    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
+    await new Promise<void>(ready => this.#context.items(drivers, all => {
+      this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
+      if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
+      ready();
+    }));
+    this.#context.live(requests, {}, rows => this.#follow(rows));
+  }
+
+  /** Everything the run does goes through this caller, so what the kernel learns of the reading holds for the writing. Only an issued handoff has one. */
+  outerOf(handoff: Handoff): Speaker | undefined { return this.#outer.get(handoff); }
+
+  #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
+
+  take(tx: Tx, request: NewRequest, terms: Terms): RunKey {
+    const planned = Date.parse(tx.now), run = this.#runOf(request, planned), shown = tx.shown;
+    if (shown?.preview) {
+      if (this.#previews.size >= PREVIEWS) this.#previews.delete(this.#previews.keys().next().value!);
+      this.#previews.set(shown.id, { run, terms });
+      return run;
+    }
+    const preview = shown && this.#previews.get(shown.id);
+    if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
+    tx.onSaved(() => {
+      this.#previews.delete(shown.id);
+      if (!this.#context.signal.aborted) this.#asked.set(run, { ask: request.ask, planned, terms: preview.terms });
+    });
+    return run;
+  }
+
+  async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
+    const driver = await this.#only().load();
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, placeOf(request.ask, this.#context))));
+    keepsWish(request, terms);
+    return terms;
+  }
+
+  /** `at`: where the answer will stand. Within a run that place is known already. */
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key): Reader {
+    const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
+      agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
+    });
+    return { ...run, get: (of, key) => entry.get(run, of, key) };
+  }
+
+  #only(): Item<DriverData, Driver> {
+    const [one, more] = this.#drivers;
+    if (!one || more) throw cannot("unavailable");
+    return one;
+  }
+
+  move(tx: Tx, { request, run, to, why, answer, unread }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+    const row = tx.get(requests, request);
+    if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
+    if (!isActive(row.state) && to === "failed") return [];
+    if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
+    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
+    return to === "publishing" ? [] : trim(tx);
+  }
+
+  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+    const mark = `${run}/${to}`;
+    this.#moving.add(mark);
+    try {
+      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
+      catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
+    } finally { this.#moving.delete(mark); }
+  }
+
+  #follow(rows: readonly RequestRow[]): void {
+    const active = rows.filter(row => isActive(row.state));
+    for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
+    if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
+    for (const row of active) {
+      const { request, run, session, state } = row;
+      if (!run || this.#begun.has(run)) continue;
+      this.#begun.add(run);
+      const asked = this.#asked.get(run);
+      if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
+      else if (this.#live) void this.#end({ request, run }, "busy");
+      else void this.#work(row, run, asked);
+    }
+    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request)) this.#asked.delete(run);
+  }
+
+  #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
+  #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
+  #late(run: Run, now = this.#context.now()): boolean { if (now < run.deadline) return false; this.#break(run, "time"); return true; }
+  #report(error: unknown): void { this.#context.work.once("failed", "now", () => { throw error; }); }
+  #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
+
+  async #end(run: Pick<Run, "request" | "run">, why: Why): Promise<void> {
+    for (let tries = 0; !this.#context.signal.aborted; tries++) try { return await this.#move(run, "failed", why); } catch (error) {
+      if (this.#context.signal.aborted) return;
+      if (!tries) this.#report(error);
+      await this.#pause(AGAIN, `end:${run.run}`);
+    }
+  }
+
+  async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
+    const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
+    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const signal = AbortSignal.any([open, live.stop.signal]);
+    work.after(LONGEST, "limit", () => this.#break(live, "time"));
+    work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
+    this.#clear();
+    if (live.written && !open.aborted && live.why !== "unclear") {
+      const settled = new AbortController();
+      try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
+      finally { settled.abort(); }
+    }
+    this.#clear();
+    live.stop.abort();
+    await this.#end(live, live.why ?? "no-answer");
+    this.#live = undefined;
+  }
+
+  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
+    const { request, run } = live;
+    try {
+      const code = await this.#only().load();
+      if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
+      const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
+      const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
+        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));
+      const handoff: Handoff = Object.freeze({
+        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
+        unread: (replies: number) => { live.unread = replies; },
+        publish: (write: Write) => this.#publish(live, signal, write),
+      });
+      this.#outer.set(handoff, outer);
+      const now = this.#context.now();
+      if (signal.aborted) return;
+      if (isPast(until, now)) return this.#break(live, "expired");
+      if (this.#late(live, now)) return;
+      const why = await code.run(handoff);
+      live.ended = true;
+      live.why ??= why;
+    } catch (error) {
+      live.ended = true;
+      live.why ??= "unavailable";
+      if (!(error instanceof Refusal) && !this.#context.signal.aborted) this.#report(error);
+    }
+  }
+
+  #publish(live: Run, signal: AbortSignal, write: Write): Promise<void> {
+    if (this.#late(live) || live.written || live.ended || signal.aborted) return Promise.reject(cannot("over"));
+    const writing = this.#write(live, signal, write);
+    live.written = writing.catch(() => undefined);
+    return writing;
+  }
+
+  async #write(live: Run, signal: AbortSignal, write: Write): Promise<void> {
+    await ANY_END_IS_HEARD;
+    if (this.#late(live) || live.ended || signal.aborted) throw cannot("over");
+    await this.#move(live, "publishing");
+    this.#context.work.forget("wake-limit");
+    if (!this.#context.signal.aborted) this.#context.work.after(LAST_WRITE, "limit", () => { live.why = "unclear"; live.stop.abort(); });
+    let answer: Key | null;
+    try { answer = await write(signal); } catch (error) {
+      live.why = error instanceof Refusal && !DOUBTFUL.has(error.code) ? "not-placed" : "unclear";
+      throw error;
+    }
+    if (this.#context.get(requests, live.request)?.state === "answered") return;
+    try { await this.#move(live, "answered", null, answer); } catch (error) { live.why = "unclear"; throw error; }
+  }
+}

@@ -106,7 +106,7 @@ for (const [id, from, to] of [
   for (const device of [a, b]) await device.close();
 });
 
-test("undo cannot bypass the current editing policy or delete a task made by someone else", { skip: "Team release requires the access guard for undo and conflict resolution" }, async () => {
+test("undo cannot bypass the current editing policy or delete a task made by someone else", { tags: ["task.permission"] }, async () => {
   const { alice, bob, key, meet } = await two({ editing: "asker" });
   const { act } = await alice.me(updateTask, { tasks: [key], set: { title: "New words" } });
   await meet();
@@ -121,7 +121,7 @@ test("undo cannot bypass the current editing policy or delete a task made by som
   assert.equal(bob.get(other).title, "Another");
 });
 
-test("work-13: undo cannot restore an open subtask below a finished parent", { skip: "Awaits module access registering mayChangeTask via access.record-rules (finding work-13, #4310)" }, async () => {
+test("work-13: undo cannot restore an open subtask below a finished parent", async () => {
   const { alice, bob, key: parent, meet } = await two();
   const child = (await alice.me(createTask, { title: "Child", parent })).out.tasks[0]!;
   await meet();

@@ -1,0 +1,24 @@
+[
+  {
+    "name": "Unicode Character Database — Unihan",
+    "version": "18.0.0",
+    "usedIn": "Obsidian/orbit/src/shared/match/pinyin-data.ts",
+    "data": "General Standard Chinese Characters Table (kTGH, 8,105 characters) and Hanyu Pinyin readings (kTGHZ2013 and kXHC1983) from Unihan_OtherMappings.txt and Unihan_Readings.txt.",
+    "sources": [
+      "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip"
+    ],
+    "license": "Unicode-3.0",
+    "licenseUrl": "https://www.unicode.org/license.txt"
+  },
+  {
+    "name": "opencc-js / opencc-data — TSCharacters",
+    "version": "1.4.2",
+    "usedIn": "Obsidian/orbit/src/shared/match/t2s-data.ts",
+    "data": "Traditional-to-Simplified single-character mappings (2,974 pairs targeting the 8,105-character kTGH set) derived from opencc-data TSCharacters.",
+    "sources": [
+      "https://www.npmjs.com/package/opencc-js (opencc-js@1.4.2)",
+      "https://github.com/nk2028/opencc-data"
+    ],
+    "license": "Apache-2.0"
+  }
+]

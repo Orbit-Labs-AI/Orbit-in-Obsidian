@@ -13,6 +13,7 @@ const SUITES: Record<string, () => Promise<SuiteModule>> = {
   ime: () => import("./lab/ime.ts"),
   internals: () => import("./lab/internals.ts"),
   shapes: () => import("./lab/shapes.ts"),
+  strangers: () => import("./lab/strangers.ts"),
   clicks: () => import("./lab/clicks.ts"),
   inplace: () => import("./lab/inplace.ts"),
   cost: () => import("./lab/cost.ts"),
@@ -24,12 +25,13 @@ const SUITES: Record<string, () => Promise<SuiteModule>> = {
   "composer-verdict": () => import("./lab/composer-verdict.ts"),
 };
 
-const ORDER = [
+export const appParts = [
   "files",
   "can",
   "ime",
   "internals",
   "shapes",
+  "strangers",
   "clicks",
   "inplace",
   "cost",
@@ -84,15 +86,15 @@ async function runPart(name: string, part: SuiteModule, lab: LabHost): Promise<b
 
 async function main(): Promise<void> {
   const asked = process.argv.slice(2);
-  const selected: readonly string[] = asked.length === 0 || asked.includes("all") ? [...ORDER] : asked;
+  const selected: readonly string[] = asked.length === 0 || asked.includes("all") ? [...appParts] : asked;
   const unknown = selected.filter(name => !(name in SUITES));
   if (unknown.length) {
-    console.error(`Usage: node field.app.check.ts [all | ${ORDER.join(" | ")}]`);
+    console.error(`Usage: node field.app.check.ts [all | ${appParts.join(" | ")}]`);
     process.exit(2);
   }
 
   const rounds = new Map<string, { setup: Partial<StartOptions>; names: string[]; modules: Map<string, SuiteModule> }>();
-  const pick = ORDER.filter((part): part is (typeof ORDER)[number] => selected.includes(part));
+  const pick = appParts.filter(part => selected.includes(part));
   for (const name of pick) {
     const mod = await SUITES[name]!();
     const { alone, ...rest } = mod.setup ?? {};

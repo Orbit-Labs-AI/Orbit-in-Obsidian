@@ -32,7 +32,7 @@ import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 class FakeDomElement {
   readonly tagName: string;
   readonly ownerDocument: {
-    readonly defaultView: { readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
+    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
     createElement(tag: string): FakeDomElement;
   };
   readonly classes = new Set<string>();
@@ -55,6 +55,7 @@ class FakeDomElement {
     this.tagName = tagName.toUpperCase();
     this.ownerDocument = {
       defaultView: {
+        Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
       },
@@ -200,7 +201,8 @@ class FakeDomElement {
     if (at >= 0) list.splice(at, 1);
   }
 
-  dispatchEvent(type: string, event: unknown = {}): void {
+  dispatchEvent(input: string | Event, event: unknown = {}): void {
+    const type = typeof input === "string" ? input : input.type;
     const list = [...(this.#listeners.get(type) ?? [])];
     for (const entry of list) {
       if (entry.once) {
@@ -210,7 +212,7 @@ class FakeDomElement {
           if (at >= 0) cur.splice(at, 1);
         }
       }
-      entry.fn(event);
+      entry.fn(typeof input === "string" ? event : input);
     }
   }
 
@@ -445,7 +447,7 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
-test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", async () => {
+test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
   const key = ["atk", "slow-send"] as const;
@@ -831,6 +833,8 @@ test("recovered interrupted draft never auto-sends or auto-asks, shows what happ
   assert.equal(beforeCalls, 0);
   assert.equal(sendCalls, 0);
   assert.equal(sentHookCalls, 0);
+  const confirmations: boolean[] = [];
+  composer.el.addEventListener("orbit-sent", event => confirmations.push(event.bubbles));
   assert.equal(composer.headlessField.text, "@AlphainO interrupted words");
   assert.ok(composer.barText.includes("Previous send was interrupted"));
   assert.ok(composer.root.findButton("Throw away"));
@@ -840,6 +844,7 @@ test("recovered interrupted draft never auto-sends or auto-asks, shows what happ
   assert.equal(beforeCalls, 1);
   assert.equal(sendCalls, 1);
   assert.equal(sentKeys[0], "idem-before-crash");
+  assert.deepEqual(confirmations, [true]);
   assert.equal(sentHookCalls, 1);
   composer.unload();
 });
@@ -899,6 +904,29 @@ test("withdrawal via discard() during asking wins over a late before() resolutio
   composer.unload();
 });
 
+test("editor.composer: failed send after close does not promise recovery of a refused merge", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), gate = deferred<Sent>();
+  const notices: string[] = [];
+  const draft = ["closed", "refused"] as const;
+  const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+    label: "Comment", draft, base: { text: "First\n\nThird", revision: "1" }, send: () => gate.promise,
+  }, { clock, writings: new Writings(store, clock), triggers: [], merge: standInMergeThree, notify: message => notices.push(message) });
+  box.load();
+  await box.ready;
+  box.headlessField.typeAt(0, 5, "My first");
+  const sending = box.send();
+  await clock.flushMicrotasks();
+  box.changed({ text: "First\n\nTheir third", revision: "2" });
+  box.unload();
+  store.failPuts("device full");
+  gate.resolve({ failed: "Network down" });
+  await sending;
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(draft))?.text, "My first\n\nThird");
+  assert.ok(notices[0]?.includes(say(FIELD_WORDS.keptOnlyHere, "en")));
+  assert.ok(!notices[0]?.includes(say(FIELD_WORDS.keptAndReturns, "en")));
+});
+
 test("box closed while send is in flight preserves merged draft and notifies on failure, and deletes cleanly on success", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
@@ -943,6 +971,7 @@ test("box closed while send is in flight preserves merged draft and notifies on 
   assert.equal(kept?.base?.revision, "2");
   assert.equal(notices.length, 1);
   assert.ok(notices[0]!.includes("Network down"));
+  assert.ok(notices[0]!.includes(say(FIELD_WORDS.keptAndReturns, "en")));
 
   const okKey = ["closed", "succeed"] as const;
   const okGate = deferred<Sent>();
@@ -1373,4 +1402,29 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   assert.equal(dragSent[0]?.lapsed.length, 1);
   assert.equal(dragSent[0]?.lapsed[0]?.id, "p3");
   reopened.unload();
+});
+
+test("a key reads the whole text only for a trigger that looks at it, and then once", { tags: ["editor.composer"] }, async () => {
+  const typed = async (triggers: readonly Trigger[]): Promise<number> => {
+    const clock = new FakeClock();
+    const composer = new HeadlessComposer(
+      makeHost(),
+      new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: ["atk", "whole-text"], send: async () => ({ done: true }) },
+      { triggers, writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock },
+    );
+    composer.load();
+    await composer.ready;
+    const field = composer.headlessField, whole = Object.getOwnPropertyDescriptor(HeadlessField.prototype, "text")!.get!;
+    let reads = 0;
+    Object.defineProperty(field, "text", { configurable: true, get: () => { reads++; return whole.call(field); } });
+    field.append("a");
+    composer.unload();
+    return reads;
+  };
+  const seen: string[] = [], looks = (id: string): Trigger => makeMentionTrigger({ id, going: now => { seen.push(now.text, now.text); return ""; } });
+  const none = await typed([]);
+  assert.equal(await typed([makeMentionTrigger()]), none, "a trigger that only wants its picks costs no look at the text");
+  assert.equal(await typed([looks("one"), looks("two")]), none + 1, "all triggers together read it once");
+  assert.deepEqual(seen.slice(-4), ["a", "a", "a", "a"]);
 });

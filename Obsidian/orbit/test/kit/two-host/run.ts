@@ -1,29 +1,94 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { judge, readReport, type Plan } from "./judge.ts";
+import { parseArgs } from "node:util";
+import { DEFAULT_ORDER_SEED, makeDayActions } from "./day-of-work.ts";
+import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
+import { judge, judgeAll, readReport } from "./judge.ts";
 import { machineTag } from "./machine.ts";
-import type { Order } from "./peer.ts";
-import { makeSeed } from "./seed.ts";
+import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
+import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
-const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
-const pairs = resolve(gate, "../../../state/pairs");
 const marker = "ORBIT_REPORT ";
+const relayPrefix = "ORBIT_PAIR ";
 
 const number = () => randomBytes(6).toString("hex");
-const command = (order: Order) =>
-  JSON.stringify(["node", relative(checkout, join(import.meta.dirname, "peer.ts")), JSON.stringify(order)]);
+const peerArgv = (order: Order) => ["node", relative(checkout, join(import.meta.dirname, "peer.ts")), JSON.stringify(order)];
 
-async function play(plan: Plan, repository: string) {
-  const { run, people } = plan;
-  const here = command({ side: "here", run, login: people.here, words: plan.question, seed: { repository, host: "peer-host:" } });
-  const mini = command({ side: "mini", run, login: people.mini, words: plan.answer });
-  const args = ["pair", "-w", "2", "-m", "3072", "-t", "120", "-q", "300", "-l", "two-host", "--here", here, "--mini", mini];
+function resolveSelection(positionals: string[], set?: string, all?: boolean): JourneyId[] {
+  const picked: string[] = [];
+  if (all) picked.push(...ALL_JOURNEYS);
+  else if (set === "apart") picked.push(...APART_JOURNEYS);
+  else if (set === "all") picked.push(...ALL_JOURNEYS);
+  else if (set === "full") picked.push(...ALL_JOURNEYS, "day-of-work");
+  else if (set) throw new Error(`unknown journey set: ${set}`);
+  if (positionals.length) picked.push(...positionals);
+  const chosen = picked.length ? [...new Set(picked)] : ["comment-reply"];
+  for (const id of chosen) {
+    if (!Object.hasOwn(journeys, id)) throw new Error(`unknown journey: ${id} (known: ${Object.keys(journeys).join(", ")})`);
+  }
+  return chosen as JourneyId[];
+}
+
+function makeOrders(plans: readonly Plan[], repository: string, host: string, adapter: AdapterName): Record<Side, Order> {
+  const first = plans[0]!;
+  return {
+    here: {
+      side: "here",
+      run: first.run,
+      login: first.people.here,
+      adapter,
+      journeys: plans.map(plan => ({
+        journey: plan.journey,
+        words: plan.words.here,
+        ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
+        ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
+      })),
+      seed: { repository, host },
+    },
+    mini: {
+      side: "mini",
+      run: first.run,
+      login: first.people.mini,
+      adapter,
+      journeys: plans.map(plan => ({
+        journey: plan.journey,
+        words: plan.words.mini,
+        ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
+        ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
+      })),
+    },
+  };
+}
+
+async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const lease = join(tmpdir(), "orbit-two-host-pair");
+  await mkdir(lease);
+  try {
+    await writeFile(join(lease, "pid"), String(process.pid));
+    return await runPair(plans, repository, adapter);
+  } finally {
+    await rm(lease, { recursive: true, force: true });
+  }
+}
+
+async function runPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
+  const pairs = resolve(gate, "../../../state/pairs");
+  const orders = makeOrders(plans, repository, "peer-host:", adapter);
+  const here = JSON.stringify(peerArgv(orders.here));
+  const mini = JSON.stringify(peerArgv(orders.mini));
+  const hasDay = plans.some(plan => plan.journey === "day-of-work");
+  const timeoutSeconds = Math.min(900, Math.max(hasDay ? 600 : 300, plans.length * 180 + (hasDay ? 240 : 0)));
+  const args = [
+    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", process.env.ORBIT_PACKAGE_ROUND ? "3600" : "900", "-l", process.env.ORBIT_PACKAGE_ROUND ? "package" : "two-host",
+    "--here", here, "--mini", mini,
+  ];
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
   process.once("SIGINT", stop).once("SIGTERM", stop);
@@ -38,23 +103,183 @@ async function play(plan: Plan, repository: string) {
   return { reports, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null };
 }
 
+async function playLocalRehearsal(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const scratch = await mkdtemp(join(tmpdir(), "orbit-two-host-rehearsal-"));
+  const id = `rehearsal-${number()}`;
+  const startedAt = Date.now();
+  const orders = makeOrders(plans, repository, "", adapter);
+  const reports: unknown[] = [];
+  const cleanups: Record<Side, unknown> = { here: null, mini: null };
+  const exits: Record<Side, number | null> = { here: null, mini: null };
+
+  try {
+    const spawnPeer = (side: Side) => {
+      const [, ...args] = peerArgv(orders[side]);
+      return spawn(process.execPath, args, {
+        cwd: checkout,
+        env: { ...process.env, ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: id, ORBIT_GATE_MACHINE: side },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    };
+    const here = spawnPeer("here");
+    const mini = spawnPeer("mini");
+    const stop = (signal: NodeJS.Signals) => {
+      here.kill(signal);
+      mini.kill(signal);
+    };
+    process.once("SIGINT", stop).once("SIGTERM", stop);
+
+    const wireOut = async (from: Side, child: typeof here, other: typeof here) => {
+      try {
+        for await (const line of createInterface({ input: child.stdout })) {
+          if (!line.startsWith(relayPrefix)) continue;
+          const frame = JSON.parse(line.slice(relayPrefix.length));
+          if (frame.kind === "cleanup") {
+            cleanups[from] = { ok: frame.ok === true, pidsGone: frame.pidsGone === true, portsClosed: frame.portsClosed === true };
+          } else if (!other.stdin.destroyed && !other.stdin.writableEnded) {
+            other.stdin.write(`${line}\n`);
+          }
+        }
+      } finally {
+        if (!other.stdin.destroyed && !other.stdin.writableEnded) other.stdin.end();
+      }
+    };
+    const wireErr = async (child: typeof here) => {
+      for await (const line of createInterface({ input: child.stderr })) {
+        if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
+        else console.error(line);
+      }
+    };
+    const waitExit = (side: Side, child: typeof here) =>
+      new Promise<void>(resolve => child.once("close", code => { exits[side] = code ?? 1; resolve(); }));
+
+    await Promise.all([
+      wireOut("here", here, mini),
+      wireOut("mini", mini, here),
+      wireErr(here),
+      wireErr(mini),
+      waitExit("here", here),
+      waitExit("mini", mini),
+    ]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+
+  const scratchGone = !existsSync(scratch);
+  const hostState = (side: Side) => ({
+    exit: exits[side],
+    cleanup: cleanups[side],
+    gate: { pidsGone: (cleanups[side] as { pidsGone?: boolean } | null)?.pidsGone === true, scratchGone },
+    released: true,
+    status: "gone",
+  });
+  const ok = exits.here === 0 && exits.mini === 0 && scratchGone;
+  const pair = {
+    id,
+    at: new Date(startedAt).toISOString(),
+    state: ok ? "passed" : "broken",
+    hosts: { here: hostState("here"), mini: hostState("mini") },
+    first: ok ? null : { machine: exits.here ? "here" : "mini", code: 1, reason: "peer exited" },
+    seconds: (Date.now() - startedAt) / 1000,
+  };
+  return { reports, pair };
+}
+
+const { values, positionals } = parseArgs({
+  options: {
+    set: { type: "string" },
+    all: { type: "boolean" },
+    rehearse: { type: "boolean" },
+    "out-dir": { type: "string" },
+    adapter: { type: "string", default: "dev23" },
+    package: { type: "string" },
+    "order-seed": { type: "string" },
+  },
+  allowPositionals: true,
+});
+
+const selected = resolveSelection(positionals, values.set, values.all);
+const adapter = values.adapter as AdapterName;
+if (adapter !== "dev23" && adapter !== "orbit") throw new Error(`unknown adapter: ${adapter}`);
+
+let orbitPackageDir = "";
+if (adapter === "orbit") {
+  const candidate = values.package ? resolve(values.package) : resolve(checkout, "Obsidian/orbit/dist");
+  const checked = await validateOrbitPackage(candidate);
+  if (!checked.ok) {
+    const verdict = { word: "unproven" as const, reason: checked.reason };
+    console.log(JSON.stringify({ verdict }, null, 2));
+    console.error(`unproven: ${checked.reason}`);
+    process.exit(2);
+  }
+  orbitPackageDir = checked.dir;
+}
+
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-host-"));
 try {
-  const { repository, tree } = await makeSeed(folder);
+  const { repository, tree } = adapter === "orbit"
+    ? await makeOrbitSeed(folder, orbitPackageDir)
+    : await makeSeed(folder);
   const run = randomUUID();
-  const plan: Plan = {
+  const machine = machineTag(run);
+  const people = { here: "maint", mini: "bob" } as const;
+  const orderSeed = values["order-seed"]?.trim() || DEFAULT_ORDER_SEED;
+  const plans: Plan[] = selected.map(id => ({
     run,
+    journey: id,
     seed: tree,
-    machine: machineTag(run),
-    people: { here: "maint", mini: "bob" },
-    question: `周五能完成第 ${number()} 步吗？`,
-    answer: `能，第 ${number()} 步周四就好了。`
-  };
-  const { reports, pair } = await play(plan, repository);
-  const verdict = judge(plan, reports, pair);
-  console.log(JSON.stringify({ verdict, plan, reports, pair }, null, 2));
-  console.error(`${verdict.word}: ${verdict.reason}`);
-  process.exitCode = { passed: 0, failed: 1, unproven: 2 }[verdict.word];
+    machine,
+    people,
+    words: journeys[id].makeWords(number),
+    ...(id === "day-of-work" ? { orderSeed, dayActions: makeDayActions(orderSeed, number) } : {}),
+  }));
+
+  const { reports, pair } = values.rehearse
+    ? await playLocalRehearsal(plans, repository, adapter)
+    : await playPair(plans, repository, adapter);
+
+  if (plans.length === 1) {
+    const plan = plans[0]!;
+    const verdict = judge(plan, reports, pair);
+    const rehearsal = values.rehearse ? judge(plan, reports, pair, { ignoreDistinctMachines: true }) : undefined;
+    const output = rehearsal ? { verdict, rehearsal, plan, reports, pair } : { verdict, plan, reports, pair };
+    if (values["out-dir"]) {
+      await mkdir(values["out-dir"], { recursive: true });
+      await writeFile(join(values["out-dir"], `${plan.journey}.json`), JSON.stringify(output, null, 2) + "\n");
+    }
+    console.log(JSON.stringify(output, null, 2));
+    console.error(`${verdict.word}: ${verdict.reason}`);
+    if (verdict.checks?.length) {
+      console.error(`  checks: ${verdict.checks.map(c => `${c.name}=${c.word}`).join(", ")}`);
+    }
+    if (rehearsal) console.error(`rehearsal (same Mac ignored): ${rehearsal.word}: ${rehearsal.reason}`);
+    process.exitCode = { passed: 0, failed: 1, unproven: 2 }[verdict.word];
+  } else {
+    const evaluated = judgeAll(plans, reports, pair);
+    const rehearsal = values.rehearse ? judgeAll(plans, reports, pair, { ignoreDistinctMachines: true }) : undefined;
+    const output = rehearsal ? { ...evaluated, rehearsal, pair } : { ...evaluated, pair };
+    if (values["out-dir"]) {
+      await mkdir(values["out-dir"], { recursive: true });
+      for (const item of evaluated.results) {
+        const record = { verdict: item.verdict, plan: item.plan, reports: item.reports, pair: item.pair };
+        await writeFile(join(values["out-dir"], `${item.journey}.json`), JSON.stringify(record, null, 2) + "\n");
+      }
+    }
+    console.log(JSON.stringify(output, null, 2));
+    for (const item of evaluated.results) {
+      console.error(`[${item.journey}] ${item.verdict.word}: ${item.verdict.reason}`);
+      if (item.verdict.checks?.length) {
+        console.error(`  checks: ${item.verdict.checks.map(c => `${c.name}=${c.word}`).join(", ")}`);
+      }
+    }
+    if (rehearsal) {
+      for (const item of rehearsal.results) {
+        console.error(`[rehearsal ${item.journey}] ${item.verdict.word}: ${item.verdict.reason}`);
+      }
+    }
+    console.error(`${evaluated.verdict.word}: ${evaluated.verdict.reason}`);
+    process.exitCode = { passed: 0, failed: 1, unproven: 2 }[evaluated.verdict.word];
+  }
 } finally {
   await rm(folder, { recursive: true, force: true });
 }

@@ -1,8 +1,62 @@
-import { nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
+import { noteTitle } from "../../shared/path.ts";
+import type { FileKey, FileRegister } from "../../contracts/document.ts"
+import type { Files, Look } from "../../kernel/index.ts"
+import { limitedTo, nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place } from "../../shared/markdown/place.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { isUnit } from "../../shared/markdown/units.ts"
 import { HERE } from "./prove.ts"
+import { noNote, onItsWay } from "./words.ts"
+
+const titleOf = (path: string) => noteTitle(path).toLowerCase()
+const typed = (asked: string) => asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC")
+
+export type ResolvedNote = ReturnType<typeof resolveNote>
+
+/** The note that somebody asks for, as he may know it. `check` is asked again whenever something of it is told, because it can become private or go meanwhile. */
+export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, isNew = false) {
+  const isAgent = eye.by.agent !== undefined
+  const readersOf = (path: string) => register?.privacy(path, eye) ?? "unknown"
+  /** What isn't known to be shared is there only for whoever may read what is private. */
+  const sees = (path: string) => readersOf(path) === "shared" || eye.readPrivate()
+  /** The same for a note that isn't there and for one that he may not know: an agent isn't even given back the name that it asked for. */
+  const missing = (file: string) => {
+    const near: string[] = []
+    if (!file.startsWith("file:")) {
+      const name = titleOf(typed(file))
+      for (const info of vault?.all() ?? []) {
+        if (info.folder || !/\.md$/i.test(info.path) || titleOf(info.path) !== name || !sees(info.path)) continue
+        near.push(info.path)
+        if (near.length === 5) break
+      }
+    }
+    return noNote(isAgent ? undefined : file, near)
+  }
+  function pathOf(file: string) {
+    if (file.startsWith("file:")) {
+      const state = register?.about(file as FileKey, eye)
+      if (state?.is === "here" && sees(state.path)) return state.path
+      throw state?.is === "on-its-way" ? onItsWay() : missing(file)
+    }
+    const name = typed(file), info = vault?.get(/\.md$/i.test(name) ? name : name + ".md")
+    if (!info || info.folder || !sees(info.path)) throw missing(file)
+    return info.path
+  }
+  const path = isNew ? asked : pathOf(asked)
+  let last = { path, key: isAgent && !isNew ? register?.keyOf(path, eye) : undefined }
+  /** Gives the lasting key of the note at this path. Whoever has followed the note through a new name asks for that; where no name has changed, another note may have taken the place. */
+  function check(current = path): string | null {
+    if (!sees(current) || isAgent && !isNew && !vault?.get(current)) throw missing(asked)
+    const key = register?.keyOf(current, eye)
+    if (isAgent && last.key && last.path === current && last.key !== key) {
+      const state = register?.about(last.key, eye)
+      if (state?.is !== "here" || state.path !== current) throw missing(asked)
+    }
+    last = { path: current, key }
+    return key ?? null
+  }
+  return { path, pathOf, readersOf, check }
+}
 
 export interface OutlineEntry { readonly at: Place; readonly level: number; readonly title: string; readonly blocks: number; readonly characters: number }
 export interface ReadBlock {
@@ -25,8 +79,21 @@ export function outlineOf(tree: MarkdownTree): OutlineEntry[] {
   return roots.flatMap((root, i) => {
     if (root.kind !== "heading") return []
     const { from, to } = tree.section(root), next = afterOffset(i + 1, to)
-    return [{ at: placeOf(tree, HERE, spotOf([root], true)), level: root.level, title: root.title, blocks: next - i - 1, characters: to - from }]
+    const place = placeOf(tree, HERE, spotOf([root], true)), blocks = next - i - 1
+    return [{ at: blocks ? limitedTo(place, tree.source(root)) : place, level: root.level, title: root.title, blocks, characters: to - from }]
   })
+}
+
+function rawPrefix(tree: MarkdownTree, block: Block, source: string, end: number) {
+  const { from, to } = tree.locate(block)
+  if (to - from === source.length) return source.slice(0, end)
+  let line = from
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) {
+    const next = tree.text.indexOf("\n", line)
+    if (i >= end) return tree.text.slice(from, next - (i - end))
+    line = next + 1
+  }
+  return tree.text.slice(from, to - (source.length - end))
 }
 
 /** Lists, quotes and tables are read as one block while they fit; a longer one is read by its items or rows. */
@@ -49,7 +116,9 @@ export function readPage(tree: MarkdownTree, { within, only, words, budget = 12_
     const text = tree.source(block), room = budget - used
     if (blocks.length && text.length > room) break
     const end = text.length <= budget ? text.length : budget - Number((text.charCodeAt(budget) & 0xfc00) === 0xdc00)
-    blocks.push({ at: isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, HERE, spotOf([block])), kind: block.kind, text: text.slice(0, end), cut: text.length - end })
+    const place = isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, HERE, spotOf([block]))
+    const at = end < text.length ? limitedTo(place, rawPrefix(tree, block, text, end)) : place
+    blocks.push({ at, kind: block.kind, text: text.slice(0, end), cut: text.length - end })
     used += end
   }
   const left = rest.slice(blocks.length)

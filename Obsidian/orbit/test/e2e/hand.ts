@@ -7,15 +7,15 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
-/** Orbit as it is built, with the modules of a test in place of its own. */
-export async function installWith(folder: string, modules: string, name = "modules") {
+/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
+export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { ${name} as modules } from ${JSON.stringify(modules)}; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
     } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
@@ -26,15 +26,18 @@ export type Send = (method: string, params?: Record<string, unknown>) => Promise
 export class Hand {
   readonly #send: Send;
   readonly #shots: string | undefined;
-  /** `shots`: the folder for pictures and how their names begin; without it none are taken. */
-  constructor(send: Send, shots?: string) { this.#send = send; this.#shots = shots; }
-  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
-    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
+  readonly #patience: number;
+  /** `shots`: the folder for pictures and how their names begin; without it none are taken. `patience`: how many ms to wait for what should come. */
+  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots ?? (process.env.ORBIT_APP_PICTURES && join(process.env.ORBIT_APP_PICTURES, "step-")); this.#patience = patience; }
+  async #evaluate(expression: string) {
+    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
+  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> { return this.#evaluate(`(${work})(...${JSON.stringify(all)})`); }
   async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
+    const probe = `Promise.resolve((${test})(...${JSON.stringify(all)})).then(Boolean)`;
+    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.#evaluate(probe)) return;
     throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
@@ -57,6 +60,42 @@ export class Hand {
     const { x, y } = at;
     await this.click(x, y, button);
   }
+  /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what lay over it until then. */
+  async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
+    const { x, y, waited } = await this.#point(label, find, all);
+    await this.click(x, y);
+    return waited;
+  }
+  async reachBeside<A extends unknown[], B extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, all: A, beside: (...args: B) => unknown, ...args: B) {
+    const { x, y, waited, seen } = await this.#point(label, find, all, { test: beside, args });
+    await this.click(x, y);
+    return { waited, seen };
+  }
+  protected point<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
+    return this.#point(label, find, all);
+  }
+  async #point<A extends unknown[], B extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, all: A, beside?: { test: (...args: B) => unknown; args: B }) {
+    const spot = (found: Element | null | undefined, check?: () => unknown) => {
+      if (!found?.getClientRects().length) return null;
+      found.scrollIntoView({ block: "nearest" });
+      const { left, top, width, height } = found.getClientRects()[0]!, x = left + width / 2, y = top + height / 2, seen = document.elementFromPoint(x, y);
+      const off = seen && !found.contains(seen) && !seen.contains(found) ? `<${seen.tagName.toLowerCase()} class="${seen.getAttribute("class") ?? ""}"> "${(seen.closest<HTMLElement>("[class*=toast], .notice, [role=dialog], .modal") ?? seen as HTMLElement).innerText?.replace(/\s+/g, " ").slice(0, 120)}" lies over it` : !seen ? "it is outside the window" : found.closest(":disabled, [aria-disabled=true]") || !found.contains(seen) ? "it takes no press" : "";
+      return { x, y, off, beside: check ? Boolean(check()) : true };
+    };
+    const besideExpr = beside ? `() => (${beside.test})(...${JSON.stringify(beside.args)})` : "undefined";
+    const look = (): Promise<{ x: number; y: number; off: string; beside: boolean } | null> => this.#evaluate(`(${spot})((${find})(...${JSON.stringify(all)}), ${besideExpr})`);
+    let at = await look(), rests = 0, waited = "", seen: boolean | null = null;
+    for (const end = Date.now() + this.#patience; Date.now() < end && !(rests >= 2 && at && !at.off);) {
+      await new Promise(done => setTimeout(done, 60));
+      const next = await look();
+      rests = next && at && next.x === at.x && next.y === at.y ? rests + 1 : 0;
+      at = next;
+      if (rests >= 2 && at?.off.endsWith("lies over it")) waited = at.off;
+      if (seen === null && rests >= 2 && at && (!at.off || at.off.endsWith("lies over it"))) seen = at.beside;
+    }
+    if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
+    return { x: at.x, y: at.y, waited, seen: seen ?? at.beside };
+  }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
   }
@@ -69,10 +108,33 @@ export class Hand {
     for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, ...type === "keyDown" ? text : {} });
   }
   async type(text: string) { await this.#send("Input.insertText", { text }); }
+  async failure(expected: string, error: unknown) {
+    const at = error instanceof Error ? error.stack?.split("\n").find(line =>
+      line.includes("/test/") && !line.includes("/e2e/hand.ts:") && !line.includes("/package/kit.ts:"))?.trim() : undefined;
+    const message = String(error instanceof Error ? error.message : error).slice(0, 1200);
+    const name = "wrong-" + expected.replace(/[^a-zA-Z0-9-]+/g, "-").slice(0, 75);
+    const [seen, picture] = await Promise.allSettled([
+      this.run(() => {
+        const place = [...document.querySelectorAll<HTMLElement>("[role=dialog], .modal, .orbit-page, .orbit-dialog")]
+          .filter(node => node.getClientRects().length).at(-1) ?? document.body;
+        const buttons = [...place.querySelectorAll<HTMLElement>("button, [role=button], [role=tab]")]
+          .filter(node => node.getClientRects().length)
+          .map(node => node.getAttribute("aria-label") || node.innerText).filter(Boolean);
+        const view = document.querySelector(".workspace-leaf.mod-active [data-type]")?.getAttribute("data-type");
+        return { view, text: place.innerText.replace(/\s+/g, " ").slice(0, 800), buttons: buttons.slice(0, 40) };
+      }),
+      this.picture(name),
+    ]);
+    const actual = seen.status === "fulfilled" ? seen.value : { unavailable: String(seen.reason) };
+    console.log("ORBIT_RED " + JSON.stringify({ expected, message, at, actual, name }));
+    if (picture.status === "rejected") console.error("Picture failed:", String(picture.reason));
+  }
+
   async picture(name: string) {
     if (!this.#shots) return;
-    await mkdir(dirname(this.#shots), { recursive: true });
-    await writeFile(`${this.#shots}${name}.png`, Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    const file = `${this.#shots}${name}.png`;
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
   }
 }
 
@@ -94,8 +156,14 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 
-/** Runs the steps in one Obsidian, which ends with them. A step that fails leaves a picture; after three the rest is not tried. */
-export async function walk(session: OrbitAppSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
+export interface WalkSession {
+  readonly failureLimit?: number;
+  readonly host: OrbitAppSession["host"];
+  launch(options: { enableOrbit: boolean }): Promise<unknown>;
+  close(): Promise<{ dirGone: boolean; allPidsGone: boolean }>;
+}
+
+export async function walk(session: WalkSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
   let failed = 0;
   const start = Date.now();
   try {
@@ -103,10 +171,14 @@ export async function walk(session: OrbitAppSession, hand: Hand, name: string, r
     await ready();
     await pastFirstPage(hand);
     console.log(`${name}: Obsidian stands after ${Date.now() - start} ms`);
-    for (const [name, work] of steps) {
+    for (const [index, [name, work]] of steps.entries()) {
       const began = Date.now();
       try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === 3) break; }
+      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.failure(name, error);
+        if (failed === (session.failureLimit ?? 3)) {
+          for (const [later] of steps.slice(index + 1)) console.log("SKIP " + later + ": earlier failures");
+          break;
+        } }
     }
     const errors = session.host.consoleErrors.filter((one: string) => !expected?.test(one));
     if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
@@ -126,6 +198,8 @@ export async function otherWindow(session: OrbitAppSession, open: () => Promise<
     if (!target) continue;
     const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    /** As the first window has it: without this a window that others cover draws nothing, and what slides in stands still on its way. */
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return new Hand((method, params) => cdp.send(method, params), shots);
   }
   throw new Error("Obsidian opened no second window");

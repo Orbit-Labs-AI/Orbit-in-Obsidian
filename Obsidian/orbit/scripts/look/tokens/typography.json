@@ -1,0 +1,171 @@
+{
+  "$description": "Orbit Labs typography as design tokens ($type, $value, $description; values are CSS values). wordmark: the fonts the finalized wordmarks are drawn from, never used for running text. app: the type of the Orbit app's UI. web: the homepage type as Orbit Labs Page 0.14.0 ships it.",
+  "font": {
+    "wordmark": {
+      "$description": "Source: identity/kits/2026-10-28 (README.md, source/orbit-spec.json, source/orbit-labs-lockup/lockup.json). All fonts are under the SIL OFL 1.1. The wordmarks are font outlines, scaled and placed without hand edits: use the SVG or PDF files, never live text.",
+      "orbit-zhiyin-latin": {
+        "$type": "typography",
+        "$value": { "fontFamily": "Josefin Sans", "fontWeight": 400 },
+        "$description": "rbit in the Orbit·知音 wordmark."
+      },
+      "orbit-zhiyin-cjk": {
+        "$type": "typography",
+        "$value": { "fontFamily": "Noto Sans SC", "fontWeight": 600 },
+        "$description": "知音 and the middle dot in the Orbit·知音 wordmark."
+      },
+      "orbit-labs": {
+        "$type": "typography",
+        "$value": { "fontFamily": "Inter", "fontWeight": 600, "letterSpacing": "-0.035em" },
+        "$description": "rbit Labs in the Orbit Labs wordmark: Inter 4.001 at wght 600 and opsz 32, shaped with kerning (font SHA-256 0be2399ea925f1f83ff974764761da9860ec50742ed29a5d4c1ffd0c5c7ac3a8)."
+      }
+    },
+    "app": {
+      "$description": "Source: the Orbit·知音 brand guide (identity/kits/2026-10-28/source/brand-guide-zh.md) and the stacks of its Advance prototype (Orbit-Labs-AI/Orbit-Zhiyin e2f69f71, prototypes/advance/src/styles/00-base.css). System fonts only: the app bundles no web fonts. The Orbit app's one core UI/UX design (the app, not the homepage), products/orbit/app-ui/orbit-app-ui-2026-10-28/ (decided on 2026-10-28), differs: it sets titles in Source Serif 4 and numbers in JetBrains Mono, loaded from Google Fonts. How to reconcile the two is not decided.",
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "SF Pro Text",
+          "SF Pro",
+          "system-ui",
+          "Helvetica Neue",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "sans-serif"
+        ],
+        "$description": "Body text, controls and numbers (with tabular figures): the macOS system font, PingFang SC for Chinese."
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "SF Pro Display",
+          "SF Pro",
+          "system-ui",
+          "Helvetica Neue",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "sans-serif"
+        ],
+        "$description": "Display headings, weight 600."
+      },
+      "type-code": {
+        "$type": "fontFamily",
+        "$value": [
+          "ui-rounded",
+          "SF Pro Rounded",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "SF Pro Display",
+          "system-ui",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "sans-serif"
+        ],
+        "$description": "Type codes of the persona system, weight 700."
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": ["ui-monospace", "SF Mono", "SFMono-Regular", "Menlo", "monospace", "PingFang SC", "Hiragino Sans GB"],
+        "$description": "Code, paths and keyboard shortcuts only."
+      }
+    },
+    "web": {
+      "$description": "Source: Orbit-Labs-AI/Orbit-Labs-Page 6ceb099, apps/web/src/styles (01-foundation/tokens-and-base.css and typography.css, 03-typography/type-scale.css and chinese.css). System fonts only; the page loads no font files.",
+      "sans": {
+        "$type": "fontFamily",
+        "$value": [
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI Variable Display",
+          "Segoe UI",
+          "system-ui",
+          "Helvetica Neue",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "Microsoft YaHei UI",
+          "Microsoft YaHei",
+          "sans-serif"
+        ],
+        "$description": "Text and headings (--sans)."
+      },
+      "mono": {
+        "$type": "fontFamily",
+        "$value": [
+          "ui-monospace",
+          "SF Mono",
+          "Cascadia Mono",
+          "Segoe UI Mono",
+          "Consolas",
+          "Liberation Mono",
+          "PingFang SC",
+          "Microsoft YaHei",
+          "monospace"
+        ],
+        "$description": "Eyebrows, labels and code (--mono)."
+      }
+    }
+  },
+  "type": {
+    "app": {
+      "$type": "typography",
+      "$description": "The app type scale follows the macOS text styles: 10, 11, 12, 13, 15, 17, 22 and 26 px. Controls are 24 px high, toolbar items 28 px. Same source as font.app.",
+      "body": {
+        "$value": { "fontFamily": "{font.app.text}", "fontSize": "13px", "lineHeight": 1.5 },
+        "$description": "Running text in the app window."
+      }
+    },
+    "web": {
+      "$type": "typography",
+      "$description": "The homepage type scale. Sizes use clamp() between a phone and a wide window; under 820 px and 640 px wide the page uses the smaller sizes in its responsive rules.",
+      "body": {
+        "$value": { "fontFamily": "{font.web.sans}", "fontSize": "16px", "lineHeight": 1.6 },
+        "$description": "Running text. Chinese paragraphs use line height 1.82."
+      },
+      "lede": {
+        "$value": { "fontFamily": "{font.web.sans}", "fontSize": "16px", "lineHeight": 1.68 },
+        "$description": "The paragraph under a section title, at most 660 px wide, in color.web.ink-2."
+      },
+      "eyebrow": {
+        "$value": {
+          "fontFamily": "{font.web.mono}",
+          "fontSize": "10.5px",
+          "lineHeight": 1.4,
+          "letterSpacing": "0.16em",
+          "textTransform": "uppercase"
+        },
+        "$description": "The small label above a section title, in color.web.accent, after an 18 px rule."
+      },
+      "hero-title": {
+        "$value": {
+          "fontFamily": "{font.web.sans}",
+          "fontSize": "clamp(40px, 5.9vw, 72px)",
+          "fontWeight": 600,
+          "lineHeight": 1.01,
+          "letterSpacing": "-0.045em"
+        },
+        "$description": "The hero headline (01-foundation/hero.css; the size from 03-typography/type-scale.css)."
+      },
+      "section-title": {
+        "$value": {
+          "fontFamily": "{font.web.sans}",
+          "fontSize": "clamp(30px, 4.05vw, 46px)",
+          "fontWeight": 600,
+          "lineHeight": 1.1,
+          "letterSpacing": "-0.036em"
+        },
+        "$description": "h2. In Chinese: clamp(28px, 3.75vw, 43px), line height 1.26, letter spacing 0.005em."
+      },
+      "feature-title": {
+        "$value": { "fontFamily": "{font.web.sans}", "fontSize": "clamp(24px, 2.7vw, 31px)" },
+        "$description": "h3 of the feature rows."
+      },
+      "card-title": {
+        "$value": { "fontFamily": "{font.web.sans}", "fontSize": "clamp(19px, 2vw, 22px)" },
+        "$description": "h3 of the bento cards."
+      }
+    }
+  }
+}

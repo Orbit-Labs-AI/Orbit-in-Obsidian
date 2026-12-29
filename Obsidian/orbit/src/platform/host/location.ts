@@ -71,10 +71,10 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
   return {
     open,
     paused: () => mode === "checking" || mode === "stopped",
-    arrived(path: string) {
+    arrived(path?: string) {
       if (mode === "team" || mode === "stopped") return;
-      const lower = path.toLowerCase();
-      if (!markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
+      const lower = path?.toLowerCase();
+      if (path && lower && !markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
         lower.startsWith(folder.toLowerCase() + "/") && sign.test(path.slice(folder.length + 1).split("/", 1)[0]!))) return;
       revision++;
       if (mode !== "solo") return;
@@ -95,6 +95,21 @@ interface Location extends Place {
   proof?: { path: string; sum: string };
 }
 
+function fileInode(number: string): { inode: string; born: boolean } {
+  const first = number.indexOf(":");
+  const second = first < 0 ? -1 : number.indexOf(":", first + 1);
+  return second > first
+    ? { inode: number.slice(0, second), born: second + 1 < number.length }
+    : { inode: number, born: false };
+}
+
+function byNumber(all: readonly Location[], number: string): Location | undefined {
+  const exact = all.find(item => item.number === number);
+  if (exact) return exact;
+  const { inode, born } = fileInode(number);
+  return born ? all.find(item => item.number === inode) : undefined;
+}
+
 export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: Storage["read"]) {
   const read = async () => (await index.read(["locations"])).get("locations") as Location[] | undefined ?? [];
   const save = (all: Location[]) => index.write(new Map([["locations", all]]));
@@ -112,7 +127,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     const candidates = all.filter(item => item.device && devices.includes(item.device));
     const sameFile = verified && atPath?.image === previous?.image && atPath?.proof?.sum === proof?.sum;
     const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile || !atPath.proof);
-    const found = (here.number && all.find(item => item.number === here.number)) || (sameLog && atPath);
+    const found = (here.number && byNumber(all, here.number)) || (sameLog && atPath);
     if (found) {
       if (!samePath(found) || found.number !== here.number || found.confirmed) {
         delete found.confirmed;
@@ -123,7 +138,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     }
     const moved = all.find(item => item.retired?.includes(here.folder));
     if (moved) moved.retired = moved.retired!.filter(path => path !== here.folder);
-    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.find(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.findLast(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
     const from = moved || candidate?.image === atPath?.declined ? undefined : candidate;
     const entry: Location = { ...here, image: random(32), ...(from && { pending: from.image }), ...(atPath?.declined && { declined: atPath.declined }) };
     await save([...all, entry]);
@@ -155,6 +170,12 @@ export async function register(index: Local, here: Place, devices: readonly stri
     },
     offer: from && {
       from: from.folder, samePath: samePath(from), device: from.device!,
+      question: {
+        en: (samePath(from) ? "Did you restore the vault that was here?" : `Did this vault move here from ${from.folder}?`)
+          + " Using the previous device brings back its drafts and key. Drafts and device settings saved here since then will be unavailable.",
+        zh: (samePath(from) ? "你恢复了原来位于这里的仓库吗？" : `此仓库是从 ${from.folder} 移来的吗？`)
+          + "接续原设备会恢复原来的草稿和密钥。此后在这里保存的草稿和设备设置将无法使用。",
+      },
       decline: () => update(current => { delete current.pending; current.declined = from.image; }),
       accept: () => navigator.locks.request("orbit:image:" + from.image, { ifAvailable: true }, held => !held ? false : lock(async () => {
         const all = await read(), old = all.find(item => item.image === from.image);

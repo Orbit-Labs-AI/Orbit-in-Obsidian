@@ -1,5 +1,7 @@
 import type { Page, PageId } from "../../contracts/config.ts";
 
+declare const ORBIT_USAGE: unknown;
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -20,8 +22,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -77,6 +79,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "外观由谁决定",
         "en": "who decides the look"
+      },
+      {
+        "of": [
+          "calendar.holidays"
+        ],
+        "zh": "日历标不标节假日",
+        "en": "whether the calendar marks holidays"
       }
     ]
   },
@@ -89,7 +98,7 @@ export const PAGES: readonly Page[] = [
     },
     "what": [
       {
-        "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着",
+        "zh": "停用功能不会删除笔记和记录",
         "en": "Switch off what you don't use; notes and records stay"
       }
     ],
@@ -109,7 +118,8 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "sync."
+          "sync.",
+          "obsidian-sync."
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
@@ -173,10 +183,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle."
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [
@@ -249,10 +259,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle."
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [
@@ -433,6 +443,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "多次修改怎样合成一条通知",
         "en": "how several edits become one notification"
+      },
+      {
+        "of": [
+          "calendar.reminders-in"
+        ],
+        "zh": "我的提醒放在哪里",
+        "en": "where my reminders stand"
       }
     ]
   },
@@ -667,7 +684,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [
@@ -719,34 +742,29 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "system."
+          "system.",
+          "store."
         ],
-        "zh": "Orbit 的版本和修复",
-        "en": "Orbit's version and repair"
+        "zh": "Orbit 的版本、存储和修复",
+        "en": "Orbit's version, store and repair"
       },
-      {
-        "of": [
-          "telemetry."
-        ],
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
+        "of": ["telemetry."],
         "zh": "是否发送使用数据",
         "en": "whether usage data is sent"
-      }
+      }] : [])
     ],
     "parts": [
-      "system.state"
+      "system.state",
+      "store.state"
     ],
     "tells": "system.state",
     "groups": [
-      {
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
         "level": "main",
-        "parts": [
-          {
-            "part": "telemetry.sent",
-            "after": "telemetry.send"
-          }
-        ]
-      }
+        "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
+      }] as const : [])
     ]
   }
 ] as const;

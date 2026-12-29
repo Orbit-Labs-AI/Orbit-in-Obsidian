@@ -1,6 +1,12 @@
-import type { Declaration, Feature, FeatureId, Kind, Name, OldKey, Ref, Solo } from "../../src/shared/registry.ts";
-export { command, kinds } from "../../src/shared/registry.ts";
-export type { Declaration, Feature, FeatureId, Kind, Name, OldKey, Ref, Solo };
+import type {
+  Declaration, Feature, FeatureId, Kind, Name, OldKey,
+  Platform, PlatformExceptions, PlatformKey, PlatformNote, Platforms, Ref, Solo,
+} from "../../src/shared/registry.ts";
+export { command, kinds, platforms } from "../../src/shared/registry.ts";
+export type {
+  Declaration, Feature, FeatureId, Kind, Name, OldKey,
+  Platform, PlatformExceptions, PlatformKey, PlatformNote, Platforms, Ref, Solo,
+};
 
 export type Survey = "content" | "discuss" | "identity" | "kernel" | "settings" | "split" | "store" | "sync" | "work";
 export type OriginId = `${Survey | "surface"}/${FeatureId}` | `inventory/${string}`;
@@ -15,6 +21,7 @@ export type MergeRow<Module extends string = string> = Name & Decision & {
   readonly what: string;
   readonly solo: "same" | "hidden" | `${"same" | "changed" | "hidden"}: ${string}`;
   readonly level: "main" | "advanced";
+  readonly platforms?: Platforms;
 };
 
 export type Term = {

@@ -13,7 +13,31 @@ const reason = (wanted: string) => (error: unknown): boolean => {
   return true;
 };
 
-test("a watched answer follows writes, updates and deletions in a device collection once per act and preserves the local caller", async () => {
+test("a used plan cannot recreate a device record after deletion", { tags: ["ops.dispatch"] }, async () => {
+  const rows = collection({ id: "local.rows", feature: "local.rows", place: "device", key: { id: key("row") }, fields: { title: text(50) } });
+  const spec = { name: words("local"), what: words("local"), feature: "local.rows", does: "write", silent: true, agent: "may" } as const;
+  const add = operation({ ...spec, id: "local.add", input: shape({}), output: key("row"), writes: [writes(rows, { create: true })] });
+  const remove = operation({ ...spec, id: "local.remove", input: shape({ id: key("row") }), writes: [writes(rows, { delete: true })] });
+  const of = contract({ id: "local", collections: [rows], operations: { add, remove } });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add: tx => tx.create(rows, { title: "example" }),
+    remove: (tx, { id }) => tx.delete(rows, id),
+  } })) }) }]);
+  const { me } = await device.open();
+  const { plan, out: id } = await world.finish(me.call(add, {}, { dry: true }));
+  const confirm = () => world.finish(me.call(add, {}, { plan: plan!.seal }));
+  strictEqual((await confirm()).out, id);
+  await world.finish(me.call(remove, { id }, { expect: me.get(rows, id)!.$.revision }));
+  await rejects(confirm(), reason("plan-changed"));
+  strictEqual(me.get(rows, id), undefined);
+  const fresh = await world.finish(me.call(add, {}, { dry: true }));
+  const results = await world.finish(Promise.all([1, 2].map(() => me.call(add, {}, { plan: fresh.plan!.seal }))));
+  deepStrictEqual(results.map(r => r.out), [fresh.out, fresh.out]);
+  strictEqual([...me.all(rows)].length, 1);
+  await device.close();
+});
+
+test("a watched answer follows writes, updates and deletions in a device collection once per act and preserves the local caller", { tags: ["events.workspace-stream"] }, async () => {
   for (const place of ["space", "device"] as const) {
     const rows = collection({
       id: "acct.rows", feature: "acct.manage", key: { key: key("row") },
@@ -123,7 +147,7 @@ test("a watched answer that did not read a device collection or record is not re
   await world.finish(orbit.close());
 });
 
-test("a watched answer follows device and person settings exactly once per act", async () => {
+test("a watched answer follows device and person settings exactly once per act", { tags: ["events.workspace-stream"] }, async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
     type: whole(0, 99), normal: 1, for: "person", level: "main",
@@ -265,7 +289,7 @@ test("nothing of a device record or device setting enters the common log, everyw
   await mini.close();
 });
 
-test("switching a prerequisite off and on updates modules that name it in when.module regardless of registration order", async () => {
+test("switching a prerequisite off and on updates modules that name it in when.module regardless of registration order", { tags: ["runtime.switch-modules"] }, async () => {
   const slotPoint = point<{ label: string }>({ id: "dep.slot", feature: "dep.f" });
   const makeOp = (id: string) => operation({ id, feature: "dep.f", does: "read", agent: "may", name: words(id), what: words(id), input: shape({}), output: text(20) });
 

@@ -94,7 +94,8 @@ export class MemoryDisk implements Disk {
   }
   #move(change: (names: Map<string, Node>) => void): void { change(this.#names); this.#moves.push(change); }
 
-  list(folder: string): Promise<string[]> { return this.#step("list", () => this.names(folder).map(name => ({ name, order: this.#world.random() })).sort((a, b) => a.order - b.order).map(({ name }) => name)); }
+  logs(): Promise<string[]> { return this.list("log", "private/log"); }
+  list(...folders: string[]): Promise<string[]> { return this.#step("list", () => folders.flatMap(folder => this.names(folder)).map(name => ({ name, order: this.#world.random() })).sort((a, b) => a.order - b.order).map(({ name }) => name)); }
   read(path: string): Promise<string | undefined> {
     return this.#step("read", () => {
       const node = this.#names.get(path);

@@ -14,7 +14,7 @@ export function faults(box: HTMLElement, { edge, page, few = false, aside }: { r
   };
   for (const element of box.querySelectorAll<HTMLElement>(".orbit")) {
     const style = getComputedStyle(element);
-    if (style.visibility !== "visible" || style.display === "none" || element.closest("[data-unseen], [hidden]") || element.parentElement!.closest("svg")) continue;
+    if (style.visibility !== "visible" || style.display !== "contents" && !element.getClientRects().length || style.clipPath === "inset(50%)" || element.closest("[data-unseen], [hidden]") || element.parentElement!.closest("svg")) continue;
     looked += 1;
     const hidden = element.closest(".orbit-unfolding-action-words, .orbit-toolbar") && matchMedia("(hover: hover)").matches;
     const at = element.getBoundingClientRect(), apart = aside !== undefined && element.closest(aside) !== null;

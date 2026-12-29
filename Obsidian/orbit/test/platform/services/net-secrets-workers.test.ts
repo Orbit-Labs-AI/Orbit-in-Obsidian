@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { buildPlugin } from "../../../scripts/build.ts";
 import { createObsidianNet, createWorkersController } from "../../../src/platform/services/index.ts";
-import { fixture } from "../../build/fixture.ts";
+import { fixture, linkDependencies } from "../../build/fixture.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeSecrets } from "../../kit/services/secrets.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
@@ -37,7 +37,7 @@ test("a phone keeps the only slot until an oversized streaming response is cance
   assert.equal(phone.stats.active, 0);
 });
 
-test("net enforces global concurrency, response size limit, abort and the off switch", async () => {
+test("net enforces global concurrency, response size limit, abort and the off switch", { tags: ["host.offline-default"] }, async () => {
   const life = new AbortController();
   const blockers: (() => void)[] = [];
   const fake = createFakeNet({
@@ -184,6 +184,7 @@ test("bundled startWorker integrates with createWorkersController cleanly", asyn
     "src/platform/worker.ts": readFileSync(new URL("../../../src/platform/worker.ts", import.meta.url), "utf8"),
     "src/workers/double.ts": "self.onmessage = e => postMessage(e.data * 2);",
   });
+  linkDependencies(root);
   const files = await buildPlugin(root);
   const code = files.get("main.js")!.toString();
   let terminated = 0;
@@ -191,6 +192,7 @@ test("bundled startWorker integrates with createWorkersController cleanly", asyn
     module: { exports: {} as { startWorker(id: string): any } },
     Blob,
     URL,
+    atob,
     Worker: class {
       listeners = new Map<string, Set<(e: any) => void>>();
       handler: ((e: { data: unknown }) => void) | undefined;

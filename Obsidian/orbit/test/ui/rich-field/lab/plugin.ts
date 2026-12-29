@@ -377,7 +377,6 @@ export default class RichFieldLab extends Plugin {
       }),
       merge: standInMergeThree,
     };
-    void this.shared.writings.tidy();
     this.registerEvent(
       this.app.workspace.on("quit", tasks => {
         tasks.addPromise(this.shared.writings.flush());
@@ -395,13 +394,14 @@ export default class RichFieldLab extends Plugin {
     parent: HTMLElement,
     text: string,
     note = "",
-    options: { readonly shape?: Shape; readonly onTick?: (tick: Tick) => Promise<Ticked> } = {},
+    options: { readonly shape?: Shape; readonly external?: boolean; readonly onTick?: (tick: Tick) => Promise<Ticked> } = {},
   ): Shown {
     return this.addChild(
       new Shown(this.app, parent, {
         text,
         ...(options.shape ? { shape: options.shape } : {}),
-        note: noteOf(this.app, note),
+        note: options.external ? () => "" : noteOf(this.app, note),
+        ...(options.external && { external: true }),
         ...(options.onTick ? { onTick: options.onTick } : {}),
       }),
     );

@@ -289,3 +289,31 @@ test("the way back goes through several edits from the last to the first", { tag
   assert.deepEqual(moves.span({ from: 2, to: 4 }), { from: 4, to: 6 })
   assert.equal(moves.back({ from: 0, to: 2 }), null)
 })
+
+test("rows beyond 2,050 in a large table are found in place without misattaching moved copies", () => {
+  const n = 3500
+  const lines = Array.from({ length: n }, (_, i) => `| Person${((i * 7919) % 100003).toString(36)} | v${i * 31} |`)
+  lines[1500] = "| Duplicate | shared |"
+  lines[2100] = "| Duplicate | shared |"
+  const md = "| a | b |\n| - | - |\n" + lines.join("\n") + "\n"
+  const tree = parse(md)
+  const table = tree.roots[0]!
+  for (let i = 1; i <= n; i += 37) {
+    const row = table.children[i]!
+    const found = find(tree, placeOf(tree, FILE, spotOf([row])))
+    assert.ok("at" in found && found.state === "same" && found.at.blocks[0] === row, `row ${i} not found: ${found.state}`)
+  }
+  for (const idx of [1501, 2101]) {
+    const row = table.children[idx]!
+    const found = find(tree, placeOf(tree, FILE, spotOf([row])))
+    assert.ok("at" in found && found.state === "same" && found.at.blocks[0] === row, `twin row ${idx} not found`)
+  }
+  const targetRow = table.children[1750]!
+  const targetPlace = placeOf(tree, FILE, spotOf([targetRow]))
+  const movedLines = lines.slice()
+  const [taken] = movedLines.splice(1749, 1)
+  movedLines.splice(1300, 0, taken!)
+  const movedTree = parse("| a | b |\n| - | - |\n" + movedLines.join("\n") + "\n")
+  const afterMove = find(movedTree, targetPlace)
+  assert.equal(afterMove.state, "unsure", "a short row deleted and retyped between unrelated neighbours must stay unsure")
+})

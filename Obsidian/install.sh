@@ -6,7 +6,7 @@ suite="collab"
 forward=()
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--suite" ]]; then
-    [[ $# -ge 2 ]] || { printf 'Usage: bash install.sh <vault> [--suite collab|personal] [installer options...]\n' >&2; exit 1; }
+    [[ $# -ge 2 ]] || { printf 'Usage: bash install.sh <vault> [--suite collab|personal|orbit] [installer options...]\n' >&2; exit 1; }
     suite="$2"; shift 2
   else
     forward+=("$1"); shift
@@ -17,5 +17,6 @@ command -v node >/dev/null 2>&1 || { printf 'Orbit installer: node (>=22.19) is 
 case "$suite" in
   collab) exec node "$script_dir/orbit-collab-core/install.mjs" ${forward[@]+"${forward[@]}"} ;;
   personal) exec node "$script_dir/orbit-personal/install.mjs" ${forward[@]+"${forward[@]}"} ;;
-  *) printf 'Orbit installer: unknown --suite %s (expected collab or personal).\n' "$suite" >&2; exit 1 ;;
+  orbit) exec node "$script_dir/orbit/install.mjs" ${forward[@]+"${forward[@]}"} ;;
+  *) printf 'Orbit installer: unknown --suite %s (expected collab, personal or orbit).\n' "$suite" >&2; exit 1 ;;
 esac

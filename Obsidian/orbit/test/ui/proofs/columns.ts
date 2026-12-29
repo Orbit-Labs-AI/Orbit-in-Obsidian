@@ -57,7 +57,7 @@ export const columns: readonly Proof[] = [
           await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
           if (Math.abs(at.scrollTop - before) < 1) break;
         }
-        if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
+        if (foot() !== "到底了") wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
       }
       const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
       if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);

@@ -1,0 +1,204 @@
+export type Side = "here" | "mini";
+export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep" | "day-of-work";
+export type AdapterName = "dev23" | "orbit";
+export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes" | "tasks" | "decisions";
+export type CheckWord = "passed" | "failed" | "unproven";
+
+export interface UnprovenGap {
+  capability: Capability;
+  step?: string;
+  reason: string;
+}
+
+export interface SyncSnapshot {
+  state: string;
+  saysSynced: boolean;
+  statusText: string;
+  statusLabel: string;
+  unpushed: number;
+  conflicts: number;
+  onlyLocal: boolean;
+  dirty: boolean;
+  dirtyFiles: string[];
+  ahead: number;
+}
+
+export interface Comment {
+  id: string;
+  parent: string | null;
+  author: string;
+  words: string;
+}
+
+export interface VisibleComment {
+  author: string;
+  words: string;
+}
+
+export interface BlameLine {
+  line: string;
+  author: string;
+}
+
+export interface WordingPlace {
+  place: string;
+  words: string;
+  author: string;
+  uiShown: boolean;
+  press?: string;
+}
+
+export interface VaultFileEntry {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+export interface RecordSummary {
+  id: string;
+  text: string;
+  author: string;
+}
+
+export type DayActionKind =
+  | "edit-note"
+  | "new-note"
+  | "rename-note"
+  | "move-folder"
+  | "delete-note"
+  | "task"
+  | "comment"
+  | "decision";
+
+export interface DayAction {
+  id: string;
+  side: Side;
+  kind: DayActionKind;
+  path?: string;
+  to?: string;
+  expectedFile?: string;
+  words?: string;
+  phase: "awake-1" | "while-other-asleep" | "awake-2" | "awake-3";
+  order: number;
+}
+
+export interface Look {
+  threads: number;
+  comments: Comment[];
+  shown: string[];
+  shownComments?: VisibleComment[];
+  note: string;
+  noteShown?: string;
+  blame: BlameLine[];
+  places: WordingPlace[];
+  conflictCards: string[];
+  sync: SyncSnapshot;
+  vaultFiles?: VaultFileEntry[];
+  notes?: Record<string, string>;
+  tasks?: RecordSummary[];
+  decisions?: RecordSummary[];
+}
+
+export interface SideWords {
+  note?: string;
+  comment?: string;
+}
+
+export interface Plan {
+  run: string;
+  journey: JourneyId;
+  seed: string;
+  machine: string;
+  people: Record<Side, string>;
+  words: Record<Side, SideWords>;
+  orderSeed?: string;
+  dayActions?: DayAction[];
+}
+
+export interface ReportChecks {
+  remoteUnchangedBeforeReopen?: boolean;
+  cutOffReachedRemote?: boolean;
+  hereLidClosed?: boolean;
+  miniLidClosed?: boolean;
+}
+
+export interface Report {
+  run: string;
+  pair: string;
+  journey: JourneyId;
+  side: Side;
+  seed: string;
+  person: string;
+  machine: string;
+  ownApp: boolean;
+  adapter?: AdapterName;
+  orderSeed?: string;
+  looks: Record<string, Look>;
+  checks?: ReportChecks;
+  unproven?: UnprovenGap[];
+}
+
+export interface NamedCheck {
+  name: string;
+  word: CheckWord;
+  reason: string;
+}
+
+export interface Verdict {
+  word: CheckWord;
+  reason: string;
+  checks?: NamedCheck[];
+  places?: Record<Side, Record<Side, string[]>>;
+}
+
+export interface PullGoal {
+  comments?: number;
+  revisionChanged?: boolean;
+  vaultWide?: boolean;
+}
+
+export type Step =
+  | { do: "say"; cue: string }
+  | { do: "hear"; cue: string }
+  | { do: "look"; moment: string }
+  | { do: "pause" }
+  | { do: "resume" }
+  | { do: "sync" }
+  | { do: "pull"; goal: PullGoal }
+  | { do: "cutoff" }
+  | { do: "reconnect" }
+  | { do: "edit"; anchor: string }
+  | { do: "comment"; anchor: string }
+  | { do: "reply" }
+  | { do: "rememberRevision" }
+  | { do: "rememberRemote" }
+  | { do: "quit" }
+  | { do: "checkRemoteUnchanged" }
+  | { do: "reopen" }
+  | { do: "waitAutoSync" }
+  | { do: "appendNote"; path: string; text: string }
+  | { do: "createNote"; path: string; content: string }
+  | { do: "renameNote"; from: string; to: string }
+  | { do: "moveFolder"; from: string; to: string }
+  | { do: "deleteNote"; path: string }
+  | { do: "createTask"; title: string }
+  | { do: "createDecision"; question: string; options: string[] }
+  | { do: "commentText"; note: string; anchor: string; text: string }
+  | { do: "markLidClosed"; side: Side }
+  | { do: "lookVault"; moment: string; readPaths: string[] };
+
+export interface JourneyOrder {
+  journey: JourneyId;
+  words: SideWords;
+  orderSeed?: string;
+  dayActions?: DayAction[];
+}
+
+export interface Order {
+  side: Side;
+  run: string;
+  login: string;
+  adapter: AdapterName;
+  journeys: JourneyOrder[];
+  seed?: { repository: string; host: string };
+}

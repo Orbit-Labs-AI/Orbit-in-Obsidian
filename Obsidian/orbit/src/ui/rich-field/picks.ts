@@ -6,10 +6,13 @@ import {
   type ChangeDesc,
   type EditorState,
   type Extension,
+  type Range,
   type Text,
   type Transaction,
 } from "@codemirror/state";
-import type { Picked } from "./types.ts";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { byOrbit } from "./core.ts";
+import type { Picked, PicksChangeReason } from "./types.ts";
 
 const LONGER_NAME = /^[A-Za-z0-9_-]/;
 const BEFORE_PICK = /[A-Za-z0-9_@/\\.+-]/;
@@ -92,6 +95,40 @@ function pasteRetired(picks: readonly Picked[], tr: Transaction): readonly Picke
   });
   if (!replaced.length) return [];
   return picks.filter(pick => replaced.some(span => span.from < pick.to && span.to > pick.from));
+}
+
+export function picksChangeReason(transactions: readonly Transaction[]): PicksChangeReason {
+  if (transactions.some(tr => tr.isUserEvent("input.complete") && tr.effects.some(effect => effect.is(addPicks)))) {
+    return "picked";
+  }
+  if (
+    transactions.some(
+      tr => tr.isUserEvent("undo") || tr.isUserEvent("redo") || tr.annotation(byOrbit) === "draft",
+    )
+  ) {
+    return "restored";
+  }
+  return "edited";
+}
+
+export function picksEqual(a: readonly Picked[], b: readonly Picked[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.id !== right.id
+      || left.trigger !== right.trigger
+      || left.value !== right.value
+      || left.text !== right.text
+      || left.from !== right.from
+      || left.to !== right.to
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const moved = (picks: readonly Picked[], changes: ChangeDesc): readonly Picked[] =>
@@ -253,6 +290,24 @@ const isAnyPickEffect = (effect: StateEffect<unknown>): boolean =>
 export const repicked = (transactions: readonly Transaction[]): boolean =>
   transactions.some(tr => tr.effects.some(isAnyPickEffect));
 
+export function buildPickChipDecorations(picks: readonly Picked[], docLength: number): DecorationSet {
+  if (!picks.length) return Decoration.none;
+  const ranges: Range<Decoration>[] = [];
+  for (const pick of picks) {
+    if (pick.from < 0 || pick.from >= pick.to || pick.to > docLength) continue;
+    ranges.push(
+      Decoration.mark({
+        class: "orbit-pick-chip",
+        attributes: {
+          "data-orbit-pick-id": pick.id,
+          "data-orbit-pick-trigger": pick.trigger,
+        },
+      }).range(pick.from, pick.to),
+    );
+  }
+  return ranges.length ? Decoration.set(ranges, true) : Decoration.none;
+}
+
 const allOf = (state: PickState): readonly Picked[] =>
   state.lapsed.length ? [...state.picks, ...state.lapsed] : state.picks;
 
@@ -304,6 +359,10 @@ function updatePicks(current: InternalPickState, tr: Transaction): InternalPickS
 const field = StateField.define<InternalPickState>({
   create: () => EMPTY_STATE,
   update: updatePicks,
+  provide: stateField =>
+    EditorView.decorations.compute([stateField], state =>
+      buildPickChipDecorations(state.field(stateField).picks, state.doc.length),
+    ),
 });
 
 export function retiredPicks(tr: Transaction): readonly StateEffect<readonly Picked[]>[] {

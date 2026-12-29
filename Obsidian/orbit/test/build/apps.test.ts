@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fixture } from "./fixture.ts";
+
+const commit = "a".repeat(40);
+const runner = new URL("../../scripts/apps.ts", import.meta.url).href;
+const build = `import { mkdirSync, writeFileSync } from "node:fs";
+  writeFileSync("built", "once", { flag: "wx" });
+  const dir = process.argv.at(-1);
+  mkdirSync(dir);
+  writeFileSync(dir + "/main.js", "production");`;
+const begin = `import * as fs from "node:fs";
+  const root = process.env.ORBIT_E2E_TMP;
+  const part = process.argv[2] || "person";
+  const report = JSON.parse(fs.readFileSync("results/run.json", "utf8"));
+  if (report.state !== "broken" || fs.readFileSync(process.env.ORBIT_APP_BUILD + "/main.js", "utf8") !== "production") throw Error("missing input");
+  fs.appendFileSync("events", part + " " + root + "\\n");
+  fs.writeFileSync(root + "/owned", part, { flag: "wx" });
+  console.log("running", part);`;
+
+test("Android runs the phone walk once in its own host, without starting the desktop or tablet checks", t => {
+  const { report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": "throw Error('desktop')",
+    "test/e2e/touch.app.check.ts": `const appParts = ["phone", "tablet", "split"] as const;
+      ${begin}
+      if (part !== "phone" || process.env.ORBIT_APP_HOST !== "android") throw Error("wrong host");`,
+  }, "", build, 'on: "android"');
+  assert.equal(exit, 0, output);
+  assert.deepEqual(report.checks.map((c: { part: string; state: string }) => [c.part, c.state]), [["phone", "passed"]]);
+});
+
+function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build, options = "") {
+  const root = fixture(t, { "scripts/build.ts": buildSource, "package.json": '{"type":"module"}', ...files });
+  const command = `import { runApps } from ${JSON.stringify(runner)};
+    ${before}
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2, ${options} });`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: root, env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" }, encoding: "utf8", timeout: 15_000,
+  });
+  assert.ifError(result.error);
+  const json = join(root, "results/run.json");
+  assert.ok(existsSync(json), result.stderr);
+  const report = JSON.parse(readFileSync(json, "utf8"));
+  assert.equal(report.commit, commit);
+  assert.equal(report.machine, "mini");
+  assert.equal(report.schema, 1);
+  assert.ok(Number.isFinite(Date.parse(report.startedAt)) && report.seconds >= 0);
+  return { root, report, exit: result.status, output: result.stdout + result.stderr };
+}
+
+test("discover parts, walk first, retry reds serially after the last check, keep evidence outside the profiles", t => {
+  const { root, report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": begin,
+    "test/modules/a/example.app.check.ts": `export const appParts = ["once", "twice", "fine"];
+      ${begin}
+      if (part === "twice" || (part === "once" && !fs.existsSync("once"))) {
+        fs.writeFileSync(part, "");
+        fs.writeFileSync(process.env.ORBIT_APP_PICTURES + "/fault.png", part);
+        console.error("FAIL bad", part);
+        console.log("body line\\n".repeat(75), "last line");
+        process.exitCode = 1;
+      }`,
+    "test/modules/a/ignored.test.ts": "throw Error()",
+  });
+  assert.equal(exit, 1, output);
+  assert.equal(report.state, "failed");
+  const [walk, once, twice, fine] = report.checks;
+  assert.equal(report.checks.length, 4);
+  assert.equal(walk.part, null);
+  assert.equal(walk.state, "passed");
+  assert.equal(walk.why, null);
+  assert.equal(once.file, "Obsidian/orbit/test/modules/a/example.app.check.ts");
+  assert.equal(once.state, "moody");
+  assert.equal(once.tries[1].exit, 0);
+  assert.equal(twice.state, "failed");
+  assert.match(twice.why, /bad twice/);
+  assert.equal(twice.tries.length, 2);
+  assert.equal(fine.state, "passed");
+  const events = readFileSync(join(root, "events"), "utf8").trim().split("\n");
+  assert.equal(events.length, 6);
+  assert.match(events[0]!, /^person /);
+  assert.match(events[4]!, /^once /);
+  assert.match(events[5]!, /^twice /);
+  for (const line of events) assert.ok(!existsSync(line.slice(line.indexOf(" ") + 1)));
+  for (const check of [once, twice]) {
+    const attempt = check.tries[0];
+    assert.equal(attempt.signal, null);
+    assert.equal(attempt.timedOut, false);
+    assert.match(attempt.log, /^logs\//);
+    assert.match(attempt.pictures[0], /^pictures\//);
+    assert.equal(readFileSync(join(root, "results", attempt.pictures[0]), "utf8"), check.part);
+    const excerpt = readFileSync(join(root, "results", attempt.log), "utf8");
+    assert.match(excerpt, /bad /);
+    assert.match(excerpt, /last line/);
+  }
+});
+
+test("a package run uses those bytes without building and runs just its ordered parts", t => {
+    const { root, report, exit, output } = run(t, {
+        "supplied/main.js": "production",
+        "test/e2e/person.app.check.ts": "throw Error('not selected')",
+        "test/changed.app.check.ts": begin,
+        "test/update.ts": begin + 'console.log(fs.readFileSync(process.env.ORBIT_PREVIOUS_BUILD + "/main.js", "utf8"));',
+        "old/main.js": "previous",
+    }, "", "throw Error('must not build')", `packageDir: "supplied", previousDir: "old", selection: [
+        {file: "test/changed.app.check.ts", part: "changed"},
+        {file: "test/update.ts", part: null}
+    ]`);
+    assert.equal(exit, 0, output);
+    assert.deepEqual(report.checks.map((item: { file: string }) => item.file), [
+        "Obsidian/orbit/test/changed.app.check.ts", "Obsidian/orbit/test/update.ts",
+    ]);
+    assert.match(readFileSync(join(root, "results", report.checks[1].tries[0].log), "utf8"), /previous/);
+});
+
+test("an empty package selection cannot be green", t => {
+    const { exit } = run(t, { "test/a.app.check.ts": begin }, "", build, "selection: []");
+    assert.equal(exit, 2);
+});
+
+test("a retry that passes does not block a train", t => {
+  const { report, exit, output } = run(t, { "test/a.app.check.ts": `${begin}
+    if (!fs.existsSync("first")) { fs.writeFileSync("first", ""); process.exitCode = 1; }` });
+  assert.equal(exit, 0, output);
+  assert.equal(report.state, "passed");
+  assert.equal(report.checks[0].state, "moody");
+});
+
+test("no checks, a build error, death by signal and silence cannot pass", t => {
+  for (const result of [
+    run(t, {}),
+    run(t, { "test/a.app.check.ts": begin }, "", "throw Error('no build')"),
+    run(t, { "test/a.app.check.ts": 'process.kill(process.pid, "SIGKILL")', "test/b.app.check.ts": "" }),
+  ]) {
+    assert.equal(result.exit, 2, result.output);
+    assert.equal(result.report.state, "broken");
+    for (const check of result.report.checks) assert.equal(check.state, "missing");
+  }
+});
+
+for (const [state, member, code] of [["", "no member", 0], ["Z", "a member that has ended", 0], ["SE", "a member that is ending", 0], ["S", "a live member", 2]] as const) {
+  test(`macOS reports EPERM for a process group with ${member}: ${code ? "the run stops" : "the run goes on"}`, t => {
+    const { exit, output } = run(t, { "test/done.app.check.ts": begin }, `
+      const { default: processes } = await import("node:child_process"), { syncBuiltinESMExports } = await import("node:module");
+      const { kill } = process, { execFileSync } = processes;
+      let group = 0;
+      process.kill = (pid, signal) => {
+        if (pid < 0 && signal === "SIGKILL") { group = -pid; throw Object.assign(Error("no permission"), { code: "EPERM" }); }
+        return kill(pid, signal);
+      };
+      processes.execFileSync = (file, ...rest) => file === "ps" ? ${JSON.stringify(state)} && group + " " + group + " " + ${JSON.stringify(state)} : execFileSync(file, ...rest);
+      syncBuiltinESMExports();`);
+    assert.equal(exit, code, output);
+  });
+}
+
+test("a hung check reaches its own deadline and is cut off, not counted as a red assertion", t => {
+  const { report, exit, output } = run(t, {
+    "test/hang.app.check.ts": `${begin} fs.writeFileSync("tick", ""); setInterval(() => {}, 1000);`,
+  }, `import { mock } from "node:test";
+    import { watch } from "node:fs";
+    mock.timers.enable({ apis: ["setTimeout"] });
+    watch(".", { persistent: false }, (_, name) => { if (name === "tick") mock.timers.tick(600_000); });`);
+  assert.equal(exit, 2, output);
+  assert.equal(report.state, "broken");
+  assert.equal(report.checks[0].tries[0].timedOut, true);
+});
+
+test("SIGTERM stops the running process group and leaves later checks missing", t => {
+  const { root, report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": `${begin}
+      import { spawn } from "node:child_process";
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+      fs.writeFileSync("pid", String(child.pid));
+      process.kill(process.ppid, "SIGTERM");
+      setInterval(() => {}, 1000);`,
+    "test/later.app.check.ts": begin,
+  });
+  assert.equal(exit, 2, output);
+  assert.equal(report.state, "broken");
+  assert.equal(report.checks[1].tries.length, 0);
+  const pid = Number(readFileSync(join(root, "pid"), "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("empty or duplicate appParts, whitespace-only output, fake passed text, and unstartable checks cannot pass", t => {
+  for (const files of [
+    { "test/empty.app.check.ts": 'export const appParts = []; console.log("ok");' },
+    { "test/dup.app.check.ts": 'export const appParts = ["a", "a"] as const; console.log("ok");' },
+    { "test/space.app.check.ts": "process.stdout.write(String.fromCharCode(32, 10, 9, 13));" },
+  ]) {
+    const result = run(t, files);
+    assert.equal(result.exit, 2, result.output);
+    assert.equal(result.report.state, "broken");
+  }
+  for (const files of [
+    { "test/fake.app.check.ts": 'console.log("passed"); process.exit(1);' },
+    { "test/syntax.app.check.ts": "const x = ;" },
+    { "test/missing-import.app.check.ts": 'import "./no-such-helper.ts"; console.log("ok");' },
+  ]) {
+    const result = run(t, files);
+    assert.equal(result.exit, 1, result.output);
+    assert.equal(result.report.state, "failed");
+    assert.equal(result.report.checks[0].state, "failed");
+    assert.equal(result.report.checks[0].tries.length, 2);
+  }
+});
+
+test("passing checks with Error text or Chinese pass while leftover group and profile children are ended", t => {
+  const { root, report, exit, output } = run(t, {
+    "test/fine.app.check.ts": `import { spawn } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      const group = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      group.unref();
+      const profile = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "--user-data-dir=" + process.env.ORBIT_E2E_TMP + "/userdata"], { detached: true, stdio: "ignore" });
+      profile.unref();
+      writeFileSync("pids.json", JSON.stringify([group.pid, profile.pid]));
+      console.log("✔ 拒绝无效密钥 Error: refused");
+      console.log("FAIL word inside passing summary");`,
+  });
+  assert.equal(exit, 0, output);
+  assert.equal(report.state, "passed");
+  assert.equal(report.checks[0].why, null);
+  for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) {
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  }
+});
+
+test("real-timer SIGTERM kills checks that ignore SIGTERM or try to exit 0 within ten seconds and ORBIT_COMMIT is required outside Git", async t => {
+  const root = fixture(t, {
+    "scripts/build.ts": build,
+    "package.json": '{"type":"module"}',
+    "test/a.app.check.ts": `import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => {});
+      writeFileSync("a.pid", String(process.pid));
+      setInterval(() => {}, 1000);`,
+    "test/b.app.check.ts": `import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => { console.log("passed"); process.exit(0); });
+      writeFileSync("b.pid", String(process.pid));
+      setInterval(() => {}, 1000);`,
+  });
+  const command = `import { runApps } from ${JSON.stringify(runner)};
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2 });`;
+  const proc = spawn(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: root,
+    env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const waitPid = async (name: string) => {
+    for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 40))) {
+      if (existsSync(join(root, name))) return Number(readFileSync(join(root, name), "utf8"));
+    }
+    throw new Error("Timed out waiting for " + name);
+  };
+  const [pidA, pidB] = await Promise.all([waitPid("a.pid"), waitPid("b.pid")]);
+  const started = Date.now();
+  proc.kill("SIGTERM");
+  const exit = await new Promise<number | null>((done, fail) => {
+    const timer = setTimeout(() => { proc.kill("SIGKILL"); fail(new Error("runApps did not exit within 10s")); }, 10_000);
+    proc.once("exit", code => { clearTimeout(timer); done(code); });
+  });
+  assert.equal(exit, 2);
+  assert.ok(Date.now() - started < 10_000);
+  const report = JSON.parse(readFileSync(join(root, "results/run.json"), "utf8"));
+  assert.equal(report.state, "broken");
+  for (const check of report.checks) assert.equal(check.state, "missing");
+  for (const pid of [pidA, pidB]) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+
+  const noGit = fixture(t, { "scripts/build.ts": build, "package.json": '{"type":"module"}', "test/ok.app.check.ts": 'console.log("ok");' });
+  const env = { ...process.env };
+  delete env.ORBIT_COMMIT;
+  const missing = spawnSync(process.execPath, ["--input-type=module", "-e", `import { runApps } from ${JSON.stringify(runner)};
+    try { process.exitCode = await runApps(process.cwd(), { atOnce: 1 }); } catch { process.exitCode = 2; }`], {
+    cwd: noGit, env, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL",
+  });
+  assert.equal(missing.status, 2);
+});

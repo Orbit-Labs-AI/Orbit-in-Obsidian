@@ -107,11 +107,11 @@ export function frameClock(win: Win | null): FieldClock {
   };
 }
 
-export function fieldLife(node: Node | null | undefined, clock?: FieldClock): Life {
+export function fieldLife(node: Node | null | undefined, clock?: FieldClock, report: (error: unknown) => void = () => {}): Life {
   const win = (node?.ownerDocument?.defaultView ?? null) as Win | null;
   return new Life({
     win: signal(win as Win),
     clock: clock ?? frameClock(win),
-    report: () => {},
+    report,
   });
 }

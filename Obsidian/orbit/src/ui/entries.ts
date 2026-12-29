@@ -11,7 +11,7 @@ export const isWords = (value: unknown): value is Words => Array.isArray(value) 
 export const drawCell = (say: (words: Words) => string, cell: Cell): Child | string | number => isWords(cell) ? say(cell) : cell as Child | string | number;
 /** The last word of a name, or its last two signs in Chinese: what follows the name stays on one line with it. */
 export const lastWord = (name: string) => /[\p{L}\p{N}][^\s\p{Script=Han}]{0,15}$/u.exec(name)?.[0] ?? [...name].slice(-2).join("");
-export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "";
+export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "" || (isWords(cell) && cell[0] === "" && cell[1] === "");
 
 /** One thing that is known of every row: who, when, where. */
 export type Fact<T> = {
@@ -36,6 +36,26 @@ export type Group = {
   readonly more?: Cell;
   /** Collapsed until somebody opens it. */
   readonly folded?: boolean;
+  /** No new one can begin here, so no plus stands there. */
+  readonly adds?: false;
+  readonly actions?: readonly ToolbarAction[];
+};
+
+/** Where a row can go: under a heading or into a column, into the cell of a column and a band, onto another row, or between two rows that stand below each other. The IDs are those of headings and rows. */
+export type Spot =
+  | { readonly at: "group"; readonly id: string; readonly end?: true }
+  | { readonly at: "cell"; readonly id: string; readonly band: string }
+  | { readonly at: "onto"; readonly id: string }
+  | { readonly at: "between"; readonly after: string | null; readonly before: string | null };
+/** What a move means, said before it is made; or why it cannot be. */
+export type Verdict = Words | { readonly refused: Words };
+/** Moving rows, the same by pointer, finger, key and menu. Nothing is done before the person lets go or chooses, and it gets the event of that. */
+export type Moves<T> = {
+  readonly stamp?: (row: T) => unknown;
+  readonly onMenu?: (row: T, event: Event) => unknown;
+  readonly beginOrder?: () => boolean;
+  readonly means: (row: T, to: Spot) => Verdict;
+  readonly onMove: (row: T, to: Spot, event: Event) => unknown;
 };
 
 /**
@@ -61,19 +81,25 @@ export type Entries<T> = {
   readonly more?: ((row: T) => Cell) | undefined;
   /** In the order in which they are read. Where room gets short the first ones give way first, so the most important comes last. */
   readonly facts: readonly Fact<T>[];
-  /** What the row is a part of. A part whose whole is not here is kept and says so with `belongs`. */
+  /** What the row is a part of. A part whose whole is not above it is `apart`, and `belongs` says what that is; it is asked for every row, since one may belong elsewhere than its whole. */
   readonly parent?: ((row: T) => string | null) | undefined;
-  readonly belongs?: ((row: T) => Cell) | undefined;
+  readonly belongs?: ((row: T, apart: boolean) => Cell) | undefined;
   /** Under which heading the row stands; parts stand with their whole. */
   readonly group?: ((row: T) => string | null) | undefined;
   readonly groups?: readonly Group[] | undefined;
-  /** Finished rows are quiet, and more than two of a level collapse into one line. */
-  readonly done?: ((row: T) => boolean) | undefined;
+  /** Closed rows are quiet, and more than two of a level collapse into one line. What was closed without being finished gives the words of a line of its own, with {count}. */
+  readonly done?: ((row: T) => boolean | Words) | undefined;
   readonly unread?: ((row: T) => boolean) | undefined;
   /** A click, a tap or Enter; with the command key or the middle button it opens beside what is there. */
   readonly onOpen?: ((row: T, beside: boolean) => unknown) | undefined;
   /** What one can do with a row: a single action stands there, several open from one sign. */
   readonly actions?: ((row: T) => readonly ToolbarAction[]) | undefined;
+  /** With it rows can be moved. */
+  readonly moves?: Moves<T> | undefined;
+  /** With it a plus stands at each heading or column where a new one can begin; it gets the ID of that. */
+  readonly onAdd?: ((group: string) => unknown) | undefined;
+  /** More rows in the same height. */
+  readonly dense?: boolean | undefined;
   /** What is said when there are no rows; a component where there is a way out. */
   readonly empty: Cell;
 };
@@ -86,4 +112,5 @@ export const entryProps = {
   title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
   parent: s.optional(s.own<Of<"parent">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
   done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
+  moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false),
 };

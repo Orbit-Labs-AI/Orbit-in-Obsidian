@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import { minimalChanges, bothVersions, joinPages, takeBack, type Origin, type PageNow } from "../../../src/platform/pages/index.ts";
-import { Orbit } from "../../../src/kernel/index.ts";
+import { deviceClashes, minimalChanges, bothVersions, joinPages, takeBack, type Origin, type PageNow } from "../../../src/platform/pages/index.ts";
+import { Orbit, Refusal } from "../../../src/kernel/index.ts";
 import { MemoryPages } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -96,16 +96,18 @@ describe("a passage that changed here and elsewhere", () => {
     assert.deepEqual([kit.readRaw(path), records(), kit.told], ["one TYPED\n", [], []]);
   });
 
-  it("can be read in both versions by the person, and not by an agent", async t => {
+  it("can be read in both versions by the person and by an agent", async t => {
     const { kit, pane, device, world } = open(t, "one\n");
     const running = await world.finish(Orbit.open(device.host(), kit.modules, kit.setup({ person: "ada" })));
     pane.type(" TYPED", 3);
     await kit.externalWrite(path, "one SYNCED\n");
     await kit.save(path);
-    const read = async (path: string) => (await world.finish(Promise.resolve(running.me.call(bothVersions, { path }, { press: running.press() })))).out.versions;
+    const read = async (path: string) => (await world.finish(Promise.resolve(running.me.call(bothVersions, { path })))).out.versions;
     assert.deepEqual((await read(path)).map(({ before, yours, other }) => [before, yours, other]), [["one\n", "one TYPED\n", "one SYNCED\n"]]);
     assert.deepEqual(await read("Other.md"), []);
-    assert.equal(running.offered({ person: "ada" }, "agent").some(({ id }) => id === bothVersions.id), false);
+    assert.equal(running.offered({ person: "ada" }, "agent").some(({ id }) => id === bothVersions.id), true);
+    const agentRead = (await world.finish(Promise.resolve(running.as({ person: "ada", agent: { id: "helper" } }, "agent").call(bothVersions, { path })))).out.versions;
+    assert.deepEqual(agentRead.map(({ before, yours, other }) => [before, yours, other]), [["one\n", "one TYPED\n", "one SYNCED\n"]]);
     await world.finish(running.close());
   });
 
@@ -245,5 +247,34 @@ describe("what is open and what is gone", () => {
     assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [
       ["other", null, "one SYNCED!\n"],
     ]);
+  });
+
+  it("wraps device storage quota failures as Refusal('full') without leaving ghost entries", async () => {
+    const store = deviceClashes(() => ({
+      async read() { return new Map(); },
+      async keys() { return []; },
+      async write() { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); },
+    }));
+    await assert.rejects(store.write("id-1", "{}"), (error: unknown) => error instanceof Refusal && error.code === "full");
+    assert.deepEqual(await store.all(), []);
+  });
+
+  it("clears the pre-landing crash draft when undoing after a clean carrier merge returns the pane to disk", async t => {
+    const { kit, pane, records } = open(t, "para1\n\npara2\n");
+    pane.type(" ada", 5);
+    const ok = await kit.engine.note(
+      path,
+      bytes => bytes !== null && new TextDecoder().decode(bytes) === "para1\n\npara2\n",
+      new TextEncoder().encode("para1\n\npara2 ben\n"),
+      {
+        guard: { async beforeWrite() {} },
+        async install() { kit.seed(path, "para1\n\npara2 ben\n"); },
+      },
+    );
+    assert.equal(ok, true);
+    assert.equal(pane.text, "para1 ada\n\npara2 ben\n");
+    pane.undo();
+    assert.equal(pane.text, "para1\n\npara2 ben\n");
+    assert.deepEqual(records(), []);
   });
 });

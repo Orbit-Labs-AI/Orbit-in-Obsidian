@@ -2,14 +2,16 @@ import { digest, type AboutPaths, type ActId, type By, type Change, type Origin 
 import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, Look, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
 import { plain, privateRead, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import { personal, separate } from "./private.ts";
 import type { Store } from "./store.ts";
-import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
+import { freeze, GONE, ORDER, same, type Head, type Table } from "./table.ts";
 
 interface Edit {
   table: Table; id: string; set: Record<string, unknown>; original: Record<string, AboutPaths>;
   shown: Rec<any> | undefined; force: Set<string>; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
 }
 export type Within = (tx: Tx, operation: Operation, input: unknown) => unknown;
+type ImportField = (field: string, value: unknown, mark: string | undefined, current: Head | undefined, order: boolean, unresolved: boolean) => boolean;
 type Viewed = [string, string, Record<string, string>, string];
 const viewed = (revision: Revision): Viewed => {
   let parts: unknown;
@@ -47,8 +49,16 @@ export class Tx {
   #made = 0;
   #open = true;
   #settling = false;
+  #private: boolean | undefined;
+  get private(): boolean { return this.#private ?? false; }
+  readonly #shared: boolean;
+  readonly #saved: (() => void)[];
+  readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"]) {
+    this.#shared = shared;
+    this.#saved = saved;
+    this.#shown = shown;
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -60,6 +70,9 @@ export class Tx {
     this.#read = read;
   }
 
+  get shown(): { readonly id: string; readonly preview: boolean } | undefined { this.#check(); return this.#shown?.(); }
+  onSaved(fn: () => void): void { this.#check(); this.#saved.push(fn); }
+  readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();
     if (!this.#visible) throw new Refusal("failed", "a caller is required");
@@ -69,10 +82,11 @@ export class Tx {
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
   nameOf(key: string): string { this.#check(); return this.visible.nameOf(key); }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
-  expect(revision: Revision): void {
+  expect(revision: Revision): readonly [string, string] {
     this.#check();
     const parts = viewed(revision);
     this.#expect.set(parts[0] + "/" + parts[1], parts);
+    return [parts[0], parts[1]];
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;
@@ -93,27 +107,34 @@ export class Tx {
     if (found) return found;
     throw privateRead();
   }
-  *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
+  *all<C extends AnyCollection>(of: C, scope?: "shared"): Iterable<Rec<C>> {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of this.#read.all(of)) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    for (const row of this.#read.all(of, scope)) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    if (scope && this.private) return;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
-  #edit(of: AnyCollection, id: string): Edit {
+  #edit(of: AnyCollection, id: string, mine = this.#store.privateRecord(id)): Edit {
     this.#check();
     if (!this.#owned(of)) throw new Refusal("failed", `only the module that owns "${of.id}" writes it`);
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
+    if (edit?.old) throw new Refusal("forbidden", "an old record must stand as it was");
+    if (!edit && of.place !== "device") {
+      if (mine && (this.#shared || this.by.person !== this.#store.person)) separate();
+      if ((this.#private ??= mine) !== mine) separate();
+    }
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: this.#read.get(of, id), force: new Set() });
     return edit;
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
-    if (more.private) throw new Refusal("off", "a private log is not available");
+    if (more.private && of.place === "device") separate();
     const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
     const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
-    const edit = this.#edit(of, id);
+    if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
+    const edit = this.#edit(of, id, more.private ?? false);
     edit.made = true;
     this.#write(edit, values, true);
     return id as KeyOf<C>;
@@ -167,44 +188,86 @@ export class Tx {
       } else {
         if (given === null && !type.maybe && !type.apart) throw new Refusal("invalid", "this field cannot be empty", { path: name });
         if (input !== undefined) put(name, given === null ? null : type.check(given, name));
-        after[name] = type.apart ? { long: true, length: String(given ?? "").length } : given;
+        after[name] = type.apart ? { long: true, length: String(given ?? "").length, digest: digest(String(given ?? "")) } : given;
       }
     }
     edit.shown = freeze(after) as Rec<any>;
   }
 
-  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>): "taken" | "nothing-new" | "deleted-here" {
-    const all = this.#store.table(of);
-    if (all.fate(key) === "deleted") return "deleted-here";
+  oldSums<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string, mine = false): readonly string[] {
+    const view = this.visible;
+    if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== mine) return [];
+    return this.#store.table(of).history(key, from).map(s => s.origin.sum);
+  }
+
+  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField, mine = false): "taken" | "nothing-new" | "deleted-here" | "earlier" {
+    const all = this.#store.table(of), deleted = all.fate(key) === "deleted";
+    if (this.#store.privateRecord(key) !== mine && (all.rows.has(key) || !mine)) throw privateRead();
+    if (mine && (of.place === "device" || !this.#store.visible(this.by, key))) separate();
+    if (deleted && !importing) return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
-    const { previous, values, ...source } = old;
-    const snapshots = all.rows.get(key)?.snapshots?.filter(s => s.origin.from === source.from) ?? [];
-    const candidates = snapshots.filter(s => s.origin.sum === previous);
-    const prior = candidates.length === 1 ? candidates[0] : undefined;
-    if (values === null && !prior) return "nothing-new";
-    const edit = this.#edit(of, key);
-    edit.table = all.source(key, prior);
+    const { previous, values, ...source } = old, snapshots = all.history(key, source.from);
+    if (importing && snapshots.some(({ origin }) => {
+      if (source.rev && origin.rev && source.rev !== origin.rev) return source.rev < origin.rev;
+      return source.at && origin.at && Date.parse(source.at) < Date.parse(origin.at);
+    })) return "nothing-new";
+    const candidates = importing ? snapshots.filter(s => !s.replaced && !s.values[GONE]) : snapshots.filter(s => s.origin.sum === previous);
+    if (deleted && importing && !candidates.length) {
+      const live = snapshots.findLast(s => !s.values[GONE]);
+      if (live) candidates.push(live);
+    }
+    const bases = importing || candidates.length === 1 ? candidates : [], prior = bases.at(-1);
+    if (values === null && !prior || importing && values && prior?.origin.bound && !source.bound) return "nothing-new";
+    const edit = this.#edit(of, key, mine);
+    edit.table = all.source(key, bases);
     edit.old = { ...source, values };
     edit.shown = undefined;
     if (values === null) edit.set[GONE] = true;
     else this.#write(edit, values, true);
     const active = (path: string, value: unknown) => Boolean(of.fields[fieldOf(path)]?.apart && typeof value === "string") ? digest(String(value)) : value;
-    for (const snapshot of prior ? [prior] : snapshots) {
-      const { sum, ...known } = snapshot.origin;
+    const matches = (snapshot: typeof snapshots[number]) => {
       const paths = new Set([...Object.keys(snapshot.values), ...Object.keys(edit.set)]);
-      if (same(known, source) && [...paths].every(p => same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null)))) {
-        this.#edits.delete(of.id + "/" + key);
-        return "nothing-new";
+      return [...paths].every(p => {
+        const field = fieldOf(p), mark = source.marks?.[field];
+        return mark ? snapshot.origin.marks?.[field] === mark : same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null));
+      });
+    };
+    if (!importing) {
+      for (const snapshot of prior ? [prior] : snapshots) {
+        const { sum, ...known } = snapshot.origin;
+        if (same(known, source) && matches(snapshot)) {
+          this.#edits.delete(of.id + "/" + key);
+          return "nothing-new";
+        }
       }
+    } else if (!deleted && values && !source.at && !source.rev && prior && prior.stamp.device !== this.#store.device &&
+        !matches(prior) && snapshots.some(s => s.replaced && matches(s))) {
+      this.#edits.delete(of.id + "/" + key);
+      return "earlier";
     }
     if (!prior) edit.made = true;
     else if (values !== null) {
-      for (const [p, head] of Object.entries(prior.values)) {
-        if (!Object.hasOwn(edit.set, p)) edit.set[p] = null;
-        if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
+      for (const base of bases) for (const path of Object.keys(base.values)) if (!Object.hasOwn(edit.set, path)) edit.set[path] = null;
+      for (const [path, value] of Object.entries(edit.set)) {
+        const stored = active(path, value);
+        if (bases.every(base => same(stored, base.values[path]?.value ?? null))) delete edit.set[path];
       }
     }
-    for (const path of Object.keys(edit.set)) edit.force.add(path);
+    if (importing && values && all.rows.has(key)) for (const [path, value] of Object.entries(edit.set)) {
+      const field = fieldOf(path);
+      const unresolved = !!prior?.origin.unresolved?.includes(field) && !all.locallySet(key, field);
+      const here = unresolved || of.oldRights?.[field] ? all.heads(key, path)[0] : undefined;
+      if (!importing(field, value, prior?.origin.marks?.[field], here, path.startsWith(ORDER), unresolved)) delete edit.set[path];
+    }
+    const paths = Object.keys(edit.set);
+    if (importing && prior && !deleted && !paths.length && (bases.length > 1 || source.bound && source.bound !== prior.origin.bound ||
+        source.rev && source.rev > (prior.origin.rev ?? 0) ||
+        source.at && (!prior.origin.at || Date.parse(source.at) > Date.parse(prior.origin.at)))) return "nothing-new";
+    if (importing && (deleted || !edit.made && !paths.length)) {
+      this.#edits.delete(of.id + "/" + key);
+      return edit.made || paths.length ? "deleted-here" : "nothing-new";
+    }
+    for (const path of paths) edit.force.add(path);
     return "taken";
   }
   do<I, O>(operation: Operation<I, O>, input: I): O {
@@ -277,9 +340,17 @@ export class Tx {
     return first?.place === "device" && [...this.#edits.values()].every(e => e.table.of === first) ? first.id : undefined;
   }
 
-  async end(): Promise<Change[]> {
+  retryShared(readPrivate: boolean): boolean {
+    if (this.#private !== false || !readPrivate) return false;
+    this.#open = false;
+    return true;
+  }
+
+  async end(readPrivate = false): Promise<Change[]> {
     this.#check();
     this.#open = false;
+    if (readPrivate && this.#private === false) separate();
+    this.#private ??= readPrivate;
     const changes: Change[] = [];
     for (const edit of this.#edits.values()) {
       const { table, id, made, set, original, old, force } = edit, seen = this.#verify(edit);
@@ -302,6 +373,7 @@ export class Tx {
         changes.push({ ...change, old: { ...source, sum } });
       } else changes.push(change);
     }
+    if (this.private) for (const change of changes) personal.add(change);
     return changes;
   }
 }

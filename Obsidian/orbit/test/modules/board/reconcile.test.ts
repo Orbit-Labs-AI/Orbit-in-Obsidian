@@ -1,11 +1,12 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
 import { Board } from "../../../src/modules/board/view/board.ts"
-import { dayWords, lineOf } from "../../../src/modules/board/view/rows.ts"
+import { dayWords, lineOf } from "../../../src/modules/board/view/words.ts"
 import { projects as projectRecords } from "../../../src/contracts/project.ts"
 import { tasks as taskRecords } from "../../../src/contracts/task.ts"
 import { state, type Surface } from "../../../src/ui/index.ts"
 import type { Screen, Stay } from "../../../src/kernel/index.ts"
+import { around } from "./stand.ts"
 import { data, reading, recordOf } from "./world.ts"
 
 test("a task awaiting acceptance names who accepts it, or says you when it is yours", { tags: ["board.accepts"] }, () => {
@@ -30,7 +31,7 @@ test("board updates today at midnight and on window focus so overdue, today and 
   const surface = {
     stay: {
       me: "ada", workspace: { kind: "solo", name: "" },
-      get: () => undefined,
+      get: () => undefined, all: () => [],
       wrote: () => undefined,
       live: (col: unknown, _q: unknown, cb: (rows: unknown[]) => void) => {
         if (col === taskRecords) cb([dueTask])
@@ -38,7 +39,7 @@ test("board updates today at midnight and on window focus so overdue, today and 
         return () => {}
       },
       answer: () => () => {},
-      rights: () => () => {},
+      rights: () => () => {}, signal: new AbortController().signal,
       items: () => () => {},
       on: () => () => {},
       leaving: () => {},
@@ -57,10 +58,10 @@ test("board updates today at midnight and on window focus so overdue, today and 
       clock: { now: () => now },
       win: state(win),
     },
-    screen: { el: {}, input: undefined, pressed: () => undefined },
+    screen: { el: {}, input: undefined, pressed: () => undefined, title() {} },
   } as unknown as Surface<Screen, Stay>
 
-  const board = new Board(surface, "dev-1")
+  const board = new Board(surface, "dev-1", around)
   const item = () => board.tasks.value!.byKey.get("task:day-1" as never)!
   strictEqual(board.today.peek(), "2026-12-29")
   deepStrictEqual(dayWords(item().due!, board.today.peek()), ["明天", "Tomorrow"])

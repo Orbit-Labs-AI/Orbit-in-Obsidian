@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { assertLocalBudget } from "../kit/timing.ts";
 import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { digest, Orbit, type Disk } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
@@ -15,7 +16,7 @@ const counted = (disk: Disk): Disk & { readonly reads: string[]; characters: num
 };
 const middle = (times: number[]): number => times.sort((a, b) => a - b)[times.length >> 1]!;
 
-test("ten thousand tasks: a cold start reads the local image and only what is new; every click is cheap", async context => {
+test("ten thousand tasks: a cold start reads the local image and only what is new; every click is cheap", { tags: ["store.parsed-index", "store.device-caches", "store.view-snapshots", "store.task-history-pack"] }, async context => {
   const root = await mkdtemp(join(tmpdir(), "orbit-cold-")), open = new Set<Orbit>();
   const rows = ({ store }: Orbit): string => digest(JSON.stringify([...store.table(tasks).all()].sort((a, b) => a.id < b.id ? -1 : 1)));
   try {
@@ -53,8 +54,8 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
     deepStrictEqual([later.disk.reads.length, [...later.orbit.store.table(tasks).all()].length], [1, COUNT + 6], "one new file, one read");
 
     const heap = process.memoryUsage().heapUsed / 2 ** 20;
-    ok(middle(clicks) < 1, "a click passes the gate in less than a millisecond");
-    ok(middle(scans) < 16, "a question to ten thousand tasks fits into one picture");
+    assertLocalBudget(context, middle(clicks), 1, "click through the gate");
+    assertLocalBudget(context, middle(scans), 16, "filter and sort 10,000 tasks");
     context.diagnostic(`first rows after ${again.ms.toFixed(0)} ms with the image, ${other.all.toFixed(0)} ms from the files alone; one click ${(middle(clicks) * 1000).toFixed(0)} µs; filter and sort ${middle(scans).toFixed(1)} ms; image ${(again.own.characters / 2 ** 20).toFixed(1)} MB, log ${(other.disk.characters / 2 ** 20).toFixed(1)} MB; heap ${heap.toFixed(0)} MB`);
   } finally {
     for (const orbit of open) await orbit.close();

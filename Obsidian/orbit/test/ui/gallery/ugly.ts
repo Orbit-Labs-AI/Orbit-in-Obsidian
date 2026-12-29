@@ -35,7 +35,7 @@ export const uglyEntries = (place: string, rows: readonly Task[] = all.tasks): E
 const idOf = (task: Task) => task.id, nameOf = (task: Task) => task.title, parentOf = (task: Task) => task.parent ?? null, groupOf = (task: Task) => task.project ?? null;
 const signOf = (task: Task) => createElement(StateMark, { state: task.status, share: task.progress && task.progress[0] / task.progress[1], words: "none" });
 const afterOf = (task: Task) => task.comments !== undefined && createElement(Chip, { label: ["条评论", "comments"], icon: "message-square", words: "hidden", count: task.comments });
-const belongsOf = (task: Task): Words => [`属于《${tasks.get(task.parent!)!.title}》`, `Part of “${tasks.get(task.parent!)!.title}”`];
+const belongsOf = (task: Task, apart: boolean): Words | null => !apart ? null : [`属于《${tasks.get(task.parent!)!.title}》`, `Part of “${tasks.get(task.parent!)!.title}”`];
 const lanes: readonly Lane[] = Object.entries(STATES).map(([id, name]) => ({ id, name, sign: createElement(StateMark, { state: id as Task["status"], words: "none" }), folded: id === "done" || id === "canceled" }));
 const laneOf = (task: Task) => task.status;
 /** The same rows in columns: what List has, and how they are divided. */

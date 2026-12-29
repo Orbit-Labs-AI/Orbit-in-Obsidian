@@ -219,7 +219,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "anuppuccin-light": {
   "--anim-duration-fast": ".14s",
@@ -441,7 +442,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "blue-topaz-dark": {
   "--anim-duration-fast": ".14s",
@@ -670,7 +672,8 @@
   "--h3-color": "hsl(180, 53%, 48%)",
   "--h4-color": "hsl(216, 69%, 68%)",
   "--h5-color": "hsl(258, 79%, 77%)",
-  "--h6-color": "hsl(290, 85%, 81%)"
+  "--h6-color": "hsl(290, 85%, 81%)",
+  "--view-bottom-spacing": "0"
  },
  "blue-topaz-light": {
   "--anim-duration-fast": ".14s",
@@ -899,7 +902,8 @@
   "--h3-color": "hsl(210, 86%, 39%)",
   "--h4-color": "hsl(208, 58%, 49%)",
   "--h5-color": "hsl(209, 70%, 62%)",
-  "--h6-color": "hsl(209, 65%, 72%)"
+  "--h6-color": "hsl(209, 65%, 72%)",
+  "--view-bottom-spacing": "0"
  },
  "border-dark": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1121,7 +1125,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0px 4px 4px rgba(0, 0, 0, 0.3), 0px 1px 2px rgba(0, 0, 0, 0.2), inset 0px -1px 1px rgba(255, 255, 255, 0.3), inset 0px -4px 6px rgba(0, 0, 0, 0.2), inset 0px 4px 4px rgba(255, 255, 255, 0.4)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "border-light": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1343,7 +1348,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0px 4px 4px rgba(0, 0, 0, 0.05), 0px 1px 2px rgba(0, 0, 0, 0.2), inset 0px -1px 1px rgba(255, 255, 255, 0.4), inset 0px -4px 4px rgba(0, 0, 0, 0.05)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "default-dark": {
   "--anim-duration-fast": ".14s",
@@ -1565,7 +1571,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "default-light": {
   "--anim-duration-fast": ".14s",
@@ -1787,7 +1794,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "minimal-dark": {
   "--anim-duration-fast": ".14s",
@@ -2009,7 +2017,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "minimal-light": {
   "--anim-duration-fast": ".14s",
@@ -2231,20 +2240,21 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "orbit-dark": {
   "--anim-duration-fast": ".14s",
   "--anim-duration-moderate": ".3s",
   "--background-modifier-active-hover": "rgba(255, 255, 255, 0.13)",
   "--background-modifier-border": "rgba(255, 255, 255, 0.1)",
-  "--background-modifier-border-focus": "rgba(26, 169, 255, 0.75)",
+  "--background-modifier-border-focus": "#c9c9ce",
   "--background-modifier-border-hover": "rgba(255, 255, 255, 0.17)",
   "--background-modifier-cover": "rgba(0, 0, 0, 0.42)",
   "--background-modifier-error": "#ff7b72",
   "--background-modifier-error-hover": "#fd8982",
-  "--background-modifier-form-field": "#2f2f34",
-  "--background-modifier-form-field-hover": "#2f2f34",
+  "--background-modifier-form-field": "#1e1e22",
+  "--background-modifier-form-field-hover": "#1e1e22",
   "--background-modifier-hover": "rgba(255, 255, 255, 0.07)",
   "--background-primary": "#161619",
   "--background-secondary": "#242428",
@@ -2463,20 +2473,21 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "orbit-light": {
   "--anim-duration-fast": ".14s",
   "--anim-duration-moderate": ".3s",
   "--background-modifier-active-hover": "rgba(23, 24, 27, 0.1)",
   "--background-modifier-border": "rgba(23, 24, 27, 0.085)",
-  "--background-modifier-border-focus": "rgba(0, 103, 244, 0.92)",
+  "--background-modifier-border-focus": "#45484f",
   "--background-modifier-border-hover": "rgba(23, 24, 27, 0.15)",
   "--background-modifier-cover": "rgba(17, 19, 24, 0.22)",
   "--background-modifier-error": "#c62f2f",
   "--background-modifier-error-hover": "#b12c2d",
-  "--background-modifier-form-field": "#ffffff",
-  "--background-modifier-form-field-hover": "#ffffff",
+  "--background-modifier-form-field": "#f0efeb",
+  "--background-modifier-form-field-hover": "#f0efeb",
   "--background-modifier-hover": "rgba(23, 24, 27, 0.055)",
   "--background-primary": "#f5f4f0",
   "--background-secondary": "#e6e4dd",
@@ -2695,7 +2706,8 @@
   "--toggle-thumb-radius": "24px",
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
-  "--toggle-width": "44px"
+  "--toggle-width": "44px",
+  "--view-bottom-spacing": "0"
  },
  "things-dark": {
   "--anim-duration-fast": ".14s",
@@ -2924,7 +2936,8 @@
   "--h3-color": "#2e80f2",
   "--h4-color": "#e5b567",
   "--h5-color": "#e83e3e",
-  "--h6-color": "hsl(212, 15%, calc(13% + 65%))"
+  "--h6-color": "hsl(212, 15%, calc(13% + 65%))",
+  "--view-bottom-spacing": "0"
  },
  "things-light": {
   "--anim-duration-fast": ".14s",
@@ -3153,6 +3166,7 @@
   "--h3-color": "#2e80f2",
   "--h4-color": "#e5b567",
   "--h5-color": "#e83e3e",
-  "--h6-color": "hsl( 212, calc(15% - 5%), calc(97% - 60%) )"
+  "--h6-color": "hsl( 212, calc(15% - 5%), calc(97% - 60%) )",
+  "--view-bottom-spacing": "0"
  }
 }

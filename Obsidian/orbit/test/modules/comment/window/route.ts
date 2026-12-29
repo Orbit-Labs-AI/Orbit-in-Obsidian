@@ -127,7 +127,7 @@ const apart: Part = async (lab, { check }) => {
   const chosen = await until(now => now.text.includes("whole note"));
   const count = (await lines()).length;
   await lab.picture("selected");
-  check("selected words are never taken for the whole note: the box says so and waits", chosen.draft === null && chosen.text.includes("the words you selected"), chosen);
+  check("selected words are never taken for the whole note: the box says so and waits", chosen.draft === null && chosen.text.includes("Where the selected words stand"), chosen);
   await press("Comment on the whole note");
   check("after the choice one can write", (await until(now => now.draft === "")).draft === "" && (await lines()).length === count, await until(() => true));
 };
@@ -191,16 +191,16 @@ const looks: Part = async (lab, { check, note }) => {
 };
 
 const refused: Part = async (lab, { check }) => {
-  const { until, press, open, lines } = hands(lab), WHY = "Private notes can’t have comments yet";
-  const privacy = (is: "shared" | "private") => lab.eval((now: string) => { (globalThis as any).labPrivacy = now; }, is);
+  const { until, press, open, lines } = hands(lab), WHY = "Orbit can’t confirm who can see this discussion";
+  const privacy = (is: "shared" | "unknown") => lab.eval((now: string) => { (globalThis as any).labPrivacy = now; }, is);
   const send = () => lab.enter({ mod: true, wait: 0 });
   const close = async () => { await lab.escape({ wait: 0 }); await until(now => now.text === ""); };
   await open(NOTE);
-  await privacy("private");
+  await privacy("unknown");
   await lab.type("40 crowns", 2);
   await send();
   const kept = await until(now => now.text.includes(WHY));
-  check("a comment on a private note is refused in plain words and stays in the box", kept.text.includes(WHY) && kept.draft === "40 crowns" && (await lines()).length === 0, kept);
+  check("a comment on an unclassified note is refused in plain words and stays in the box", kept.text.includes(WHY) && kept.draft === "40 crowns" && (await lines()).length === 0, kept);
   await lab.picture("refused-comment");
   await close();
   const first = await lab.eval((path: string) => { const { lab: own } = globalThis as any, before = own.keyOf(path); own.rekey(path); return before as string; }, NOTE);
@@ -214,7 +214,7 @@ const refused: Part = async (lab, { check }) => {
   check("sent again it is one comment under the key of its draft", written.length === 1 && written[0]!.do?.some(({ set }) => set["on"] === first) === true, [first, written]);
 
   await lab.click(FIELD);
-  await privacy("private");
+  await privacy("unknown");
   await lab.type("For every boat", 2);
   await send();
   const answer = await until(now => now.text.includes(WHY));
@@ -227,7 +227,7 @@ const refused: Part = async (lab, { check }) => {
   await press("Resolve");
   const done = await until(now => now.text.includes("is resolved"));
   check("once it may be done, the refusal is gone", !done.text.includes("Not done") && done.draft === "For every boat", done);
-  await privacy("private");
+  await privacy("unknown");
   await press("Reopen");
   const still = await until(now => now.text.includes("Not done"));
   check("so is reopening", still.text.includes("Not done: " + WHY) && still.text.includes("is resolved") && still.draft === "For every boat", still);
@@ -243,7 +243,7 @@ const late: Part = async (lab, { check }) => {
   const { until, open, lines } = hands(lab);
   const hold = () => lab.eval(() => { const { promise, resolve } = Promise.withResolvers<void>(); Object.assign(globalThis, { labHeld: promise, labLetGo: () => { (globalThis as any).labHeld = undefined; resolve(); } }); });
   await open(NOTE);
-  await lab.eval(() => { (globalThis as any).labPrivacy = "private"; });
+  await lab.eval(() => { (globalThis as any).labPrivacy = "unknown"; });
   await lab.type("40 crowns", 2);
   await lab.enter({ mod: true, wait: 0 });
   await until(now => now.text.includes("Not sent"));

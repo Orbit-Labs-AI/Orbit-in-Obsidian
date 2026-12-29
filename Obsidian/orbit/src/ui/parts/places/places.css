@@ -1,0 +1,108 @@
+@layer orbit.parts {
+  .orbit-places {
+    --orbit-places-edge: 64px;
+    position: relative;
+    padding: 6px calc(var(--orbit-places-edge) - 8px) 0;
+  }
+
+  .orbit-places-row {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-places-hidden {
+    position: absolute;
+    inline-size: 0;
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  .orbit-places-ruler {
+    display: flex;
+    inline-size: max-content;
+  }
+
+  .orbit-places-ruler > * {
+    flex: none;
+  }
+
+  .orbit-places-ellipsis {
+    inline-size: var(--orbit-target);
+  }
+
+  .orbit-places-side {
+    display: flex;
+    flex: none;
+    margin-inline-start: auto;
+    padding-inline-start: 12px;
+  }
+
+  .orbit-places-side:empty {
+    padding: 0;
+  }
+
+  .orbit-places :is(.orbit-places-page, .orbit-places-beside) {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-inline-size: var(--orbit-target);
+    min-block-size: var(--orbit-target);
+    padding-inline: 8px;
+    border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .orbit-places :is(.orbit-places-page, .orbit-places-beside):hover {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-places :is(.orbit-places-page, .orbit-places-beside)[data-now] {
+    color: var(--orbit-ink);
+    font-weight: 600;
+  }
+
+  .orbit-places .orbit-places-row > .orbit-unfolding-action {
+    margin: 0;
+  }
+
+  .orbit-places-name {
+    display: inline-grid;
+  }
+
+  .orbit-places-name::after {
+    content: attr(data-said);
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
+  }
+
+  .orbit-places-count {
+    color: var(--orbit-ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @container orbit (inline-size < 860px) {
+    .orbit-places {
+      --orbit-places-edge: 20px;
+    }
+  }
+
+  @container orbit (inline-size < 510px) {
+    .orbit-places {
+      --orbit-places-edge: 14px;
+      padding-block-start: 0;
+    }
+  }
+}

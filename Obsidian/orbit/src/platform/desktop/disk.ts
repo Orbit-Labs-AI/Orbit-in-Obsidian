@@ -55,8 +55,9 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
   return {
     get keeps() { return keeps; },
     async number() {
-      const { dev, ino } = await stat(root, { bigint: true });
-      return dev && ino ? dev + ":" + ino : "";
+      const { dev, ino, birthtimeNs } = await stat(root, { bigint: true });
+      if (!dev || !ino) return "";
+      return birthtimeNs > 0n ? dev + ":" + ino + ":" + birthtimeNs : dev + ":" + ino;
     },
     async devices() {
       try { return (await readdir(await physical(parts("log")), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
@@ -77,6 +78,16 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       try { return await readFile(await physical(parts(path)), "utf8"); }
       catch (error) { if (absent(error)) return undefined; throw error; }
     },
+    async readBytes(path) {
+      try {
+        const raw = await readFile(await physical(parts(path)));
+        return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      } catch (error) { if (absent(error)) return undefined; throw error; }
+    },
+    async stat(path) {
+      const info = await inspect(await physical(parts(path)));
+      return info?.isFile() ? { bytes: info.size, changed: info.mtimeMs } : undefined;
+    },
     async write(path, text, confirm) {
       const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
       const handle = await open(tmp, "wx");
@@ -90,6 +101,23 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
         await rename(tmp, file);
       } catch (error) {
         await rm(tmp, { force: true });
+        throw error;
+      }
+      await flush(dir);
+    },
+    async writeBytes(path, bytes, confirm) {
+      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
+      const handle = await open(tmp, "wx");
+      try {
+        try {
+          confirm?.();
+          await handle.writeFile(bytes);
+          await handle.sync();
+        } finally { await handle.close(); }
+        confirm?.();
+        await rename(tmp, file);
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => {});
         throw error;
       }
       await flush(dir);

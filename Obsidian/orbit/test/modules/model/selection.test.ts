@@ -7,8 +7,9 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
-import { catalogue, facts, opus, own, work } from "./pi.ts";
+import { catalogue, facts, googleWork, opus, own, work } from "./pi.ts";
 
 const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
 const plan = (more: Partial<Facts> = {}, wanted: Wanted = {}) => selection(facts(more)).plan(wanted);
@@ -133,7 +134,107 @@ test("the shown address is where Pi itself would send, for every model", { tags:
   }
 });
 
-test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
-  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers } }), "no-address");
+test("where this build has no route, status and list say so before anybody is asked for an account", { tags: ["model.why-not"] }, () => {
+  for (const accounts of [[], [work]]) {
+    const found = plan({ routes: [], accounts, payers: [] });
+    ok("why" in found);
+    strictEqual(found.why, "unsupported-provider");
+    match(found.says.en, /can't answer with Claude Opus 5\.6 of Anthropic yet/);
+    deepStrictEqual([...new Set(selection(facts({ routes: [], accounts, payers: [] })).models().map(({ blocked }) => blocked?.why))], ["unsupported-provider"]);
+  }
+});
+
+test("thinking at Google needs room for an answer, and a limit without it is refused with what to choose", { tags: ["model.longest-answer", "model.thinking"] }, () => {
+  const google = { accounts: [googleWork], payers: [{ provider: "google", account: work.account, label: work.label }] }, model = "google/gemini-2.5-pro";
+  const found = plan({ ...google, longest: 1_535 }, { model, level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /With thinking on, choose 0 or at least 1536 tokens/);
+  match(found.says.zh, /开着思考时.*0.*1536/);
+  strictEqual(why({ ...google, longest: 1_536 }, { model, level: "high" }), null);
+  strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
+});
+
+test("the same catalogue omits computer-only Bedrock routes on a phone and tablet", { tags: ["model.choose"] }, () => {
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "bedrock-converse-stream" })) }));
+  const listed = (form: Facts["form"]) => selection(facts({ form, catalogue: { ...catalogue, providers } })).models();
+  ok(listed("computer").length);
+  deepStrictEqual(listed("phone"), []);
+  deepStrictEqual(listed("tablet"), []);
+});
+
+test("a model needs a known address and one route matching provider, API and payment method together", { tags: ["model.disclosure", "model.why-not"] }, () => {
+  const routes: Facts["routes"] = [
+    { provider: "google", api: "anthropic-messages", methods: ["api-key"] },
+    { provider: "anthropic", api: "google-generative-ai", methods: ["api-key"] },
+    { provider: "anthropic", api: "anthropic-messages", methods: ["plan"] },
+  ];
+  strictEqual(why({ routes }), "unsupported-provider");
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "google-generative-ai" })) }));
+  strictEqual(why({ catalogue: { ...catalogue, providers }, routes }), "unsupported-provider");
+});
+
+test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {
+  strictEqual(accountFacts.check({ ...work, revision: 0 }).ok, false);
+  strictEqual(accountFacts.check({ ...work, revision: 1 }).ok, true);
+  const badRows: readonly unknown[] = [
+    { ...work, state: "leaving" },
+    { ...work, revision: 0 },
+    { ...work, revision: undefined },
+    { ...work, label: " A " },
+    { ...work, label: "" },
+    null,
+  ];
+  for (const row of badRows) {
+    const found = plan({ accounts: [row] as unknown as Facts["accounts"] });
+    ok("why" in found);
+    strictEqual(found.why, "accounts-unreadable");
+  }
+  strictEqual(accountsOf([{ ...work, state: "leaving" as never }], [])[0]?.blocked?.why, "accounts-unreadable");
+});
+
+test("an OpenAI answer limit below 16 tells a person what to choose in plain words in both languages", { tags: ["model.longest-answer"] }, () => {
+  const openai = { accounts: [{ ...work, provider: "openai" }], payers: [{ provider: "openai", account: work.account, label: work.label }] };
+  const found = plan({ ...openai, longest: 5 }, { model: "openai/gpt-5.4", level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /Choose 0 or at least 16 tokens for this model/);
+  match(found.says.en, /0.*decide/i);
+  strictEqual(/length guidance|route|cap/i.test(found.says.en), false);
+  match(found.says.zh, /0.*由模型决定/);
+  match(found.says.zh, /0.*16/);
+  strictEqual(/路线|长度提示/.test(found.says.zh), false);
+});
+
+test("an Anthropic budget-thinking answer limit below 1025 tells a person what to choose in plain words in both languages", { tags: ["model.longest-answer"] }, () => {
+  const found = plan({ longest: 1_024 }, { model: "anthropic/claude-haiku-4-5", level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /1025/);
+  match(found.says.zh, /1025/);
+  const allowed = plan({ longest: 1_025 }, { model: "anthropic/claude-haiku-4-5", level: "high" });
+  ok(!("why" in allowed));
+  const offAllowed = plan({ longest: 500 }, { model: "anthropic/claude-haiku-4-5", level: "off" });
+  ok(!("why" in offAllowed));
+});
+
+test("duplicate account IDs or more than 100 accounts are refused as unreadable", { tags: ["model.why-not"] }, () => {
+  strictEqual(why({ accounts: [work, { ...work, state: "missing" }] }), "accounts-unreadable");
+  const over = Array.from({ length: 101 }, (_, i) => ({ ...work, account: `account:m${i}` as const, label: `Key ${i}` }));
+  strictEqual(why({ accounts: over }), "accounts-unreadable");
+  const atCap = over.slice(0, 100);
+  strictEqual(why({ accounts: atCap, payers: [{ provider: "anthropic", account: atCap[0]!.account, label: atCap[0]!.label }] }), null);
+});
+
+test("the default 16,000-token answer limit works at the highest thinking level of every offered model and clamps to smaller models", { tags: ["model.longest-answer"] }, () => {
+  for (const model of piModels) {
+    const payer = { ...work, provider: model.provider };
+    const levels = selection(facts()).models().find(one => one.model === `${model.provider}/${model.id}`)!.levels;
+    const highest = levels.at(-1)!;
+    const resolved = planned({ accounts: [payer], payers: [{ provider: model.provider, account: payer.account, label: payer.label }], longest: 16_000 },
+      { model: `${model.provider}/${model.id}`, level: highest });
+    strictEqual(resolved.handle.answerLimit?.maxOutputTokens, Math.min(16_000, model.maxTokens));
+  }
+  const smallCat = {
+    ...catalogue,
+    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => m.type === "chat" ? { ...m, maxTokens: 8_192 } : m) })),
+  };
+  strictEqual(planned({ catalogue: smallCat, longest: 16_000 }).handle.answerLimit?.maxOutputTokens, 8_192);
 });

@@ -1,4 +1,4 @@
-export { createPassageEngine, fileOfPlace, limits } from "./rules.ts";
+export { createPassageEngine, fileOfPlace, limits, sliceSafe } from "./rules.ts";
 export type {
   AskHistory,
   Choice,

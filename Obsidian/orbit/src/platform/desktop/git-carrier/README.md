@@ -5,46 +5,48 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-On a computer, the [host](obsidian.ts) supplies a [GitCarrier](index.ts) to the [sync module](../../../modules/sync/index.ts). Git is off until the person enables `sync.git` for this device. `sync.now` requests a round; `sync.status` reports the phase, waiting and held counts, and optionally where one file is.
+[Git sync](index.ts) runs on macOS, Linux and Windows with Git 2.46 or newer and a filesystem that supports links. On a phone or tablet, use Obsidian Sync or run Git on a computer: mobile Obsidian cannot start Git. Only macOS has been exercised here.
 
-## What goes where
+## What the person sees
 
-Orbit leaves the person's branch, HEAD, index and staged changes alone. It binds to this working copy, its branch and upstream even on a clean first start. One window owns `.orbit-owner` in the Git directory until it closes. A second window waits. Each round also takes the earlier plugin's `orbit-sync.lock`. A lock is published complete; a live process never loses it for being slow.
+The [sync module](../../../modules/sync/index.ts) reads `sync.status` and pages through `sync.held` after each `sync.changed`. `sync.choose` applies “Send this version” or “Use the other version” only to the two contents shown. The [guard](../../../contracts/guard.ts) still decides privacy and group reviews. Before an ordinary file is displaced the guard must keep its old bytes. Incoming notes and canvases go through the [Pages](../../pages/README.md) queue. Before replacement or deletion, Pages keeps the original on this device for 30 days and checks the file and editor again. Composition, conflicting edits, an open canvas or insufficient storage hold only the affected file. Finishing input and saving or closing the page triggers another attempt.
 
-Three refs below `refs/orbit/` belong to this working copy. The device binding outside Git identifies them; it cannot supply a common version.
+## What Git sees
 
-| Ref | What it proves |
+The one-time takeover reads `Collaboration/`. The carrier neither scans that folder nor installs later changes there. One owner binds this worktree to its local branch and upstream, not to a disk number. A lock names the boot, process and process start. On first connection the common version starts at the merge base. A missing checkout file is not a confirmed deletion. After that compare only the files and their common version. An undo, a rename or an offline deletion is a normal change. Large groups of earlier versions, including restored deletions, go to the guard together.
+
+The [exchange](exchange.ts) freezes local bytes and fetches. Incoming log records reach the store before outbound authorization. If a log file cannot land or be read, other arrivals continue, but nothing leaves until the store can read it. Both trees’ ignore rules and the live policy apply. A proposed commit lives in a separate object directory, outside the repository and its mirrors. The server must still hold its first parent. Only an accepted commit enters the local object store. A refusal drops the proposal; a race starts a fresh comparison.
+
+Private references below `refs/orbit/` retain the last upstream tip, the agreed tree and the last checkout checkpoint. The device binding also records the ID of an in-flight proposal, never the common tree. Before including [local commits](../../../../test/platform/desktop/git-carrier/own.test.ts), Orbit checks every intermediate path and blob, including merged history and deleted files. If all can travel, the local tip becomes the second parent. The first parent and approved edits alone determine the tree, even when no file changed. When all incoming changes have landed, including any held note or clash, the [Git library](../git/README.md) checks the index under lock. Only a clean index and the expected branch can follow. The index goes first, then the branch with an expected old ID. Otherwise both stay put. Outgoing-only holds remain local changes. Orbit explains when the branch is behind because of a pending arrival, a local commit or a staged edit. A change back to that checkout which would undo newer upstream work waits for a choice, even after the branch follows or Orbit restarts. If one version cannot travel, none of those commits leave. “Keep my branch” remembers that choice for the current tip. “Follow again” saves that tip on a new local branch starting with `orbit-kept-` and resets the branch and index to the shared commit without writing any working file. Git creates the saved branch and moves the checked-out branch together, checking the old tip.
+
+## Recovery
+
+The [crash cases](../../../../test/platform/desktop/git-carrier/cut.test.ts) and [competing saves](../../../../test/platform/desktop/git-carrier/history.test.ts) exercise these boundaries.
+
+| Last step | Evidence and next action |
 | --- | --- |
-| `shared` | Last upstream commit accepted for comparison. A later fetch must descend from it. |
-| `common` | Agreed tree. Pending files keep the blobs from before the other person changed them. |
-| `local` | The exact authorized batch, or `shared` if there is no proposal. It can be published only as a direct child of the expected upstream commit. |
+| Fetched or built | No working file has changed. Ask again; never assume a proposal arrived. |
+| Pushed | Check Git ancestry for the proposal before comparing later edits. |
+| Prepared, no prior file moved | Working copy unchanged; try again. |
+| Displaced, name free | Restore the prior file without replacing anything. A recorded deletion needs no replacement. |
+| Installed or receipt complete | Recognize the installed file by identity and finish the checkpoint before judging later edits. |
+| A third version appeared | Leave the current file alone and keep a visible `Orbit kept` copy beside it. Check for an open file before moving it and before removing the displaced version. A save racing a deletion returns to the original name. Only this path waits until a choice, even when its current contents match the server. |
+| Index installed | Match Orbit’s index by file identity and compare its tree with the commits between the old branch and the shared tip. Finish that move before following newer commits. Advance the checkpoint only with the branch. Never remove another program’s lock. |
 
-Only one side changed: its version travels. Identical changes settle. An edit wins over a concurrent deletion. Two different edits stay apart; the local file stays in place. A return to the old checkout or evidence of a restored backup can hold a change for review rather than publish an undo.
+## What can stop a round
 
-## A round and its recovery
+No stop is stored. Correct its cause and request “Send and fetch changes now”. A temporary lock, policy change, busy server or network outage retries with increasing pauses. An idle vault does not poll.
 
-[Exchange](exchange.ts) freezes local content before choosing what to send. It fetches before recording new objects: the other copy may already exclude the path. The [guard](../../../contracts/guard.ts) checks both directions, including exact deletion versions and evidence of log compaction. Private, ignored and unreadable paths never authorize a deletion. A push uses an explicit lease **and** verifies the sole parent, so neither a rewind nor a vanished branch can be overwritten. A normal race starts a new comparison, at most six attempts.
-
-[Crash tests](../../../../test/platform/desktop/git-carrier/cut.test.ts) kill the process at the following boundaries. [Concurrent saves](../../../../test/platform/desktop/git-carrier/history.test.ts) exercise both sides of the move.
-
-| Last step | Disk and Git | Next start |
-| --- | --- | --- |
-| `fetched` | Objects fetched, working files unchanged | Fetch and compare again. |
-| `built` | Candidate on `local`, no worktree edit | Check ancestry and inspect current bytes again. |
-| `pushed` | The remote may have accepted `local` before confirmation | Use Git ancestry to distinguish an accepted push from a refusal. |
-| `written` | Temporary incoming file in `.orbit-landing` in the Git directory | Discard incomplete staging without touching the working file. |
-| Displaced | Previous file moved aside before comparison | Preserve both versions. If the name is free, restore the displaced file without replacing anything. Stop for inspection if completion is uncertain. |
-| `landed` | New file installed by exclusive link, or deletion completed; receipt flushed | Recognize the completed step before inspecting later edits. |
-| `brought` | Completed files have receipts; common tree can still be old | Finish the checkpoint, then inspect remaining differences. |
-| `saved` | Git refs updated together | Resume from Git; remove verified staging. |
-
-## When it asks
-
-A record waits 0.4 seconds. Other files wait 3 seconds after the last edit and at most 15 seconds. Foreground activity, wake, reconnect and explicit requests can fetch. While someone uses the window, checks without news back off from 10 seconds to 5 minutes. There is no periodic fetch on an idle device. [Timing tests](../../../../test/platform/desktop/git-carrier/when.test.ts) cover a quiet hour.
-
-## Limits
-
-- A missing guard, unreadable plugin list, old Orbit Sync, connected Obsidian Sync, unfinished Git operation, signing requirement or repository hook prevents transfer. Check the binding and upstream after a stop. Do not delete private refs or staging to force a retry.
-- Hidden paths, private folders, links, nested repositories, unsupported or colliding names, converted files and files over 50 MB stay out. Unexpectedly empty or zero-filled replacements wait. `Collaboration/` can arrive but never leaves this carrier.
-- In Obsidian, incoming notes and canvases wait visibly for the editor's writing queue. Orbit does not join two edits or offer a choice between their versions yet.
-- `git status` can show incoming changes because HEAD and the index do not move. The [Git library](../git/README.md) needs filesystem links. Automatic line-ending conversion stops the carrier. Windows has not been verified.
+| Cause | Way forward |
+| --- | --- |
+| Off, missing guard or unreadable plugin list | Check enabled plugins and enable Git sync on this computer. |
+| Old Orbit Sync or connected Obsidian Sync | Choose one carrier before enabling Git sync. |
+| Missing, old or unsuitable Git; no repository, nested vault or shallow clone | Use a full working copy at its root with supported Git. Do not initialize a second repository inside it. |
+| Branch checked out in another worktree | Switch that worktree to a different branch. The local index and branch stay put until the checkout is unique. |
+| Missing author, detached or missing branch, no upstream, changed or different addresses | Check the branch and its upstream. Publish a new branch once with Git. Return to the previous binding or explicitly switch sync off and on to change it. |
+| Unrelated or rewritten history | Ask the repository owner to reconcile the histories. Orbit will not overwrite the upstream. |
+| Hook, signing or automatic line-ending conversion | Use Git directly; Orbit will not bypass these settings. |
+| No hard links or separate volumes | Use one volume with hard link support for the vault and its Git directory. Orbit stops rather than replacing a file without exclusive access. |
+| Owner unknown, lock, unfinished operation or explicit pause | Close competing windows, finish the Git operation or resume. Ask for help with an unreadable lock. |
+| Offline, timeout, rejected update or policy change | Reconnect or allow a fresh check. Authentication, permission and remote hook refusals need sign-in or the repository owner. |
+| Disk full, ownership, damage or other failure | Free space, check access and ask for help repairing the working copy. Keep recovery files until both versions are safe. |

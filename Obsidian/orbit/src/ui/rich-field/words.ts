@@ -29,6 +29,7 @@ export const FIELD_WORDS = {
     "在列表中按 Tab 缩进。按 Control M 后再按 Tab 可跳出列表。",
     "Tab indents in a list. Control M, then Tab, leaves the list.",
   ],
+  panelFailed: ["无法显示此面板。", "This panel couldn’t be displayed."],
   lookInside: ["查看内部", "Look inside"],
   palettePlaceholder: ["输入文本命令…", "Type a text command…"],
   paletteEmpty: ["没有可用于此输入框的命令。", "No matching text command."],

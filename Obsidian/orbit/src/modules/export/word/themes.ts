@@ -1,32 +1,13 @@
 import type { StillLanguage } from "../../../shared/still.ts";
-import type {
-  StillColors,
-  StillContents,
-  StillCover,
-  StillFonts,
-  StillHeaderFooter,
-  StillPaper,
-  StillPaperSize,
-  StillSizes,
-  StillSpacing,
-  StillTheme,
-} from "../../../shared/still-theme.ts";
+import type { StillPaper, StillPaperSize, StillTheme } from "../../../shared/still-theme.ts";
+import { pingFang, songti } from "./fonts.ts";
+import { mmToTwip } from "./sanitize.ts";
+
+type PaperPatch = Partial<Omit<StillPaper, "marginsMm">> & { readonly marginsMm?: Partial<StillPaper["marginsMm"]> };
 
 export type StillThemePatch = {
-  readonly id?: string;
-  readonly name?: string;
-  readonly language?: StillLanguage;
-  readonly fonts?: Partial<StillFonts>;
-  readonly sizes?: Partial<StillSizes>;
-  readonly colors?: Partial<StillColors>;
-  readonly spacing?: Partial<StillSpacing>;
-  readonly paper?: Partial<Omit<StillPaper, "marginsMm">> & {
-    readonly marginsMm?: Partial<StillPaper["marginsMm"]>;
-  };
-  readonly headerFooter?: Partial<StillHeaderFooter>;
-  readonly cover?: Partial<StillCover>;
-  readonly contents?: Partial<StillContents>;
-  readonly tableStyle?: StillTheme["tableStyle"];
+  [K in keyof StillTheme]?: K extends "paper" ? PaperPatch
+    : StillTheme[K] extends object ? Partial<StillTheme[K]> : StillTheme[K];
 };
 
 export type LocaleKind = "zh-CN" | "zh-TW" | "en";
@@ -51,7 +32,7 @@ export function isCjkLanguage(language: string | undefined): boolean {
   return low.startsWith("zh") || low.startsWith("ja") || low.startsWith("ko");
 }
 
-export function defaultPaperForLanguage(language: string | undefined): StillPaperSize {
+export function defaultPaperForLanguage(language: string | undefined): "A4" | "Letter" {
   const low = (language ?? "").trim().toLowerCase();
   if (low === "en-us" || low === "en-ca") return "Letter";
   return "A4";
@@ -110,11 +91,11 @@ export const zhReportTheme: StillTheme = {
   language: "zh-CN",
   fonts: {
     latin: { primary: "Times New Roman", fallback: "Georgia" },
-    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    eastAsia: songti,
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
-    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    headingEastAsia: pingFang,
     tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
-    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    tableEastAsia: songti,
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -197,89 +178,55 @@ export const zhNoteTheme: StillTheme = mergeTheme(zhReportTheme, {
   id: "zh-note",
   name: "中文笔记",
   cover: { enabled: false },
-  contents: { enabled: "auto", minHeadings: 5, pageBreakAfter: true },
 });
 
 export const enReportTheme: StillTheme = {
+  ...zhReportTheme,
   id: "en-report",
   name: "English Report",
   language: "en-US",
   fonts: {
+    ...zhReportTheme.fonts,
     latin: { primary: "Georgia", fallback: "Times New Roman" },
-    eastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
-    headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
-    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
-    tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
-    tableEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
-    mono: { primary: "Menlo", fallback: "Consolas" },
+    eastAsia: pingFang,
+    tableEastAsia: pingFang,
   },
   sizes: {
-    bodyPt: 10.5,
+    ...zhReportTheme.sizes,
     h1Pt: 20,
     h2Pt: 15,
     h3Pt: 12.5,
-    h4Pt: 11,
-    h5Pt: 10.5,
-    h6Pt: 10,
-    codePt: 9,
-    tablePt: 9.5,
-    footnotePt: 8.5,
-    captionPt: 9,
-    headerFooterPt: 8.5,
     coverTitlePt: 28,
     coverSubtitlePt: 13.5,
   },
   colors: {
+    ...zhReportTheme.colors,
     text: "#1F2937",
     muted: "#6B7280",
     heading: "#0F172A",
     accent: "#2563EB",
-    link: "#1D4ED8",
     border: "#D1D5DB",
     subtleBg: "#F9FAFB",
     codeBg: "#F3F4F6",
     codeText: "#111827",
-    highlightBg: "#FEF08A",
     tableHeaderBg: "#EFF6FF",
-    tableStripeBg: "#F8FAFC",
   },
   spacing: {
+    ...zhReportTheme.spacing,
     lineHeight: 1.35,
-    paragraphBeforePt: 0,
     paragraphAfterPt: 7,
     firstLineIndentChars: 0,
     headingBeforePt: [20, 15, 11, 9, 8, 6],
     headingAfterPt: [7, 5, 4, 3, 3, 2],
     justify: false,
-    cjkAutoSpace: true,
-    cjkPunctuationRules: true,
   },
   paper: {
+    ...zhReportTheme.paper,
     size: "Letter",
-    orientation: "portrait",
     marginsMm: { top: 25.4, bottom: 25.4, left: 25.4, right: 25.4 },
   },
-  headerFooter: {
-    showHeader: true,
-    showFooter: true,
-    showPageNumber: true,
-    showTotalPages: true,
-    differentFirstPage: true,
-  },
-  cover: {
-    enabled: true,
-    showAuthor: true,
-    showDate: true,
-    showSummary: true,
-    style: "clean",
-  },
-  contents: {
-    enabled: "auto",
-    minHeadings: 5,
-    title: "Contents",
-    maxLevel: 3,
-    pageBreakAfter: true,
-  },
+  cover: { ...zhReportTheme.cover, style: "clean" },
+  contents: { ...zhReportTheme.contents, title: "Contents" },
   tableStyle: "grid",
 };
 
@@ -287,24 +234,21 @@ export const enNoteTheme: StillTheme = mergeTheme(enReportTheme, {
   id: "en-note",
   name: "English Note",
   cover: { enabled: false },
-  contents: { enabled: "auto", minHeadings: 5, pageBreakAfter: true },
 });
 
 export const academicPaperTheme: StillTheme = {
+  ...zhReportTheme,
   id: "academic-paper",
   name: "Academic Paper",
   language: "en-US",
   fonts: {
-    latin: { primary: "Times New Roman", fallback: "Georgia" },
-    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
-    headingLatin: { primary: "Times New Roman", fallback: "Georgia" },
-    headingEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    ...zhReportTheme.fonts,
+    headingLatin: zhReportTheme.fonts.latin,
+    headingEastAsia: songti,
     tableLatin: { primary: "Times New Roman", fallback: "Times New Roman" },
-    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
-    mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
-    bodyPt: 10.5,
+    ...zhReportTheme.sizes,
     h1Pt: 15,
     h2Pt: 12.5,
     h3Pt: 11,
@@ -313,13 +257,11 @@ export const academicPaperTheme: StillTheme = {
     h6Pt: 9.5,
     codePt: 8.5,
     tablePt: 9,
-    footnotePt: 8.5,
-    captionPt: 9,
-    headerFooterPt: 8.5,
     coverTitlePt: 18,
     coverSubtitlePt: 11.5,
   },
   colors: {
+    ...zhReportTheme.colors,
     text: "#111827",
     muted: "#4B5563",
     heading: "#111827",
@@ -329,47 +271,20 @@ export const academicPaperTheme: StillTheme = {
     subtleBg: "#F9FAFB",
     codeBg: "#F3F4F6",
     codeText: "#111827",
-    highlightBg: "#FEF08A",
     tableHeaderBg: "#F3F4F6",
     tableStripeBg: "#F9FAFB",
   },
   spacing: {
+    ...zhReportTheme.spacing,
     lineHeight: 1.4,
-    paragraphBeforePt: 0,
-    paragraphAfterPt: 6,
     firstLineIndentChars: 0,
     headingBeforePt: [16, 13, 10, 8, 6, 6],
     headingAfterPt: [6, 4, 3, 3, 2, 2],
-    justify: true,
-    cjkAutoSpace: true,
-    cjkPunctuationRules: true,
   },
-  paper: {
-    size: "A4",
-    orientation: "portrait",
-    marginsMm: { top: 25.4, bottom: 25.4, left: 25.4, right: 25.4 },
-  },
-  headerFooter: {
-    showHeader: true,
-    showFooter: true,
-    showPageNumber: true,
-    showTotalPages: false,
-    differentFirstPage: true,
-  },
-  cover: {
-    enabled: false,
-    showAuthor: true,
-    showDate: true,
-    showSummary: true,
-    style: "academic",
-  },
-  contents: {
-    enabled: false,
-    title: "Contents",
-    maxLevel: 3,
-    pageBreakAfter: false,
-  },
-  tableStyle: "three-line",
+  paper: { ...zhReportTheme.paper, marginsMm: enReportTheme.paper.marginsMm },
+  headerFooter: { ...zhReportTheme.headerFooter, showTotalPages: false },
+  cover: { ...zhReportTheme.cover, enabled: false, style: "academic" },
+  contents: { enabled: false, title: "Contents", maxLevel: 3, pageBreakAfter: false },
 };
 
 export function themeForLanguage(language: StillLanguage | undefined): StillTheme {
@@ -385,51 +300,49 @@ export function themeForLanguage(language: StillLanguage | undefined): StillThem
 
 export function mergeTheme(base: StillTheme, patch: StillThemePatch): StillTheme {
   return {
-    id: patch.id ?? base.id,
-    name: patch.name ?? base.name,
-    language: patch.language ?? base.language,
+    ...base,
+    ...patch,
     fonts: { ...base.fonts, ...patch.fonts },
     sizes: { ...base.sizes, ...patch.sizes },
     colors: { ...base.colors, ...patch.colors },
     spacing: { ...base.spacing, ...patch.spacing },
     paper: {
-      size: patch.paper?.size ?? base.paper.size,
-      orientation: patch.paper?.orientation ?? base.paper.orientation,
+      ...base.paper,
+      ...patch.paper,
       marginsMm: { ...base.paper.marginsMm, ...patch.paper?.marginsMm },
     },
     headerFooter: { ...base.headerFooter, ...patch.headerFooter },
     cover: { ...base.cover, ...patch.cover },
     contents: { ...base.contents, ...patch.contents },
-    tableStyle: patch.tableStyle ?? base.tableStyle,
   };
 }
 
-export function paperDimensionsMm(size: StillPaperSize, orientation: "portrait" | "landscape"): { widthMm: number; heightMm: number } {
-  let widthMm: number;
-  let heightMm: number;
-  if (typeof size === "object") {
-    widthMm = Math.max(80, size.widthMm);
-    heightMm = Math.max(80, size.heightMm);
-  } else if (size === "Letter") {
-    widthMm = 215.9;
-    heightMm = 279.4;
-  } else if (size === "A5") {
-    widthMm = 148;
-    heightMm = 210;
-  } else if (size === "B5") {
-    widthMm = 176;
-    heightMm = 250;
-  } else if (size === "Legal") {
-    widthMm = 215.9;
-    heightMm = 355.6;
-  } else if (size === "Tabloid") {
-    widthMm = 279.4;
-    heightMm = 431.8;
-  } else {
-    widthMm = 210;
-    heightMm = 297;
-  }
+
+const paperSizes = {
+  Letter: [215.9, 279.4],
+  A4: [210, 297],
+  A5: [148, 210],
+  B5: [176, 250],
+  Legal: [215.9, 355.6],
+  Tabloid: [279.4, 431.8],
+} as const;
+
+export function paperDimensionsMm(size: StillPaperSize, orientation: StillPaper["orientation"]) {
+  const [width, height] = typeof size === "object"
+    ? [Math.max(80, size.widthMm), Math.max(80, size.heightMm)] as const
+    : paperSizes[size];
+  const short = Math.min(width, height);
+  const long = Math.max(width, height);
   return orientation === "landscape"
-    ? { widthMm: Math.max(widthMm, heightMm), heightMm: Math.min(widthMm, heightMm) }
-    : { widthMm: Math.min(widthMm, heightMm), heightMm: Math.max(widthMm, heightMm) };
+    ? { widthMm: long, heightMm: short }
+    : { widthMm: short, heightMm: long };
+}
+
+export function textArea({ paper }: StillTheme, orientation = paper.orientation) {
+  const { widthMm, heightMm } = paperDimensionsMm(paper.size, orientation);
+  const { left, right, top, bottom } = paper.marginsMm;
+  return {
+    width: Math.max(2880, mmToTwip(widthMm - left - right)),
+    height: Math.max(2880, mmToTwip(heightMm - top - bottom)),
+  };
 }

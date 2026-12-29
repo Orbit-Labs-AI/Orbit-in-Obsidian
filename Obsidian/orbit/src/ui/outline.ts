@@ -1,4 +1,5 @@
 import type { Entries, Group } from "./entries.ts";
+import type { Words } from "./words.ts";
 import { flatten } from "./tree.ts";
 
 /** One line of an outline: a heading, a row, or the line that stands for finished rows. */
@@ -10,6 +11,10 @@ export type Line<T> = {
   /** How many rows a heading or a line for finished ones stands for, and how many of them are finished; a finished row says 1. */
   readonly count: number;
   readonly done: number;
+  /** A row that is closed, whether it was finished or not. */
+  readonly quiet: boolean;
+  /** What the line for closed rows says of them when they weren't finished; null for finished ones. */
+  readonly said: Words | null;
   /** The level for a screen reader, headings included. */
   readonly level: number;
   /** The level that one sees: how many rows it is a part of. */
@@ -30,7 +35,7 @@ export type Folds = ReadonlyMap<string, boolean>;
 /** Fewer finished rows of a level than this stay where they are. */
 const GATHER = 3;
 const OTHERS: Group = { id: "", name: ["其他", "Other"] };
-const groupKey = (id: string) => `group\n${id}`, restKey = (parent: string | null) => `rest\n${parent ?? ""}`;
+const groupKey = (id: string) => `group\n${id}`, restKey = (parent: string | null, said: Words | null) => `rest\n${parent ?? ""}${said ? `\n${said[1]}` : ""}`;
 
 /** A key of its own for every row, also when two have the same ID, so that none is lost. */
 export function keysOf<T>(rows: readonly T[], id: (row: T) => string): readonly string[] {
@@ -44,32 +49,37 @@ export function keysOf<T>(rows: readonly T[], id: (row: T) => string): readonly 
   });
 }
 
-type Node<T> = { readonly kind: Line<T>["kind"]; readonly key: string; readonly row: T | null; readonly group: Group | null; parent: string | null; count: number; done: number; readonly whole: string | null };
+type Node<T> = { readonly kind: Line<T>["kind"]; readonly key: string; readonly row: T | null; readonly group: Group | null; parent: string | null; count: number; done: number; quiet: boolean; readonly said: Words | null; readonly whole: string | null };
 
-const KEYS = ["kind", "id", "row", "group", "count", "done", "level", "depth", "parent", "open", "position", "of", "apart"] as const;
+const KEYS = ["kind", "id", "row", "group", "count", "done", "quiet", "said", "level", "depth", "parent", "open", "position", "of", "apart"] as const;
 const same = <T>(a: Line<T>, b: Line<T>) => KEYS.every(key => a[key] === b[key]);
 
 /** Every row once, under its heading and its whole. A line that has not changed is the same object as `before`, so that only what changed is drawn again. */
 export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape<T>, folds: Folds, before: ReadonlyMap<string, Line<T>> = new Map()): Line<T>[] {
-  const keys = keysOf(rows, id), nodes = new Map<string, Node<T>>(keys.map((key, at) => [key, { kind: "row", key, row: rows[at]!, group: null, parent: null, count: 0, done: 0, whole: parent?.(rows[at]!) ?? null }]));
+  const keys = keysOf(rows, id), nodes = new Map<string, Node<T>>(keys.map((key, at) => [key, { kind: "row", key, row: rows[at]!, group: null, parent: null, count: 0, done: 0, quiet: false, said: null, whole: parent?.(rows[at]!) ?? null }]));
   for (const key of keys) { const node = nodes.get(key)!; node.parent = node.whole !== null && node.whole !== key && nodes.has(node.whole) ? node.whole : null; }
 
-  const finished = new Set(done ? keys.filter(key => done(nodes.get(key)!.row!)) : []);
-  for (const key of finished) nodes.get(key)!.done = 1;
-  if (finished.size && finished.size < keys.length) {
-    const live = new Set<string>(), gathered = new Map<string | null, string[]>();
-    for (const key of keys) if (!finished.has(key)) for (let up: string | null = key; up !== null && !live.has(up); up = nodes.get(up)!.parent) live.add(up);
+  const closed = new Map<string, Words | null>();
+  if (done) for (const key of keys) {
+    const node = nodes.get(key)!, how = done(node.row!);
+    if (!how) continue;
+    closed.set(key, how === true ? null : how);
+    node.quiet = true;
+    node.done = how === true ? 1 : 0;
+  }
+  if (closed.size && closed.size < keys.length) {
+    const live = new Set<string>(), gathered = new Map<string, { readonly at: string | null; readonly said: Words | null; readonly list: string[] }>();
+    for (const key of keys) if (!closed.has(key)) for (let up: string | null = key; up !== null && !live.has(up); up = nodes.get(up)!.parent) live.add(up);
     const headed = new Map<string | null, string>();
     if (group) for (const key of keys) { const node = nodes.get(key)!; if (node.parent === null) headed.set(key, group(node.row!) ?? ""); }
     for (const key of keys) {
       if (live.has(key)) continue;
-      const { parent } = nodes.get(key)!, at = parent ?? (group ? groupKey(headed.get(key)!) : null), list = gathered.get(at);
-      if (list) list.push(key); else gathered.set(at, [key]);
+      const { parent } = nodes.get(key)!, at = parent ?? (group ? groupKey(headed.get(key)!) : null), said = closed.get(key)!, rest = restKey(at, said), found = gathered.get(rest);
+      if (found) found.list.push(key); else gathered.set(rest, { at, said, list: [key] });
     }
-    for (const [at, list] of gathered) {
+    for (const [rest, { at, said, list }] of [...gathered].sort(([, a], [, b]) => Number(a.said !== null) - Number(b.said !== null))) {
       if (list.length < GATHER) continue;
-      const rest = restKey(at);
-      nodes.set(rest, { kind: "rest", key: rest, row: null, group: null, parent: at, count: list.length, done: list.length, whole: null });
+      nodes.set(rest, { kind: "rest", key: rest, row: null, group: null, parent: at, count: list.length, done: said ? 0 : list.length, quiet: false, said, whole: null });
       for (const key of list) nodes.get(key)!.parent = rest;
     }
   }
@@ -77,7 +87,7 @@ export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape
   const heads: Node<T>[] = [];
   if (group) {
     const known = new Map([...groups, ...groups.some(one => one.id === "") ? [] : [OTHERS]].map(one => [groupKey(one.id), one]));
-    const head = new Map([...known].map(([key, one]) => [key, { kind: "group" as const, key, row: null, group: one, parent: null, count: 0, done: 0, whole: null } satisfies Node<T>]));
+    const head = new Map([...known].map(([key, one]) => [key, { kind: "group" as const, key, row: null, group: one, parent: null, count: 0, done: 0, quiet: false, said: null, whole: null } satisfies Node<T>]));
     const roots = new Map<string, string>();
     /** The heading over a row, by way of everything that it is a part of. */
     const over = (key: string): string => {
@@ -96,19 +106,19 @@ export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape
     };
     for (const node of [...nodes.values()]) {
       const top = over(node.key), heading = head.get(top)!;
-      if (node.kind === "row") { heading.count += 1; if (finished.has(node.key)) heading.done += 1; }
+      if (node.kind === "row") { heading.count += 1; heading.done += node.done; }
       if (node.parent === null || !nodes.has(node.parent)) node.parent = top;
     }
     for (const [key, one] of head) if (one.count) { heads.push(one); nodes.set(key, one); }
   }
 
-  const all = [...heads, ...[...nodes.values()].filter(node => node.kind !== "group")], closed = new Set<string>();
-  for (const { key, kind, group } of all) if (!(folds.get(key) ?? (kind === "row" || kind === "group" && !group!.folded))) closed.add(key);
+  const all = [...heads, ...[...nodes.values()].filter(node => node.kind !== "group")], shut = new Set<string>();
+  for (const { key, kind, group } of all) if (!(folds.get(key) ?? (kind === "row" || kind === "group" && !group!.folded))) shut.add(key);
   const depths = new Map<string, number>();
-  return flatten(all, node => node.key, node => node.parent, closed).map(({ row: node, id: key, level, parent, open, position, of }) => {
+  return flatten(all, node => node.key, node => node.parent, shut).map(({ row: node, id: key, level, parent, open, position, of }) => {
     const above = parent === null ? null : nodes.get(parent)!, depth = above === null ? 0 : depths.get(parent!)! + (above.kind === "row" ? 1 : 0);
     depths.set(key, depth);
-    const line: Line<T> = { kind: node.kind, id: key, row: node.row, group: node.group, count: node.count, done: node.done, level, depth, parent, open, position, of, apart: node.whole !== null && depth === 0 };
+    const line: Line<T> = { kind: node.kind, id: key, row: node.row, group: node.group, count: node.count, done: node.done, quiet: node.quiet, said: node.said, level, depth, parent, open, position, of, apart: node.whole !== null && depth === 0 };
     const old = before.get(key);
     return old && same(old, line) ? old : line;
   });

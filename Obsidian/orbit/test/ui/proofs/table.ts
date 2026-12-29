@@ -86,21 +86,39 @@ export const table: readonly Proof[] = [
     });
     assert.deepEqual(wrong, []);
   } },
-  { name: "the line before a column is its handle: it stays under the pointer, Escape gives the old width back, keys do the same, a double click fits the column, and all is remembered", async run({ screen }) {
+  { name: "the line after each column is its handle, the title's and the last one's too: it goes with the pointer both ways down to a least width, and every other column stays as it is", async run({ screen }) {
     await screen.run(stand, 20);
     await screen.rest(80);
-    const lineAt = (index: number) => { const box = document.querySelectorAll(".orbit-table-name")[index]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) }; };
-    const before = await screen.run(width, 2), title = await screen.run(width, 0), line = await screen.run(lineAt, 2);
-    await screen.drag(line, { x: line.x - 60, y: line.y });
-    assert.deepEqual([await screen.run(width, 2) - before, await screen.run(width, 0) - title, (await screen.run(lineAt, 2)).x - line.x], [60, -60, -60]);
+    const all = () => [...document.querySelectorAll(".orbit-table-name")].map(name => Math.round(name.getBoundingClientRect().width)), edgeOf = (index: number) => { const box = document.querySelectorAll(".orbit-table-edge")[index]!.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; };
+    const wrong: string[] = [], count = (await screen.run(all)).length;
+    for (let index = 0; index < count; index += 1) for (const by of [40, -40, -30, 30, -600]) {
+      await screen.run((index: number) => { const view = document.querySelector(".orbit-table-view")!; view.scrollLeft = index > 2 ? 1e6 : 0; }, index);
+      await screen.rest(30);
+      const before = await screen.run(all), edge = await screen.run(edgeOf, index), least = index ? 64 : 256, to = Math.max(least, before[index]! + by);
+      await screen.drag(edge, { x: edge.x + by, y: edge.y }, { drop: false });
+      const during = await screen.run(all), line = await screen.run(edgeOf, index);
+      await screen.mouse("mouseReleased", { x: edge.x + by, y: edge.y });
+      await screen.rest(30);
+      const after = await screen.run(all), expected = before.map((width, at) => at === index ? to : width);
+      if (after.some((width, at) => Math.abs(width - expected[at]!) > 1)) wrong.push(`${index} by ${by}: ${before} to ${after}`);
+      if (Math.abs(line.x - edge.x - (during[index]! - before[index]!)) > 2) wrong.push(`${index} by ${by}: the line went ${line.x - edge.x}`);
+    }
+    assert.deepEqual(wrong, []);
     assert.equal(await screen.run(() => held.sort.value), null, "a line orders nothing");
-    await screen.drag({ x: line.x - 60, y: line.y }, line, { drop: false });
+  } },
+  { name: "Escape gives the old width back, keys do the same as the pointer, a double click fits a column and the title, and all is remembered", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    const before = await screen.run(width, 2), edge = await screen.at(".orbit-table-edge", 2), focusName = (index: number) => { document.querySelectorAll<HTMLElement>(".orbit-table-name")[index]!.focus(); };
+    await screen.drag(edge, { x: edge.x + 60, y: edge.y });
+    assert.equal(await screen.run(width, 2) - before, 60);
+    await screen.drag({ x: edge.x + 60, y: edge.y }, edge, { drop: false });
     assert.equal(await screen.run(width, 2) - before, 0);
     await screen.key("Escape");
-    await screen.mouse("mouseReleased", line);
+    await screen.mouse("mouseReleased", edge);
     assert.equal(await screen.run(width, 2) - before, 60);
     assert.equal(await screen.run(() => held.sort.value), null, "nor does the click that is left of a gesture given up");
-    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus());
+    await screen.run(focusName, 2);
     await screen.key("Shift+ArrowLeft");
     await screen.rest(20);
     assert.equal(await screen.run(width, 2) - before, 44);
@@ -109,32 +127,16 @@ export const table: readonly Proof[] = [
     await screen.rest(80);
     assert.equal(await screen.run(width, 2) - before, 44, "remembered");
     await screen.key("Tab");
-    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus());
-    for (let step = 0; step < 4; step += 1) await screen.key("Shift+ArrowLeft");
-    assert.ok(await screen.run(cuts, 2) > 0);
-    const second = await screen.run(lineAt, 2);
-    await screen.click(second);
-    await screen.mouse("mousePressed", second, 2); await screen.mouse("mouseReleased", second, 2);
-    await screen.rest(30);
-    assert.equal(await screen.run(cuts, 2), 0, "fitted, nothing is cut");
-  } },
-  { name: "when the title can give no more the table scrolls with the line, and the first line gives the title a width of its own", async run({ screen }) {
-    await screen.run(stand, 20);
-    await screen.rest(80);
-    const lineAt = (index: number) => { const box = document.querySelectorAll(".orbit-table-name")[index]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) }; };
-    const line = await screen.run(lineAt, 4), wide = await screen.run(width, 4), title = await screen.run(width, 0);
-    await screen.drag(line, { x: line.x - 300, y: line.y });
-    await screen.rest(30);
-    const least = await screen.run(width, 0);
-    assert.ok(least < title && least >= 255 && Math.abs(await screen.run(width, 4) - wide - 300) <= 1, `${title} to ${least}`);
-    assert.ok(Math.abs((await screen.run(lineAt, 4)).x - line.x + 300) <= 2, "the line is where the pointer is");
-    assert.ok(await screen.run(() => document.querySelector(".orbit-table-view")!.scrollLeft) > 0);
-    await screen.run(() => { document.querySelector(".orbit-table-view")!.scrollLeft = 0; });
-    await screen.rest(30);
-    const first = await screen.run(lineAt, 1);
-    await screen.drag({ x: first.x + 3, y: first.y }, { x: first.x + 83, y: first.y });
-    await screen.rest(30);
-    assert.ok(Math.abs(await screen.run(width, 0) - least - 80) <= 1);
+    for (const index of [2, 0]) {
+      await screen.run(focusName, index);
+      for (let step = 0; step < 40; step += 1) await screen.key("Shift+ArrowLeft");
+      assert.ok(await screen.run(cuts, index) > 0, `${index} is cut`);
+      const at = await screen.at(".orbit-table-edge", index);
+      await screen.click(at);
+      await screen.mouse("mousePressed", at, 2); await screen.mouse("mouseReleased", at, 2);
+      await screen.rest(30);
+      if (index) assert.equal(await screen.run(cuts, index), 0, "fitted, nothing is cut"); else assert.ok(await screen.run(width, 0) > 256, "the title is as wide as it may be here");
+    }
   } },
   { name: "columns are put in order by pointer and keys, the title stays first, and the order is remembered", async run({ screen }) {
     await screen.run(stand, 20);
@@ -214,14 +216,14 @@ export const table: readonly Proof[] = [
     const other = await popout();
     await screen.run(stand, 20, 100, "height:400px;width:680px;overflow:auto");
     await screen.rest(60);
-    const edge = await screen.at(".orbit-table-edge", 1), before = await screen.run(width, 2);
-    await screen.drag(edge, { x: edge.x - 70, y: edge.y }, { drop: false });
+    const edge = await screen.at(".orbit-table-edge", 2), before = await screen.run(width, 2);
+    await screen.drag(edge, { x: edge.x + 70, y: edge.y }, { drop: false });
     await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#table")!); });
     await screen.mouse("mouseReleased", edge);
     await other.rest(80);
     assert.ok(Math.abs(await other.run(width, 2) - before) <= 1, "it has its old width");
-    const there = await other.at(".orbit-table-edge", 1);
-    await other.drag(there, { x: there.x - 50, y: there.y });
+    const there = await other.at(".orbit-table-edge", 2);
+    await other.drag(there, { x: there.x + 50, y: there.y });
     assert.ok(Math.abs(await other.run(width, 2) - before - 50) <= 1);
     await other.run(() => { document.querySelector("#table")!.remove(); });
   } },
@@ -255,7 +257,7 @@ export const table: readonly Proof[] = [
   { name: "a filtered table shows what apart rows belong to beside their titles, on one-height rows", async run({ screen }) {
     await screen.run(() => {
       const rows = [{ id: "1", name: "Check text", of: "b1" }, { id: "2", name: "Check text", of: "b2" }];
-      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "apart", rows, id: r => r.id, name: r => r.name, parent: r => r.of, belongs: r => `Parent: ${r.of}`, facts: [] }), "height:300px;width:720px;overflow:auto");
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "apart", rows, id: r => r.id, name: r => r.name, parent: r => r.of, belongs: (r, apart) => apart ? `Parent: ${r.of}` : null, facts: [] }), "height:300px;width:720px;overflow:auto");
     });
     await screen.rest(60);
     const seen = await screen.run(() => {
@@ -288,5 +290,34 @@ export const table: readonly Proof[] = [
       return { id: row.dataset.id, scrolled: view.scrollTop > 20_000, visible: box.top >= frame.top && box.bottom <= frame.bottom + 1 };
     });
     assert.deepEqual(end, { id: "r999", scrolled: true, visible: true });
+  } },
+  { name: "focusing a row whose title is cut shows the full title at once", async run({ screen }) {
+    await screen.run(stand, 10);
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
+    await screen.key("ArrowDown");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent), await screen.run(() => held.rows.peek()[1]!.name));
+    await screen.key("ArrowDown");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")), null);
+  } },
+  { name: "when column order is bound, moving columns preserves unknown stored ids, includes new columns, and follows external changes", async run({ screen }) {
+    await screen.run(() => {
+      const rows = [{ id: "r0", name: "First" }], order = orbit.state<readonly string[]>(["gone", "a", "later", "b"]);
+      const facts = ["a", "b", "c"].map(id => ({ id, name: [`列${id}`, `Col ${id}`] as const, width: 100, draw: () => id }));
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "bound-order", rows, id: r => r.id, name: r => r.name, facts, order }), "height:300px;width:720px;overflow:auto");
+      Object.assign(window, { boundOrder: order });
+    });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(names), ["标题", "列a", "列b", "列c"]);
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[1]!.focus());
+    await screen.key("Alt+ArrowRight");
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => (window as unknown as { boundOrder: { value: readonly string[] } }).boundOrder.value), ["gone", "b", "later", "a", "c"]);
+    assert.deepEqual(await screen.run(names), ["标题", "列b", "列a", "列c"]);
+    await screen.run(() => { (window as unknown as { boundOrder: { value: readonly string[] } }).boundOrder.value = ["c", "gone", "b", "a"]; });
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(names), ["标题", "列c", "列b", "列a"]);
   } },
 ];

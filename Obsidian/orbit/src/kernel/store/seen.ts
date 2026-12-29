@@ -4,6 +4,8 @@ import type { Stamp } from "../declare.ts";
 export class Seen {
   readonly #runs = new Map<string, number[]>();
 
+  hasWriter(id: string): boolean { return this.#runs.has(id.split(/[.:]/, 1)[0]!); }
+
   has(id: ActId): boolean {
     const [writer, number] = splitId(id);
     return this.covers(writer, number, number);
@@ -78,6 +80,8 @@ export interface Ready { act: Act; past: boolean; twin: boolean }
 
 export class Order {
   seen = new Seen();
+  personal = new Seen();
+  privateIds = new Set<string>();
   readonly skipped = new Set<ActId>();
   readonly waiting = new Map<ActId, Set<ActId>>();
   readonly blocked = new Map<ActId, [Act, boolean]>();
@@ -88,6 +92,14 @@ export class Order {
   stamp = (stamp: Stamp): Stamp => this.first.get(this.name(stamp.act)) ?? stamp;
   absent = (id: ActId): boolean => !this.seen.has(id) && !this.skipped.has(id);
 
+  compare = (a: Stamp | Act, b: Stamp | Act): number => this.privateIds.size && Number(this.personal.has(a.act)) - Number(this.personal.has(b.act)) || created(a, b);
+
+  notePrivate(act: Act): void {
+    this.personal.add(...splitId(act.act));
+    if (act.after) this.personal.add(...splitId(act.after));
+    for (const change of act.do) this.privateIds.add(change.id);
+  }
+
   #request(act: Act): boolean {
     if (!act.req) return false;
     const sort = (ids: readonly string[] = []) => [...new Set(ids.map(this.name))].sort();
@@ -96,9 +108,9 @@ export class Order {
     const had = this.keys.get(act.req) ?? { act: act.act, sum: act.sum!, out: act.out, jobs: [] };
     const twin = had.jobs.find(([work]) => job === work)?.[1], root = twin ?? act.act;
     if (twin) this.names.set(act.act, root); else had.jobs.push([job, root]);
-    if (!twin || created(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
+    if (!twin || this.compare(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
     if (had.sum !== act.sum) { had.sum = had.act = ""; had.out = null; }
-    else if (had.act && created(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
+    else if (had.act && this.compare(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
     this.keys.set(act.req, had);
     return !!twin;
   }

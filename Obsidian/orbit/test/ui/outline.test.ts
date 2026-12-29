@@ -28,6 +28,15 @@ test("more than two finished rows of a level collapse into one line at its end; 
   assert.deepEqual(drawn(outline(shape(rows.filter(done), { done }), open)), ["1 (apart)", "2 (apart)", "4 (apart)", "5 (apart)", "x", "y"], "a list of finished rows alone shows them");
 });
 
+test("what is closed in another way folds by itself, with its own words and its own number, and counts as nothing finished", () => {
+  const canceled = ["{count} 项已取消", "{count} canceled"] as const, closed = (row: Row) => row.id.startsWith("c") ? canceled : row.done === true;
+  const rows: Row[] = [{ id: "1" }, ...["c1", "c2", "c3", "c4"].map(id => ({ id })), ...["d1", "d2", "d3"].map(id => ({ id, done: true as const }))], lines = outline(shape(rows, { done: closed }), open);
+  assert.deepEqual(lines.map(line => [line.kind, line.count, line.done, line.said?.[1] ?? null]), [["row", 0, 0, null], ["rest", 3, 3, null], ["rest", 4, 0, "{count} canceled"]]);
+  const opened = outline(shape(rows, { done: closed }), new Map(lines.map(line => [line.id, true])));
+  assert.deepEqual(opened.filter(line => line.kind === "row").map(line => [line.row!.id, line.quiet, line.done]), [["1", false, 0], ["d1", true, 1], ["d2", true, 1], ["d3", true, 1], ...["c1", "c2", "c3", "c4"].map(id => [id, true, 0])]);
+  assert.equal(new Set(lines.map(line => line.id)).size, 3);
+});
+
 test("finished rows of a project collapse below its heading", () => {
   const rows: Row[] = [...["1", "2", "3"].map(id => ({ id, project: "a", done: true as const })), { id: "4", project: "b" }];
   assert.deepEqual(drawn(outline(shape(rows, { group: row => row.project ?? null, groups, done: row => row.done === true }), open)), ["# b 1/0", "4", "# a 3/3", "+3"]);

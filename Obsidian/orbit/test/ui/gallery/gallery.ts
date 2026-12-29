@@ -1,6 +1,6 @@
 import { component, h, mount, s, type Host, type Mounted } from "../../../src/ui/index.ts";
 import type { Example } from "../../../src/ui/component.ts";
-import { stock } from "../../../src/ui/stock.ts";
+import { stock } from "../stock.ts";
 import { inLanguage, type Words } from "../../../src/ui/words.ts";
 import { codeOf } from "./code.ts";
 import { stillOf } from "./still.ts";
@@ -11,7 +11,7 @@ const Shown = component({
 }, ui => ({ example }) => example.draw(ui.ground, ui.life));
 
 /** These need the whole width; the others stand beside each other. */
-const WIDE = new Set(["toolbar", "tree-table", "text-field", "plain-field", "picker", "date-field", "switch", "checkbox", "alert-bar", "advanced", "foot-line", "dialog", "page", "interactive-block"]);
+const WIDE = new Set(["toolbar", "tree-table", "text-field", "plain-field", "picker", "date-field", "switch", "checkbox", "alert-bar", "kept-after-delete", "advanced", "foot-line", "dialog", "page", "interactive-block", "trend-chart", "bar-chart", "heatmap", "diagram", "chart-grid"]);
 const words = { keys: ["按键", "Keys"], more: ["何时用它，何时不用：", "When to use it, and when not: "] } satisfies Record<string, Words>;
 
 export type Shelf = { readonly part: string; readonly index: number; readonly example: Example; readonly mounted: Mounted; readonly element: HTMLElement };

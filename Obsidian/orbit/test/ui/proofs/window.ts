@@ -76,10 +76,12 @@ export const windows: readonly Proof[] = [
     await screen.type("bbb");
     await screen.key("Escape");
     await screen.rest(60);
-    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen)], [0, ["没有保存。输入的内容还留着。", "没有保存。输入的内容还留着。"]]);
+    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen)], [0, ["没有保存。输入的内容还留着。"]]);
     await screen.click(await screen.at(".orbit-toast-card:nth-of-type(1) .orbit-button"));
     await screen.rest(60);
-    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), (await toasts(screen)).length], ["任务 B", "bbb", 1]);
+    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), (await toasts(screen)).length], ["任务 A", "aaa", 0]);
+    await follow(screen);
+    assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field)], ["任务 B", "bbb"]);
     await screen.key("Escape");
   } },
   { name: "Cancel gives up what was typed without a question, and Undo brings it back with what it began from", async run({ screen }) {
@@ -339,10 +341,12 @@ export const windows: readonly Proof[] = [
     const twice = async (at: { x: number; y: number }) => { await screen.move(at); for (const clicks of [1, 2]) { await screen.mouse("mousePressed", at, clicks); await screen.mouse("mouseReleased", at, clicks); } await screen.rest(40); };
     await twice(words);
     assert.deepEqual(await frame(screen), start);
+    await screen.run(() => { window.getSelection()?.removeAllRanges(); });
     await twice(free);
     assert.deepEqual(await frame(screen), [55, 40, 990, 720]);
     await twice({ x: 500, y: 60 });
     assert.deepEqual(await frame(screen), start);
+    assert.equal(await screen.run(() => window.getSelection()?.toString() ?? ""), "");
     await screen.drag(free, { x: free.x + 40, y: free.y });
     assert.deepEqual((await frame(screen)).map((value, index) => value - start[index]!), [40, 0, 0, 0], "moving isn't resizing");
     await screen.key("Escape");
@@ -364,7 +368,7 @@ export const windows: readonly Proof[] = [
     await screen.key("Escape");
     assert.equal(await count(screen, ".orbit-dialog"), 0);
   } },
-  { name: "at every width of the dialog nothing in its head lies over anything else, and the path stands before the tools", async run({ screen }) {
+  { name: "at every width of the dialog nothing in its head lies over anything else", async run({ screen }) {
     await screen.size(1100, 700);
     const wrong = await screen.run(async () => {
       const wrong: string[] = [], frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
@@ -382,7 +386,6 @@ export const windows: readonly Proof[] = [
             if (a.at.left < edge.left || a.at.right > edge.right) wrong.push(`${width} ${language}: ${a.name} reaches over the edge`);
             for (const b of boxes.slice(index + 1)) if (Math.min(a.at.right, b.at.right) - Math.max(a.at.left, b.at.left) > 1 && Math.min(a.at.bottom, b.at.bottom) - Math.max(a.at.top, b.at.top) > 1) wrong.push(`${width} ${language}: ${a.name} and ${b.name}`);
           }
-          if (!boxes.some(({ name }) => /崇明/.test(name))) wrong.push(`${width}: no path`);
         }
         orbit.clear();
       }
@@ -463,15 +466,45 @@ export const windows: readonly Proof[] = [
     await screen.rest(200);
     assert.deepEqual(await toasts(screen), ["窗口关掉时“任务 P”还没有保存。输入的内容还留着，再打开它就能接着写。"]);
   } },
-  { name: "facts and talk stand beside the text and scroll by themselves, and below it where the dialog is narrow", async run({ screen }) {
-    await screen.run(() => { orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { const line = (name: string) => Array.from({ length: 40 }, (_, index) => orbit.createElement("div", { key: index }, orbit.sentence([`${name}。`, `${name}.`], {}))); orbit.openDialog(ground, life, { key: "wide:1", title: ["宽", "Wide"], start: {}, width: "large", draw: () => line("text"), aside: () => line("talk") }); } }), "padding:20px"); });
+  { name: "in a short dialog Close stands on its own top line and never covers a scrolled action below it", async run({ screen }) {
+    await screen.size(360, 360, true);
+    await screen.run(() => {
+      const { createElement: e, Button, ActionRow, sentence } = orbit;
+      orbit.speak("en");
+      orbit.stand("view", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => {
+        orbit.openDialog(ground, life, {
+          key: "short:close-line", title: ["很长的短弹窗标题用于测试滚动", "A short dialog with actions that scroll up"], start: {},
+          draw: () => [
+            ...Array.from({ length: 4 }, (_, i) => e("div", { key: `top-${i}` }, sentence(["顶部说明文字。", "Introductory note line."], {}))),
+            e(ActionRow, { key: "act", label: ["操作", "Actions"], end: e(Button, { label: ["解决", "Resolve"], onPress: () => {} }) },
+              e(Button, { label: ["开始", "Start"], tone: "main", onPress: () => {} })),
+            ...Array.from({ length: 16 }, (_, i) => e("div", { key: `bot-${i}` }, sentence(["下方长内容。", "Scrolled content line below."], {}))),
+          ],
+        });
+      } }), "padding:20px");
+    });
     await screen.click(await screen.at("#view button"));
-    await screen.rest(60);
-    const look = () => screen.run(() => { const [text, aside, body] = [".orbit-dialog-text", ".orbit-dialog-aside", ".orbit-dialog-body"].map(selector => document.querySelector<HTMLElement>(selector)!) as [HTMLElement, HTMLElement, HTMLElement]; return { beside: aside.getBoundingClientRect().left >= text.getBoundingClientRect().right, own: text.scrollHeight > text.clientHeight + 1 && aside.scrollHeight > aside.clientHeight + 1, whole: body.scrollHeight > body.clientHeight + 1 }; });
-    assert.deepEqual(await look(), { beside: true, own: true, whole: false });
-    await screen.size(700, 700);
-    await screen.rest(60);
-    assert.deepEqual(await look(), { beside: false, own: false, whole: true });
+    await screen.rest(80);
+    const check = await screen.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+      const controls = dialog.querySelector<HTMLElement>(".orbit-dialog-controls")!;
+      const closeBtn = controls.querySelector<HTMLElement>(".orbit-unfolding-action")!;
+      const resolveBtn = [...dialog.querySelectorAll<HTMLElement>("button")].find(b => b.textContent === "Resolve")!;
+      const cr = controls.getBoundingClientRect(), ir = inside.getBoundingClientRect();
+      inside.scrollTop += resolveBtn.getBoundingClientRect().top - ir.top;
+      const rr = resolveBtn.getBoundingClientRect(), xr = closeBtn.getBoundingClientRect();
+      const hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);
+      const overlap = Math.min(rr.right, xr.right) - Math.max(rr.left, xr.left) > 0 && Math.min(rr.bottom, xr.bottom) - Math.max(rr.top, xr.top) > 0;
+      return {
+        isShort: "short" in dialog.dataset,
+        controlsAboveInside: cr.bottom <= ir.top + 1,
+        overlap,
+        resolveHit: Boolean(hit && resolveBtn.contains(hit)),
+      };
+    });
+    assert.deepEqual(check, { isShort: true, controlsAboveInside: true, overlap: false, resolveHit: true });
     await screen.key("Escape");
+    await screen.size(1100, 800, false);
   } },
 ];

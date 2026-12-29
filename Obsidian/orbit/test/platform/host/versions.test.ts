@@ -1,4 +1,4 @@
-import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "obsidian";
 import { protection } from "../../../src/platform/host/protection.ts";
@@ -92,6 +92,23 @@ test("the list and restore can read a copy kept by takeover before the host was 
   const id = (await listVersions(local, now)).versions[0]!.id;
   data.set("private/bytes/" + id, first);
   deepStrictEqual((await readVersion(local, id, now)).bytes, first);
+});
+
+test("a clock jump cannot erase the other copies or leave a version inaccessible under its original id", { tags: ["guard.kept-versions"] }, async () => {
+  const { now } = new World(), { local } = profile();
+  await keepVersion(local, path, first, "module", now);
+  const id = (await listVersions(local, now)).versions[0]!.id;
+  await keepVersion(local, "x", second, "module", now + 365 * day);
+  strictEqual((await listVersions(local, now + 365 * day + 1)).count, 2);
+  let versions = (await listVersions(local, now + 1000)).versions;
+  strictEqual(versions.length, 2);
+  ok(versions.every(version => Date.parse(version.at) <= now + 1000));
+  deepStrictEqual((await readVersion(local, id, now + 1000)).bytes, first);
+  await keepVersion(local, "y", second, "module", Date.UTC(2001, 0, 1));
+  versions = (await listVersions(local, now + 2000)).versions;
+  strictEqual(versions.length, 3);
+  strictEqual(versions.find(v => v.path === "y")!.at, new Date(now + 2000).toISOString());
+  strictEqual((await listVersions(local, now + 2000 + 30 * day)).count, 0);
 });
 
 test("a restart keeps the exact bytes for thirty days, with no copy on a second device", { tags: ["guard.kept-versions"] }, async () => {

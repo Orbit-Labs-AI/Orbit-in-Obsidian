@@ -10,8 +10,10 @@
 - `detail.open-new` 显示某个操作的空白页，例如 `task.create`。它只接受空白页会显示、该操作也接受的内容，其余的会指名拒绝。每张空白页把自己的文字和发送用的键保存在这台设备上，归作者和工作区所有，直到条目建好。设置 `creates.stays` 后，弹窗会停在刚保存的条目上，新建提示里有**撤销**。不设置时，空白页会关闭。
 - 两台设备互不知情时写下的两个版本会一起显示在页面上，并说明是谁、什么时候写的。选择通过 `ops.resolve-conflict` 提交，依据的是当时显示的版本。对于结构化字段，`ItemCode.version` 可以提供各个版本的文字。无法显示的值不能选择。
 - 一直开着的小窗保留打开时的值和版本。中途有变化会说明，并重新询问。
-- 带有 `says` 或 `along` 的步骤总是先询问。带 `destroys` 的步骤排在全部操作的最后，按钮为红色。已删除的条目打开后显示最后的内容、何时由谁删除，以及用来恢复的步骤。
+- 条目的主要内容在中间打开（`place: "centre"`）；其余部分，以及没有自己分句（`says`）的信息，都是折叠行里的一个词：说出里面有什么，并记住这个人打开了哪一处。
+- 操作按下就做，连同 `along` 里的一切；`cameOf` 用一行话说出结果、一起变动的和留下的，“撤销”全部取回。只有话本身就是操作时才先问（`words.needed`，例如退回时写明还缺什么）；其余的话可以从“全部操作”里附上。会删除的操作（`destroys`）排在全部操作的最后。
 - 设备存不下刚写的内容时，弹窗在关闭前先问一次。
+- `detail.copy-link`（当设备支持剪贴板时，在条目、任务行和条目评论菜单中提供“复制链接”）通过 `ui-links`（`link.ts`）返回包含 `obsidian://orbit?open=item&…` 地址的 `{ link }`，并可指向某个部分或评论（`at`）。仅本人调用时写入剪贴板并给出提示，Agent 调用只返回链接而绝不改动本地剪贴板。打开不存在、已删除或不可见的条目或评论时，只显示一句不透露任何信息的中性提示。
 - `detail.showing` 告诉后面的列表正在显示哪一条；`open: false` 时说明焦点回到哪一行。
 
 ## 模块怎样加入一种条目
@@ -29,6 +31,7 @@
 ```sh
 node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
+node --test Obsidian/orbit/test/modules/detail/link.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged

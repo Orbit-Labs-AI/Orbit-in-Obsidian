@@ -1,8 +1,9 @@
 import { T2S_SIMP, T2S_TRAD } from "./t2s-data.ts";
 import type { FoldedText, MatchRange } from "./types.ts";
 
-const CJK_START = 0x4e00;
-const CJK_LEN = 0x9fff - CJK_START + 1;
+export const CJK_START = 0x4e00;
+export const CJK_END = 0x9fff;
+export const CJK_LEN = CJK_END - CJK_START + 1;
 const T2S_EXTRA_SENTINEL = 0xffff;
 
 let t2sBmp: Uint16Array | null = null;
@@ -18,7 +19,7 @@ function ensureT2S(): void {
   for (let i = 0; i < count; i++) {
     const t = tradCps[i]!.codePointAt(0)!;
     const s = simpCps[i]!.codePointAt(0)!;
-    if (t >= CJK_START && t <= 0x9fff) {
+    if (t >= CJK_START && t <= CJK_END) {
       if (s <= 0xfffe) {
         bmp[t - CJK_START] = s;
       } else {
@@ -35,7 +36,7 @@ function ensureT2S(): void {
 
 export function foldHanCodePoint(cp: number): number {
   ensureT2S();
-  if (cp >= CJK_START && cp <= 0x9fff) {
+  if (cp >= CJK_START && cp <= CJK_END) {
     const mapped = t2sBmp![cp - CJK_START];
     if (mapped === undefined || mapped === 0) return cp;
     return mapped === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : mapped;
@@ -46,7 +47,7 @@ export function foldHanCodePoint(cp: number): number {
 
 export function isHanCodePoint(cp: number): boolean {
   return (
-    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= CJK_START && cp <= CJK_END) ||
     (cp >= 0x3400 && cp <= 0x4dbf) ||
     (cp >= 0xf900 && cp <= 0xfaff) ||
     (cp >= 0x20000 && cp <= 0x2ebef)
@@ -61,6 +62,15 @@ function isCombiningMark(cp: number): boolean {
     (cp >= 0x20d0 && cp <= 0x20ff) ||
     (cp >= 0xfe20 && cp <= 0xfe2f)
   );
+}
+
+export function isPureLowerAscii(token: string): boolean {
+  if (token.length === 0) return false;
+  for (let i = 0; i < token.length; i++) {
+    const c = token.charCodeAt(i);
+    if (c < 97 || c > 122) return false;
+  }
+  return true;
 }
 
 function isAsciiPlain(raw: string): boolean {
@@ -103,7 +113,7 @@ export function foldText(raw: string): string {
   for (let i = 0; i < raw.length; i++) {
     const c = raw.charCodeAt(i);
     if (c < 0x80) continue;
-    if (c >= CJK_START && c <= 0x9fff) continue;
+    if (c >= CJK_START && c <= CJK_END) continue;
     fastAsciiOrHan = false;
     break;
   }
@@ -118,7 +128,7 @@ export function foldText(raw: string): string {
         if (i > last) out += raw.slice(last, i);
         out += String.fromCharCode(c + 32);
         last = i + 1;
-      } else if (c >= CJK_START && c <= 0x9fff) {
+      } else if (c >= CJK_START && c <= CJK_END) {
         const m = bmp[c - CJK_START];
         if (m !== undefined && m !== 0) {
           if (i > last) out += raw.slice(last, i);
@@ -143,7 +153,7 @@ export function foldText(raw: string): string {
     }
     if (end - i === 1 && cp < 0x80) {
       out += cp >= 0x41 && cp <= 0x5a ? String.fromCharCode(cp + 32) : raw[i]!;
-    } else if (end - i === 1 && cp >= CJK_START && cp <= 0x9fff) {
+    } else if (end - i === 1 && cp >= CJK_START && cp <= CJK_END) {
       const m = t2sBmp![cp - CJK_START];
       if (m === undefined || m === 0) out += raw[i]!;
       else if (m === T2S_EXTRA_SENTINEL) out += String.fromCodePoint(t2sExtra!.get(cp) ?? cp);
@@ -178,7 +188,7 @@ export function foldWithMap(raw: string): FoldedText {
       starts.push(i);
       ends.push(end);
       text += String.fromCharCode(lc);
-    } else if (end - i === 1 && cp >= CJK_START && cp <= 0x9fff) {
+    } else if (end - i === 1 && cp >= CJK_START && cp <= CJK_END) {
       const m = t2sBmp![cp - CJK_START];
       const fc = m === undefined || m === 0 ? cp : m === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : m;
       codes.push(fc);

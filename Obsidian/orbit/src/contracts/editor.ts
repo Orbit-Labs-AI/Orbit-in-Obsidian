@@ -1,6 +1,9 @@
 import {
   collection,
+  command,
   contract,
+  day,
+  flag,
   list,
   long,
   maybe,
@@ -23,6 +26,12 @@ export type TriggerWhere = "note" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
+export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
+export type NotePaneId = string;
+export type NoteViewMode = "live" | "source";
+export type NoteMarkMode = NoteViewMode | "reading";
+export type NoteMarkKind = "inline" | "line" | "block";
+export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
 
 export interface PickedItem {
   readonly id: string;
@@ -85,6 +94,7 @@ export interface FieldOptionsBase {
   readonly hint?: string;
   readonly note?: string | (() => string);
   readonly onInput?: () => void;
+  readonly onPicks?: (picks: readonly PickedItem[], why: PicksChangeReason) => void;
   readonly onEscape?: () => void;
   readonly frame?: FieldFrame;
 }
@@ -163,6 +173,7 @@ export interface TextOptions extends WritingOptions {
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly external?: boolean;
   readonly text: string;
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
@@ -244,6 +255,64 @@ export interface TriggerAsked {
   readonly at: string;
 }
 
+export type TriggerFound<T = unknown> =
+  | readonly T[]
+  | Promise<readonly T[]>
+  | {
+      readonly items: readonly T[];
+      readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
+    };
+
+export interface NoteSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface NoteParagraph {
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+}
+
+export interface PicksUpdate {
+  readonly where: TriggerWhere;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly picks: readonly PickedItem[];
+  readonly why: PicksChangeReason;
+  refresh(): void;
+}
+
+export interface NotePickAction {
+  readonly label: string;
+  readonly ariaLabel?: string;
+  readonly icon?: string;
+  readonly title?: string;
+}
+
+export interface NotePickQuery {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly pick: PickedItem;
+  readonly paragraph: NoteParagraph;
+  text(): string;
+}
+
+export interface NotePickRun {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly paragraph: NoteParagraph;
+  readonly picks: readonly PickedItem[];
+  readonly pick?: PickedItem;
+  readonly how: "button" | "key";
+  readonly at: number;
+  readonly event: Event;
+  readonly target?: HTMLElement;
+  readonly rect?: DOMRect;
+  text(): string;
+  refresh(): void;
+}
+
 export interface TriggerData {
   readonly opens: string;
   readonly blanks?: boolean;
@@ -251,24 +320,146 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly PickedItem[];
+  readonly lapsed: readonly PickedItem[];
+}
+
 export interface TriggerCode<T = unknown> {
   readonly notAfter?: RegExp;
   readonly now?: Name;
-  find(asking: TriggerAsking<T>): readonly T[] | Promise<readonly T[]>;
+  find(asking: TriggerAsking<T>): TriggerFound<T>;
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: TriggerAsking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
-  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  going?(now: StripNow): string;
+  onPicks?(update: PicksUpdate): void;
+  waiting?(query: NotePickQuery): NotePickAction | null | undefined;
+  act?(run: NotePickRun): void | Promise<void>;
+  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
+}
+
+export interface NoteMarkBadge {
+  readonly text?: string;
+  readonly icon?: string;
+  readonly label?: string;
+  readonly tone?: NoteMarkTone;
+}
+
+export interface NoteMark {
+  readonly id: string;
+  readonly from: number;
+  readonly to: number;
+  readonly kind?: NoteMarkKind;
+  readonly tone?: NoteMarkTone;
+  readonly className?: string;
+  readonly label?: string;
+  readonly title?: string;
+  readonly attrs?: Readonly<Record<string, string>>;
+  readonly badge?: NoteMarkBadge;
+  readonly data?: unknown;
+}
+
+export interface NoteMarkClick {
+  readonly mark: NoteMark;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteMarkMode;
+  readonly event: Event;
+  readonly target: HTMLElement;
+  readonly rect: DOMRect;
+}
+
+export interface NoteEditStep {
+  readonly origin?: "editor" | "disk";
+  mapPos(at: number, side?: number): number;
+  readonly invertedDesc: NoteEditStep;
+}
+
+export interface NoteMarkHost {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteMarkMode;
+  readonly length: number;
+  readonly version: symbol;
+  set(marks: readonly NoteMark[], version: symbol): boolean;
+  slice(from: number, to: number): string;
+  visible(): readonly NoteSpan[];
+  /** Null as long as nothing of the mark is on the page: far from the screen only as much is drawn as Obsidian needs. */
+  rectOf(id: string): DOMRect | null;
+  scrollTo(from: number, to?: number): void;
+  onViewport(listener: () => void): () => void;
+  /** A disk update can be a patch of any size. Its mapped positions are not evidence of a local edit. */
+  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
+}
+
+export interface NoteMarksData {
+  readonly order?: number;
+  readonly modes?: readonly NoteMarkMode[];
+}
+
+export interface NoteMarksCode {
+  rendered?(root: HTMLElement, reading: boolean): void;
+  watch(host: NoteMarkHost): () => void;
+  onClick?(innermostListeningMark: NoteMarkClick): void;
+  onHover?(click: NoteMarkClick | null): void;
+}
+
+export interface NotePanelContext {
+  readonly id: string;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly paragraph: NoteParagraph;
+  readonly life: FieldLife;
+  close(): void;
+}
+
+export interface NotePanelSpec {
+  readonly id: string;
+  readonly at: number;
+  readonly pickId?: string;
+  readonly key?: string;
+  readonly label?: string;
+  render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
+}
+
+export interface NotePanelHost {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteViewMode;
+  readonly text?: () => string;
+  set(panels: readonly NotePanelSpec[]): void;
+}
+
+export interface NotePanelsData {
+  readonly order?: number;
+}
+
+export interface NotePanelsCode {
+  watch(host: NotePanelHost): () => void;
 }
 
 export interface ContributedTrigger {
   readonly id: string;
   readonly data: TriggerData;
   readonly code: TriggerCode;
+}
+
+export interface ContributedNoteMarks {
+  readonly id: string;
+  readonly data: NoteMarksData;
+  readonly code: NoteMarksCode;
+}
+
+export interface ContributedNotePanels {
+  readonly id: string;
+  readonly data: NotePanelsData;
+  readonly code: NotePanelsCode;
 }
 
 export interface EditorDraftPort {
@@ -284,9 +475,12 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;
   readonly triggers: () => readonly ContributedTrigger[];
+  readonly noteMarks?: () => readonly ContributedNoteMarks[];
+  readonly notePanels?: () => readonly ContributedNotePanels[];
   readonly language: () => "zh" | "en";
   readonly actor: () => { readonly id: string; readonly name: string };
 }
@@ -298,10 +492,13 @@ export interface EditorHostStatus {
 }
 
 export interface EditorMountedHost {
+  fault?(id: string, method: string, error: unknown): void;
   readonly fields: FieldsService;
   syncTriggers(): void;
+  syncNoteMarks?(): void;
+  syncNotePanels?(): void;
+  focusPanel?(): boolean;
   flush(): Promise<void>;
-  tidy(now?: number): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;
@@ -377,7 +574,11 @@ export const drafts = collection({
     base: maybe(baseSchema),
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
-    at: maybe(moment({ zh: "最后保存时间", en: "Last saved time" })),
+    at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
+    idle: maybe(shape({
+      days: whole(1, 100_000, { zh: "关闭后使用 Orbit 的天数", en: "Days of use since it was last changed" }),
+      on: day({ zh: "最近计入的一天", en: "The last day counted" }),
+    })),
   },
 });
 
@@ -391,10 +592,47 @@ export const draftChanged = signal<{
   name: { zh: "草稿已更新", en: "Draft updated" },
 });
 
+export interface DraftPlaceData {
+  readonly module: string;
+  readonly order?: number;
+}
+
+export interface DraftPlaceCode {
+  name?(parts: DraftKey): { readonly zh: string; readonly en: string } | string | undefined;
+  open(parts: DraftKey): boolean | void | Promise<boolean | void>;
+}
+
+export interface ContributedDraftPlace {
+  readonly id: string;
+  readonly data: DraftPlaceData;
+  readonly code: DraftPlaceCode;
+}
+
+export const draftPlaces = point<DraftPlaceData, DraftPlaceCode>({
+  id: "editor.draft-place",
+  feature: "editor.find-drafts",
+  name: { zh: "草稿归属位置", en: "Draft destination" },
+  eager: true,
+});
+
 export const triggers = point<TriggerData, TriggerCode>({
   id: "editor.trigger",
   feature: "editor.insert-menu",
   name: { zh: "输入触发菜单", en: "Typing trigger menu" },
+  eager: true,
+});
+
+export const noteMarks = point<NoteMarksData, NoteMarksCode>({
+  id: "editor.note-marks",
+  feature: "editor.live-field",
+  name: { zh: "笔记正文标记", en: "Marks in an open note" },
+  eager: true,
+});
+
+export const notePanels = point<NotePanelsData, NotePanelsCode>({
+  id: "editor.note-panels",
+  feature: "editor.live-field",
+  name: { zh: "笔记段落下方浮层", en: "Panels below a paragraph in a note" },
   eager: true,
 });
 
@@ -420,6 +658,31 @@ export const deleteDraft = operation({
   },
 });
 
+export const openDrafts = operation({
+  id: "editor.open-drafts",
+  feature: "editor.find-drafts",
+  does: "read",
+  agent: "may",
+  name: { zh: "打开未发送草稿", en: "Open unsent drafts" },
+  what: {
+    zh: "打开本机未发送草稿弹窗，查看草稿内容、回到原处继续写或直接删除并支持撤销。",
+    en: "Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.",
+  },
+  input: shape({
+    module: maybe(text(60, { zh: "按所属模块筛选", en: "Filter by owning module" })),
+  }),
+  output: shape({
+    shown: one({
+      here: { zh: "已显示", en: "Shown" },
+      offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" },
+      headless: { zh: "无界面", en: "No screen" },
+    }),
+  }),
+  example: {
+    input: {},
+  },
+});
+
 export const listDrafts = operation({
   id: "editor.list-drafts",
   feature: "editor.find-drafts",
@@ -438,7 +701,7 @@ export const listDrafts = operation({
         module: text(60, { zh: "所属模块", en: "Owning module" }),
         preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
         length: whole(0, 200_000, { zh: "草稿字数", en: "Draft length in characters" }),
-        updatedAt: moment({ zh: "最后保存时间", en: "Last saved time" }),
+        updatedAt: maybe(moment({ zh: "最后编辑时间（如已知）", en: "Last edit time, if known" })),
         sending: orNull(text(120, { zh: "正在发送的请求键", en: "In-flight send key" })),
       }),
       200,
@@ -456,10 +719,12 @@ export const setDraft = operation({
   does: "write",
   silent: true,
   agent: "may",
+  with: [deleteDraft],
   name: { zh: "保存草稿", en: "Save draft" },
   what: { zh: "把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。", en: "Save unsent composer text, explicit picks and editing base on this device." },
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
+    replace: maybe(text(240, { zh: "仅在已满时替换的最久未编辑且已关闭的草稿键", en: "Oldest closed draft to replace only at capacity" })),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
     parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
@@ -469,12 +734,12 @@ export const setDraft = operation({
     base: maybe(orNull(baseSchema)),
     sending: maybe(orNull(text(120, { zh: "发送幂等键", en: "Send idempotency key" }))),
     question: maybe(orNull(questionSchema)),
-    at: maybe(moment({ zh: "保存时间", en: "Saved time" })),
+    at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
   }),
   writes: [
     writes(drafts, {
       create: true,
-      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at"],
+      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at", "idle"],
     }),
   ],
   refuses: {
@@ -491,6 +756,25 @@ export const setDraft = operation({
       text: "Looks good to me.",
     },
   },
+});
+
+export const ageDrafts = operation({
+  id: "editor.age-drafts",
+  feature: "editor.composer",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理长期未修改的草稿", en: "Clear out old drafts" },
+  what: { zh: "每个使用日为已关闭的草稿计一天，并删除 90 天未修改的草稿。", en: "Count each day of use for closed drafts and delete those unchanged for 90 days." },
+  input: shape({}),
+  output: shape({
+    removed: list(shape({
+      draft: text(240, { zh: "草稿键", en: "Draft key" }),
+      module: text(60, { zh: "所属模块", en: "Owning module" }),
+    }), DRAFTS_KEPT),
+  }),
+  writes: [writes(drafts, { fields: ["idle"], delete: true })],
+  example: { input: {} },
 });
 
 export const editorStatus = operation({
@@ -513,6 +797,26 @@ export const editorStatus = operation({
   },
 });
 
+export const focusPanel = operation({
+  id: "editor.focus-panel",
+  feature: "editor.submit-keys",
+  does: "reach",
+  agent: "never",
+  name: { zh: "聚焦笔记面板", en: "Focus note panel" },
+  what: {
+    zh: "将键盘焦点移到当前笔记段落下方打开的面板（如停止或撤销按钮），按 Escape 返回光标原处。",
+    en: "Move keyboard focus into the open panel below the current note paragraph (such as Stop or Undo); Escape returns to the cursor.",
+  },
+  input: shape({}),
+  output: shape({
+    focused: flag({ zh: "是否已聚焦到面板", en: "Whether a note panel received focus" }),
+  }),
+  says: (_input, language) => (language === "zh" ? "聚焦笔记面板" : "Focus note panel"),
+  example: {
+    input: {},
+  },
+});
+
 export const editorModule = contract({
   id: "editor",
   fixed: true,
@@ -521,13 +825,20 @@ export const editorModule = contract({
   what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。", en: "Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats." },
   collections: [drafts],
   operations: {
+    ageDrafts,
     deleteDraft,
+    focusPanel,
     listDrafts,
+    openDrafts,
     setDraft,
     editorStatus,
   },
   signals: [draftChanged],
-  points: [triggers],
+  points: [draftPlaces, noteMarks, notePanels, triggers],
+  gives: [
+    command(focusPanel, { needs: "note" }),
+    command(openDrafts, { icon: "file-pen-line" }),
+  ],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },

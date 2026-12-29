@@ -30,7 +30,7 @@ test("solo task rows use the current project name, inherited waits and no team f
   await device.close();
 });
 
-test("a profile and its cursors stay bounded in UTF-8, with a lossless description and no repeated continuation rows", async () => {
+test("a profile and its cursors stay bounded in UTF-8, with a lossless description and no repeated continuation rows", { tags: ["task.profile", "task.description"] }, async () => {
   const description = "🙂".repeat(4400);
   const { alice, key } = await two({
     description, tags: Array.from({ length: 100 }, (_, i) => String(i) + "岭".repeat(90)),
@@ -39,7 +39,9 @@ test("a profile and its cursors stay bounded in UTF-8, with a lossless descripti
   const read = async (extra = {}): Promise<TaskProfile> => (await alice.me(getTask, { task: key, ...extra })).out;
   const first = await read();
   assert.ok(Buffer.byteLength(JSON.stringify(first)) < limits.profileBytes);
-  assert.equal(first.fields?.description.more, true);
+  assert.equal(first.fields?.description, null);
+  assert.equal(first.fields?.descriptionPreview?.length, description.length);
+  assert.ok(first.fields?.descriptionPreview && first.fields.descriptionPreview.start.length <= limits.firstWords);
   assert.equal((await alice.me(getDescription, { task: key })).out.text, description);
   for (const part of ["tags", "subtasks"] as const) {
     let page = first[part];
@@ -79,7 +81,7 @@ test("an agent cannot send back or accept a human submission; task.list continue
   await assert.rejects(alice.me(getTask, { task: "task:missing" }), only("missing"));
 });
 
-test("moving a branch or adding a wait cannot create a circle or a ninth level", async () => {
+test("moving a branch or adding a wait cannot create a circle or a ninth level", { tags: ["task.parent"] }, async () => {
   const { alice, key } = await two();
   let last = key;
   for (let n = 1; n < limits.levels; n++) last = (await alice.me(createTask, { title: "Page", parent: last })).out.tasks[0];
@@ -89,7 +91,7 @@ test("moving a branch or adding a wait cannot create a circle or a ninth level",
   assert.equal(alice.get(key).parent, null);
 });
 
-test("archiving an open subtask releases the parent; restoring it calls for acceptance again", async () => {
+test("archiving an open subtask releases the parent; restoring it calls for acceptance again", { tags: ["task.archive", "task.acceptance"] }, async () => {
   const { alice, key } = await two({ subtasks: [{ title: "Part" }] });
   const [child] = (await alice.me(getTask, { task: key })).out.subtasks.rows;
   await alice.me(archiveTask, { tasks: [child.key] });
@@ -134,7 +136,7 @@ test("long real revisions round-trip through the full description read", async (
   assert.equal((await alice.me(getDescription, { task: key })).out.revision, revision);
 });
 
-test("an assignee can pause a task, the submitter can withdraw it and the acceptor can send it back to any open column", async () => {
+test("an assignee can pause a task, the submitter can withdraw it and the acceptor can send it back to any open column", { tags: ["task.status"] }, async () => {
   const { alice, bob, key, meet } = await two({ editing: "asker", assignees: [{ to: "person", person: "gh-bob" }] });
   const tasks = [key];
   await bob.me(updateTask, { tasks, status: "in-progress" });
@@ -220,7 +222,7 @@ for (const [zone, at, hour] of [["Etc/GMT-8", "2026-12-28T23:00:00Z", 7], ["Etc/
     await device.close();
   });
 
-test("#4409: task.get clears task.assign from mayNot when a person or agent assignee may hand back", async () => {
+test("#4409: task.get clears task.assign from mayNot when a person or agent assignee may hand back", { tags: ["task.people"] }, async () => {
   for (const assignee of [{ to: "person" as const, person: "gh-bob" }, helper("gh-bob")]) {
     const { alice, bob, key } = await two({ editing: "asker", assignees: [assignee] });
     try {

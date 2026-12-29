@@ -50,7 +50,7 @@ function safeEnd(text: string, at: number): number {
   return splitsSurrogate(text, clamped) ? clamped - 1 : clamped;
 }
 
-function sliceSafe(text: string, rawFrom: number, rawTo: number): string {
+export function sliceSafe(text: string, rawFrom: number, rawTo: number): string {
   const from = safeStart(text, rawFrom);
   const to = safeEnd(text, rawTo);
   return to > from ? text.slice(from, to) : "";
@@ -154,6 +154,10 @@ export function createPassageEngine<
     spot: Spot<TBlock>,
     sure: boolean,
   ): Step<TPlace, TVersion> {
+    if (spot.words && spot.blocks.length > 1) {
+      const owner = spotAt(tree, spot.words);
+      if (owner?.blocks.length === 1) spot = spotOf(owner.blocks, false, spot.words);
+    }
     const span = spanOf(tree, spot);
     return {
       of: nameOf(basis),
@@ -389,9 +393,23 @@ export function createPassageEngine<
     const basis = kept.chosen ?? kept.read;
     if (!basis) return kept.old ? standOld(tree, kept.old) : { is: "gone", near: null };
     const basisName = nameOf(basis);
-    const stepStandings = [kept.seen, kept.step]
-      .filter((step): step is Step<TPlace, TVersion> => step !== null && step.of === basisName)
-      .map(step => ({ step, standing: locate(tree, version, step, basis, sameFile) }));
+    const stepStandings: { step: Step<TPlace, TVersion>; standing: Standing<TBlock> }[] = [];
+    for (const [source, step] of [["local", kept.seen], ["shared", kept.step]] as const) {
+      if (!step || step.of !== basisName) continue;
+      const shared = source === "shared";
+      if (shared && step.version !== version && basis.version === version) continue;
+      let standing = locate(tree, version, step, basis, sameFile);
+      if (shared && standing.is === "here") {
+        const { at } = standing;
+        if (!at || !step.span || !verifySameVersionSpot(tree, at, step, basis)) continue;
+        if (step.version === version) {
+          if (!sameRawSpan(tree, at, step.span) || placeOf(tree, fileOfPlace(step.place), at) !== step.place) continue;
+        } else {
+          standing = { ...standing, proven: false };
+        }
+      }
+      stepStandings.push({ step, standing });
+    }
     const hereSteps = stepStandings.filter(
       (one): one is { readonly step: Step<TPlace, TVersion>; readonly standing: Extract<Standing<TBlock>, { readonly is: "here" }> } =>
         one.standing.is === "here",
@@ -411,7 +429,7 @@ export function createPassageEngine<
     }
 
     const start = locate(tree, version, basis, basis, sameFile);
-    if (start.is === "here") return stepStandings.length > 0 ? { ...start, proven: false } : start;
+    if (start.is === "here") return stepStandings.length > 0 || kept.step?.of === basisName ? { ...start, proven: false } : start;
     const all = [...stepStandings.map(one => one.standing), start];
     return all.find(one => one.is === "rewritten") ?? all.find(one => one.is === "unsure") ?? all[0]!;
   }
@@ -499,7 +517,7 @@ export function createPassageEngine<
           if (current.more && current.version !== way.from) {
             again.push({ start: way.start, from: current.version, reached, ends: way.ends });
           } else {
-            done.set(key, { is: "ended", last: current.version, lost: targetEnd });
+            done.set(key, { is: "ended", last: current.version, lost: targetEnd, at: reached.spot });
           }
         } else if (last && way.ends.length === 1) {
           done.set(key, { is: "here", at: reached.spot });
@@ -508,14 +526,14 @@ export function createPassageEngine<
         } else if (current.more) {
           again.push({ start: way.start, from: current.version, reached, ends: [texts[at + 1]!.version, ...way.ends] });
         } else {
-          done.set(key, { is: "ended", last: current.version, lost: texts[at + 1]!.version });
+          done.set(key, { is: "ended", last: current.version, lost: texts[at + 1]!.version, at: reached.spot });
         }
       }
       ways = again;
     }
 
-    for (const { start, from, ends } of ways) {
-      done.set(start.key, { is: "ended", last: from, lost: ends[0]! });
+    for (const { start, from, reached, ends } of ways) {
+      done.set(start.key, { is: "ended", last: from, lost: ends[0]!, ...(reached ? { at: reached.spot } : {}) });
     }
     return done;
   }

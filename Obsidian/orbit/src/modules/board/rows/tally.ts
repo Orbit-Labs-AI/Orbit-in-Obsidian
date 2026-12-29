@@ -1,4 +1,4 @@
-import type { BoardView, Field, Filters, RowSource, Tally, Value } from "../../../contracts/board.ts"
+import type { BoardView, Field, Filters, HiddenState, RowSource, Tally, Value } from "../../../contracts/board.ts"
 import { compileFilter, isFilter } from "../../../shared/filter.ts"
 import { fieldOf, normalizeValue, searchMatcher, stateMatcher, stateRequested, valueOrder } from "./fields.ts"
 
@@ -7,14 +7,15 @@ export type ChipSpec = Filters | { readonly filters: Filters }
 export interface TallyAsk {
   readonly chips?: Readonly<Record<string, ChipSpec>>
   readonly fields?: readonly string[]
-  readonly overdue?: string
 }
+
+type Counts = Record<"open" | HiddenState, number>
 
 interface FieldTally<T> {
   readonly name: string
   readonly field: Field<T>
   readonly labels: Map<Value, string>
-  readonly buckets: Map<Value, { open: number; overdue: number }>
+  readonly buckets: Map<Value, Counts>
   readonly compare: (a: Value, b: Value) => number
 }
 
@@ -25,12 +26,13 @@ function chipFilters(spec: ChipSpec): Filters {
   return spec as Filters
 }
 
-function recordField<T>(entry: FieldTally<T>, item: T, late: boolean) {
+const counts = (): Counts => ({ open: 0, done: 0, canceled: 0, archived: 0 })
+
+function recordField<T>(entry: FieldTally<T>, item: T, state: keyof Counts) {
   const bump = (value: Value) => {
     let bucket = entry.buckets.get(value)
-    if (!bucket) entry.buckets.set(value, bucket = { open: 0, overdue: 0 })
-    bucket.open++
-    if (late) bucket.overdue++
+    if (!bucket) entry.buckets.set(value, bucket = counts())
+    bucket[state]++
   }
   const raw = entry.field.read(item)
   if (typeof raw === "object" && raw !== null) {
@@ -62,6 +64,11 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     return { name, test: (item: T) => !!field && accepts(field.read(item)) }
   })
 
+  const shows = (filters: Filters | undefined) => ({
+    doneLimit: view.done === "all" || stateRequested(source, filters, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0)),
+    canceled: view.showCanceled || stateRequested(source, filters, "canceled"),
+    archived: view.showArchived || stateRequested(source, filters, "archived"),
+  })
   const compiledChips = Object.entries(ask.chips ?? {}).map(([name, spec]) => {
     const filters = chipFilters(spec)
     const clicked = { ...view.filters, ...filters }
@@ -74,9 +81,7 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
       name,
       tests,
       replaces: new Set(Object.keys(filters)),
-      doneLimit: view.done === "all" || stateRequested(source, clicked, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0)),
-      canceled: view.showCanceled || stateRequested(source, clicked, "canceled"),
-      archived: view.showArchived || stateRequested(source, clicked, "archived"),
+      ...shows(clicked),
       shown: 0,
       done: 0,
     }
@@ -90,18 +95,11 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     if (!field) continue
     const labels = new Map(field.values?.map(entry => [entry.value, entry.label]))
     if (field.none !== undefined) labels.set(null, field.none)
-    const buckets = new Map<Value, { open: number; overdue: number }>()
-    for (const value of labels.keys()) buckets.set(value, { open: 0, overdue: 0 })
+    const buckets = new Map<Value, Counts>()
+    for (const value of labels.keys()) buckets.set(value, counts())
     const entry: FieldTally<T> = { name, field, labels, buckets, compare: valueOrder(field) }
     fieldEntries.push(entry)
     fieldByName.set(name, entry)
-  }
-
-  const overdueField = fieldOf(source, ask.overdue ?? "overdue")
-  const isOverdue = (item: T) => {
-    if (!overdueField) return false
-    const raw = overdueField.read(item)
-    return typeof raw === "object" && raw !== null ? raw.includes(true) : raw === true
   }
 
   const failed: string[] = []
@@ -116,20 +114,19 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
       if (state === "done") chip.done++
       else chip.shown++
     }
-    if (state !== "open" || failed.length > 1 || !fieldEntries.length) continue
+    if (failed.length > 1 || !fieldEntries.length) continue
     if (!failed.length) {
-      const late = isOverdue(item)
-      for (const entry of fieldEntries) recordField(entry, item, late)
+      for (const entry of fieldEntries) recordField(entry, item, state)
     } else {
       const own = fieldByName.get(failed[0]!)
-      if (own) recordField(own, item, isOverdue(item))
+      if (own) recordField(own, item, state)
     }
   }
 
   const chips: Record<string, number> = {}
   for (const chip of compiledChips) chips[chip.name] = chip.shown + Math.min(chip.done, chip.doneLimit)
 
-  const values: Record<string, readonly { readonly value: Value; readonly label: string; readonly open: number; readonly overdue: number }[]> = {}
+  const values: Record<string, readonly { readonly value: Value; readonly label: string; readonly count: number }[]> = {}
   for (const name of ask.fields ?? []) {
     const entry = fieldByName.get(name)
     if (!entry) {
@@ -137,8 +134,9 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
       continue
     }
     values[name] = [...entry.buckets.keys()].sort(entry.compare).map(value => {
-      const counts = entry.buckets.get(value)!
-      return { value, label: entry.labels.get(value) ?? String(value ?? ""), open: counts.open, overdue: counts.overdue }
+      const found = entry.buckets.get(value)!, { doneLimit, canceled, archived } = shows({ ...view.filters, [name]: [value] })
+      const count = found.open + Math.min(found.done, doneLimit) + (canceled ? found.canceled : 0) + (archived ? found.archived : 0)
+      return { value, label: entry.labels.get(value) ?? String(value ?? ""), count }
     })
   }
   return { chips, values }

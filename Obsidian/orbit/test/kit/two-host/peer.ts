@@ -1,36 +1,13 @@
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type AddressInfo } from "node:net";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { Host, listProcesses, ownsProcess } from "../../../../orbit-collab-core/e2e/host.mjs";
-import {
-  actor, openAndPlaceCursor, pauseSync, pluginRequest, pollUntil, resumeSync, runCommand, syncNow, waitSynced
-} from "../../../../orbit-collab-core/e2e/lib.mjs";
-import type { Look, Moment, Report, Side } from "./judge.ts";
+import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
+import { createAdapter } from "./app.ts";
+import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
+import type { JourneyId, JourneyOrder, Look, Order, Report, ReportChecks, Step } from "./types.ts";
 
-export interface Order {
-  side: Side;
-  run: string;
-  login: string;
-  words: string;
-  seed?: { repository: string; host: string };
-}
-
-interface Thread {
-  id: string;
-  heads: string[];
-  comments: { id: string; parentId: string | null; author: string; body: string }[];
-}
-
-type Word = "ready" | "posted" | "answered" | "done";
-
-const note = "产品与研发/协作测试/并发编辑.md";
-const passage = "春天的早晨，团队在讨论第一段的内容。";
-const agent = { harness: "E2E Harness", model: "Model X" };
 const ssh =
   "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
 
@@ -38,170 +15,264 @@ const order: Order = JSON.parse(process.argv[2] ?? "");
 const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pair } = process.env;
 if (!scratch || !pair) throw new Error("a peer runs only inside gate pair");
 
-const folder = await mkdtemp(join(scratch, "two-host-"));
-const home = join(folder, "home");
-const vault = join(folder, `vault-${order.login}`);
-const userdata = join(folder, "userdata");
-
+const root = await mkdtemp(join(scratch, "two-host-"));
 const frames = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 
 function send(frame: object) {
   process.stdout.write(`ORBIT_PAIR ${JSON.stringify(frame)}\n`);
 }
 
-function say(word: Word, place?: string) {
-  console.error(`${order.login}: ${word}`);
-  send({ kind: "control", word, place });
+function say(journey: JourneyId, cue: string, place?: string) {
+  console.error(`${order.login} [${journey}]: ${cue}`);
+  send({ kind: "control", journey, cue, place });
 }
 
-async function hear(word: Word): Promise<string> {
+async function hear(journey: JourneyId, cue: string): Promise<string> {
   const { value, done } = await frames.next();
-  if (done) throw new Error(`the other Mac left before it said "${word}"`);
+  if (done) throw new Error(`the other Mac left before it said "${cue}" in ${journey}`);
   const frame = JSON.parse(value.slice("ORBIT_PAIR ".length));
-  if (frame.word !== word) throw new Error(`the other Mac said "${frame.word}" instead of "${word}"`);
+  if (frame.journey !== journey || frame.cue !== cue) {
+    throw new Error(`the other Mac said "${frame.journey}:${frame.cue}" instead of "${journey}:${cue}"`);
+  }
   return frame.place ?? "";
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
-async function clone(remote: string): Promise<string> {
-  await git(folder, ["clone", "-q", "--branch", "collab", "-c", `core.sshCommand=${ssh}`, remote, vault], home);
-  for (const [key, value] of [["user.name", order.login], ["user.email", noreply(order.login)], ["commit.gpgsign", "false"]] as const) {
+async function cloneVault(folder: string, home: string, remote: string, vault: string, useSsh: boolean): Promise<string> {
+  const args = ["clone", "-q", "--branch", "collab"];
+  if (useSsh) args.push("-c", `core.sshCommand=${ssh}`);
+  args.push(remote, vault);
+  await git(folder, args, home);
+  for (const [key, value] of [
+    ["user.name", order.login],
+    ["user.email", noreply(order.login)],
+    ["commit.gpgsign", "false"],
+    ["core.hooksPath", ".git/hooks"],
+  ] as const) {
     await git(vault, ["config", key, value], home);
   }
   return (await git(vault, ["rev-parse", "HEAD^{tree}"], home)).trim();
 }
 
-async function start(host: Host) {
-  const plugins: string[] = JSON.parse(await readFile(join(vault, ".obsidian/community-plugins.json"), "utf8"));
-  await prepareProfile(userdata);
-  await host.launch();
-  await host.openVault();
-  const { missing } = await host.enablePlugins(plugins);
-  if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
-  await host.verifyRecorder();
-  await waitSynced(host, 90_000);
-  await request(host, { operation: "workspace.scan" });
-  await openAndPlaceCursor(host, note, passage);
-  await runCommand(host, "orbit-comments:show-sidebar");
-}
+async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClosed: boolean }> {
+  const spec = journeys[entry.journey];
+  const folder = join(root, entry.journey);
+  const home = join(folder, "home");
+  const vault = join(folder, `vault-${order.login}`);
+  const userdata = join(folder, "userdata");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, ".gitconfig"), "");
 
-async function ownsApp(host: Host): Promise<boolean> {
-  const { port } = host.device;
-  const listener = Number(execFileSync("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }));
-  const process = (await listProcesses()).find(row => row.pid === listener);
-  const base = await host.eval(() => (window as unknown as { app: { vault: { adapter: { basePath: string } } } }).app.vault.adapter.basePath);
-  return listener === host.pid && process !== undefined && ownsProcess(process.command, userdata) && base === vault;
-}
-
-async function request<T>(host: Host, body: object): Promise<T> {
-  const answer = await pluginRequest(host, "orbit-identity", body);
-  if (!answer.ok) throw new Error(`the app refused ${JSON.stringify(body)}: ${answer.error}`);
-  return answer.value as T;
-}
-
-const threads = async (host: Host) =>
-  (await request<{ threads: Thread[] }>(host, { operation: "comment.threads", state: "all", document: "any" })).threads;
-
-const wordsInPane = (host: Host) =>
-  host.eval(() =>
-    [...document.querySelectorAll<HTMLElement>('.workspace-leaf-content[data-type="orbit-comments-sidebar"] .orbit-discussion-comment')]
-      .filter(row => row.getClientRects().length > 0)
-      .map(row => row.querySelector(".orbit-discussion-text")?.textContent?.trim() ?? "")
-  );
-
-async function look(host: Host): Promise<Look> {
-  const found = await threads(host);
-  const comments = found.flatMap(thread =>
-    thread.comments.map(({ id, parentId, author, body }) => ({ id, parent: parentId, author, words: body }))
-  );
-  const settled = async () => ((await wordsInPane(host)).length === comments.length ? true : null);
-  await pollUntil(settled, { tries: 20, waitMs: 500 });
-  return { threads: found.length, comments, shown: await wordsInPane(host) };
-}
-
-async function pull(host: Host, comments: number): Promise<Look> {
-  await resumeSync(host);
-  await pollUntil(async () => {
-    await syncNow(host);
-    await request(host, { operation: "workspace.scan" });
-    return (await threads(host)).flatMap(thread => thread.comments).length >= comments;
-  });
-  await git(vault, ["ls-remote", "--exit-code", "origin", "collab"], home);
-  return look(host);
-}
-
-async function ask(host: Host, seed: NonNullable<Order["seed"]>) {
-  const remote = seed.host + (await hear("ready"));
-  await git(seed.repository, ["-c", `core.sshCommand=${ssh}`, "push", "-q", remote, "collab"], home);
-  say("ready");
-  const tree = await clone(remote);
-  await start(host);
-  const before = await look(host);
-  await hear("ready");
-  await request(host, { operation: "comment.post", path: note, selector: { quote: passage }, text: order.words, agent });
-  await syncNow(host);
-  await pauseSync(host);
-  say("posted");
-  await hear("answered");
-  const question = await look(host);
-  const answer = await pull(host, 2);
-  return { tree, looks: { before, question, answer } };
-}
-
-async function reply(host: Host) {
-  const remote = join(folder, "shared.git");
-  await git(folder, ["init", "-q", "--bare", "-b", "collab", remote], home);
-  say("ready", remote);
-  await hear("ready");
-  const tree = await clone(remote);
-  await start(host);
-  await pauseSync(host);
-  say("ready");
-  await hear("posted");
-  const before = await look(host);
-  const question = await pull(host, 1);
-  const [thread] = await threads(host);
-  if (thread) {
-    const { id: threadId, heads: expectedHeads } = await request<Thread>(host, { operation: "comment.thread", id: thread.id });
-    await request(host, { operation: "comment.reply", threadId, expectedHeads, text: order.words, agent });
+  let remote: string;
+  let useSsh = false;
+  if (order.seed) {
+    const remotePath = await hear(entry.journey, "repo");
+    useSsh = order.seed.host.length > 0;
+    remote = order.seed.host + remotePath;
+    const pushArgs = useSsh
+      ? ["-c", `core.sshCommand=${ssh}`, "push", "-q", remote, "collab"]
+      : ["push", "-q", remote, "collab"];
+    await git(order.seed.repository, pushArgs, home);
+    say(entry.journey, "seeded");
+  } else {
+    remote = join(folder, "shared.git");
+    await git(folder, ["init", "-q", "--bare", "-b", "collab", remote], home);
+    say(entry.journey, "repo", remote);
+    await hear(entry.journey, "seeded");
   }
-  const answer = await look(host);
-  await syncNow(host);
-  say("answered");
-  await hear("done");
-  return { tree, looks: { before, question, answer } };
-}
 
-async function handIn(host: Host, tree: string, looks: Record<Moment, Look>) {
-  const { run, side } = order;
-  const report: Report = {
-    run, pair: pair ?? "", side, seed: tree, person: (await actor(host)) ?? "", machine: machineTag(run), ownApp: await ownsApp(host), looks
+  let cloneRemote = remote;
+  let localRemote: { link: string; target: string } | undefined;
+  if (order.adapter === "orbit") {
+    if (useSsh) {
+      await writeFile(join(home, ".gitconfig"), `[core]\n\tsshCommand = ${ssh}\n`);
+    } else {
+      const link = join(folder, "remote-link.git");
+      await symlink(remote, link);
+      cloneRemote = link;
+      localRemote = { link, target: remote };
+    }
+  }
+  const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
+  const adapter = createAdapter(order.adapter, {
+    login: order.login,
+    home,
+    vault,
+    userdata,
+    logFile: join(folder, "obsidian.log"),
+    log: line => console.error(line),
+    useSsh,
+    ...(useSsh ? { sshCommand: ssh } : {}),
+    ...(localRemote ? { localRemote } : {}),
+  });
+
+  const looks: Record<string, Look> = {};
+  const checks: ReportChecks = {};
+  let rememberedRevision = "";
+  let rememberedRemote = "";
+  let allGone = true;
+  let allPortsClosed = true;
+
+  const execute = async (step: Step) => {
+    switch (step.do) {
+      case "say":
+        say(entry.journey, step.cue);
+        return;
+      case "hear":
+        await hear(entry.journey, step.cue);
+        return;
+      case "look":
+        looks[step.moment] = await adapter.look(spec.note);
+        return;
+      case "pause":
+        await adapter.pauseSync();
+        return;
+      case "resume":
+        await adapter.resumeSync();
+        return;
+      case "sync":
+        await adapter.syncOnce();
+        return;
+      case "pull":
+        await adapter.pull({ note: step.goal.vaultWide ? "" : spec.note, goal: step.goal, rememberedRevision });
+        return;
+      case "cutoff":
+        checks.cutOffReachedRemote = await adapter.cutOff();
+        return;
+      case "reconnect":
+        await adapter.reconnect();
+        return;
+      case "edit": {
+        const text = entry.words.note;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned note text`);
+        await adapter.editNote(spec.note, step.anchor, text);
+        return;
+      }
+      case "comment": {
+        const text = entry.words.comment;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned comment text`);
+        await adapter.postComment(spec.note, step.anchor, text);
+        return;
+      }
+      case "reply": {
+        const text = entry.words.comment;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned reply text`);
+        await adapter.replyComment(text);
+        return;
+      }
+      case "rememberRevision":
+        rememberedRevision = await adapter.revision();
+        return;
+      case "rememberRemote":
+        rememberedRemote = await adapter.remoteTip();
+        return;
+      case "quit": {
+        const closed = await adapter.quit();
+        allGone = allGone && closed.gone;
+        allPortsClosed = allPortsClosed && closed.portClosed;
+        return;
+      }
+      case "checkRemoteUnchanged": {
+        const nowTip = await adapter.remoteTip();
+        checks.remoteUnchangedBeforeReopen = Boolean(rememberedRemote) && nowTip === rememberedRemote;
+        return;
+      }
+      case "reopen":
+        await adapter.reopen({ openNote: spec.note, openQuote: spec.openQuote });
+        return;
+      case "waitAutoSync":
+        await adapter.waitAutoSync();
+        return;
+      case "appendNote":
+        await adapter.appendNote(step.path, step.text);
+        return;
+      case "createNote":
+        await adapter.createNote(step.path, step.content);
+        return;
+      case "renameNote":
+        await adapter.renameNote(step.from, step.to);
+        return;
+      case "moveFolder":
+        await adapter.moveFolder(step.from, step.to);
+        return;
+      case "deleteNote":
+        await adapter.deleteNote(step.path);
+        return;
+      case "createTask":
+        await adapter.createTask(step.title);
+        return;
+      case "createDecision":
+        await adapter.createDecision(step.question, step.options);
+        return;
+      case "commentText":
+        await adapter.postComment(step.note, step.anchor, step.text);
+        return;
+      case "markLidClosed":
+        if (step.side === "here") checks.hereLidClosed = true;
+        else checks.miniLidClosed = true;
+        return;
+      case "lookVault":
+        looks[step.moment] = await adapter.lookVault(step.readPaths);
+        return;
+    }
   };
-  console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
+
+  try {
+    await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+    if (order.seed) {
+      say(entry.journey, "started");
+      await hear(entry.journey, "started");
+    } else {
+      await hear(entry.journey, "started");
+      await adapter.syncOnce();
+      say(entry.journey, "started");
+    }
+    const steps = spec.buildSteps ? spec.buildSteps(entry)[order.side] : spec.steps[order.side];
+    for (const step of steps) {
+      await execute(step);
+    }
+    const gaps = adapter.unproven();
+    const report: Report = {
+      run: order.run,
+      pair: pair ?? "",
+      journey: entry.journey,
+      side: order.side,
+      seed: tree,
+      person: await adapter.person(),
+      machine: machineTag(order.run),
+      ownApp: await adapter.ownsApp(),
+      adapter: order.adapter,
+      ...(entry.orderSeed ? { orderSeed: entry.orderSeed } : {}),
+      looks,
+      ...(Object.keys(checks).length ? { checks } : {}),
+      ...(gaps.length ? { unproven: gaps } : {}),
+    };
+    console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
+    if (order.seed) {
+      say(entry.journey, "done");
+    } else {
+      await hear(entry.journey, "done");
+    }
+  } finally {
+    const left = await adapter.quit();
+    allGone = allGone && left.gone;
+    allPortsClosed = allPortsClosed && left.portClosed;
+  }
+  return { gone: allGone, portClosed: allPortsClosed };
 }
 
-await mkdir(home);
-await writeFile(join(home, ".gitconfig"), "");
-const device = { name: order.login, home, userdata, vault, port: await freePort(), log: join(folder, "obsidian.log") };
-const host = new Host(device, { log: line => console.error(line) });
-let left;
+let pidsGone = true;
+let portsClosed = true;
 try {
-  const { tree, looks } = order.seed ? await ask(host, order.seed) : await reply(host);
-  await handIn(host, tree, looks);
+  for (const entry of order.journeys) {
+    const res = await runJourney(entry);
+    pidsGone = pidsGone && res.gone;
+    portsClosed = portsClosed && res.portClosed;
+  }
 } catch (error) {
   console.error(`${order.login}: ${error instanceof Error ? error.stack : error}`);
   process.exitCode = 1;
 } finally {
-  left = await host.quit();
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  send({ kind: "cleanup", ok: !existsSync(root), pidsGone, portsClosed });
+  process.stdin.destroy();
 }
-if (order.seed && !process.exitCode) say("done");
-await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-send({ kind: "cleanup", ok: !existsSync(folder), pidsGone: left.gone, portsClosed: left.portClosed });
-process.stdin.destroy();

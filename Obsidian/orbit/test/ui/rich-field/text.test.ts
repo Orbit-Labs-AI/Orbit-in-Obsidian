@@ -148,7 +148,7 @@ test("Writing serializes saves so a slow put never resurrects a forgotten draft 
   assert.equal(writing.kept, "nothing");
 });
 
-test("B2.7: closing a dialog with unresolved conflict or failed save never auto-sends behind the user's back", async () => {
+test("B2.7: closing a dialog with unresolved conflict or failed save never auto-sends behind the user's back", { tags: ["editor.edit-in-place", "editor.join-changes"] }, async () => {
   const { store, map } = makeMemoryStore();
   const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };

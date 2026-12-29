@@ -12,7 +12,7 @@ function counts(): Work {
   return { blocks: 0, characters: 0, steps: 0 }
 }
 
-const empty: InlineContent = { parts: [], literals: [], plain: "" }
+const empty: InlineContent = { parts: [], literals: [], plain: "", shown: [] }
 const literal = new Set(["code", "formula", "comment", "properties", "html", "linkDefinition"])
 
 class Snapshot implements MarkdownTree {
@@ -188,15 +188,17 @@ class Snapshot implements MarkdownTree {
     const { from, to } = this.locate(block)
     let parsed = empty
     if (literal.has(block.kind)) {
-      let plain = ""
+      let plain = "",
+        first = from
       if (block.kind === "code" || block.kind === "formula") {
         plain = this.source(block)
         if (block.kind === "code" && block.fence) {
           const lines = plain.split(/\r\n?|\n/)
           plain = lines.slice(1, block.closed ? -1 : undefined).join("\n")
+          first = Math.min(to, from + lines[0]!.length + 1)
         }
       }
-      parsed = { parts: [], literals: [{ from, to }], plain }
+      parsed = { parts: [], literals: [{ from, to }], plain, shown: plain ? [{ from: first, to }] : [] }
     } else if (
       block.kind === "paragraph" ||
       block.kind === "cell" ||
@@ -218,6 +220,9 @@ class Snapshot implements MarkdownTree {
   }
   literals(block: Block) {
     return this.inside(block).literals
+  }
+  shown(block: Block) {
+    return this.inside(block).shown
   }
 
   plainText(block: Block): string {

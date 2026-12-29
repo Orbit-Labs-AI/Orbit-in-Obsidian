@@ -6,6 +6,7 @@ import { Table } from "../../../src/kernel/store/table.ts";
 
 const { history } = await import(process.env.ORBIT_JUDGE);
 const start = Number(process.env.ORBIT_SEED), count = Number(process.env.ORBIT_HISTORIES);
+const personal = process.env.ORBIT_STORE_LOG === "private";
 const word = maybe(text(120));
 const of = collection({
   id: "judge.records", key: { id: text(100) }, feature: "judge.records",
@@ -15,6 +16,7 @@ const of = collection({
 
 function show(table, id) {
   const row = table.rows.get(id), shown = table.get(id) ?? table.deleted(id), questions = shown.$.open;
+  assert.equal(shown.$.private, personal);
   const paths = {};
   for (const path of [...row.heads.keys()].filter(p => p !== "$gone").sort()) {
     const [field, member] = path.split("/");
@@ -36,6 +38,7 @@ for (let seed = start; seed < start + count; seed++) {
       devices.set(device, { order, table: new Table(of, order), log: [] });
     }
     const actual = devices.get(device), { order, log } = actual;
+    if (personal) order.notePrivate(one);
     const ready = order.take({ act: one.act, n: one.n, by: { person: one.person, agent: one.agent }, at: "then", device: device.label,
       do: one.do.map(c => ({ ...c, in: of.id })), skips: one.skips, req: one.req, sum: one.req });
     if (device.waiting.size !== order.blocked.size || device.lines.size !== log.length + ready.length) throw new Error("waiting: seed " + seed + " after " + one.act);

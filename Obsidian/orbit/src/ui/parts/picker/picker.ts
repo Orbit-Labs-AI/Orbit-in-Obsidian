@@ -6,6 +6,8 @@ import { Icon } from "../../icon.ts";
 import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
+import type { PickerDraft } from "./draft.ts";
+import type { CloseSlip } from "../popover/popover.ts";
 import { Button } from "../button/button.ts";
 import { FilterChip } from "../filter-chip/filter-chip.ts";
 import { PersonMark } from "../person-mark/person-mark.ts";
@@ -15,7 +17,8 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { createMatchIndex, foldText, type MatchEntry, type MatchIndex } from "../../../shared/match/index.ts";
 
 const SEARCH_ABOVE = 8;
-const MAX_ROWS = 150;
+export const MAX_ROWS = 150;
+export type Matches = { readonly rows: readonly PickerOption[]; readonly total: number; readonly capped: boolean };
 const ROW_ESTIMATE_PX = 42;
 const BUFFER_ROWS = 6;
 const MAX_RECENT = 5;
@@ -90,19 +93,28 @@ type ListProps = {
   readonly workspace: "team" | "personal";
   readonly wakeableOnly: boolean;
   readonly multiple: boolean;
-  readonly selectedIds: () => readonly string[];
+  readonly about?: Words | undefined;
+  readonly results?: () => Matches;
+  readonly empty?: Words;
   readonly query: State<string>;
   readonly showSearch: boolean;
   readonly inline: boolean;
   readonly recentKey?: string | undefined;
   readonly index?: MatchIndex<PickerOption> | undefined;
   readonly thinking?: State<string> | undefined;
-  /** With the press or the key itself: an operation that only a person may start looks at it. */
+  readonly onClose: ((reason?: "done" | "closed" | "escape") => void) & Pick<CloseSlip, "hold">;
+  readonly onBackspaceEmpty?: (() => void) | undefined;
+} & ({
+  readonly draft: PickerDraft;
+  readonly onCreate?: never;
+  readonly onSelect?: never;
+  readonly selectedIds?: never;
+} | {
+  readonly draft?: never;
+  readonly selectedIds: () => readonly string[];
   readonly onCreate?: ((query: string, event: Event) => PickerOption | string | void) | undefined;
   readonly onSelect: (option: PickerOption, event: Event) => void;
-  readonly onClose: (reason?: "done" | "closed" | "escape") => void;
-  readonly onBackspaceEmpty?: (() => void) | undefined;
-};
+});
 
 export const PickerList = component({
   id: "picker-list",
@@ -117,6 +129,7 @@ export const PickerList = component({
     create: ["创建“{query}”", "Create “{query}”"],
     more: ["显示前 {shown} 项（共 {total} 项），继续输入以缩小范围", "Showing {shown} of {total}; keep typing to narrow"],
     done: ["完成", "Done"],
+    cancel: ["取消", "Cancel"],
     thinking: ["思考深度", "Thinking level"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
@@ -131,7 +144,18 @@ export const PickerList = component({
   const activeId = state<string | null>(null);
   const scrollTop = state(0);
   const viewHeight = state(280);
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
+
+  const { draft, onClose: close } = ui.props.peek().spec;
+  const finish = async (event: Event) => {
+    if ((!draft || await draft.finish(event)) && !ui.life.ended) ui.props.peek().spec.onClose("done");
+  };
+  if (draft && close.hold) ui.life.own(close.hold((_go, why, event) => {
+    if (draft.busy.peek()) return true;
+    if (why !== "outside" || !event || !ui.props.peek().spec.multiple) return false;
+    void finish(event).catch(error => ui.ground.report(error));
+    return true;
+  }));
 
   const allOptions = derived(() => {
     const { options, kind, workspace, wakeableOnly } = ui.props.value.spec;
@@ -162,7 +186,8 @@ export const PickerList = component({
   });
 
   const matched = derived(() => {
-    const { query, recentKey } = ui.props.value.spec;
+    const { query, recentKey, results } = ui.props.value.spec;
+    if (results) return results();
     const q = query.value;
     const opts = allOptions.value;
     const byId = new Map(opts.map(o => [o.id, o]));
@@ -193,7 +218,13 @@ export const PickerList = component({
 
   const pickOption = (option: PickerOption, event: Event) => {
     if (effectiveRefused(option)) return;
-    const { onSelect, recentKey, multiple, onClose } = ui.props.peek().spec;
+    const { onSelect, recentKey, multiple, onClose, draft } = ui.props.peek().spec;
+    if (draft) {
+      if (draft.busy.peek()) return;
+      draft.pick(option.id);
+      if (!multiple) void finish(event).catch(error => ui.ground.report(error));
+      return;
+    }
     writeRecent(ui.host.keep, recentKey, option.id);
     onSelect(option, event);
     if (!multiple) onClose("done");
@@ -257,7 +288,7 @@ export const PickerList = component({
     const target = event.target as Node | null;
     const fromList = target === inputRef.current || Boolean(target && listRef.current?.contains(target));
     if (key === "Escape") {
-      if (!inline && query.peek() && fromList) {
+      if (!draft && !inline && query.peek() && fromList) {
         event.preventDefault();
         event.stopPropagation();
         query.value = "";
@@ -267,7 +298,7 @@ export const PickerList = component({
       }
       event.preventDefault();
       event.stopPropagation();
-      onClose("escape");
+      if (!draft?.busy.peek()) onClose("escape");
       return;
     }
     if (!fromList) return;
@@ -308,7 +339,7 @@ export const PickerList = component({
   claimKeys(ui.ground, ui.life, event => {
     if (event.key !== "Escape" || composing(event)) return false;
     const { inline, query } = ui.props.peek().spec;
-    if (inline || !query.peek()) return false;
+    if (draft || inline || !query.peek()) return false;
     const active = ui.ground.win.peek().document.activeElement;
     if (active && (active === inputRef.current || listRef.current?.contains(active))) {
       query.value = "";
@@ -330,7 +361,8 @@ export const PickerList = component({
   return ({ spec }) => {
     const { label, multiple, selectedIds, query, showSearch, inline, thinking, onClose } = spec;
     const { rows, total, capped } = matched.value;
-    const selected = new Set(selectedIds());
+    const selected = selectedIds ? new Set(selectedIds()) : undefined;
+    const chosen = (id: string) => draft?.chosen(id) ?? selected!.has(id);
     const showBox = !inline && (showSearch || allOptions.value.length > SEARCH_ABOVE);
     const createAllowed = canCreate.value;
     const curId = activeId.value && (activeId.value === "__create__" ? createAllowed : rows.some(r => r.id === activeId.value))
@@ -348,13 +380,14 @@ export const PickerList = component({
     const padTop = virtual ? startIdx * ROW_ESTIMATE_PX : 0;
     const padBottom = virtual ? Math.max(0, (rows.length - endIdx) * ROW_ESTIMATE_PX) : 0;
 
-    const activeOption = rows.find(r => r.id === curId) ?? rows.find(r => selected.has(r.id));
+    const activeOption = rows.find(r => r.id === curId) ?? rows.find(r => chosen(r.id));
     const thinkingLevels = activeOption?.thinkingLevels;
 
     let lastGroup: string | null = virtual && startIdx > 0 && rows[startIdx - 1]?.group ? ui.say(rows[startIdx - 1]!.group!) : null;
 
-    return createElement("div", { ...ui.at(undefined, { inline }), onKeyDown },
+    return createElement("div", { ...ui.at(undefined, { inline, staged: Boolean(draft) }), onKeyDown },
       createElement("span", { class: "orbit", id: ui.id("list-label"), "data-unseen": "" }, ui.say(label)),
+      spec.about && createElement("p", ui.at("more"), ui.say(spec.about)),
       showBox && createElement("div", ui.at("search-wrap"),
         createElement(Icon, { name: "search" }),
         createElement("input", {
@@ -405,7 +438,7 @@ export const PickerList = component({
       padTop > 0 && createElement("div", { class: "orbit", style: { blockSize: `${padTop}px` }, "aria-hidden": "true" }),
       slice.map(option => {
         const refused = effectiveRefused(option);
-        const isChosen = selected.has(option.id);
+        const isChosen = chosen(option.id), blocked = refused ?? draft?.limit(option.id);
         const isActive = curId === option.id;
         const optDomId = optIdOf(option.id);
         const grp = option.group ? ui.say(option.group) : null;
@@ -415,17 +448,17 @@ export const PickerList = component({
         return [
           showGrp && createElement("div", { ...ui.at("group"), key: `g:${grp}`, role: "presentation" }, grp),
           createElement("div", {
-            ...ui.at("option", { on: isActive, chosen: isChosen, refused: Boolean(refused) }),
+            ...ui.at("option", { on: isActive, chosen: isChosen, refused: Boolean(blocked) }),
             key: option.id,
             id: optDomId,
             "data-opt": option.id,
             role: "option",
             "aria-selected": isChosen,
-            "aria-disabled": refused ? true : undefined,
+            "aria-disabled": blocked ? true : undefined,
             "aria-describedby": refused ? `${optDomId}-why` : undefined,
             onPointerMove: (event: PointerEvent) => { if (event.pointerType === "mouse" && activeId.peek() !== option.id) activeId.value = option.id; },
             onMouseDown: inline ? (event: MouseEvent) => { event.preventDefault(); } : undefined,
-            onClick: (event: Event) => pickOption(option, event),
+            onClick: (event: Event) => { if (!blocked) pickOption(option, event); },
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
@@ -452,12 +485,14 @@ export const PickerList = component({
       },
       createElement("span", ui.at("tick"), createElement(Icon, { name: "plus" })),
       createElement("span", ui.at("body"), createElement("span", ui.at("title"), ui.say(fill(ui.words("create"), { query: query.value.trim() }))))),
-      rows.length === 0 && !createAllowed && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say("empty"))),
+      rows.length === 0 && !createAllowed && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say(spec.empty ?? "empty"))),
       capped && createElement("p", ui.at("more"), ui.say(fill(ui.words("more"), { shown: rows.length, total }))),
       thinking && thinkingLevels && thinkingLevels.length > 0 && createElement("div", ui.at("thinking"),
         createElement(Segmented, { label: ui.words("thinking"), options: thinkingLevels, value: thinking })),
+      draft?.error.value && createElement("p", { ...ui.at("refused"), role: "alert" }, ui.say(draft.error.value)),
       multiple && !inline && createElement("div", ui.at("foot"),
-        createElement(Button, { label: ui.words("done"), tone: "main", onPress: () => onClose("done") })));
+        draft && createElement(Button, { label: ui.words("cancel"), onPress: () => { if (!draft.busy.peek()) onClose("closed"); } }),
+        createElement(Button, { label: ui.words("done"), tone: "main", onPress: ({ event }) => finish(event) })));
   };
 });
 

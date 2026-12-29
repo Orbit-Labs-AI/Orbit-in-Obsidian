@@ -6,7 +6,7 @@
 {"old":"work/project.default-binding","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
 {"old":"work/project.follow-folder","to":"project.follow-folder"}
 {"old":"work/project.fresh-table","to":"project.fresh-table"}
-{"old":"work/project.invalid-file","why":"Every project is a record of its own, so a damaged one affects only itself."}
+{"old":"work/project.invalid-file","to":"project.binding","why":"Isolate damaged bindings and retain the explanation instead of disabling unrelated projects."}
 {"old":"work/project.open-from-folder","to":"project.open-from-folder","why":"The split explorer and the projects each had lines of their own in the same menu."}
 {"old":"work/project.ops","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
 {"old":"work/project.safe-folders","to":"project.safe-folders"}

@@ -5,11 +5,11 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, win32 } from "node:path";
 import { promisify } from "node:util";
 import { assertIsolated, prepareProfile } from "../../../orbit-collab-core/e2e/env.mjs";
-import { Host, onInterrupt, profileProcesses, type ProcessRow, type QuitReport } from "../../../orbit-collab-core/e2e/host.mjs";
-import { buildPlugin } from "../../scripts/build.ts";
+import { Host, onInterrupt, profileProcesses, stopProcess, type ProcessRow, type QuitReport } from "../../../orbit-collab-core/e2e/host.mjs";
+import { buildPlugin, writePlugin } from "../../scripts/build.ts";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -181,8 +181,8 @@ export function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
@@ -351,17 +351,50 @@ export async function verifyInstalledBuild(pluginDir: string, expectedFiles: Map
   return { manifest, files };
 }
 
+export function resolveNpmInvocation(
+  args: readonly string[],
+  options: {
+    platform?: NodeJS.Platform;
+    execPath?: string;
+    env?: NodeJS.ProcessEnv;
+    hasFile?: (file: string) => boolean;
+  } = {},
+): { command: string; args: string[] } {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") return { command: "npm", args: [...args] };
+  const execPath = options.execPath ?? process.execPath;
+  const env = options.env ?? process.env;
+  const hasFile = options.hasFile ?? existsSync;
+  const fromEnv = env["npm_execpath"]?.trim();
+  if (fromEnv && /\.[cm]?js$/i.test(fromEnv) && hasFile(fromEnv)) {
+    return { command: execPath, args: [fromEnv, ...args] };
+  }
+  const bundled = win32.join(win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  if (hasFile(bundled)) {
+    return { command: execPath, args: [bundled, ...args] };
+  }
+  throw new Error("Could not locate npm-cli.js beside " + execPath + " on Windows");
+}
+
 export async function installProductionBuild(pluginDir: string, timeoutMs: number): Promise<BuildRecord> {
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  await execFileAsync(npmBin, ["run", "build", "--", "--out", pluginDir], {
-    cwd: repoRoot,
-    timeout: Math.max(5_000, Math.min(60_000, timeoutMs)),
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  const expectedFiles = await buildPlugin(packageRoot);
+  const shared = process.env.ORBIT_APP_BUILD;
+  let expectedFiles: Map<string, Buffer>;
+  if (shared) {
+    expectedFiles = new Map();
+    for (const file of await readdir(shared)) expectedFiles.set(file, await readFile(join(shared, file)));
+    writePlugin(pluginDir, expectedFiles);
+  } else {
+    const npm = resolveNpmInvocation(["run", "build", "--", "--out", pluginDir]);
+    await execFileAsync(npm.command, npm.args, {
+      cwd: repoRoot,
+      timeout: Math.max(5_000, Math.min(60_000, timeoutMs)),
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    expectedFiles = await buildPlugin(packageRoot);
+  }
   const verified = await verifyInstalledBuild(pluginDir, expectedFiles);
   return {
-    command: "npm run build -- --out <vault>/.obsidian/plugins/orbit",
+    command: shared ? "npm run test:apps" : "npm run build -- --out <vault>/.obsidian/plugins/orbit",
     gitRef: await currentGitRef(),
     manifest: verified.manifest,
     files: verified.files,
@@ -372,14 +405,14 @@ async function terminateOwnedPids(pids: Set<number>, waitMs: number): Promise<bo
   const liveNow = () => [...pids].filter(isPidAlive);
   if (liveNow().length === 0) return true;
   for (const pid of liveNow()) {
-    try { process.kill(pid, "SIGTERM"); } catch {}
+    await stopProcess(pid, { force: false, tree: true });
   }
   for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
   }
   if (liveNow().length > 0) {
     for (const pid of liveNow()) {
-      try { process.kill(pid, "SIGKILL"); } catch {}
+      await stopProcess(pid, { force: true, tree: true });
     }
     for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
       await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
@@ -547,16 +580,21 @@ export class OrbitAppSession {
     const record = Buffer.concat([Buffer.from(key), Buffer.from([value.length + 1, 1]), Buffer.from(value, "latin1")]);
     const folder = join(this.userdata, "Local Storage", "leveldb");
     for (const end = Date.now() + Math.min(storageWaitMs, this.assertWithinDeadline("stored " + key)); Date.now() < end;) {
-      for (const name of await readdir(folder)) {
-        if (name.endsWith(".log") && (await readFile(join(folder, name))).includes(record)) return;
-      }
+      try {
+        for (const name of await readdir(folder)) {
+          if (!(name.endsWith(".log") || name.endsWith(".ldb"))) continue;
+          try {
+            if ((await readFile(join(folder, name))).includes(record)) return;
+          } catch {}
+        }
+      } catch {}
       await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
     }
     throw new Error("Obsidian did not write " + key + " to its profile");
   }
 
   async crash(): Promise<QuitProof> {
-    process.kill(this.host.pid, "SIGKILL");
+    await stopProcess(this.host.pid, { force: true, tree: true });
     return await this.quit();
   }
 
@@ -712,7 +750,7 @@ export class OrbitAppSession {
       && (await profileProcesses(this.userdata)).length === 0;
     const allPortsClosed = this.#quits.every(item => item.portClosed);
     if (!this.#dirRemoved && allPidsGone) {
-      await rm(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      await rm(this.root, { recursive: true, force: true, maxRetries: 25, retryDelay: 250 });
       this.#dirRemoved = true;
     }
     const dirGone = !existsSync(this.root);

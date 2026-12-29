@@ -3,33 +3,28 @@ import type {
   ExportNoteRef,
   ExportRenderLifetime,
   PdfDesktopBackend,
+  PdfRenderHost,
   PdfPrintOptions,
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
   BASE_CSS,
-  CJK_RE,
-  ICONS,
   MATH_SEL,
   PENDING,
-  PRINTED_LINE_PX,
   PX,
   SCAFFOLD,
-  cjkFallbackFonts,
   computeGeometry,
-  fitZoom,
-  fontList,
   loadLinkedStyles,
-  mm,
-  normH,
   num,
   parsePageRange,
   sheetCss,
-  tplContent,
   type PageGeometry,
 } from "./layout.ts";
+import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
+import { applyPageLinks, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -42,46 +37,17 @@ export interface RenderedPageInput {
   readonly extraCss?: string | undefined;
 }
 
-export interface PdfEngineHost {
-  readonly isMacOS: boolean;
+export interface PdfEngineHost extends PdfRenderHost {
   readonly cssCache: Map<string, string | null>;
   getCssVersion(): number;
-  desktop(): Promise<PdfDesktopBackend | null>;
-  getVaultName(): string;
-  getVaultConfig(key: string): unknown;
-  readNoteMarkdown(note: ExportNoteRef): Promise<string>;
-  getOpenNoteWidth(notePath: string): number | null;
-  createRenderLifetime(): ExportRenderLifetime;
-  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
-  finishRenderMath(): Promise<void>;
-  parseFrontmatter(markdown: string): Record<string, unknown> | null;
-  parseLinktext(linktext: string): { path: string; subpath: string };
-  resolveLink(linkpath: string, sourcePath: string): string | null;
-  getPropertyType(key: string, value: unknown): { type: string; icon?: string } | null;
-  setIcon(el: HTMLElement, icon: string): void;
-  formatDateNow(): { date: string; time: string };
-  isAppDarkTheme(): boolean;
   t: TranslateFn;
 }
 
-interface RenderedDocEntry {
-  readonly file: ExportNoteRef;
-  readonly idx: number;
-  readonly el: HTMLElement;
-  readonly viewEl: HTMLElement;
-  readonly sz: HTMLElement;
-}
-
-interface LinkTargetInfo {
-  path: string;
-  sub: string;
-  anc: string;
-  elsewhere: boolean;
-}
-
-interface FontPatch {
-  readonly node: HTMLElement;
-  readonly prev: string;
+export interface PreparedPage {
+  readonly title: string;
+  readonly document: Document;
+  readonly root: HTMLElement;
+  readonly geometry: PageGeometry;
 }
 
 interface WindowWithEnhance extends Window {
@@ -106,7 +72,6 @@ export class PrintDocument {
   readonly files: readonly ExportNoteRef[];
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
-  readonly markdownOverride: Map<string, string> | null = null;
   private readonly lifetime: ExportRenderLifetime;
   private handle: PrintWindowHandle | null = null;
   private desktop: PdfDesktopBackend | null = null;
@@ -121,8 +86,7 @@ export class PrintDocument {
   private sk: string | null = null;
   geom: PageGeometry | null = null;
   docs: RenderedDocEntry[] = [];
-  links: HTMLAnchorElement[] = [];
-  linkInfo: WeakMap<HTMLAnchorElement, LinkTargetInfo> = new WeakMap();
+  private links: PageLink[] = [];
   callouts: HTMLElement[] = [];
   private patches: FontPatch[] = [];
   private baseFont = "sans-serif";
@@ -369,10 +333,8 @@ export class PrintDocument {
     this.docs.push(entry);
   }
 
-  async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = this.markdownOverride?.has(file.path)
-      ? this.markdownOverride.get(file.path)!
-      : await this.host.readNoteMarkdown(file);
+  private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
+    const md = await this.host.readNoteMarkdown(file);
     if (this.dead()) return;
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
@@ -384,61 +346,8 @@ export class PrintDocument {
   }
 
   buildProps(hdr: HTMLElement, fm: Record<string, unknown>): void {
-    const keys = Object.keys(fm).filter(key => key !== "position");
-    if (!keys.length) return;
-    const mk = <K extends keyof HTMLElementTagNameMap = "div">(
-      parent: HTMLElement,
-      suffix: string,
-      tag?: K,
-      attrs?: Record<string, string>,
-    ): HTMLElementTagNameMap[K] => this.el(parent, (tag ?? "div") as K, "metadata-" + suffix, attrs);
-    const box = mk(hdr, "container pp", "div", { "data-property-count": String(keys.length) });
-    mk(mk(box, "properties-heading"), "properties-title").textContent = this.host.t("Properties");
-    const list = mk(mk(box, "content"), "properties");
-    for (const key of keys) {
-      const value = fm[key];
-      const info = this.host.getPropertyType(key, value);
-      let type = info?.type || "";
-      const icon = info?.icon || "";
-      if (!type) {
-        type = key === "tags" || key === "aliases"
-          ? key
-          : Array.isArray(value)
-            ? "multitext"
-            : typeof value === "boolean"
-              ? "checkbox"
-              : typeof value === "number"
-                ? "number"
-                : "text";
-      }
-      const row = mk(list, "property", "div", { "data-property-key": key, "data-property-type": type });
-      const keyEl = mk(row, "property-key");
-      const valEl = mk(row, "property-value", "div", { "data-property-type": type });
-      this.host.setIcon(mk(keyEl, "property-icon", "span"), icon || "lucide-" + (ICONS[type] || "text"));
-      mk(keyEl, "property-key-input", "input", { type: "text", value: key, readonly: "" });
-      if (Array.isArray(value)) {
-        const pills = this.el(valEl, "div", "multi-select-container");
-        for (const item of value) {
-          this.propText(this.el(this.el(pills, "div", "multi-select-pill"), "div", "multi-select-pill-content"), item);
-        }
-      } else if (typeof value === "boolean") {
-        mk(valEl, "input-checkbox", "input", value ? { type: "checkbox", checked: "" } : { type: "checkbox" });
-      } else {
-        this.propText(mk(valEl, "input-longtext"), value);
-      }
-    }
-  }
-
-  private propText(parent: HTMLElement, value: unknown): void {
-    const text = value && typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
-    const link = /^\s*\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]\s*$/.exec(text);
-    if (link?.[1]) {
-      this.el(parent, "a", "internal-link", { "data-href": link[1].trim() }).textContent = (link[2] || link[1]).trim();
-    } else if (/^https?:\/\/\S+$/i.test(text)) {
-      this.el(parent, "a", "external-link", { href: text }).textContent = text;
-    } else {
-      parent.textContent = text;
-    }
+    if (!this.doc) return;
+    renderPropertiesBlock(this.doc, hdr, fm, this.host);
   }
 
   async settle(): Promise<void> {
@@ -504,69 +413,13 @@ export class PrintDocument {
   }
 
   prepare(): void {
-    const anchors = new Map<string, { doc: string; hs: Map<string, string> }>();
     for (const entry of this.docs) {
-      const hs = new Map<string, string>();
-      let count = 0;
-      for (const heading of qsa(entry.sz, "h1,h2,h3,h4,h5,h6")) {
-        if (heading.closest(".markdown-embed,.internal-embed")) continue;
-        if (!heading.id) heading.id = "ph-" + entry.idx + "-" + count++;
-        const key = normH(ga(heading, "data-heading") || heading.textContent);
-        if (key && !hs.has(key)) hs.set(key, heading.id);
-      }
-      anchors.set(entry.file.path, { doc: entry.el.id, hs });
       const firstBlock = Array.from(entry.sz.children).find(
         child => !child.classList.contains("mod-ui") && !child.classList.contains("markdown-preview-pusher"),
       );
       firstBlock?.classList.add("pf");
     }
-
-    const split = (linktext: string) => this.host.parseLinktext(linktext);
-    const resolveTarget = (parsed: { path: string; subpath: string }, fromPath: string): string | null =>
-      parsed.path ? this.host.resolveLink(parsed.path, fromPath) : fromPath;
-    const embedOf = (node: Element): Element | null => node.parentElement?.closest(".markdown-embed[src]") ?? null;
-    const sourcePathOf = (node: Element, entry: RenderedDocEntry): string => {
-      const emb = embedOf(node);
-      if (!emb) return entry.file.path;
-      const from = sourcePathOf(emb, entry);
-      const src = ga(emb, "src") || "";
-      return resolveTarget(split(src), from) || from;
-    };
-
-    for (const entry of this.docs) {
-      for (const anchor of qsa<HTMLAnchorElement>(entry.sz, "a.internal-link")) {
-        const parsed = split(ga(anchor, "data-href") || ga(anchor, "href") || "");
-        const fromPath = sourcePathOf(anchor, entry);
-        const destPath = resolveTarget(parsed, fromPath);
-        const emb = embedOf(anchor);
-        const info: LinkTargetInfo = {
-          path: destPath || "",
-          sub: parsed.subpath || "",
-          anc: "",
-          elsewhere: Boolean(destPath) && destPath !== entry.file.path,
-        };
-        const known = destPath ? anchors.get(destPath) : undefined;
-        const headingKey = info.sub && !info.sub.startsWith("#^")
-          ? normH(info.sub.split("#").filter(Boolean).pop())
-          : "";
-        const near = headingKey && emb && destPath === fromPath
-          ? qsa(emb, "h1,h2,h3,h4,h5,h6").find(
-              h => embedOf(h) === emb && normH(ga(h, "data-heading") || h.textContent) === headingKey,
-            )
-          : null;
-        if (near) {
-          if (!near.id) near.id = "pe-" + this.links.length;
-          info.anc = near.id;
-          info.elsewhere = false;
-        } else if (known) {
-          info.anc = (headingKey && known.hs.get(headingKey)) || known.doc;
-        }
-        anchor.classList.toggle("is-unresolved", !destPath);
-        this.linkInfo.set(anchor, info);
-        this.links.push(anchor);
-      }
-    }
-
+    this.links = resolvePageLinks(this.docs, this.host);
     this.callouts = qsa(this.root!, ".callout.is-collapsed");
     sp(this.root!, "width", "700px", "important");
     this.root!.getBoundingClientRect();
@@ -593,10 +446,7 @@ export class PrintDocument {
   }
 
   vaultLinks(separate: boolean): number {
-    return this.links.filter(anchor => {
-      const info = this.linkInfo.get(anchor);
-      return Boolean(info?.path) && (separate ? info!.elsewhere : !info!.anc);
-    }).length;
+    return this.links.filter(link => link.path && (separate ? link.elsewhere : !link.fragment)).length;
   }
 
   async apply(settings: PdfSettings): Promise<void> {
@@ -655,49 +505,8 @@ export class PrintDocument {
         + (fontSize > 0 ? "body.pb{--font-text-size:" + clamp(fontSize, 6, 72) + "px!important}" : "");
     }
 
-    for (const patch of this.patches) {
-      if (patch.prev) sp(patch.node, "font-family", patch.prev);
-      else rp(patch.node, "font-family");
-    }
-    this.patches = [];
-
-    const cjk = cjkFallbackFonts(settings.cjkFont, this.host.isMacOS);
-    if (cjk) {
-      const marker = (cjk.split(",")[0] ?? "").replace(/["']/g, "").trim().toLowerCase();
-      const hasMarker = (val: string) => val.toLowerCase().includes(marker);
-      const bodyStyle = cs(doc.body);
-      const varsCss = ["--font-text", "--font-interface", "--font-monospace", "--font-mermaid"]
-        .map(key => {
-          const val = bodyStyle.getPropertyValue(key).trim();
-          return val && !hasMarker(val) ? key + ":" + val + "," + cjk + "!important;" : "";
-        })
-        .join("");
-      if (varsCss && this.optS) this.optS.textContent += "body.pb{" + varsCss + "}";
-
-      const walker = doc.createTreeWalker(root, 4);
-      const seen = new Set<HTMLElement>();
-      for (let node: Node | null; (node = walker.nextNode());) {
-        const parent = node.parentElement;
-        if (!parent || seen.has(parent) || !CJK_RE.test(node.nodeValue || "")) continue;
-        seen.add(parent);
-        const currentFont = cs(parent).fontFamily;
-        if (!currentFont || hasMarker(currentFont)) continue;
-        this.patches.push({ node: parent, prev: parent.style.getPropertyValue("font-family") });
-        sp(parent, "font-family", currentFont + "," + cjk);
-      }
-    }
-
-    const vaultName = encodeURIComponent(this.host.getVaultName());
-    for (const anchor of this.links) {
-      const info = this.linkInfo.get(anchor);
-      if (!info) continue;
-      if (info.anc) sa(anchor, "href", "#" + info.anc);
-      else if (info.path && settings.internalLinks === "obsidian") {
-        sa(anchor, "href", "obsidian://open?vault=" + vaultName + "&file=" + encodeURIComponent(info.path + info.sub));
-      } else {
-        anchor.removeAttribute("href");
-      }
-    }
+    this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
+    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName());
 
     const geom = computeGeometry(settings, this.noteW);
     const targetWidth = Math.max(100, Math.round(geom.layoutWidth));
@@ -733,33 +542,7 @@ export class PrintDocument {
     }
 
     if (settings.fitWide) {
-      const shrink = (node: HTMLElement, room: number, measureWidth: () => number) => {
-        fitZoom(room, zoom => {
-          sp(node, "zoom", String(zoom));
-          return measureWidth();
-        });
-        node.classList.add("fit");
-      };
-      for (const table of qsa<HTMLTableElement>(root, "table")) {
-        const parent = table.parentElement;
-        const style = parent && !parent.closest(".fit") ? cs(parent) : null;
-        const room = style ? parent!.clientWidth - num(style.paddingLeft, 0) - num(style.paddingRight, 0) : 0;
-        if (!(room > 0 && table.offsetWidth > room + 1)) continue;
-        const ownVal = table.style.getPropertyValue("width");
-        const ownPrio = table.style.getPropertyPriority("width");
-        const maxCells = Math.max(0, ...Array.from(table.rows).map(row => row.cells.length));
-        const lines = 1 + maxCells;
-        sp(table, "width", "min-content", "important");
-        shrink(table, room - lines * PRINTED_LINE_PX, () => table.getBoundingClientRect().width);
-        sp(table, "width", ownVal, ownPrio);
-      }
-      const selector = settings.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)";
-      for (const el of qsa(root, selector)) {
-        const room = el.clientWidth;
-        if (!el.closest(".fit") && room > 0 && el.scrollWidth > room + 1) {
-          shrink(el, room, () => (room * el.scrollWidth) / el.clientWidth);
-        }
-      }
+      fitWideContent(win, root, Boolean(settings.wrapCode));
     }
 
     geom.pageHeight = geom.single
@@ -767,56 +550,38 @@ export class PrintDocument {
       : geom.height;
     rp(root, "width");
 
-    const { date, time } = this.host.formatDateNow();
-    const vars = { title: this.title, date, time, vault: this.host.getVaultName() };
-    const hfPt = Math.round(clamp(num(settings.hfFontSize, 9), 5, 24) * 100) / 100;
-    const boxStyle = "font:400 " + hfPt + "pt/1.3 " + (cs(main).fontFamily || this.baseFont) + ";color:" + probe("var(--text-muted)") + ";";
-    let pageCss =
-      "@page{size:" + mm(geom.width) + " " + mm(geom.pageHeight)
-      + ";margin:" + [geom.top, geom.right, geom.bottom, geom.left].map(mm).join(" ") + ";"
-      + (settings.pageBackground ? "background:" + probe("var(--background-primary)") + ";" : "");
-    const edges: readonly [string, "header" | "footer"][] = [["top", "header"], ["bottom", "footer"]];
-    const aligns: readonly [string, "Left" | "Center" | "Right"][] = [["left", "Left"], ["center", "Center"], ["right", "Right"]];
-    for (const [edge, prefix] of edges) {
-      for (const [align, suffix] of aligns) {
-        const key = (prefix + suffix) as keyof PdfSettings;
-        const content = tplContent(settings[key], vars);
-        if (content) pageCss += "@" + edge + "-" + align + "{content:" + content + ";text-align:" + align + ";" + boxStyle + "}";
-      }
+    if (this.pageS) {
+      this.pageS.textContent = buildPageRuleCss(
+        settings,
+        geom,
+        this.title,
+        this.host,
+        cs(main).fontFamily || this.baseFont,
+        probe,
+      );
     }
-    if (this.pageS) this.pageS.textContent = pageCss + "}";
     this.geom = geom;
   }
 
   printedHeight(root: HTMLElement): number {
-    const win = this.win!;
-    const saved: [HTMLElement, string, string, string, string][] = [];
-    for (const table of qsa(root, "table.fit")) {
-      const width = PRINTED_LINE_PX / num(table.style.getPropertyValue("zoom"), 1) + "px";
-      for (const cell of qsa(table, "td,th")) {
-        const current = win.getComputedStyle(cell);
-        for (const side of ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]) {
-          if (num(current.getPropertyValue(side), 0) > 0) {
-            saved.push([cell, side, width, cell.style.getPropertyValue(side), cell.style.getPropertyPriority(side)]);
-          }
-        }
-      }
-    }
-    for (const [cell, side, width] of saved) sp(cell, side, width, "important");
-    const { height } = root.getBoundingClientRect();
-    for (const [cell, side, , prevVal, prevPrio] of saved) sp(cell, side, prevVal, prevPrio);
-    return height;
+    return measurePrintedHeight(this.win!, root);
   }
 
-  async printToBytes(options: PdfPrintOptions, open = false): Promise<Uint8Array> {
-    if (this.dead() || !this.handle || !this.geom || !this.desktop) {
+  preparedPage(): PreparedPage {
+    if (this.destroyed || !this.doc || !this.root || !this.geom) {
       throw new Error("The print window could not be opened.");
     }
+    return { title: this.title, document: this.doc, root: this.root, geometry: this.geom };
+  }
+
+  async printToBytes(options: PdfPrintOptions): Promise<Uint8Array> {
+    const { root, geometry } = this.preparedPage();
+    if (!this.handle || !this.desktop) throw new Error("The print window could not be opened.");
     const electronOpts: ElectronPrintOptions = {
-      open: Boolean(open),
+      open: false,
       printBackground: true,
       preferCSSPageSize: true,
-      scale: this.geom.scale,
+      scale: geometry.scale,
       generateDocumentOutline: Boolean(options.outline),
       generateTaggedPDF: Boolean(options.outline),
     };
@@ -828,7 +593,7 @@ export class PrintDocument {
       if (range.text) electronOpts.pageRanges = range.text;
     }
     const headings = options.outline
-      ? qsa(this.root!, 'h1,h2,h3,h4,h5,h6,[role="heading"]')
+      ? qsa(root, 'h1,h2,h3,h4,h5,h6,[role="heading"]')
           .filter(node => node.getClientRects().length > 0)
           .map(node => (node.textContent || "").replace(/\s+/g, " ").trim())
           .filter(Boolean)
@@ -887,24 +652,7 @@ export async function printRenderedPageToBytes(
   try {
     await job.build(options);
     await job.apply(options);
-    return await job.printToBytes(options, false);
-  } finally {
-    job.destroy();
-  }
-}
-
-export async function renderNotesToPdfBytes(
-  notes: readonly ExportNoteRef[],
-  title: string,
-  options: PdfPrintOptions,
-  host: PdfEngineHost,
-): Promise<Uint8Array> {
-  if (!notes.length) throw new Error("There are no notes to export.");
-  const job = new PrintDocument(host, notes, title);
-  try {
-    await job.build(options);
-    await job.apply(options);
-    return await job.printToBytes(options, false);
+    return await job.printToBytes(options);
   } finally {
     job.destroy();
   }

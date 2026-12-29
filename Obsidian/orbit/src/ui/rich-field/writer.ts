@@ -187,7 +187,7 @@ export abstract class Writer extends Component {
         await writing.flush();
       }
       if (retained && writing.mine) {
-        this.restore(writing.text, writing.picks, writing.lapsed);
+        this.restore(writing.read(), writing.picks, writing.lapsed);
       }
     } else if (writing.unread) {
       await writing.load(found => this.#join(found));
@@ -291,6 +291,7 @@ export abstract class Writer extends Component {
       field.view.dispatch({ effects, ...quietly("box") });
     }
     writing.views.add(field.view);
+    for (const cue of ["compositionstart", "focusout"] as const) this.life.on(field.el, cue, () => writing.save());
     if (writing.away) field.locked = true;
     return field;
   }
@@ -313,7 +314,7 @@ export abstract class Writer extends Component {
   }
 
   protected unsettledResult(): SettleResult {
-    return this.writing.kept === "only here" ? "only here" : "kept";
+    return this.writing.kept === "kept" ? "kept" : "only here";
   }
 
   protected async runSettle(work: () => Promise<SettleResult>): Promise<SettleResult> {
@@ -594,10 +595,11 @@ export abstract class Writer extends Component {
     }
 
     if (!writing.views.size && (writing.failed || writing.theirs)) {
-      if (writing.mine) await writing.flush();
+      const kept = writing.mine && await writing.flush() === "kept";
+      const message = kept ? FIELD_WORDS.keptAndReturns : FIELD_WORDS.keptOnlyHere;
       const reason = writing.failed ?? say(FIELD_WORDS.changedMeanwhile, this.#language);
       this.notify(
-        `${this.options.label}: ${joinColon(this.notDone, reason, this.#language)} ${say(FIELD_WORDS.keptAndReturns, this.#language)}`,
+        `${this.options.label}: ${joinColon(this.notDone, reason, this.#language)} ${say(message, this.#language)}`,
         10000,
       );
     }

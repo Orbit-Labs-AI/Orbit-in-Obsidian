@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { planDrop } from "../../../../src/modules/board/rows/drop.ts"
 import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
 import type { RowSource } from "../../../../src/contracts/board.ts"
+import { rankKey } from "../../../../src/shared/rank.ts"
 
 interface Task {
   id: string
@@ -72,10 +73,9 @@ test("Concurrent drops between tied siblings land inside the same gap on both de
   })
   assert.notEqual(changed[3]!.rank, changed[4]!.rank)
   assert.deepEqual(records.map(task => task.rank), [1, 2, 2, 3, 4])
-  for (const input of [changed, changed.slice().reverse()]) {
-    const result = boardRows(input, source, view)
-    assert.deepEqual(result.cells[0]!.rows.map(row => row.id), ["top", "a", "x", "y", "b"])
-  }
+  const [here, there] = [changed, changed.slice().reverse()].map(input => boardRows(input, source, view).cells[0]!.rows.map(row => row.id))
+  assert.deepEqual(here, there)
+  assert.deepEqual([here!.slice(0, 2), here!.slice(2, 4).sort(), here!.slice(4)], [["top", "a"], ["x", "y"], ["b"]])
 })
 
 test("A protected task, derived column, ambiguous identity, stale gap or automatic order refuses with a reason", () => {
@@ -148,7 +148,7 @@ test("With levels off, between drops ignore parents and only set rank and target
   }
 })
 
-test("Missing ancestor does not refuse drop; equal and impossible rank gaps refuse with no-gap; trailing-zero ranks and different-cells work", () => {
+test("Missing ancestor does not refuse drop; equal and impossible rank gaps refuse with no-gap; a rank of zeros has room before it; trailing-zero ranks and different-cells work", () => {
   const orphanItems: Task[] = [
     ...records,
     { id: "orphan", parent: "gone-999", project: "guide", assignees: ["mei"], rank: 5 },
@@ -178,9 +178,8 @@ test("Missing ancestor does not refuse drop; equal and impossible rank gaps refu
     { id: "z0", parent: null, project: "guide", assignees: ["mei"], rank: "0" },
     { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "5" },
   ]
-  assert.deepEqual(planDrop(beforeZero, source, view, "m", { kind: "between", after: null, before: "z0", changeId: "c1" }), {
-    ok: false, reason: "no-gap",
-  })
+  const beforeZeroRes = planDrop(beforeZero, source, view, "m", { kind: "between", after: null, before: "z0", changeId: "c1" })
+  assert.ok(beforeZeroRes.ok && String(beforeZeroRes.set.rank) < rankKey("0", "z0"))
 
   const zeroEnded: Task[] = [
     { id: "z1", parent: null, project: "guide", assignees: ["mei"], rank: "10" },

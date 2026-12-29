@@ -174,6 +174,35 @@ export const list: readonly Proof[] = [
     await screen.rest(60);
     assert.equal(await screen.run(focus), "group\nguide");
   } },
+  { name: "a whereabouts step uses the room it has without cutting off, and when shortened opens in full via its hint", async run({ screen }) {
+    await screen.run(() => {
+      orbit.speak("en");
+      const rows = Array.from({ length: 24 }, (_, i) => ({ id: `t${i}`, name: i === 0 ? "Deliver the first edition of the migratory bird handbook to press" : `Task ${i}`, ...(i === 1 ? { of: "t0" } : i === 2 ? { of: "t1" } : i >= 3 ? { of: "t2" } : {}) }));
+      orbit.stand("list", () => orbit.list({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-hint", rows,
+        id: r => r.id, name: r => r.name, facts: [], parent: r => r.of ?? null,
+        group: () => "guide", groups: [{ id: "guide", name: ["候鸟手册", "Guide to migratory birds"] }],
+      }), "height:320px;width:360px;overflow:auto");
+    });
+    await screen.rest(60);
+    await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="t0"]')!; document.querySelector("#list")!.scrollTop = row.offsetTop + 1; });
+    await screen.rest(60);
+    const lone = await screen.run(() => { const step = document.querySelector<HTMLElement>(".orbit-whereabouts-step")!; return { count: document.querySelectorAll(".orbit-whereabouts-step").length, text: step.textContent, cut: step.scrollWidth > step.clientWidth + 1 }; });
+    assert.deepEqual(lone, { count: 1, text: "Guide to migratory birds", cut: false });
+    await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="t8"]')!; document.querySelector("#list")!.scrollTop = row.offsetTop; });
+    await screen.rest(60);
+    const target = await screen.run(() => {
+      const steps = [...document.querySelectorAll<HTMLElement>(".orbit-whereabouts-step")];
+      const cut = steps.find(step => step.scrollWidth > step.clientWidth + 1);
+      if (!cut) return null;
+      const box = cut.getBoundingClientRect();
+      return { text: cut.textContent, x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    assert.ok(target, "expected at least one deep whereabouts step to shorten at 360 px");
+    await screen.move(target);
+    await screen.rest(520);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-layer[data-kind="hint"]')?.textContent ?? null), target.text);
+  } },
   { name: "a press opens the row, but not one on something in it, on its sign to collapse, or while text is being marked", async run({ screen }) {
     await screen.run(long, 40);
     await screen.rest(40);
@@ -232,6 +261,32 @@ export const list: readonly Proof[] = [
     await screen.run(() => { held.rows.value = held.rows.peek().filter(row => row.id !== "r1"); });
     await screen.rest(50);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")), null, "deleting a row closes its open actions menu");
+  } },
+  { name: "a slip that an action of a row opens stands at the row once the menu has closed, and ends with the list", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement, popover } = orbit;
+      const mounted = orbit.stand("slips", () => orbit.list<Row>({
+        label: ["行", "Rows"], empty: ["没有", "None"], place: "proof:slips", rows: [{ id: "one", name: "One" }, { id: "two", name: "Two" }], id: row => row.id, name: row => row.name, facts: [],
+        actions: row => [
+          { id: "rename", icon: "pencil", label: ["改名", "Rename"], onPress: popover({ title: ["新名字", "New name"], draw: () => createElement("input", { class: "orbit slip", value: row.name }) }) },
+          { id: "archive", icon: "archive", label: ["归档", "Archive"], onPress: () => {} },
+        ],
+      }), "height:200px;width:700px");
+      Object.assign(window, { slips: mounted });
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at('#slips [data-id="two"] .orbit-list-actions .orbit-icon'));
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(300);
+    const stood = await screen.run(() => {
+      const slip = document.querySelector<HTMLInputElement>(".orbit-layer .slip"), row = document.querySelector('#slips [data-id="two"]')!.getBoundingClientRect(), at = slip?.closest(".orbit-layer")!.getBoundingClientRect();
+      return { value: slip?.value, near: !!at && Math.min(Math.abs(at.top - row.bottom), Math.abs(row.top - at.bottom)) < 24 };
+    });
+    assert.deepEqual(stood, { value: "Two", near: true });
+    await screen.run(() => { (window as unknown as { slips: { end(): void } }).slips.end(); document.querySelector("#slips")!.remove(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer .slip")), null);
   } },
   { name: "the hard workspace loses no task and no fact, and never runs sideways, from 1440 px down to a sidebar", async run({ screen }) {
     await screen.size(1500, 900);
@@ -307,5 +362,40 @@ export const list: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => held.opened), ["r1"]);
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
+  } },
+  { name: "an empty fact draws nothing and shows no leader dots, while a filled fact keeps its dots", async run({ screen }) {
+    await screen.size(1100, 760, false);
+    await screen.run(() => {
+      type Item = { readonly id: string; readonly name: string; readonly under: string | null };
+      const rows: readonly Item[] = [
+        { id: "empty", name: "Order the paper", under: null },
+        { id: "blank-words", name: "Blank words", under: "" },
+        { id: "filled", name: "Print the plates", under: "Due tomorrow" },
+      ];
+      orbit.stand("dots-check", () => orbit.list<Item>({
+        label: ["后续任务", "Dependent tasks"],
+        place: "proof:dots",
+        rows,
+        id: row => row.id,
+        name: row => row.name,
+        empty: ["还没有", "Nothing yet"],
+        facts: [{ id: "under", name: ["信息", "Facts"], width: 168, end: true, draw: row => row.id === "blank-words" ? ["", ""] : row.under }],
+        actions: () => [{ id: "remove", icon: "x", label: ["移除", "Remove link"], onPress: () => {} }],
+      }), "width:640px;padding:20px");
+    });
+    await screen.rest(60);
+    const state = await screen.run(() => {
+      const of = (id: string) => {
+        const line = document.querySelector<HTMLElement>(`#dots-check [data-id="${id}"]`)!;
+        const name = line.querySelector<HTMLElement>(".orbit-list-name")!;
+        const cell = line.querySelector<HTMLElement>(".orbit-list-cell")!;
+        const dots = getComputedStyle(name, "::before").content;
+        return { dots: dots !== "none" && dots !== "", cellText: cell.textContent ?? "" };
+      };
+      return { empty: of("empty"), blank: of("blank-words"), filled: of("filled") };
+    });
+    assert.deepEqual(state.empty, { dots: false, cellText: "" }, JSON.stringify(state));
+    assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
+    assert.deepEqual(state.filled, { dots: true, cellText: "Due tomorrow" }, JSON.stringify(state));
   } },
 ];

@@ -1,23 +1,31 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, type Plugin } from "obsidian";
+import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
+import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
+import { menu } from "../parts/menu/menu.ts";
+import { Places, type Place } from "../parts/places/places.ts";
+import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
-import type { Language, Words } from "../words.ts";
-import { openNote } from "./note.ts";
+import { pair, type Language, type Words } from "../words.ts";
+import { caretSource } from "../note-layer/caret.ts";
+import { noteTops, openNote } from "./note.ts";
+import { renderedMarks } from "../rich-field/rendered.ts";
+import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { gone, pair } from "./absence.ts";
+import { absence, gone, retry, unnamed } from "./absence.ts";
+import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
-import { rename, reveal, typeOf, viewOf } from "./view.ts";
-import { frontOf, goes, intoMenu, lacking, linesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
+import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
+import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
 
@@ -40,9 +48,20 @@ export class Shell extends Component {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
     return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
-  readonly #pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.#pressed);
-  readonly #note: ReturnType<typeof openNote>;
+  /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
+  readonly #layout = signal(0);
+  /** The places that are there for this person; null until the kernel has said it. */
+  readonly #places = computed(() => {
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running);
+    return orbit && placesOf(this.#views, orbit);
+  });
+  readonly #around: Around;
+  readonly pressed = presses(() => this.#running?.press());
+  readonly #refused = refusals(() => this.#running, this.pressed);
+  readonly #note: ReturnType<typeof openNote>["now"];
+  readonly #notes: ReturnType<typeof openNote>["notes"];
+  readonly #sections = new Sections();
+  readonly #noteTop: ReturnType<typeof noteTops>;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -60,14 +79,19 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
-    this.#note = openNote(plugin.app, this.host.life);
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
+    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
+    this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
+
+  get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
   /** Whether this is for the workspace that is open. Until that is known, a block is the text that it is without us and a view names nothing. */
   readonly #belongs = ({ module, what }: Declared) => {
-    const orbit = (this.#orbit.value, this.#running);
-    return belongs(orbit?.me.workspace.kind, id => this.#contracts.get(id) ?? (orbit?.parts().some(one => one.id === id) ? orbit.part(id).of : undefined), module, what.when);
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running);
+    const kind = belongs(orbit?.me.workspace.kind, id => this.#contracts.get(id) ?? (orbit?.parts().some(one => one.id === id) ? orbit.part(id).of : undefined), module, what.when);
+    return kind && orbit ? !unnamed(absence(orbit, module, what.when)) : kind;
   };
   /** The window in which the person is now. */
   get here(): Ground { return { ...this.host.home, win: signal(activeWindow as Win) }; }
@@ -79,13 +103,23 @@ export class Shell extends Component {
       host: this.host,
       get here() { return shell.here; },
       get note() { return shell.#note(); },
+      notes: this.#notes,
       stay: until => {
         if (!shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
       },
-      pressed: this.#pressed,
+      pressed: this.pressed,
+      again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
+      visible: view => {
+        const declared = this.#declared.get(view);
+        if (!declared) return false;
+        const type = (view.data as ViewData).type;
+        return [typeOf(declared), ...type ? [type] : []].some(name =>
+          this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
+      },
       lines: (at, about) => this.#lines(at, about),
+      noteTop: setup => this.#noteTop(setup),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
@@ -97,19 +131,29 @@ export class Shell extends Component {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#stage);
+        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#around);
         const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
         for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
+    this.#plugin.registerMarkdownPostProcessor((root, context) => {
+      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
     this.registerEvent(app.workspace.on("layout-change", names));
+    const moved = () => { this.#layout.value += 1; };
+    this.registerEvent(app.workspace.on("layout-change", moved));
+    this.registerEvent(app.workspace.on("active-leaf-change", moved));
+    if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value); });
     life.on(window as Win, "unhandledrejection", event => {
@@ -117,7 +161,8 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
@@ -152,14 +197,46 @@ export class Shell extends Component {
     if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
-    if (what.to === views) await reveal(this.#plugin.app, declared, found.value);
+    if (what.to === views) await reveal(this.#plugin.app, declared, found.value, activeWindow);
     else this.#dialog(declared, found.value);
   }
 
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
-  }, this.#pressed, place, declared, seat);
+  }, this.pressed, place, declared, seat);
+
+  #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
+    return { id: what.id, icon: what.icon, name: pair(what.name), onOpen: event => this.#told(open(event)) };
+  }
+  /** The places above the page in this tab. It stands in the middle only, and only where it leads somewhere else; while the kernel starts, its height is kept. */
+  #line(place: HTMLElement, { what: { id } }: Declared, leaf: WorkspaceLeaf) {
+    const { app } = this.#plugin;
+    return mount(this.host, place, () => {
+      this.#layout.value;
+      const all = this.#places.value;
+      if (isBeside(app, leaf) || (all ? all.every(({ what }) => what.id === id) : this.#orbit.value !== null || placesOf(this.#views).length < 2)) return null;
+      const sides = (all ?? []).filter(isSide);
+      return h(Places, {
+        here: id, more: all ? this.#lines("places") : [], open: new Set(sides.filter(one => besideNow(app, one)).map(({ what }) => what.id)),
+        pages: (all ?? []).filter(one => !isSide(one)).map(one => this.#place(one, event => change(app, leaf, one, event))),
+        beside: sides.map(one => this.#place(one, event => toggle(app, one, event, activeWindow))),
+      });
+    }).end;
+  }
+  /** A new vault shows no ribbon, but this bar: here all places can be reached from everywhere. */
+  #entry(item: HTMLElement) {
+    const { life } = this.host, open = menu(() => [
+      ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), section: "open", order, onPress: () => this.open(one.what) })),
+      ...this.#lines("places"),
+    ]);
+    const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life, event }); else this.refused(notReady()); };
+    item.setText("Orbit");
+    item.addClass("mod-clickable");
+    for (const [name, value] of Object.entries({ role: "button", tabindex: "0", "aria-haspopup": "menu" })) item.setAttribute(name, value);
+    life.on(item, "click", press);
+    life.on(item, "keydown", event => { if (event.key !== "Enter" && event.key !== " ") return; event.preventDefault(); press(event); });
+  }
 
   #dialog(declared: Declared, input: unknown) {
     const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
@@ -191,14 +268,15 @@ export class Shell extends Component {
     });
   }
 
-  #lines(at: string, about?: Json) {
-    const all = this.#ways.value, offers = this.#offers.value;
+  #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {
+    const kinds = files?.map(file => file instanceof TFile ? file.extension === "md" ? "note" : "other" : "folder");
+    const all = this.#ways.value.filter(({ data: { only } }) => !only || !kinds || kinds.some(kind => only.includes(kind))), offers = this.#offers.value;
     return offers ? linesOf(offers, all, at, about, this.#press) : [];
   }
   readonly #press: Press = async (way, about, event) => {
     const offers = this.#offers.peek(), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
-    await go(this.#pressed(event));
+    await go(this.pressed(event));
   };
   #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
   readonly #choose = (line: Line, event: Event) => {

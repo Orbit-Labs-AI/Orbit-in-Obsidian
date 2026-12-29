@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { signal } from "@preact/signals";
+import type { Host } from "../../src/ui/host.ts";
+import { watchInput } from "../../src/ui/layers.ts";
 import { Life, type Around, type Win } from "../../src/ui/life.ts";
 import { fakeClock } from "./fakes.ts";
 
@@ -69,4 +72,31 @@ test("an error in one reader never reaches the writer of a signal or the other r
   life.effect(() => { seen.push(value.value); });
   value.value = 1;
   assert.deepEqual([errors, seen], [["reader"], [0, 1]]);
+});
+
+test("watchInput tracks the last input modality without timing out and ends its listeners on pagehide", () => {
+  const { life, clock } = setting();
+  const host = { clock, life } as unknown as Host;
+  const pop = new EventTarget() as unknown as Win;
+  const data = watchInput(host, pop) as { byKey?: boolean };
+  const listeners = () => [
+    getEventListeners(pop as unknown as EventTarget, "keydown").length,
+    getEventListeners(pop as unknown as EventTarget, "pointerdown").length,
+    getEventListeners(pop as unknown as EventTarget, "pagehide").length,
+  ];
+  assert.deepEqual(listeners(), [1, 1, 1]);
+  assert.equal(data.byKey, false);
+  const key = Object.assign(new Event("keydown"), { key: "Enter" });
+  (pop as unknown as EventTarget).dispatchEvent(key);
+  clock.pass(10_000);
+  assert.equal(data.byKey, true, "keyboard modality does not expire with time");
+  (pop as unknown as EventTarget).dispatchEvent(new Event("pointerdown"));
+  assert.equal(data.byKey, false, "pointerdown switches modality back to pointer");
+  (pop as unknown as EventTarget).dispatchEvent(key);
+  assert.equal(data.byKey, true);
+  (pop as unknown as EventTarget).dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(listeners(), [0, 0, 0], "pagehide removes all listeners on the closed window");
+  (pop as unknown as EventTarget).dispatchEvent(new Event("pointerdown"));
+  assert.equal(data.byKey, true, "closed window entry stops reacting after pagehide");
+  life.end();
 });

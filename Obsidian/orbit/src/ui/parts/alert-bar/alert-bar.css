@@ -2,9 +2,7 @@
   .orbit-alert-bar {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding-block: 6px;
-    border-block: 1px solid var(--orbit-line);
+    gap: 8px;
   }
 
   .orbit-alert-bar > .orbit-icon {

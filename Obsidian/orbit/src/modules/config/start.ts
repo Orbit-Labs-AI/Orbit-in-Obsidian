@@ -1,16 +1,20 @@
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import type { Stay, Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
-import { PartRowView, SettingRowView } from "./rows.ts";
+import type { Offers } from "./pictures.ts";
+import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
 
 const words = {
   ready: ["Orbit 可以用了", "Orbit is ready"],
   readyIn: ["“{name}”的 Orbit 可以用了", "Orbit is ready in “{name}”"],
   found: ["它按这台设备的情况设成这样。带下划线的词可以改，以后也能在设置里改。", "This is what it found and set here. Change any underlined word now, or later in the settings."],
-  later: ["以后想改什么，都在 Obsidian 设置的“Orbit in Obsidian”里。", "Whatever you want to change later is in Obsidian's settings, under Orbit in Obsidian."],
+  later: [`以后想改什么，都在 Obsidian 设置的“${PRODUCT_NAME}”里。`, `Whatever you want to change later is in Obsidian's settings, under ${PRODUCT_NAME}.`],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
+  choice: ["更新带来了下面的选择。", "The update brings this choice."],
+  paletteOne: ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."],
   palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
 } satisfies Record<string, Words>;
@@ -31,6 +35,12 @@ export function finished(tx: Tx, { settings }: Settings): void {
 }
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
+export const paletteWords = (count: number): Words => count === 1 ? words.paletteOne : words.palette;
+
+/** Only a setting has underlined words; a choice in pictures says itself what a press does. */
+export const introWords = (again: boolean, lines: readonly Line[]): Words =>
+  lines.some(line => "setting" in line) ? again ? words.brought : words.found : again ? words.choice : words.later;
+
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
   const env = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
@@ -49,16 +59,25 @@ const FirstPage = component({
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, () => ({ stay, lines, intro, ways, onDone }) => {
-  const open = ways();
-  return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
-    h(SettingIntro, { text: intro }),
-    ...lines.map((line): Child => "setting" in line
-      ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
-      : h(PartRowView, { key: line.id, part: line.part, stay })),
-    open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
-      h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
-    open.length > 0 && h(SettingIntro, { key: "palette", text: words.palette }));
+}, ui => {
+  const offers: Offers = new Map(), { home } = ui.host;
+  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
+  const go = () => {
+    const { stay, onDone } = ui.props.peek();
+    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
+    onDone();
+  };
+  return ({ stay, lines, intro, ways, onDone }) => {
+    const open = ways();
+    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+      h(SettingIntro, { text: intro }),
+      ...lines.map((line): Child => "setting" in line
+        ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
+        : h(PartRowView, { key: line.id, part: line.part, stay, offers })),
+      open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
+        h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
+      open.length > 0 && h(SettingIntro, { key: "palette", text: paletteWords(open.length) }));
+  };
 });
 
 /** What a watch shows at first. */
@@ -76,7 +95,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: again ? words.brought : untold.length ? words.found : words.later, onDone: () => { form.layer.close("done"); } }),
+    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },

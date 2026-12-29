@@ -5,6 +5,8 @@ export interface InlineContent {
   parts: Inline[]
   literals: Span[]
   plain: string
+  /** Where the characters of `plain` stand in the source. */
+  shown: Span[]
 }
 
 function escaped(text: string, at: number): boolean {
@@ -378,7 +380,7 @@ export function readInline(
 ): InlineContent {
   const parts: Inline[] = [],
     literals: Span[] = []
-  if (!entry.skips && !/[\\`$%<\[\]#*_~=^]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text }
+  if (!entry.skips && !/[\\`$%<\[\]#*_~=^]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text, shown: text ? [{ from: base, to: base + text.length }] : [] }
   const { ends, codeTags, htmlTags } = pairs(text, work)
   const opened = new Map<string, number>()
   const replace = new Map<number, { end: number; value: string }>()
@@ -587,7 +589,11 @@ export function readInline(
     }
     i++
   }
-  const pieces = []
+  const pieces = [],
+    shown: Span[] = []
+  const show = (from: number, to: number) => {
+    if (to > from) shown.push(span(from, to))
+  }
   let start = 0
   for (let i = 0; i < text.length && replace.size;) {
     const sub = replace.get(i)
@@ -596,8 +602,12 @@ export function readInline(
       continue
     }
     pieces.push(text.slice(start, i), sub.value)
+    show(start, i)
+    const at = sub.value.trim() ? text.lastIndexOf(sub.value, sub.end - sub.value.length) : -1
+    if (at >= i) show(at, at + sub.value.length)
     i = start = sub.end
   }
   pieces.push(text.slice(start))
-  return { parts, literals, plain: pieces.join("") }
+  show(start, text.length)
+  return { parts, literals, plain: pieces.join(""), shown }
 }

@@ -33,6 +33,7 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       drag = start(down, one);
       if (!drag) return one.end();
       handle.setPointerCapture(down.pointerId);
+      one.on(view, "dragstart", event => event.preventDefault());
       /** A finger is held by the part it came down on: that one losing it to the handle bubbles up to here as well. */
       one.on(handle, "lostpointercapture", event => { if (event.target === handle && event.pointerId === down.pointerId) one.end(); });
       one.own(() => { if (handle.hasPointerCapture(down.pointerId)) handle.releasePointerCapture(down.pointerId); });

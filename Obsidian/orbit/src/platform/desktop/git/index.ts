@@ -1,5 +1,6 @@
 import { access, link, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
 import { oid, pathOf } from "./format.ts";
@@ -112,12 +113,19 @@ class Repository extends Recorder {
 
   refs(signal?: AbortSignal) { return refs(this.#git, signal); }
 
-  settings(signal?: AbortSignal) { return settings(this.#git, this.#gitDir, this.#commonDir, signal); }
+  settings(signal?: AbortSignal, watch?: Set<string>) { return settings(this.#git, this.#gitDir, this.#commonDir, signal, watch); }
 
-  converted(paths: readonly string[], signal?: AbortSignal, source?: string) {
-    return converted(this.#git, paths, signal, source && oid(source, this.objectFormat));
+  converted(paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>) {
+    return converted(this.#git, paths, signal, source && oid(source, this.objectFormat), endings);
   }
 
+  async normalizes(path: string, input: Uint8Array, signal: AbortSignal, source?: string) {
+    const env = source ? { GIT_ATTR_SOURCE: oid(source, this.objectFormat) } : {};
+    const stored = await this.#git.text(["hash-object", "--stdin", "--path=" + pathOf(path, true)], { signal, input, env });
+    return oid(stored, this.objectFormat) !== blobId(this.objectFormat, input);
+  }
+
+  get root() { return this.#git.root; }
   get folder() { return this.#gitDir; }
   get common() { return this.#commonDir; }
 
@@ -126,25 +134,57 @@ class Repository extends Recorder {
     if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
   }
 
-  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal) {
-    if (from === to || await this.mergeBase(from, to, signal) !== from) return;
+  async requireSingleCheckout(branch: string, signal: AbortSignal) {
+    const linked = await stat(join(this.#commonDir, "worktrees")).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (!linked) return;
+    const ref = refName("refs/heads/" + branch);
+    let count = 0;
+    for await (const tree of this.worktrees(signal)) if (tree.branch === ref && !tree.bare) count++;
+    if (count !== 1) throw new GitError("checked-out");
+  }
+
+  async staged(commit: string, signal: AbortSignal) {
+    return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });
+  }
+
+  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
+    oid(from, this.objectFormat);
+    oid(to, this.objectFormat);
+    if (from === to || !preserve && await this.mergeBase(from, to, signal) !== from) return;
     const ref = refName("refs/heads/" + branch), index = join(this.folder, "index"), lock = index + ".lock";
     const next = join(this.folder, ".orbit-index"), staged = next + ".new";
     const installed = await twins(next, index);
+    if (preserve === "resume" && !installed) return;
     let moved = false;
     if (!installed) await this.#git.read(["read-tree", to], { env: { GIT_INDEX_FILE: next }, signal });
     await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
     try {
-      if (await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", installed ? to : from, "--"], { signal })) return;
+      if (await this.staged(installed ? to : from, signal)) {
+        if (!installed || preserve) return;
+        const history = await this.#git.text(["rev-list", "--ancestry-path", from + ".." + to], { signal });
+        let match;
+        for (const candidate of history.split("\n").slice(1)) {
+          if (!await this.staged(candidate, signal)) { match = candidate; break; }
+        }
+        if (!match) return;
+        to = match;
+      }
       await verify();
+      await this.requireSingleCheckout(branch, signal);
       if (await this.head(signal) !== from || await this.#git.text(["symbolic-ref", "HEAD"], { signal }) !== ref) return;
       if (!installed) {
         if (await twins(staged, next)) await rm(staged);
         await link(next, staged);
         await rename(staged, index);
       }
-      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
+      const keep = preserve ? "create refs/heads/orbit-kept-" + from.slice(0, 12) + "-" + randomUUID() + " " + from + "\n" : "";
+      const input = keep + "update " + ref + " " + to + " " + from + "\n";
+      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", "--stdin"], { signal, input });
       moved = true;
+      return to;
     } finally {
       if (await twins(next, lock)) await rm(lock);
       if (moved || !await twins(next, index)) await rm(next, { force: true });
@@ -168,6 +208,10 @@ class Repository extends Recorder {
     return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, this.#git.lifetime(signal), notify);
   }
 
+  async known(commit: string, signal: AbortSignal) {
+    return !!await this.#git.text(["rev-parse", "--verify", "--quiet", oid(commit, this.objectFormat) + "^{commit}"], { signal, ok: [0, 1] });
+  }
+
   async mergeBase(a: string, b: string, signal?: AbortSignal) {
     const value = await this.#git.text(["merge-base", oid(a, this.objectFormat), oid(b, this.objectFormat)], { signal, ok: [0, 1] });
     return value ? oid(value, this.objectFormat) : null;
@@ -185,6 +229,25 @@ class Repository extends Recorder {
 
   history(head: string, options?: HistoryOptions) {
     return history(this.#git, oid(head, this.objectFormat), options);
+  }
+
+  async summaries(heads: readonly string[], limit: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new GitError("invalid-input");
+    if (!heads.length) return [];
+    const input = heads.map(head => oid(head, this.objectFormat) + "\n").join("");
+    const output = await this.#git.read([
+      "log", "--no-patch", "--no-decorate", "--no-notes", "--no-show-signature", "--author-date-order",
+      "--first-parent", "--encoding=UTF-8", "-z", "--format=%H%n%P%n%at%n%s", "-n" + limit, "--stdin", "--",
+    ], { input, signal });
+    return output.toString().split("\0").filter(Boolean).map(record => {
+      const [id, parents, seconds, title] = record.split("\n");
+      const at = Number(seconds) * 1000;
+      if (!id || parents === undefined || title === undefined || !Number.isFinite(new Date(at).valueOf())) throw new GitError("damaged");
+      return {
+        commit: oid(id, this.objectFormat), parent: parents ? oid(parents.split(" ")[0]!, this.objectFormat) : null,
+        at: new Date(at).toISOString(), title,
+      };
+    });
   }
 
   lineAuthors(head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {

@@ -1,7 +1,7 @@
 {"old":"identity/identity.agent-credit","to":"identity.writer","why":"One by-line for one person and for a team."}
 {"old":"identity/identity.agent-directory","to":"identity.agents"}
 {"old":"identity/identity.agent-tags","to":"identity.writer","why":"One by-line for one person and for a team."}
-{"old":"identity/identity.alias","to":"identity.alias","why":"Each device writes its own card and nobody else does, so two names can no longer clash and nothing has to be resolved."}
+{"old":"identity/identity.alias","to":"identity.alias","why":"A device owns one card; different cards can still claim the same name, so preserve earlier names and show ambiguity."}
 {"old":"identity/identity.avatar","to":"identity.avatar"}
 {"old":"identity/identity.device-retention","to":"identity.silent-devices"}
 {"old":"identity/identity.directory","to":"identity.members"}
@@ -12,7 +12,7 @@
 {"old":"identity/identity.join","to":"identity.join"}
 {"old":"identity/identity.overview","to":"identity.overview","why":"One page serves the settings and the status bar, and every operation is a command."}
 {"old":"identity/identity.profile","to":"identity.member-card"}
-{"old":"identity/identity.resolve-alias","to":"identity.alias","why":"Each device writes its own card and nobody else does, so two names can no longer clash and nothing has to be resolved."}
+{"old":"identity/identity.resolve-alias","to":"identity.alias","why":"A device owns one card; different cards can still claim the same name, so preserve earlier names and show ambiguity."}
 {"old":"identity/identity.resume-login","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
 {"old":"identity/identity.roster-page","to":"identity.expected-members"}
 {"old":"identity/identity.solo-agent","to":"identity.writer","why":"One by-line for one person and for a team."}

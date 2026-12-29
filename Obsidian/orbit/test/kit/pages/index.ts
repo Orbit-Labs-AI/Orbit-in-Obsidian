@@ -1,11 +1,16 @@
-import { Annotation, ChangeSet, EditorState, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
+import { history, redo, undo, undoDepth } from "@codemirror/commands";
+import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { offer, type Clock, type Module, type Orbit, type Service, type Setup } from "../../../src/kernel/index.ts";
 import { createSignalBridge, normalizeVaultPath, OriginTracker, type SignalBridge } from "../../../src/platform/services/index.ts";
 import {
   bare,
   cursorBehindSplit,
   deviceClashes,
+  deviceJournal,
+  isTruncatedBytes,
+  isTruncatedText,
   minimalChanges,
+  type WriteJournal,
   pageChanged,
   pages,
   PagesEngine,
@@ -14,63 +19,11 @@ import {
   type JoinFn,
   type LooseWords,
   type ManagedPane,
+  type PagesHostAdapter,
   type PageChange,
   type Pages,
   type Pane,
 } from "../../../src/platform/pages/index.ts";
-
-export const isolateHistory = Annotation.define<"full" | "before" | "after">();
-
-interface HistoryEntry {
-  readonly inverted: ChangeSet;
-  readonly isolate: boolean;
-}
-
-interface HistoryState {
-  readonly done: readonly HistoryEntry[];
-  readonly undone: readonly HistoryEntry[];
-}
-
-function mapStack(stack: readonly HistoryEntry[], tr: Transaction): HistoryEntry[] {
-  const out: HistoryEntry[] = [];
-  let forward = tr.changes;
-  for (let i = stack.length - 1; i >= 0; i--) {
-    const entry = stack[i]!;
-    const mapped = entry.inverted.map(forward);
-    forward = forward.map(entry.inverted, true);
-    out.push({ inverted: mapped, isolate: entry.isolate });
-  }
-  return out.reverse();
-}
-
-const historyField = StateField.define<HistoryState>({
-  create: () => ({ done: [], undone: [] }),
-  update(value, tr) {
-    if (!tr.docChanged) return value;
-    if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) return value;
-    if (tr.annotation(Transaction.addToHistory) === false) {
-      return {
-        done: mapStack(value.done, tr),
-        undone: mapStack(value.undone, tr),
-      };
-    }
-    const inverted = tr.changes.invert(tr.startState.doc);
-    const iso = tr.annotation(isolateHistory) === "full";
-    const prev = value.done.at(-1);
-    const canJoin = !iso && prev && !prev.isolate && tr.isUserEvent("input.type");
-    if (canJoin) {
-      const merged = inverted.compose(prev.inverted);
-      return {
-        done: [...value.done.slice(0, -1), { inverted: merged, isolate: false }],
-        undone: [],
-      };
-    }
-    return {
-      done: [...value.done, { inverted, isolate: iso }],
-      undone: [],
-    };
-  },
-});
 
 export class MemoryPane implements Pane {
   state: EditorState;
@@ -82,6 +35,7 @@ export class MemoryPane implements Pane {
   lastSavedData = "";
   dirty = false;
   readonly isDialog: boolean;
+  readonly #onChange: (pane: MemoryPane, tr: Transaction) => void;
   readonly #onEdit: (pane: MemoryPane, text: string, typed: boolean) => void;
   readonly #onComposeEnd: (pane: MemoryPane) => void;
 
@@ -90,17 +44,19 @@ export class MemoryPane implements Pane {
     readonly text: string;
     readonly windowId: string;
     readonly isDialog?: boolean;
+    readonly onChange?: (pane: MemoryPane, tr: Transaction) => void;
     readonly onEdit: (pane: MemoryPane, text: string, typed: boolean) => void;
     readonly onComposeEnd: (pane: MemoryPane) => void;
   }) {
     this.path = options.path;
     this.windowId = options.windowId;
     this.isDialog = options.isDialog ?? false;
+    this.#onChange = options.onChange ?? (() => {});
     this.#onEdit = options.onEdit;
     this.#onComposeEnd = options.onComposeEnd;
     this.state = EditorState.create({
       doc: options.text,
-      extensions: [historyField, EditorState.allowMultipleSelections.of(true)],
+      extensions: [history(), EditorState.allowMultipleSelections.of(true)],
     });
   }
 
@@ -117,7 +73,8 @@ export class MemoryPane implements Pane {
     this.state = this.state.update({ selection: { anchor: clamped } }).state;
   }
 
-  dispatch(spec: {
+  /** Several finished transactions at once, or one that is described, as in an editor. */
+  dispatch(spec: readonly Transaction[] | {
     readonly changes?: unknown;
     readonly effects?: unknown;
     readonly annotations?: unknown;
@@ -125,16 +82,19 @@ export class MemoryPane implements Pane {
     readonly selection?: { readonly anchor: number; readonly head?: number };
   }): void {
     if (this.refuses) throw new RangeError("editor refused transaction");
-    const tr = this.state.update(spec as TransactionSpec);
-    this.state = tr.state;
-    if (tr.docChanged && !this.isDialog) {
-      this.#onEdit(this, this.text, false);
-    }
+    const was = this.state.doc;
+    for (const tr of Array.isArray(spec) ? spec as readonly Transaction[] : [this.state.update(spec as TransactionSpec)]) this.take(tr);
+    if (this.state.doc !== was && !this.isDialog) this.#onEdit(this, this.text, false);
   }
 
   dispatchInternal(spec: TransactionSpec): void {
     if (this.refuses) throw new RangeError("editor refused transaction");
-    this.state = this.state.update(spec).state;
+    this.take(this.state.update(spec));
+  }
+
+  take(tr: Transaction): void {
+    this.state = tr.state;
+    if (tr.docChanged) this.#onChange(this, tr);
   }
 
   type(insert: string, from = this.cursor, to = from): void {
@@ -144,7 +104,7 @@ export class MemoryPane implements Pane {
       selection: { anchor: from + insert.length },
       userEvent: "input.type",
     });
-    this.state = tr.state;
+    this.take(tr);
     if (!this.isDialog) this.#onEdit(this, this.text, true);
   }
 
@@ -155,7 +115,7 @@ export class MemoryPane implements Pane {
       selection: { anchor: from + insert.length },
       userEvent: typed ? "input.type" : "input.paste",
     });
-    this.state = tr.state;
+    this.take(tr);
     if (!this.isDialog) this.#onEdit(this, this.text, typed);
   }
 
@@ -169,7 +129,7 @@ export class MemoryPane implements Pane {
       changes: { from, to, insert },
       userEvent: "input.type",
     });
-    this.state = tr.state;
+    this.take(tr);
     if (!this.isDialog) this.#onEdit(this, this.text, false);
   }
 
@@ -180,54 +140,21 @@ export class MemoryPane implements Pane {
   }
 
   undo(): boolean {
-    const hist = this.state.field(historyField);
-    const top = hist.done.at(-1);
-    if (!top) return false;
-    const forward = top.inverted.invert(this.state.doc);
-    const tr = this.state.update({
-      changes: top.inverted,
-      userEvent: "undo",
-    });
-    this.state = tr.state;
-    const nextHist: HistoryState = {
-      done: hist.done.slice(0, -1),
-      undone: [...hist.undone, { inverted: forward, isolate: top.isolate }],
-    };
-    const field = historyField as unknown as { init: () => HistoryState };
-    void field;
-    this.#replaceHistory(nextHist);
-    if (!this.isDialog) this.#onEdit(this, this.text, false);
-    return true;
+    return this.#step(undo);
   }
 
   redo(): boolean {
-    const hist = this.state.field(historyField);
-    const top = hist.undone.at(-1);
-    if (!top) return false;
-    const backward = top.inverted.invert(this.state.doc);
-    const tr = this.state.update({
-      changes: top.inverted,
-      userEvent: "redo",
-    });
-    this.state = tr.state;
-    const nextHist: HistoryState = {
-      done: [...hist.done, { inverted: backward, isolate: top.isolate }],
-      undone: hist.undone.slice(0, -1),
-    };
-    this.#replaceHistory(nextHist);
-    if (!this.isDialog) this.#onEdit(this, this.text, false);
-    return true;
+    return this.#step(redo);
+  }
+
+  #step(command: StateCommand): boolean {
+    const isDone = command({ state: this.state, dispatch: tr => { this.take(tr); } });
+    if (isDone && !this.isDialog) this.#onEdit(this, this.text, false);
+    return isDone;
   }
 
   get undoDepth(): number {
-    return this.state.field(historyField).done.length;
-  }
-
-  #replaceHistory(next: HistoryState): void {
-    const state = this.state as unknown as { values: unknown[] };
-    const values = state.values;
-    const idx = values.findIndex(v => v && typeof v === "object" && "done" in v && "undone" in v);
-    if (idx >= 0) values[idx] = next;
+    return undoDepth(this.state);
   }
 }
 
@@ -261,6 +188,7 @@ export class MemoryPages {
   readonly #sections = new Set<MemorySection>();
   readonly #paths = new Map<string, { path: string }>();
   readonly origins: OriginTracker;
+  readonly journal: WriteJournal;
   readonly outlived: string[] = [];
   readonly told: { readonly path: string; readonly others: readonly string[] }[] = [];
   readonly #lifetime: AbortController;
@@ -271,6 +199,7 @@ export class MemoryPages {
   constructor(options: {
     readonly clock: Clock;
     readonly join?: JoinFn;
+    readonly protection?: PagesHostAdapter["protection"];
     readonly restMs?: number;
     readonly composePollMs?: number;
     readonly emit?: (change: PageChange) => void;
@@ -280,22 +209,26 @@ export class MemoryPages {
     this.bridge = createSignalBridge();
     this.origins = new OriginTracker(options.clock);
     const { files } = this;
-    const clashes = deviceClashes(() => ({
-      read: async keys => new Map(keys.map(key => [key, files.get("device:" + key)])),
-      async write(put, remove = []) {
+    const deviceLocal = {
+      read: async (keys: readonly string[]) => new Map(keys.filter(key => files.has("device:" + key)).map(key => [key, files.get("device:" + key)])),
+      async write(put: ReadonlyMap<string, unknown>, remove: readonly string[] = []) {
         for (const key of remove) files.delete("device:" + key);
         for (const [key, value] of put) files.set("device:" + key, String(value));
       },
-      keys: async prefix => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
-    }));
+      keys: async (prefix: string) => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
+    };
+    const clashes = deviceClashes(() => deviceLocal);
+    const journal = this.journal = deviceJournal(() => deviceLocal);
     this.modules = [this.bridge.module, pagesModule(clashes)];
     this.engine = new PagesEngine({
       clock: options.clock,
       signal: this.#lifetime.signal,
       ...(options.join ? { join: options.join } : {}),
+      ...(options.protection ? { protection: options.protection } : {}),
       ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
       ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
       clashes,
+      journal,
       carries: path => this.origins.carries(path),
       keptAside: (path, others) => { this.told.push({ path, others }); },
       outlived: path => { this.outlived.push(path); },
@@ -316,9 +249,33 @@ export class MemoryPages {
         const raw = this.files.get(path);
         return raw === undefined ? null : new TextEncoder().encode(raw);
       },
-      writeBytes: async (path, bytes) => {
+      writeBytes: async (path, bytes, install) => {
+        if (install) await install();
         if (bytes) this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
         else this.delete(path);
+      },
+      restoreText: async (path, was, wanted) => {
+        const current = this.files.get(path);
+        if (current === undefined) {
+          if (!was.length) return false;
+          this.files.set(path, was);
+          return true;
+        }
+        if (!isTruncatedText(current, was, wanted)) return false;
+        this.files.set(path, was);
+        return true;
+      },
+      restoreBytes: async (path, was, wanted) => {
+        const current = this.files.get(path);
+        if (current === undefined) {
+          if (!was.byteLength) return false;
+          this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(was));
+          return true;
+        }
+        const curBytes = new TextEncoder().encode(current);
+        if (!isTruncatedBytes(curBytes, was, wanted)) return false;
+        this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(was));
+        return true;
       },
       process: async (path, _origin, work) => {
         const file = this.#file(path);
@@ -388,6 +345,7 @@ export class MemoryPages {
       path: clean,
       text,
       windowId,
+      onChange: (target, tr) => this.engine.onPaneChanged(target.path, target, tr),
       onEdit: (target, nextText, typed) => {
         this.focusPane(target);
         target.dirty = true;
@@ -541,6 +499,11 @@ export class MemoryPages {
       markDirty: () => { pane.dirty = true; },
       holds: path => pane.path === path && (this.#leaving.has(pane) || Boolean(this.#open.get(path)?.includes(pane))),
       isComposing: () => pane.composing,
+      withdraw: written => {
+        const steps = pane.composing || pane.refuses ? null : written.withdraw(pane.state);
+        for (const tr of steps ?? []) pane.take(tr);
+        return steps !== null;
+      },
       apply: (nextText, options) => {
         if (pane.composing) return false;
         const changes = minimalChanges(pane.text, nextText);

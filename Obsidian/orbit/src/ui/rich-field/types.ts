@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import type { FieldFrame } from "./ports.ts";
 
 export type Shape = "line" | "short" | "long";
+export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
 
 export interface FieldHost {
   readonly app: App;
@@ -15,6 +16,7 @@ export interface FieldOptionsBase {
   readonly hint?: string;
   readonly note?: string | (() => string);
   readonly onInput?: () => void;
+  readonly onPicks?: (picks: readonly Picked[], why: PicksChangeReason) => void;
   readonly onEscape?: () => void;
   readonly frame?: FieldFrame;
 }
@@ -145,6 +147,7 @@ export interface TextOptions extends WritingOptions {
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly external?: boolean;
   readonly text: string;
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
@@ -190,20 +193,83 @@ export interface Asked {
   readonly at: string;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
+}
+
+export type TriggerFound<T = unknown> =
+  | readonly T[]
+  | Promise<readonly T[]>
+  | {
+      readonly items: readonly T[];
+      readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
+    };
+
+export interface NoteParagraph {
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+}
+
+export interface PicksUpdate {
+  readonly where: "note" | Shape;
+  readonly note: string;
+  readonly pane: string;
+  readonly picks: readonly Picked[];
+  readonly why: PicksChangeReason;
+  refresh(): void;
+}
+
+export interface NotePickAction {
+  readonly label: string;
+  readonly ariaLabel?: string;
+  readonly icon?: string;
+  readonly title?: string;
+}
+
+export interface NotePickQuery {
+  readonly note: string;
+  readonly pane: string;
+  readonly pick: Picked;
+  readonly paragraph: NoteParagraph;
+  text(): string;
+}
+
+export interface NotePickRun {
+  readonly note: string;
+  readonly pane: string;
+  readonly paragraph: NoteParagraph;
+  readonly picks: readonly Picked[];
+  readonly pick?: Picked;
+  readonly how: "button" | "key";
+  readonly at: number;
+  readonly event: Event;
+  readonly target?: HTMLElement;
+  readonly rect?: DOMRect;
+  text(): string;
+  refresh(): void;
+}
+
 export interface Trigger<T = unknown> {
   readonly id: string;
   readonly opens: string;
   readonly notAfter?: RegExp;
   readonly blanks?: boolean;
   readonly where?: readonly ("note" | Shape)[];
-  find(asking: Asking<T>): readonly T[] | Promise<readonly T[]>;
+  find(asking: Asking<T>): TriggerFound<T>;
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: Asking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   readonly now?: string;
   chosen?(item: T, choice: Choice<T>): void;
-  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  going?(now: StripNow): string;
+  onPicks?(update: PicksUpdate): void;
+  waiting?(query: NotePickQuery): NotePickAction | null | undefined;
+  act?(run: NotePickRun): void | Promise<void>;
+  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: Asked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: Asked, made: string | undefined): void | Promise<void>;
 }

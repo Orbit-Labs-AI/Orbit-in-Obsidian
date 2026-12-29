@@ -1,4 +1,4 @@
-import type { App, EditorSuggest } from "obsidian";
+import type { App, EditorSuggest, KeymapEventHandler } from "obsidian";
 import {
   editorHost,
   fields,
@@ -32,11 +32,18 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { Component, look, Notice } from "./rich-field/internals.ts";
+import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
+import { prependScopeHandler } from "./rich-field/commands.ts";
+import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
+import { renderWith } from "./rich-field/rendered.ts";
+import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
+  readonly report?: (where: string, error: unknown) => void;
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
+  readonly registerEditorExtension?: (extension: NoteExtension) => void;
+  readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -51,7 +58,7 @@ interface WorkspaceWithSuggest {
   };
 }
 
-function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en"): Trigger {
+function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en", calls: EditorCalls): Trigger {
   const { id, data, code } = item;
   return {
     id,
@@ -77,7 +84,11 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en"): Tr
             }),
         }
       : {}),
-    ...(code.strip ? { strip: (picks, line, change) => code.strip!(picks, line, change) } : {}),
+    ...(code.going ? { going: now => code.going!(now) } : {}),
+    ...(code.onPicks ? { onPicks: update => calls.run(id, "onPicks", () => code.onPicks!(update)) } : {}),
+    ...(code.waiting ? { waiting: query => code.waiting!(query) } : {}),
+    ...(code.act ? { act: run => code.act!(run) } : {}),
+    ...(code.strip ? { strip: (picks, line, change, now) => calls.run(id, "strip", () => code.strip!(picks, line, change, now)) } : {}),
     ...(code.before ? { before: (asked, signal) => code.before!(asked, signal) } : {}),
     ...(code.sent ? { sent: (asked, made) => code.sent!(asked, made) } : {}),
   };
@@ -95,11 +106,28 @@ export function createEditorServices(
 ): OfferedEditorServices {
   let activeService: FieldsService | undefined;
   let activeDispose: (() => void) | undefined;
+  let moduleOf: EditorRuntimePort["moduleOf"] | undefined;
+  const report: EditorReport = (where, error, owner) => {
+    const module = moduleOf?.(owner);
+    options.report?.(module && !where.startsWith(module + ".") ? module + "." + where : where, error);
+  };
+  const calls = new EditorCalls(report);
+  const noteHost = createNoteHost(calls, {
+    fileAt: path => app.vault.getAbstractFileByPath(path),
+    showLine(root, line) {
+      const view = app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(view => view instanceof MarkdownView && view.previewMode.containerEl === root.parentElement?.parentElement);
+      if (view instanceof MarkdownView) view.previewMode.applyScroll(line);
+      return !!view;
+    },
+  });
+  options.registerEditorExtension?.(noteHost.extension);
+  options.registerMarkdownPostProcessor?.(noteHost.postProcessor);
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
       const writings = new Writings(runtime.store, runtime.clock);
-      const triggerSuggest = new Triggers(app);
+      moduleOf = runtime.moduleOf;
+      const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
       const registerSuggest = options.registerEditorSuggest ?? (s => workspace.editorSuggest?.addSuggest?.(s));
       const unregisterSuggest = options.unregisterEditorSuggest ?? (s => workspace.editorSuggest?.removeSuggest?.(s));
@@ -110,10 +138,36 @@ export function createEditorServices(
         triggerSuggest.all.clear();
         triggerSuggest.add(builtInSlash);
         for (const item of runtime.triggers()) {
-          triggerSuggest.add(adaptTrigger(item, runtime.language));
+          triggerSuggest.add(adaptTrigger(item, runtime.language, calls));
         }
+        noteHost.syncTriggers();
+      };
+      const syncNoteMarks = () => {
+        noteHost.syncNoteMarks();
+      };
+      const syncNotePanels = () => {
+        noteHost.syncNotePanels();
       };
       syncTriggers();
+      const renamed = app.vault.on("rename", () => noteHost.notesRenamed());
+      noteHost.activate({
+        triggers: () => [...triggerSuggest.all],
+        noteMarks: () => runtime.noteMarks?.() ?? [],
+        notePanels: () => runtime.notePanels?.() ?? [],
+        isSuggestOpen: () => triggerSuggest.hasOpenList(),
+      });
+      const stopRendering = renderWith(app, (root, reading) => {
+        for (const { id, code } of runtime.noteMarks?.() ?? []) {
+          if (code.rendered) calls.run(id, "rendered", () => code.rendered!(root, reading));
+        }
+      });
+      const rootScope = (app as InternalApp).scope;
+      let modEnterHandler: KeymapEventHandler | undefined;
+      if (rootScope) {
+        modEnterHandler = prependScopeHandler(rootScope, null, null, event =>
+          noteHost.handleModEnter(event) ? false : undefined,
+        );
+      }
 
       const shared: Shared = {
         triggers: triggerSuggest.all,
@@ -192,7 +246,14 @@ export function createEditorServices(
           activeOwners.delete(owner);
           owner.unload();
         }
+        if (modEnterHandler && rootScope) {
+          rootScope.unregister(modEnterHandler);
+          modEnterHandler = undefined;
+        }
         openFields.clear();
+        app.vault.offref(renamed);
+        stopRendering();
+        noteHost.deactivate();
         triggerSuggest.close();
         triggerSuggest.all.clear();
         unregisterSuggest(triggerSuggest as unknown as EditorSuggest<unknown>);
@@ -203,9 +264,12 @@ export function createEditorServices(
 
       return {
         fields: fieldsService,
+        fault: (id, method, error) => calls.fault(id, method, error),
         syncTriggers,
+        syncNoteMarks,
+        syncNotePanels,
+        focusPanel: () => noteHost.focusPanel(),
         flush: () => writings.flush(),
-        tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
         status: () => {
           const found = look(app);

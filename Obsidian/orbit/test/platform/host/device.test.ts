@@ -1,7 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { device, hash, random, person } from "../../../src/platform/host/device.ts";
+import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
+import { profile } from "../../../src/kernel/index.ts";
+import { localDisk } from "../../../src/platform/host/kernel.ts";
 import { register } from "../../../src/platform/host/location.ts";
+import { memoryProfile } from "./profile.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
 
@@ -17,7 +20,7 @@ test("the vault's local author survives restarts and name changes, never coming 
   assert.equal((await person(projection(), undefined, "zh")).name, "我");
 });
 
-test("desktop moves on one volume keep the image; a new path and inode require confirmation", async () => {
+test("desktop moves on one volume keep the image; a new path and inode require confirmation", { tags: ["store.device-id"] }, async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
   const first = await open("old", "vol:1");
@@ -31,6 +34,41 @@ test("desktop moves on one volume keep the image; a new path and inode require c
   assert.equal(copy.offer?.from, "renamed");
   assert.equal((await open("copy", "vol:3")).offer?.from, "renamed");
   assert.equal((await open("renamed", "vol:2")).image, replacement.image);
+});
+
+test("reusing a device and inode with a newer birth time prompts while legacy dev:ino entries keep working", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
+  const legacy = await open("/vault", "2049:100");
+  await legacy.remember("dev");
+  const upgraded = await open("/vault", "2049:100:1000");
+  assert.equal(upgraded.image, legacy.image);
+  assert.equal(upgraded.offer, undefined);
+  const restored = await open("/vault", "2049:100:2000");
+  assert.notEqual(restored.image, legacy.image);
+  assert.equal(restored.offer?.samePath, true);
+  assert.equal(restored.offer?.from, "/vault");
+  assert.equal(await restored.offer!.accept(), true);
+  const accepted = await open("/vault", "2049:100:2000");
+  assert.equal(accepted.image, legacy.image);
+  assert.equal(accepted.offer, undefined);
+  const declined = await open("/vault", "2049:100:3000");
+  assert.equal(declined.offer?.samePath, true);
+  await declined.offer!.decline();
+  assert.equal((await open("/vault", "2049:100:3000")).image, declined.image);
+  assert.equal((await open("/vault", "2049:100:3000")).offer, undefined);
+  const legacyOther = await register(registry, { folder: "/other", number: "2049:200" }, [], signal);
+  const exactOther = await register(registry, { folder: "/other-new", number: "2049:200:5000" }, [], signal);
+  assert.equal(exactOther.image, legacyOther.image);
+  const another = await open("/vault", "2049:100");
+  assert.notEqual(another.image, legacy.image);
+  assert.notEqual(another.image, declined.image);
+  const seeded = projection();
+  await seeded.write(new Map([["locations", [
+    { folder: "/legacy", number: "2049:300", image: "legacy-img", device: "dev" },
+    { folder: "/exact", number: "2049:300:9000", image: "exact-img", device: "dev" },
+  ]]]));
+  assert.equal((await register(seeded, { folder: "/exact", number: "2049:300:9000" }, ["dev"], signal)).image, "exact-img");
 });
 
 test("after a confirmed phone move the old folder opens as a new device and is told where its drafts went", async () => {
@@ -89,6 +127,33 @@ test("a new session can answer a pending move but an empty phone vault is never 
   assert.equal((await open("copy", ["old"])).offer, undefined);
 });
 
+test("a pending restore warns in both languages about drafts written since the move", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["original", "recent"], signal);
+  await (await open("vol:1")).remember("original");
+  const pending = await open("vol:2");
+  await pending.remember("recent");
+  const again = await open("vol:2");
+  assert.equal(again.image, pending.image);
+  assert.equal(again.offer?.device, "original");
+  assert.match(again.offer!.question.en, /drafts and device settings.*since.*unavailable/i);
+  assert.match(again.offer!.question.zh, /草稿和设备设置.*无法/);
+});
+
+test("a new vault can itself be restored without reviving the earlier declined device", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["first", "second"], signal);
+  await (await open("vol:1")).remember("first");
+  const next = await open("vol:2");
+  await next.remember("second");
+  await next.offer!.decline();
+  assert.equal((await open("vol:2")).offer, undefined);
+  const restored = await open("vol:3");
+  assert.equal(restored.offer?.device, "second");
+  assert.equal(await restored.offer!.accept(), true);
+  assert.equal((await open("vol:3")).image, next.image);
+});
+
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
@@ -100,7 +165,7 @@ test("a second vault cannot take over a running device or use a stale confirmati
   assert.equal(await second.offer?.accept(), false);
 });
 
-test("the profile learns the new device before reopening after a copied writer", async () => {
+test("the profile learns the new device before reopening after a copied writer", { tags: ["store.device-id"] }, async () => {
   const local = projection(), reported: string[] = [];
   const first = await device(local, async (id, why) => {
     assert.equal((await device(local)).id, id);
@@ -112,7 +177,129 @@ test("the profile learns the new device before reopening after a copied writer",
   assert.deepEqual(reported, ["copied:" + first.id]);
 });
 
-test("device keys survive structured clone, stay private and sign only the named purpose", async () => {
+for (const why of ["copied", "removed", "person"] as const) {
+  test(`no old signature escapes during or after renewal (${why}); the new key, device and author commit together`, { tags: ["identity.trust"] }, async () => {
+    const here = projection(), before = await person(here, "", "en");
+    await here.write(new Map([["draft/note", "unfinished"]]));
+    const writes: string[][] = [];
+    const host = await device({
+      ...here,
+      async write(put) { writes.push([...put.keys()].sort()); await here.write(put); },
+    });
+    const { id, key } = host;
+    const signer = logKeys(host, before.id)!;
+    const started = host.sign("identity", "before");
+    const renewing = host.renew(why);
+    await Promise.all([
+      assert.rejects(started),
+      assert.rejects(signer.sign("orbit/log/1\nline")),
+      assert.rejects(host.sign("delivery", "during")),
+      assert.rejects(host.renew("removed")),
+      renewing,
+    ]);
+    await assert.rejects(signer.sign("orbit/log/1\nline"));
+    const after = await device(here);
+    assert.notEqual(after.id, id);
+    assert.notEqual(after.key, key);
+    assert.equal((await after.sign("identity", "after")).key, after.key);
+    assert.equal((await person(here, "", "en")).id === before.id, why !== "person");
+    assert.deepEqual(writes, [["device"], why === "person" ? ["device", "person"] : ["device"]]);
+    assert.equal((await here.read(["draft/note"])).get("draft/note"), "unfinished");
+  });
+}
+
+test("only an explicit same-author renewal links to exactly one prior public key, including after a restart", { tags: ["identity.trust"] }, async () => {
+  const here = projection();
+  let current = await device(here);
+  assert.equal(current.previous, undefined);
+  for (const why of ["removed", "removed", "copied", "removed", "person", "removed", "team"] as const) {
+    const expected = why === "removed" ? current.key : undefined;
+    await current.renew(why);
+    assert.equal(current.previous, expected);
+    current = await device(here);
+    assert.equal(current.previous, expected);
+  }
+});
+
+test("a crash on either side of a change of author keeps each profile's keys and drafts separate, including on return", { tags: ["identity.devices", "identity.trust"] }, async () => {
+  const area = memoryProfile(), root = area("vault");
+  const view = async (as?: string) => {
+    const active = (await person(root, "", "en")).id, id = as ?? active;
+    const account = await profile(localDisk(root), id, true, true, (await root.read(["device"])).has("device"));
+    const local = account.prefix ? area("vault/" + account.prefix.slice(0, -1)) : root;
+    return { id, account, local };
+  };
+  const a = await view(), first = await device(a.local);
+  await a.local.write(new Map([["draft", "A"]]));
+  for (const words of ["A", "B"]) {
+    const { local, account, id } = await view(), old = await device(local);
+    await local.write(new Map([["draft", words]]));
+    for (const exit of ["before", "after"]) {
+      const cut: Local = {
+        ...root,
+        async write(put, remove) {
+          if (exit === "after") await root.write(put, remove);
+          throw new Error("exit");
+        },
+      };
+      const changing = await device(local, undefined, { root: cut, account });
+      await assert.rejects(changing.renew("person"), /exit/);
+      const fresh = await view(), record = await fresh.local.read(["device", "draft"]);
+      assert.ok(record.has("device"), "the selected profile already has its key before it reopens");
+      const current = await device(fresh.local);
+      assert.equal(current.key === old.key, exit === "before");
+      assert.equal(current.previous, undefined);
+      assert.equal(fresh.id === id, exit === "before");
+      assert.equal(record.get("draft"), exit === "before" ? words : undefined);
+      const retired = (await local.read(["device"])).get("device");
+      assert.equal(retired === null, exit === "after");
+    }
+  }
+  const back = await view(a.id), replacement = await device(back.local);
+  assert.equal((await back.local.read(["draft"])).get("draft"), "A");
+  assert.notEqual(replacement.key, first.key);
+  assert.equal(replacement.previous, undefined);
+  assert.equal((await replacement.sign("identity", "back")).key, replacement.key);
+  const stranger = await view("someone-else");
+  assert.equal((await stranger.local.read(["draft"])).has("draft"), false);
+});
+
+test("a copied device cannot resume signing or silently lose signing support after a failed rotation", { tags: ["identity.trust"] }, async () => {
+  const here = projection();
+  let full = false;
+  const host = await device({
+    ...here,
+    async write(put) {
+      if (full && (put.get("device") as { key: string | null }).key) throw new DOMException("cannot store this key", "DataCloneError");
+      await here.write(put);
+    },
+  });
+  const old = host.key;
+  full = true;
+  await assert.rejects(host.renew("copied"), { name: "DataCloneError" });
+  await assert.rejects(host.sign("delivery", "old address"));
+  assert.equal((await device(here)).key, old);
+  full = false;
+  await host.renew("copied");
+  assert.notEqual((await host.sign("delivery", "new address")).key, old);
+});
+
+test("a failed person renewal leaves the old device, key and person; losing the callback leaves all three new", { tags: ["identity.trust"] }, async () => {
+  const here = projection(), before = await person(here, "", "en");
+  const original = await device(here);
+  const failed = await device({ ...here, async write() { throw new Error("disk"); } });
+  await assert.rejects(failed.renew("person"), /disk/);
+  assert.equal((await device(here)).id, original.id);
+  assert.equal((await device(here)).key, original.key);
+  assert.equal((await person(here, "", "en")).id, before.id);
+  const closing = await device(here, async () => { throw new Error("exit"); });
+  await assert.rejects(closing.renew("person"), /exit/);
+  assert.notEqual((await device(here)).id, original.id);
+  assert.notEqual((await device(here)).key, original.key);
+  assert.notEqual((await person(here, "", "en")).id, before.id);
+});
+
+test("device keys survive structured clone, stay private and sign only the named purpose", { tags: ["store.device-id"] }, async () => {
   const data = new Map<string, unknown>();
   const local: Local = {
     async read(keys) { return new Map(keys.map(key => [key, structuredClone(data.get(key))])); },
@@ -120,6 +307,9 @@ test("device keys survive structured clone, stay private and sign only the named
     async write(values) { for (const [key, value] of values) data.set(key, structuredClone(value)); },
   };
   const first = await device(local), again = await device(local);
+  const privateKey = (data.get("device") as { privateKey: CryptoKey }).privateKey;
+  assert.equal(privateKey.extractable, false);
+  await assert.rejects(crypto.subtle.exportKey("pkcs8", privateKey), { name: "InvalidAccessError" });
   assert.equal(first.id, again.id);
   assert.equal(first.key, again.key);
   assert.match(first.id, /^[a-z0-9-]{1,40}$/);

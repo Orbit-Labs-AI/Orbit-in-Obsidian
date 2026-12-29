@@ -30,14 +30,14 @@ try {
 - `author.unusual` flags a nonstandard author line. Missing fields become empty strings or a zero timestamp. If a name is not UTF-8, each high byte becomes an unpaired low surrogate. Recover the original bytes with `Buffer.from(name, "latin1")` only for these names. They cannot be passed back as input.
 - Send all `{ oid, path }` requests to `objects` together. Only an absent name gives `null`. Missing objects, including unfetched data in partial clones, give `damaged`; no lazy download. Give `changed` saved bytes even if status is clean. Use `null` only for confirmed deletions.
 - Recording and transfer require a trusted, unsynced `deviceDir` outside the vault. One private directory per common repository shares the object store and survives disposal. A fetch retries a competing ref update once. Without another live user, Orbit can discard crash reports and rebuild damaged private metadata or stale locks. It never clears vault locks. Fetch again if Git pruned a private base.
-- `fetch` returns a commit or `null` for an absent branch. `build(parent, pages, info, signal)` returns a new ID or `null` if unchanged, without moving vault refs or touching the index or files. With `expected`, `push` leases the exact upstream tip and accepts only its direct, single-parent child. It never replaces history. On `rejected`, fetch and rebuild. `updateRef` checks the expected old value and refuses checked-out branches.
+- `fetch` returns a commit or `null` for an absent branch. `build(parent, pages, info, signal)` returns a new ID or `null` if unchanged, without moving vault refs or touching the index or files. With `expected`, `push` leases the exact upstream tip and accepts only its direct, single-parent child. The carrier can instead give `build` a checked `include` tip in its offer. It becomes a second parent without changing the tree. The same lease protects the first parent. On `rejected`, fetch and rebuild. `updateRef` checks the expected old value and refuses checked-out branches.
 - `worktrees` lists copies. `addWorktree` creates a detached copy outside the vault. Its owner handles removal, including partial copies.
 
 ## Limits and trust
 
 Use `checkpoint` to move private `refs/orbit/` together with expected old values. `project` records existing blobs by ID for a private tree; never publish that tree. `unresolved` checks for unmerged index entries.
 
-Before sharing, call `ignored` with the fetched ignore blobs and check `converted` in both trees for attributes that change content. A warning is not permission to share. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. Checkout leaves LFS pointers intact. Recording expanded bytes would store the whole file.
+Before sharing, call `ignored` with the fetched ignore blobs and check `converted` in both trees for attributes that change content. Collect line-ending rules separately. For bytes with CRLF, `normalizes` compares Git’s filtered object ID with the raw ID without writing an object. A warning is not permission to share. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. Checkout leaves LFS pointers intact. Recording expanded bytes would store the whole file.
 
 A handle allows four commands at once. A read finishes Git before yielding its first result, so nested reads can run and a slow consumer spends none of Git’s time limit. Each history page (up to 20,480 commits) or object page (up to 1,024 requests) starts a new process. Pages shrink on output overflow. Single commands, including each tree, diff, ref list or worktree list, allow 256 MiB and 60 seconds. Transfers allow 15 minutes, at most two without progress. `GitError.kind` distinguishes offline, authentication, forbidden push, locks and damage. Diagnostics omit Git output and arguments.
 
@@ -47,7 +47,7 @@ Network transfers take one extra Git call to read personal and system SSH, crede
 
 ## Offline comparison
 
-Mac mini, one run per task, dev.23 / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
+Mac mini, one run per task, the previous Team edition / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
 
 | Task | Launches | CPU seconds | Pipe bytes |
 | --- | ---: | ---: | ---: |

@@ -1,10 +1,13 @@
+import type { HostDevice } from "../../contracts/platform.ts";
 import type { App, EventRef } from "obsidian";
 import type { Clock, Language } from "../../kernel/index.ts";
+import { usesSync } from "../obsidian-sync/borrowed.ts";
 import type { BorrowedReport } from "../borrowed.ts";
 import { surroundingsChanged, type Surroundings } from "../../contracts/services.ts";
 
 export function sameSurroundings(a: Surroundings, b: Surroundings): boolean {
-  return a.language === b.language
+  return a.form === b.form && a.platform === b.platform && a.system === b.system && a.macKeys === b.macKeys
+    && a.language === b.language
     && a.dark === b.dark
     && a.fontSize === b.fontSize
     && a.timeZone === b.timeZone
@@ -23,6 +26,7 @@ export interface SurroundingsController {
 
 export function createSurroundingsController(options: {
   readonly read: () => Surroundings;
+  readonly readCarrier?: () => Surroundings["carrier"];
   readonly emit: (snapshot: Surroundings) => void;
   readonly signal: AbortSignal;
 }): SurroundingsController {
@@ -43,13 +47,17 @@ export function createSurroundingsController(options: {
   };
 
   const service: Surroundings = {
+    get form() { return current.form; },
+    get platform() { return current.platform; },
+    get system() { return current.system; },
+    get macKeys() { return current.macKeys; },
     get language() { return current.language; },
     get dark() { return current.dark; },
     get fontSize() { return current.fontSize; },
     get timeZone() { return current.timeZone; },
     get reducedMotion() { return current.reducedMotion; },
     get online() { return current.online; },
-    get carrier() { return current.carrier; },
+    get carrier() { return carrierOverride !== undefined || !options.readCarrier ? current.carrier : options.readCarrier(); },
   };
 
   return {
@@ -92,6 +100,7 @@ function readFontSize(borrowed: BorrowedReport, doc: Document | undefined): numb
 
 export function createObsidianSurroundings(options: {
   readonly app: App;
+  readonly device: HostDevice;
   readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly emit: (signal: typeof surroundingsChanged, snapshot: Surroundings) => void;
@@ -102,13 +111,11 @@ export function createObsidianSurroundings(options: {
   const { app, clock, borrowed, emit, signal, getLanguage, detectGit } = options;
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
-  const readCarrier = (): Surroundings["carrier"] => {
-    if (borrowed.read("syncPlugin", ({ enabled, instance }) => enabled && !(instance?.dataLoaded && instance.vaultId === null))) return "obsidian-sync";
-    if (detectGit?.()) return "git";
-    return null;
-  };
+  let git = false;
+  const readCarrier = (): Surroundings["carrier"] => usesSync(app) ? "obsidian-sync" : git ? "git" : null;
 
   const read = (): Surroundings => {
+    git = detectGit?.() === true;
     const doc = typeof document !== "undefined" ? document : undefined;
     const win = typeof window !== "undefined" ? window : undefined;
     const dark = Boolean(doc?.body?.classList.contains("theme-dark"));
@@ -119,6 +126,7 @@ export function createObsidianSurroundings(options: {
       });
     const online = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     return {
+      ...options.device,
       language: readLanguage(getLanguage),
       dark,
       fontSize: readFontSize(borrowed, doc),
@@ -130,7 +138,7 @@ export function createObsidianSurroundings(options: {
   };
 
   const controller = createSurroundingsController({
-    read,
+    read, readCarrier,
     emit: snapshot => emit(surroundingsChanged, snapshot),
     signal,
   });

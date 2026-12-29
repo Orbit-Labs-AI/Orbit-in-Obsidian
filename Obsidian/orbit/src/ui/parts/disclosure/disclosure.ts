@@ -1,61 +1,72 @@
 import { createElement } from "preact";
-import { component, state, type State } from "../../component.ts";
+import { component, state, type Child, type State } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
-import { Chip } from "../chip/chip.ts";
+import type { Words } from "../../words.ts";
 
-/** What was open stays open while the program runs; after a restart every page is calm again. */
-const remembered = new WeakMap<Host, Map<string, State<boolean>>>();
-function openAt(host: Host, place: string): State<boolean> {
+export type Fold = {
+  readonly id: string;
+  /** What is in it, in words, so that nobody has to open it to know: "3 subtasks, 1 done". */
+  readonly says: Words;
+  readonly draw: () => Child;
+  /** Something in it still has to be done: it stands open until the person has pressed anything in this line. */
+  readonly waits?: boolean | undefined;
+};
+/** What stands open: a part, or null where the person has folded all. Undefined: he hasn't chosen yet. */
+export type Opened = string | null | undefined;
+
+const remembered = new WeakMap<Host, Map<string, State<Opened>>>(), keyOf = (place: string) => `open:${place}`;
+/** What a person has opened stays open for him: on the next item of the same kind, and after a restart. */
+function openAt(host: Host, place: string): State<Opened> {
   let all = remembered.get(host);
   if (!all) remembered.set(host, all = new Map());
   let open = all.get(place);
-  if (!open) all.set(place, open = state(false));
+  if (!open) {
+    const kept = host.keep.read(keyOf(place)) as { readonly at?: unknown } | null | undefined, at = kept?.at;
+    all.set(place, open = state<Opened>(typeof at === "string" || at === null ? at : undefined));
+  }
   return open;
 }
 
 export const Disclosure = component({
   id: "disclosure",
-  name: ["折叠区", "Disclosure"],
-  purpose: ["页面里可以收起的一段：检查结果、完成的任务、Agent 的步骤。打开后接着原来的栏位往下写。多数人用不到的设置用高级。", "A part of the page that folds: checks, finished tasks, the steps of an agent. Open, it goes on in the same column. Settings that most people never need belong into Advanced."],
+  name: ["折叠行", "Folded line"],
+  purpose: ["主要内容之外的一切收成一行，每个词说出里面有什么：“3 个子任务，完成 1 个”“2 条评论”。按一下就在下面打开，同时只开一处，并为这个人一直开着。", "Everything besides the main thing, as one line whose words say what is inside: “3 subtasks, 1 done”, “2 comments”. One press opens it below, one at a time, and it stays open for this person."],
   props: {
-    title: s.words(),
-    /** What is in it, in a few words, so that nobody has to open it to know: "3 checks passed". */
-    summary: s.optional(s.words()),
-    /** One sentence below the title. */
-    note: s.optional(s.words()),
-    /** Whether it is open, if the view decides that too, for a check that failed or a search that found something inside. */
-    open: s.optional(s.bound(s.flag())),
-    /** The name under which it is remembered until the program ends, if the view does not decide. */
-    place: s.optional(s.text()),
-    /** What one can do with the whole part, at the end of the title. */
-    action: s.optional(s.slot()),
-    children: s.optional(s.slot()),
+    /** What the line belongs to; read aloud, not shown. */
+    label: s.words(),
+    folds: s.own<readonly Fold[]>(),
+    /** The name under which this person's choice is kept, such as `detail.task`: the same for all things of a kind. */
+    place: s.text(),
+    /** What the view opens instead, such as the comment to which a link leads; the next press takes over again. */
+    open: s.optional(s.bound(s.own<Opened>())),
   },
   words: {},
-  role: "region",
+  role: "group",
   keys: [{ press: "Enter", does: ["打开或收起", "Opens or folds it"] }, { press: " ", does: ["打开或收起", "Opens or folds it"] }],
   states: {
-    folded: ["收起，标题说明里面有什么", "Folded; the title says what is inside"],
-    open: ["打开", "Open"],
+    folded: ["收起，一行话说出里面有什么", "Folded; one line says what is inside"],
+    open: ["打开一处，其余仍收着", "One of them open, the others still folded"],
   },
 }, ui => {
-  const { place } = ui.props.peek(), own = place ? openAt(ui.host, place) : state(false);
-  let drawn = false;
-  return ({ title, summary, note, open = own, action, children }) => {
-    const shown = open.value;
-    drawn ||= shown;
-    return createElement("section", ui.at(undefined, { open: shown }),
-      createElement("div", ui.at("head"),
-        createElement("h3", ui.at("heading"), createElement("button", {
-          ...ui.at("title"), type: "button", id: ui.id("title"), "aria-expanded": shown, "aria-controls": ui.id("body"), "aria-describedby": note ? ui.id("note") : undefined, onClick: () => { open.value = !shown; },
-        },
-        createElement("span", { class: "orbit" }, ui.say(title)),
-        createElement("span", ui.at("sign"), createElement(Icon, { name: "chevron-right" })),
-        summary && createElement(Chip, { label: summary }))),
-        action),
-      note && createElement("p", { ...ui.at("note"), id: ui.id("note") }, ui.say(note)),
-      createElement("div", { ...ui.at("body"), id: ui.id("body"), role: "region", "aria-labelledby": ui.id("title"), hidden: !shown }, drawn && children));
+  const { place } = ui.props.peek(), own = openAt(ui.host, place);
+  /** What stood open because it waited stays where it is while one looks, also when the last of it is done. */
+  let stood: string | null = null;
+  return ({ label, folds, open }) => {
+    const has = (at: Opened) => at === null || folds.some(({ id }) => id === at), led = open?.value, chosen = own.value;
+    if (stood === null || !has(stood)) stood = folds.find(({ waits }) => waits)?.id ?? null;
+    const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : stood, shown = folds.find(({ id }) => id === at);
+    const press = (id: string) => () => {
+      own.value = id === at ? null : id;
+      ui.host.keep.write(keyOf(place), { at: own.value });
+      if (open) open.value = undefined;
+    };
+    return folds.length > 0 && createElement("div", { ...ui.at(undefined, { open: shown !== undefined }), role: "group", "aria-labelledby": ui.id("label") },
+      createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
+      createElement("div", ui.at("line"), folds.map(({ id, says }) => createElement("button", {
+        ...ui.at("word", { open: id === at }), key: id, type: "button", id: ui.id(`word-${id}`), "data-fold": id, "aria-expanded": id === at, "aria-controls": id === at ? ui.id("body") : undefined, onClick: press(id),
+      }, createElement("span", ui.at("says"), ui.say(says)), createElement(Icon, { name: "chevron-right" })))),
+      shown && createElement("div", { ...ui.at("body"), key: shown.id, id: ui.id("body"), role: "region", "aria-labelledby": ui.id(`word-${shown.id}`) }, shown.draw()));
   };
 });

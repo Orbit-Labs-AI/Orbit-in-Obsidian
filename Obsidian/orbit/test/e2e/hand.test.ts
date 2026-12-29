@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { Hand } from "./hand.ts";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("waiting for an editor sends a boolean over CDP, never the editor tree", async () => {
+  const replies: boolean[] = [];
+  const hand = new Hand(async (_method, params) => {
+    const document = { querySelector: (): object | null => replies.length === 1 ? null : { ownerDocument: document } };
+    const value = await runInNewContext(String(params!.expression), { document });
+    assert.equal(typeof value, "boolean", "a DOM node cannot cross Runtime.evaluate by value");
+    replies.push(value);
+    return { result: { value } };
+  });
+  await hand.until("the field", selector => document.querySelector(selector), ".cm-content");
+  await hand.until("async condition", async () => !!document.querySelector("button"));
+  assert.deepEqual(replies, [true, false, true]);
+});
+
+function makeDomHand(step: (tick: number) => {
+  disabled?: boolean;
+  coveredBy?: string;
+  beside: boolean;
+  rect?: { left: number; top: number; width: number; height: number };
+}, patience = 600) {
+  let tick = 0;
+  const clicks: { type: string; x: number; y: number }[] = [];
+  const hand = new Hand(async (method, params) => {
+    if (method === "Input.dispatchMouseEvent") {
+      clicks.push({ type: String(params!.type), x: Number(params!.x), y: Number(params!.y) });
+      return {};
+    }
+    const now = step(tick++);
+    const rect = now.rect ?? { left: 100, top: 200, width: 80, height: 30 };
+    const target = {
+      tagName: "BUTTON",
+      innerText: "Export",
+      getClientRects: () => [rect],
+      scrollIntoView: () => {},
+      contains: (other: unknown) => other === target,
+      closest: (selector: string) => now.disabled && selector.includes(":disabled") ? target : null,
+      getAttribute: () => "",
+    };
+    const cover = now.coveredBy ? {
+      tagName: "DIV",
+      innerText: now.coveredBy,
+      getClientRects: () => [rect],
+      contains: () => false,
+      closest: () => cover,
+      getAttribute: (name: string) => name === "class" ? "orbit-toast-text" : "",
+    } : null;
+    const document = {
+      querySelector: () => target,
+      elementFromPoint: () => cover ?? target,
+      __beside: now.beside,
+    };
+    const value = await runInNewContext(String(params!.expression), { document });
+    return { result: { value } };
+  }, undefined, patience);
+  return { hand, clicks };
+}
+
+test("reachBeside sees a companion notice alongside a clear, settled target", async () => {
+  const { hand, clicks } = makeDomHand(() => ({ beside: true }));
+  const got = await hand.reachBeside("Export", () => document.querySelector("button"), [], () => (document as any).__beside);
+  assert.deepEqual(got, { waited: "", seen: true });
+  assert.equal(clicks.length, 2);
+});
+
+test("reachBeside reports missing overlap when the notice expires before a disabled target enables", async () => {
+  const { hand, clicks } = makeDomHand(tick => tick < 4 ? { disabled: true, beside: true } : { disabled: false, beside: false });
+  const got = await hand.reachBeside("Export", () => document.querySelector("button"), [], () => (document as any).__beside);
+  assert.deepEqual(got, { waited: "", seen: false });
+  assert.equal(clicks.length, 2);
+});
+
+test("reachBeside distinguishes an obstructed target that later clears from missing overlap", async () => {
+  const { hand, clicks } = makeDomHand(tick => tick < 4 ? { coveredBy: "Done: Undo", beside: true } : { beside: false });
+  const got = await hand.reachBeside("Export", () => document.querySelector("button"), [], () => (document as any).__beside);
+  assert.match(got.waited, /Done: Undo.*lies over it/);
+  assert.equal(got.seen, true);
+  assert.equal(clicks.length, 2);
+});
+
+test("reachBeside rejects when the target stays covered until timeout", async () => {
+  const { hand, clicks } = makeDomHand(() => ({ coveredBy: "Done: Undo", beside: true }), 220);
+  await assert.rejects(
+    () => hand.reachBeside("Export", () => document.querySelector("button"), [], () => (document as any).__beside),
+    /Export: not pressed, .*Done: Undo.*lies over it/,
+  );
+  assert.equal(clicks.length, 0);
+});
+
+test("picture creates a trailing-slash shot directory before writing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-hand-pic-"));
+  try {
+    const hand = new Hand(async () => ({ data: Buffer.from("png").toString("base64") }), join(dir, "shots") + "/");
+    await hand.picture("1-first-page");
+    assert.equal(existsSync(join(dir, "shots", "1-first-page.png")), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

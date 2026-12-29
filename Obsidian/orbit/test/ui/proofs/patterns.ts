@@ -340,9 +340,9 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
-    name: "thread takes the height of a 520 px block or flex view, virtualizes entries, and keeps composer mounted across redraws",
+    name: "thread scrolls with a 520 px block or flex view, virtualizes entries, and keeps composer mounted across redraws",
     async run({ screen }) {
-      for (const box of ["width:420px;height:520px;overflow:auto", "width:420px;height:520px;display:flex;flex-direction:column"]) {
+      for (const box of ["width:420px;height:520px;overflow:auto", "width:420px;height:520px;overflow:auto;display:flex;flex-direction:column"]) {
         await screen.run(box => {
           const stats = { composerMounts: 0, composerEnds: 0, focusCalls: 0, bodyDraws: new Map<string, number>(), bodyEnds: new Map<string, number>() };
           const make = (i: number, text?: string) => {
@@ -389,7 +389,7 @@ export const patterns: readonly Proof[] = [
           const b = document.querySelector<HTMLElement>("#thr-h")!.getBoundingClientRect();
           const t = document.querySelector<HTMLElement>("#thr-h .orbit-thread")!.getBoundingClientRect();
           const f = document.querySelector<HTMLElement>("#thr-h .orbit-thread-foot")!.getBoundingClientRect();
-          const s = document.querySelector<HTMLElement>("#thr-h .orbit-thread-stream")!;
+          const s = document.querySelector<HTMLElement>("#thr-h")!;
           const seen = [...s.querySelectorAll<HTMLElement>("[data-entry]")].map(x => x.dataset.entry);
           return {
             boxH: Math.round(b.height),
@@ -400,7 +400,7 @@ export const patterns: readonly Proof[] = [
             nearEnd: s.scrollHeight - (s.scrollTop + s.clientHeight) <= 48,
           };
         });
-        assert.equal(geo.threadH, geo.boxH, `thread height ${geo.threadH} != box ${geo.boxH} in ${box}`);
+        assert.ok(geo.threadH > geo.boxH, `thread height ${geo.threadH} must exceed box ${geo.boxH} in ${box}`);
         assert.equal(geo.footInside, true, `composer must stand inside 520 px view in ${box}`);
         assert.ok(geo.drawn > 0 && geo.drawn < 28, `virtualized drawn count ${geo.drawn}`);
         assert.equal(geo.hasLast, true, "opens at the end by default");
@@ -414,7 +414,7 @@ export const patterns: readonly Proof[] = [
         });
         await screen.rest(80);
         const after = await screen.run(() => {
-          const s = document.querySelector<HTMLElement>("#thr-h .orbit-thread-stream")!;
+          const s = document.querySelector<HTMLElement>("#thr-h")!;
           const ta = document.querySelector<HTMLTextAreaElement>("#thr-h textarea")!;
           const st = (window as unknown as { thrBox: { stats: { composerMounts: number; bodyDraws: Map<string, number> } } }).thrBox.stats;
           return {
@@ -464,7 +464,7 @@ export const patterns: readonly Proof[] = [
             entries,
             composer: { mount(el, life) { const ta = el.ownerDocument.createElement("textarea"); ta.className = "orbit"; ta.rows = 2; el.append(ta); life.own(() => el.replaceChildren()); } },
           }),
-        ], "width:420px;height:385px");
+        ], "width:420px;height:385px;overflow:auto");
       });
       await screen.rest(100);
       const sib = await screen.run(() => {
@@ -474,7 +474,7 @@ export const patterns: readonly Proof[] = [
         const thr = document.querySelector<HTMLElement>("#thr-sib .orbit-thread")!.getBoundingClientRect();
         return {
           boxH: Math.round(box.height),
-          thrFits: thr.height < box.height && foot.bottom <= box.bottom + 2,
+          thrFits: thr.height > box.height && foot.bottom <= box.bottom + 2,
           backCompact: back.width < 160,
         };
       });
@@ -511,13 +511,13 @@ export const patterns: readonly Proof[] = [
           label: ["未读讨论", "Unread thread"],
           entries: list.value,
           firstUnread: "m10",
-        }), "width:420px;height:520px");
+        }), "width:420px;height:520px;overflow:auto");
       });
       await screen.rest(120);
       const opened = await screen.run(() => {
-        const s = document.querySelector<HTMLElement>("#thr-u .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-u")!;
         const box = s.getBoundingClientRect();
-        const item = s.querySelector<HTMLElement>("[data-item='m10']");
+        const item = s.querySelector<HTMLElement>("[data-id='m10']");
         const r = item?.getBoundingClientRect();
         return {
           m10Visible: Boolean(r && r.top >= box.top - 8 && r.top < box.bottom),
@@ -534,7 +534,7 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(100);
       const stayed = await screen.run(() => {
-        const s = document.querySelector<HTMLElement>("#thr-u .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-u")!;
         return { top: Math.round(s.scrollTop), latest: !!document.querySelector("#thr-u .orbit-thread-latest-wrap") };
       });
       assert.ok(Math.abs(stayed.top - opened.top) <= 2, `unread reader jumped from ${opened.top} to ${stayed.top}`);
@@ -576,7 +576,7 @@ export const patterns: readonly Proof[] = [
           label: ["批准讨论", "Approval thread"],
           entries: list.value as never,
           announce: outcome.value,
-        }), "width:360px;height:360px");
+        }), "width:360px;height:360px;overflow:auto");
       });
       await screen.rest(80);
       await screen.run(() => {
@@ -597,7 +597,7 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(100);
       const approvalSeen = await screen.run(() => {
-        const s = document.querySelector<HTMLElement>("#thr-a .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-a")!;
         const blk = document.querySelector<HTMLElement>("#thr-a .orbit-interactive-block")!;
         const live = document.querySelector<HTMLElement>("#thr-a .orbit-thread > [role='status']")!;
         const sr = s.getBoundingClientRect();
@@ -616,11 +616,11 @@ export const patterns: readonly Proof[] = [
         orbit.stand("thr-w", () => orbit.h(orbit.Thread, {
           label: ["二百条讨论", "200 entries"],
           entries: Array.from({ length: 200 }, (_, i) => make(i, { summary: true })) as never,
-        }), "width:420px;height:520px");
+        }), "width:420px;height:520px;overflow:auto");
       });
       await screen.rest(120);
       const slips = await screen.run(async () => {
-        const e = document.querySelector<HTMLElement>("#thr-w .orbit-thread-stream")!;
+        const e = document.querySelector<HTMLElement>("#thr-w")!;
         const bad: number[] = [];
         const pos = () => new Map([...e.querySelectorAll<HTMLElement>("[data-entry]")].map(x => [x.dataset.entry!, x.getBoundingClientRect().top]));
         const wait = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -647,7 +647,7 @@ export const patterns: readonly Proof[] = [
       assert.deepEqual(slips, [], `scroll slipped on steps: ${JSON.stringify(slips.slice(0, 8))}`);
 
       const reading = await screen.run(async () => {
-        const e = document.querySelector<HTMLElement>("#thr-w .orbit-thread-stream")!;
+        const e = document.querySelector<HTMLElement>("#thr-w")!;
         e.scrollTop = 1800;
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const before = Math.round(e.scrollTop);
@@ -667,13 +667,204 @@ export const patterns: readonly Proof[] = [
           label: ["定位讨论", "Jump thread"],
           entries: Array.from({ length: 60 }, (_, i) => make(i)) as never,
           at: "m5",
-        }), "width:420px;height:520px");
+        }), "width:420px;height:520px;overflow:auto");
       });
       await screen.rest(100);
       assert.deepEqual(await screen.run(() => ({
         focused: (document.activeElement as HTMLElement | null)?.dataset.entry ?? null,
         unreadBar: !!document.querySelector("#thr-at .orbit-thread-unread"),
       })), { focused: "m5", unreadBar: false });
+    },
+  },
+  {
+    name: "thread leaves a partly visible link under the pointer between press and release",
+    async run({ screen }) {
+      await screen.run(() => {
+        const body = { key: "survey", draw(el: HTMLElement) {
+          const link = document.createElement("a");
+          link.textContent = "Birds";
+          link.href = "#birds";
+          link.onclick = event => { event.preventDefault(); link.textContent = "Opened"; };
+          el.style.height = "1200px";
+          link.style.display = "block";
+          link.style.marginTop = "400px";
+          el.append(link);
+        } };
+        orbit.stand("pointer", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries: [{ id: "1", at: "2026-12-28T16:20:00+08:00", author: { kind: "me", name: "Me" }, body }],
+        }), "width:420px;height:300px;overflow:auto");
+      });
+      await screen.rest(90);
+      await screen.run(() => { document.querySelector("#pointer")!.scrollTop = 350; });
+      await screen.rest(90);
+      const link = await screen.at("#pointer a");
+      await screen.move(link);
+      await screen.mouse("mousePressed", link);
+      await screen.rest(90);
+      await screen.mouse("mouseReleased", link);
+      assert.deepEqual(await screen.run(() => [document.querySelector("#pointer")!.scrollTop, document.querySelector("#pointer a")!.textContent]), [350, "Opened"]);
+    },
+  },
+  {
+    name: "thread pauses a linked or following answer when the description is used and resumes after returning to the end",
+    async run({ screen }) {
+      for (const linked of [false, true]) {
+        const result = await screen.run(async linked => {
+          orbit.clear();
+          const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const make = (id: string) => ({ id, at: "2026-12-28T16:20:00+08:00", author: { kind: "agent" as const, name: "Agent" },
+            body: { key: id, draw(el: HTMLElement) { el.textContent = id; } } });
+          const entries = orbit.state([make("first"), make("second")]);
+          orbit.stand("editing", () => [
+            orbit.createElement("textarea", { id: "description" }),
+            orbit.h(orbit.Thread, { label: ["讨论", "Discussion"], entries: entries.value, ...linked ? { at: "second" } : {} }),
+          ], "width:420px;height:360px;overflow:auto");
+          await frame();
+          const page = document.querySelector<HTMLElement>("#editing")!;
+          const input = page.querySelector("textarea")!;
+          if (linked) input.focus(); else input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          const before = input.getBoundingClientRect().top;
+          page.querySelector<HTMLElement>('[data-entry="second"] .orbit-native')!.style.height = "600px";
+          await frame();
+          const during = input.getBoundingClientRect().top;
+          entries.value = [...entries.peek(), make("third")];
+          await frame();
+          const after = input.getBoundingClientRect().top;
+          page.scrollTop = page.scrollHeight;
+          await frame();
+          entries.value = [...entries.peek(), make("fourth")];
+          await frame();
+          return { stayed: before === during && during === after, followed: page.scrollHeight - page.clientHeight - page.scrollTop < 2 };
+        }, linked);
+        assert.deepEqual(result, { stayed: true, followed: true }, linked ? "linked" : "following");
+      }
+    },
+  },
+  {
+    name: "thread keeps keyboard reading inside the feed and pages by what is clear of Reply",
+    async run({ screen }) {
+      await screen.run(() => {
+        const entries = Array.from({ length: 200 }, (_, i) => ({
+          id: String(i), at: "2026-12-28T16:20:00+08:00", author: { kind: "me" as const, name: "Me" },
+          body: { key: String(i), draw(el: HTMLElement) { el.textContent = "Entry " + i; } },
+        }));
+        orbit.stand("paging", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries, at: "61",
+          composer: { mount(el: HTMLElement) { el.append(document.createElement("textarea")); el.style.height = "140px"; } },
+        }), "width:420px;height:480px;overflow:auto;padding-bottom:20px;box-sizing:border-box");
+      });
+      await screen.rest(100);
+      const position = () => screen.run(() => {
+        const view = document.querySelector<HTMLElement>("#paging")!, foot = view.querySelector(".orbit-thread-foot")!.getBoundingClientRect();
+        return { y: view.scrollTop, inside: view.contains(document.activeElement), free: foot.top - view.getBoundingClientRect().top };
+      });
+      let before = await position();
+      for (const key of ["PageDown", "PageDown", " ", " ", "PageUp"]) {
+        await screen.key(key);
+        await screen.rest(450);
+        const now = await position(), distance = (now.y - before.y) * (key === "PageUp" ? -1 : 1);
+        assert.ok(now.inside && distance > 0 && distance <= before.free - 30, JSON.stringify({ key, before, now }));
+        before = now;
+      }
+      await screen.key("Home");
+      await screen.rest(600);
+      assert.equal((await position()).y, 0);
+      await screen.key("r");
+      assert.equal(await screen.run(() => document.querySelector<HTMLElement>("#paging")!.style.scrollPaddingBottom), "");
+    },
+  },
+  {
+    name: "thread follows a growing answer after scrolling back to the exact end but not while reading higher up",
+    async run({ screen }) {
+      const result = await screen.run(async () => {
+        const entries = Array.from({ length: 5 }, (_, i) => ({
+          id: String(i), at: "2026-12-28T16:20:00+08:00", author: { kind: "agent" as const, name: "AlphainO" },
+          streaming: i === 4, body: { key: String(i), draw(el: HTMLElement) { el.textContent = "Answer"; el.style.height = "120px"; } },
+        }));
+        orbit.stand("growing", () => orbit.h(orbit.Thread, { label: ["回答", "Answer"], entries }), "width:360px;height:300px;overflow:auto");
+        const view = document.querySelector<HTMLElement>("#growing")!;
+        const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await frame();
+        const end = view.scrollTop;
+        view.scrollTop -= 200;
+        await frame();
+        view.scrollTop = end;
+        await frame();
+        const answer = view.querySelector<HTMLElement>('[data-entry="4"] .orbit-native')!;
+        answer.style.height = "240px";
+        await frame();
+        const followed = view.scrollHeight - view.scrollTop - view.clientHeight < 2;
+        view.scrollTop -= 200;
+        await frame();
+        const before = view.scrollTop;
+        answer.style.height = "400px";
+        await frame();
+        const stayed = Math.abs(view.scrollTop - before) < 2;
+        orbit.clear();
+        const replies = orbit.state(entries);
+        orbit.stand("reply-at-end", () => orbit.h(orbit.Thread, {
+          label: ["回答", "Answer"], entries: replies.value, at: "4",
+          composer: { mount(el: HTMLElement) { el.append(document.createElement("textarea")); } },
+        }), "width:360px;height:300px;overflow:auto");
+        await frame();
+        const page = document.querySelector<HTMLElement>("#reply-at-end")!;
+        page.querySelector("textarea")!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        replies.value = [...entries, { ...entries[0]!, id: "reply", streaming: false }];
+        await frame();
+        const reply = page.querySelector('[data-entry="reply"]')!.getBoundingClientRect();
+        const sent = reply.bottom <= page.querySelector(".orbit-thread-foot")!.getBoundingClientRect().top + 1;
+        page.scrollTop = 0;
+        await frame();
+        replies.value = [...replies.peek(), { ...entries[0]!, id: "other-device", streaming: false }];
+        await frame();
+        const remote = page.scrollTop === 0 && !!page.querySelector(".orbit-thread-latest-wrap");
+        page.querySelector("textarea")!.dispatchEvent(new Event("orbit-sent", { bubbles: true }));
+        await frame();
+        const local = page.scrollHeight - page.scrollTop - page.clientHeight < 2 && !page.querySelector(".orbit-thread-latest-wrap");
+        return { followed, stayed, sent, remote, local };
+      });
+      assert.deepEqual(result, { followed: true, stayed: true, sent: true, remote: true, local: true });
+    },
+  },
+  {
+    name: "thread finds a late link, keeps keyboard focus above Reply and lines up touch actions with the author",
+    async run({ screen }) {
+      await screen.size(360, 420, true);
+      const result = await screen.run(async () => {
+        const action = { id: "copy", icon: "copy", label: ["复制评论", "Copy comment"] as const, onPress() {} };
+        const make = (i: number) => ({
+          id: `m${i}`, at: "2026-12-28T16:20:00+08:00",
+          author: i === 48 ? undefined : { name: "林澈", kind: "person" as const },
+          actions: i === 48 ? [{ ...action, id: "restore" }] : [action, { ...action, id: "delete" }],
+          body: { key: String(i), draw(el: HTMLElement) { el.textContent = i === 48 ? "已删除" : `Entry ${i}`; } },
+        });
+        const entries = orbit.state([make(0), make(1)]);
+        orbit.stand("late-link", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries: entries.value, at: "m47",
+          composer: { mount(el: HTMLElement) { el.append(document.createElement("textarea")); } },
+        }), "width:340px;height:300px;overflow:auto");
+        const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await frame();
+        entries.value = Array.from({ length: 100 }, (_, i) => make(i));
+        await frame();
+        const view = document.querySelector<HTMLElement>("#late-link")!;
+        const linked = view.querySelector<HTMLElement>('[data-entry="m47"]')!;
+        const name = linked.querySelector(".orbit-thread-who")!.getBoundingClientRect();
+        const actions = linked.querySelector(".orbit-thread-entry-actions")!.getBoundingClientRect();
+        const status = view.querySelector<HTMLElement>('[data-entry="m48"]')!;
+        const inView = (el: Element) => {
+          const box = el.getBoundingClientRect();
+          return box.top >= view.getBoundingClientRect().top - 1 && box.bottom <= view.querySelector(".orbit-thread-foot")!.getBoundingClientRect().top + 1;
+        };
+        const opened = document.activeElement === linked && inView(linked);
+        const plain = !status.querySelector("header, .orbit-person-mark") && status.querySelectorAll("button").length === 1;
+        const next = view.querySelector<HTMLElement>('[data-entry="m51"]')!;
+        next.focus({ preventScroll: true });
+        await frame();
+        return { opened, plain, aligned: actions.top < name.bottom && actions.right <= view.getBoundingClientRect().right, focused: document.activeElement === next && inView(next) };
+      });
+      await screen.size(1100, 800, false);
+      assert.deepEqual(result, { opened: true, plain: true, aligned: true, focused: true });
     },
   },
   {
@@ -709,7 +900,7 @@ export const patterns: readonly Proof[] = [
           label: ["状态讨论", "Status thread"],
           place: place.value,
           status: status.value,
-          passage: { text: "旧段落", state: "detached", onReattach: () => { counts.reattached += 1; } },
+          passages: [{ key: "a1", text: "旧段落", lost: true, onChoose: () => { counts.reattached += 1; } }],
           entries: [entry("e1", "第一条记录：秋季环志口径")],
           onStop: () => { counts.stopped += 1; status.value = "open"; },
           onResolve: () => { status.value = "resolved"; },
@@ -728,7 +919,7 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(60);
 
-      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-alert-bar") !== null), true, "detached uses AlertBar");
+      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-thread-passage-note .orbit-state-mark")?.textContent), "未找到原文", "a lost passage says so in words");
       assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 2, "1 action + More menu");
 
       await screen.click(await screen.at("#thr-r .orbit-thread-entry-actions button", 1));
@@ -859,13 +1050,13 @@ export const patterns: readonly Proof[] = [
             label: ["延迟讨论", "Delayed thread"],
             entries: list.value,
             ...(prop === "at" ? { at: target } : { firstUnread: target }),
-          }), "width:420px;height:385px");
+          }), "width:420px;height:385px;overflow:auto");
           const waitMs = how === "2s" ? 2180 : how === "60ms" ? 180 : 100;
           await new Promise(r => setTimeout(r, waitMs));
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const s = document.querySelector<HTMLElement>("#thr-late .orbit-thread-stream")!;
+          const s = document.querySelector<HTMLElement>("#thr-late")!;
           const b = s.getBoundingClientRect();
-          const node = s.querySelector<HTMLElement>(`[data-item="${target}"]`);
+          const node = s.querySelector<HTMLElement>(`[data-id="${target}"]`);
           const r = node?.getBoundingClientRect();
           const vis = [...s.querySelectorAll<HTMLElement>("[data-entry]")].filter(x => {
             const xr = x.getBoundingClientRect();
@@ -917,35 +1108,35 @@ export const patterns: readonly Proof[] = [
           label: ["图片与插话", "Late image and reply"],
           entries: list.value,
           at: "m4",
-        }), "width:420px;height:385px");
+        }), "width:420px;height:385px;overflow:auto");
         await new Promise(r => setTimeout(r, 40));
         list.value = [...list.peek(), make(12)];
         await new Promise(r => setTimeout(r, 180));
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const s = document.querySelector<HTMLElement>("#thr-img .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-img")!;
         const b = s.getBoundingClientRect();
-        const m4 = s.querySelector<HTMLElement>('[data-item="m4"]')!.getBoundingClientRect();
-        const imgH = s.querySelector<HTMLImageElement>('[data-item="m2"] img')!.getBoundingClientRect().height;
+        const m4 = s.querySelector<HTMLElement>('[data-id="m4"]')!.getBoundingClientRect();
+        const imgH = s.querySelector<HTMLImageElement>('[data-id="m2"] img')!.getBoundingClientRect().height;
         const holdOk = m4.bottom > b.top + 5 && m4.top < b.bottom - 5 && Math.abs(m4.top - b.top) < 12;
         const latestShown = document.querySelector("#thr-img .orbit-thread-latest-wrap") !== null;
 
-        const m3Top = s.scrollTop + (s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
+        const m3Top = s.scrollTop + (s.querySelector<HTMLElement>('[data-id="m3"]')!.getBoundingClientRect().top - b.top);
         s.scrollTop = m3Top;
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const m3Before = Math.round(s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
+        const m3Before = Math.round(s.querySelector<HTMLElement>('[data-id="m3"]')!.getBoundingClientRect().top - b.top);
         list.value = [...list.peek(), make(13)];
-        const above = s.querySelector<HTMLElement>('[data-item="m1"] .orbit-thread-entry-body')!;
+        const above = s.querySelector<HTMLElement>('[data-id="m1"] .orbit-thread-entry-body')!;
         const aboveBlock = document.createElement("div");
         aboveBlock.style.height = "180px";
         above.append(aboveBlock);
-        const below = s.querySelector<HTMLElement>('[data-item="m7"] .orbit-thread-entry-body')!;
+        const below = s.querySelector<HTMLElement>('[data-id="m7"] .orbit-thread-entry-body')!;
         const belowBlock = document.createElement("div");
         belowBlock.style.height = "180px";
         below.append(belowBlock);
         await new Promise(r => setTimeout(r, 120));
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const m3After = Math.round(s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
-        return { imgH: Math.round(imgH), holdOk, latestShown, m3Before, m3After };
+        const m3After = Math.round(s.querySelector<HTMLElement>('[data-id="m3"]')!.getBoundingClientRect().top - b.top);
+        return { imgH: Math.round(imgH), holdOk, latestShown, m3Before, m3After, offset: m4.top - b.top, view: [innerWidth, innerHeight] };
       });
       assert.ok(lateImageAndReply.imgH >= 200, `late image did not load: ${JSON.stringify(lateImageAndReply)}`);
       assert.equal(lateImageAndReply.holdOk, true, `lost m4 after late image and incoming reply: ${JSON.stringify(lateImageAndReply)}`);
@@ -986,14 +1177,14 @@ export const patterns: readonly Proof[] = [
               return () => ta.focus();
             },
           },
-        }), "width:420px;height:385px");
+        }), "width:420px;height:385px;overflow:auto");
       });
       await screen.click(await screen.at("#thr-write textarea"));
       await screen.type("正在回复");
       const afterWrite = await screen.run(async () => {
         await new Promise(r => setTimeout(r, 420));
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const s = document.querySelector<HTMLElement>("#thr-write .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-write")!;
         return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
       });
       assert.equal(afterWrite.text, "正在回复");
@@ -1026,10 +1217,10 @@ export const patterns: readonly Proof[] = [
         });
         const list = orbit.state(Array.from({ length: 40 }, (_, i) => make(i)));
         Object.assign(window, { reply: () => { list.value = [...list.peek(), make(list.peek().length)]; } });
-        orbit.stand("thr-long", () => orbit.h(orbit.Thread, { label: ["长讨论", "Long talk"], entries: list.value, ...(at ? { at } : {}) }), "width:420px;height:385px");
+        orbit.stand("thr-long", () => orbit.h(orbit.Thread, { label: ["长讨论", "Long talk"], entries: list.value, ...(at ? { at } : {}) }), "width:420px;height:385px;overflow:auto");
         await new Promise(r => setTimeout(r, late + 400));
-        const s = document.querySelector<HTMLElement>("#thr-long .orbit-thread-stream")!, b = s.getBoundingClientRect();
-        const r = s.querySelector<HTMLElement>(`[data-item="${at}"]`)?.getBoundingClientRect();
+        const s = document.querySelector<HTMLElement>("#thr-long")!, b = s.getBoundingClientRect();
+        const r = s.querySelector<HTMLElement>(`[data-id="${at}"]`)?.getBoundingClientRect();
         const there = at ? Boolean(r && r.bottom > b.top + 5 && r.top < b.bottom - 5) : s.scrollHeight - s.clientHeight - s.scrollTop < 3;
         return there ? "" : `${at || "end"} after ${late} ms`;
       }, at, late);
@@ -1069,20 +1260,20 @@ export const patterns: readonly Proof[] = [
         });
         const wait = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-        const late = orbit.state<readonly ReturnType<typeof make>[]>([]);
+        const late = orbit.state<readonly ReturnType<typeof make>[]>([make(0), make(1)]);
         orbit.stand("thr-late-u", () => orbit.h(orbit.Thread, {
           label: ["延迟到达", "Late arrival"],
           entries: late.value,
           firstUnread: "m10",
-        }), "width:420px;height:360px");
+        }), "width:420px;height:360px;overflow:auto");
         await wait();
         late.value = Array.from({ length: 42 }, (_, i) => make(i));
         await new Promise(r => setTimeout(r, 120));
         await wait();
-        const lateStream = document.querySelector<HTMLElement>("#thr-late-u .orbit-thread-stream")!;
+        const lateStream = document.querySelector<HTMLElement>("#thr-late-u")!;
         const lateBox = lateStream.getBoundingClientRect();
-        const m10Rect = lateStream.querySelector<HTMLElement>('[data-item="m10"]')?.getBoundingClientRect();
-        const lateOpenedAtUnread = Boolean(m10Rect && m10Rect.top >= lateBox.top - 8 && m10Rect.top < lateBox.bottom);
+        const m10Rect = lateStream.querySelector<HTMLElement>('[data-id="m10"]')?.getBoundingClientRect();
+        const lateOpenedAtUnread = Boolean(m10Rect && Math.abs(m10Rect.top - lateBox.top) <= 0.5);
         const lateShowLatestBefore = document.querySelector("#thr-late-u .orbit-thread-latest-wrap") !== null;
 
         late.value = late.peek().filter(e => e.id !== "m10");
@@ -1094,21 +1285,21 @@ export const patterns: readonly Proof[] = [
         const list = orbit.state(Array.from({ length: 24 }, (_, i) => make(i)));
         orbit.stand("thr-del", () => orbit.h(orbit.Thread, {
           label: ["删除锚定", "Delete anchor"],
-          entries: list.value,
-        }), "width:420px;height:360px");
+          entries: list.value, at: "m12",
+        }), "width:420px;height:360px;overflow:auto");
         await new Promise(r => setTimeout(r, 80));
         await wait();
-        const s = document.querySelector<HTMLElement>("#thr-del .orbit-thread-stream")!;
+        const s = document.querySelector<HTMLElement>("#thr-del")!;
         s.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
-        const targetItem = s.querySelector<HTMLElement>('[data-item="m12"]')!;
-        s.scrollTop = targetItem.offsetTop - 90;
+        const targetItem = s.querySelector<HTMLElement>('[data-id="m12"]')!;
+        s.scrollTop += targetItem.getBoundingClientRect().top - s.getBoundingClientRect().top - 90;
         await wait();
-        const beforeTop = Math.round(s.querySelector<HTMLElement>('[data-item="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
+        const beforeTop = Math.round(s.querySelector<HTMLElement>('[data-id="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
 
         list.value = list.peek().filter(e => e.id !== "m2" && e.id !== "m3");
         await new Promise(r => setTimeout(r, 80));
         await wait();
-        const afterTop = Math.round(s.querySelector<HTMLElement>('[data-item="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
+        const afterTop = Math.round(s.querySelector<HTMLElement>('[data-id="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
         const latestAfterDeleteAbove = document.querySelector("#thr-del .orbit-thread-latest-wrap") !== null;
 
         list.value = list.peek().slice(0, -1);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createModelCapabilityAdapter } from "../../../src/modules/model/index.ts";
+import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
 import { createSyntheticProviders, createTestHost, SAMPLE_MODELS } from "./fixtures.ts";
 
 test("two accounts of one provider stay strictly isolated on selection, filtering and revocation", async () => {

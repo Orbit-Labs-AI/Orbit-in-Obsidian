@@ -25,7 +25,7 @@ export function outputLimit(): Refusal {
 
 interface Driver {
   run(command: ProcessCommand, signal: AbortSignal, limit: number): Promise<ProcessResult>;
-  open(command: ProcessOpenCommand, signal: AbortSignal, receive: (bytes: Uint8Array) => void): Omit<ProcessHandle, "out">;
+  open(command: ProcessOpenCommand, signal: AbortSignal, receive: (bytes: Uint8Array) => void): Omit<ProcessHandle, "out"> | Promise<Omit<ProcessHandle, "out">>;
 }
 
 function size(data: string | Uint8Array) {
@@ -83,6 +83,10 @@ export function manageProcesses(options: {
     else stats.active--;
   }
 
+  function snapshot<T extends ProcessOpenCommand>(command: T): T {
+    return { ...command, args: [...command.args], ...(command.env && { env: { ...command.env } }) };
+  }
+
   function track<T>(task: Promise<T>): Promise<T> {
     running.add(task);
     const forget = () => { running.delete(task); };
@@ -91,7 +95,8 @@ export function manageProcesses(options: {
   }
 
   const service: Processes = {
-    run(command, callSignal) {
+    run(request, callSignal) {
+      const command = snapshot(request);
       const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal]);
       return track(start(command, signal, () => {
         if (command.input !== undefined) stats.bytesIn += size(command.input);
@@ -103,7 +108,8 @@ export function manageProcesses(options: {
         }).finally(release);
       }));
     },
-    open(command, callSignal) {
+    open(request, callSignal) {
+      const command = snapshot(request);
       const stop = new AbortController();
       const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal, stop.signal]);
       if (signal.aborted) throw stoppedProcess();
@@ -113,7 +119,7 @@ export function manageProcesses(options: {
         start(value) { controller = value; },
         cancel() { stop.abort(); },
       }, { highWaterMark: limit, size: chunk => chunk.byteLength });
-      const opened = start(command, signal, () => driver.open(command, signal, chunk => {
+      const receive = (chunk: Uint8Array) => {
         if (signal.aborted) return;
         stats.bytesOut += chunk.byteLength;
         if (chunk.byteLength > (controller.desiredSize ?? 0)) {
@@ -122,7 +128,11 @@ export function manageProcesses(options: {
         } else {
           controller.enqueue(chunk);
         }
-      }));
+      };
+      const opened = start(command, signal, async () => {
+        try { return await driver.open(command, signal, receive); }
+        catch (error) { release(); throw error; }
+      });
       const ended = track(opened.then(handle => handle.ended.finally(release)).then(code => {
         if (signal.aborted) throw stoppedProcess();
         controller.close();
@@ -131,13 +141,20 @@ export function manageProcesses(options: {
         controller.error(failure ?? error);
         throw failure ?? error;
       }));
+      const err = opened.then(handle => handle.err ?? handle.ended.then(() => "", () => "")).catch(() => "");
       return {
         ended,
+        err,
         async write(data) {
           const handle = await opened;
           if (signal.aborted) throw stoppedProcess();
           await handle.write(data);
           stats.bytesIn += size(data);
+        },
+        async closeInput() {
+          const handle = await opened;
+          if (signal.aborted) throw stoppedProcess();
+          await handle.closeInput?.();
         },
         out: {
           async *[Symbol.asyncIterator]() {

@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -42,7 +43,7 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
   assert.deepEqual(await disk.list("log"), []);
 });
 
-test("do not follow a link or accept a path outside Orbit, even for a read or a removal", async t => {
+test("do not follow a link or accept a path outside Orbit, even for a read or a removal", { tags: ["host.safe-path"] }, async t => {
   const { root, disk } = await vault(t);
   await mkdir(join(root, "Orbit"));
   await writeFile(join(root, "note.md"), "keep");
@@ -61,4 +62,30 @@ test("a failed replacement leaves the old entry intact, cleans up and rejects", 
   await mkdir(join(root, "Orbit/old"), { recursive: true });
   await assert.rejects(disk.write("old", "new"));
   assert.deepEqual(await readdir(join(root, "Orbit")), ["old"]);
+});
+
+test("folder identity includes birthtimeNs when known and omits it when unavailable", async t => {
+  const { root, disk } = await vault(t);
+  const real = await stat(root, { bigint: true });
+  if (real.birthtimeNs > 0n) {
+    assert.equal(await disk.number(), `${real.dev}:${real.ino}:${real.birthtimeNs}`);
+  }
+  const origStat = fs.stat;
+  let injected = { dev: 2049n, ino: 77n, birthtimeNs: 9001n };
+  fs.stat = (async (target: Parameters<typeof fs.stat>[0], opts?: Parameters<typeof fs.stat>[1]) => {
+    const info = await origStat(target, opts as never);
+    if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint && String(target) === root) {
+      return Object.assign(Object.create(Object.getPrototypeOf(info)), info, injected);
+    }
+    return info;
+  }) as typeof fs.stat;
+  syncBuiltinESMExports();
+  t.after(() => { fs.stat = origStat; syncBuiltinESMExports(); });
+  assert.equal(await disk.number(), "2049:77:9001");
+  injected = { dev: 2049n, ino: 77n, birthtimeNs: 9002n };
+  assert.equal(await disk.number(), "2049:77:9002");
+  injected = { dev: 2049n, ino: 77n, birthtimeNs: 0n };
+  assert.equal(await disk.number(), "2049:77");
+  injected = { dev: 0n, ino: 77n, birthtimeNs: 9001n };
+  assert.equal(await disk.number(), "");
 });

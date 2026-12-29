@@ -1,23 +1,15 @@
 import { moveCard, type MoveInput, type Put } from "../../contracts/board.ts"
 import { act, type Act } from "../../contracts/detail.ts"
-import { assignTask, cancelTask, finishTask, moveTask, reopenTask, submitTask, updateTask, type Status, type steps, type TaskKey } from "../../contracts/task.ts"
+import { assignTask, cancelTask, finishTask, moveTask, reopenTask, stepBetween, submitTask, updateTask, type Status, type TaskKey, type TaskStep } from "../../contracts/task.ts"
 import type { AnyOperation, Revision } from "../../kernel/index.ts"
 
-export type StepName = Exclude<keyof typeof steps, "accept-again" | "pause">
 const closed = (status: Status) => status === "done" || status === "canceled"
 
-export function stepsTo(from: Status, to: Status): readonly StepName[] | null {
+/** The steps on the way to a state; null where a closed task has to be reopened before it is closed the other way. */
+export function stepsTo(from: Status, to: Status): readonly TaskStep[] | null {
   if (from === to) return []
-  if (closed(from)) {
-    if (closed(to)) return null
-    const rest = stepsTo("todo", to)
-    return rest && ["reopen", ...rest]
-  }
-  if (to === "canceled") return ["cancel"]
-  if (to === "done") return [from === "in-review" ? "accept" : "finish"]
-  if (to === "in-review") return ["submit"]
-  if (from === "in-review") return ["send-back"]
-  return [to === "in-progress" ? "start" : to === "backlog" ? "put-off" : from === "backlog" ? "plan" : "put-off"]
+  const first = stepBetween(from, to), next = first === "reopen" ? stepBetween("todo", to) : null
+  return first && (next ? [first, next] : [first])
 }
 
 export interface Doing { readonly by: AnyOperation; readonly input: Readonly<Record<string, unknown>> }
@@ -32,7 +24,7 @@ export function callsOf(task: Moved, to: Put): readonly Doing[] {
   }
   if (to.priority !== undefined) calls.push({ by: updateTask, input: { tasks, set: { priority: to.priority } } })
   if (last === "submit") calls.push({ by: submitTask, input: { tasks } })
-  else if (last && last !== "reopen") calls.push({ by: updateTask, input: { tasks, status: to.status } })
+  else if (last && last !== "reopen" && to.status !== "done") calls.push({ by: updateTask, input: { tasks, status: to.status } })
   return calls
 }
 

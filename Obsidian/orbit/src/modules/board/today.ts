@@ -17,7 +17,7 @@ const LEVELS = 100
 
 export function partOf(task: ForToday, me: string): TodayPart | null {
   if (!task.concerns.includes(me) || task.archived || task.status === "canceled") return null
-  if ((task.acceptance === "asked" || task.acceptance === "again") && task.acceptor === me) return "for-me"
+  if ((task.acceptance === "asked" || task.acceptance === "again") && task.acceptor === me) return null
   if (task.status === "done") return null
   if (task.status === "in-review") return "waiting"
   if (task.overdue) return "overdue"
@@ -37,6 +37,6 @@ export function partsOfToday(tasks: readonly ForToday[], me: string): Map<string
     if (part === "later") continue
     for (let at = parentOf.get(key) ?? null, seen = 0; at && !named.has(at) && seen < LEVELS; at = parentOf.get(at) ?? null, seen++) named.add(at)
   }
-  for (const key of named) if (parts.has(key) && parts.get(key) !== "for-me" && parts.get(key) !== "overdue") parts.delete(key)
+  for (const key of named) if (parts.has(key) && parts.get(key) !== "overdue") parts.delete(key)
   return parts
 }

@@ -4,7 +4,12 @@ import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
-const shelf = (screen: Screen, part: string, index: number, style = "width:520px;padding:20px") => screen.run((part: string, index: number, style: string) => { orbit.stand("shelf", (ground, life) => orbit.stock.find(one => one.declaration.id === part)!.examples[index]!.draw(ground, life), style); }, part, index, style);
+const shelf = (screen: Screen, part: string, example: number | string, style = "width:520px;padding:20px") => screen.run((part: string, example: number | string, style: string) => {
+  const { examples } = orbit.stock.find(one => one.declaration.id === part)!;
+  const chosen = typeof example === "number" ? examples[example] : examples.find(one => one.shows.includes(example));
+  if (!chosen) throw new Error(`Missing ${part} example: ${example}`);
+  orbit.stand("shelf", (ground, life) => chosen.draw(ground, life), style);
+}, part, example, style);
 type Heard = { role: string; name: string; description: string; expanded?: unknown; disabled?: unknown };
 /** What a screen reader is told about the control that has the focus. */
 async function heard(screen: Screen): Promise<Heard> {
@@ -110,6 +115,53 @@ export const words: readonly Proof[] = [
     }
     assert.deepEqual(idle, []);
   } },
+  { name: "the focus ring of an Editable word in a wrapped sentence at 360 px never cuts through neighbouring text", async run({ screen }) {
+    await screen.size(360, 640, true);
+    for (const width of [320, 220]) {
+      await screen.run(() => { orbit.clear(); });
+      await screen.run((width: number) => {
+        const value = orbit.state("none");
+        orbit.stand("wrap", () => orbit.sentence(
+          ["导出 PDF 时{css}。", "When exporting PDF, {css}."],
+          { css: orbit.createElement(orbit.EditableWord, {
+            name: ["自定义 CSS", "Custom CSS"],
+            change: { value, options: [{ id: "none", label: ["不加自己写的 CSS", "do not include custom CSS"] }] },
+          }) },
+        ), `width:${width}px;padding:20px`);
+      }, width);
+      await screen.key("Tab");
+      await screen.rest(40);
+      const overlap = await screen.run(() => {
+        const p = document.querySelector("#wrap .orbit-sentence-pattern")!;
+        const word = p.querySelector<HTMLElement>(".orbit-editable-word")!;
+        const s = getComputedStyle(word);
+        const outW = s.outlineStyle === "none" ? 0 : parseFloat(s.outlineWidth);
+        const outOff = parseFloat(s.outlineOffset) || 0;
+        const expand = outOff + outW;
+        const rings = [...word.getClientRects()].map(r => ({
+          left: r.left - expand, right: r.right + expand, top: r.top - expand, bottom: r.bottom + expand,
+        }));
+        const textRects: { text: string; left: number; right: number; top: number; bottom: number }[] = [];
+        for (const node of p.childNodes) {
+          if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) textRects.push({ text: node.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        }
+        const hits: string[] = [];
+        for (const ring of rings) {
+          for (const t of textRects) {
+            const xOver = Math.min(ring.right, t.right) - Math.max(ring.left, t.left);
+            const yOver = Math.min(ring.bottom, t.bottom) - Math.max(ring.top, t.top);
+            if (xOver > 0.5 && yOver > 0.5) hits.push(`cuts "${t.text}" by ${xOver.toFixed(1)}x${yOver.toFixed(1)}px`);
+          }
+        }
+        return { outW, outOff, ringCount: rings.length, hits };
+      });
+      assert.ok(overlap.outW >= 2, `width ${width}: focus ring must be visible: ${JSON.stringify(overlap)}`);
+      assert.deepEqual(overlap.hits, [], `width ${width}: ${JSON.stringify(overlap)}`);
+    }
+  } },
   { name: "a slip shows what the word means, where it counts, and Use default puts it back", async run({ screen }) {
     await shelf(screen, "editable-word", 8);
     await screen.key("Tab");
@@ -184,6 +236,26 @@ export const words: readonly Proof[] = [
     await screen.size(360, 800, true);
     assert.deepEqual(await small(44), []);
   } },
+  { name: "short buttons reach 24 px for a pointer and 44 px in both sides for a finger regardless of label width", async run({ screen }) {
+    const measure = () => screen.run(() => {
+      orbit.clear();
+      const { createElement: e, Button } = orbit;
+      orbit.stand("short", () => e("div", { class: "orbit", style: { display: "flex", gap: "8px", alignItems: "center" } },
+        e(Button, { label: ["i", "i"], onPress: () => {} }),
+        e(Button, { label: ["好", "OK"], onPress: () => {} }),
+        e(Button, { label: ["取消", "No"], onPress: () => {} }),
+        e(Button, { label: ["撤销", "Go"], tone: "main", onPress: () => {} }),
+        e("span", { class: "orbit", id: "after" }, "next")), "padding:20px");
+      return [...document.querySelectorAll<HTMLElement>("#short .orbit-button")].map(button => { const { width, height } = button.getBoundingClientRect(); return { text: button.textContent, width: Math.round(width), height: Math.round(height) }; });
+    });
+    await screen.size(1100, 800, false);
+    const desktop = await measure();
+    assert.deepEqual(desktop.filter(one => one.width < 24 || one.height < 24), []);
+    assert.ok(desktop[0]!.width < 44, "desktop keeps compact width for a one-letter button");
+    await screen.size(360, 800, true);
+    const touch = await measure();
+    assert.deepEqual(touch.filter(one => one.width < 44 || one.height < 44), []);
+  } },
   { name: "a finger opens the slip of a word, chooses in it, and closes it with a touch beside it", async run({ screen }) {
     await screen.size(360, 800, true);
     await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
@@ -219,13 +291,91 @@ export const words: readonly Proof[] = [
     }
     assert.deepEqual(moved, []);
   } },
+  { name: "row segmented options stay at least 24 px wide on desktop and leave focus-ring air without moving the row", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    const measured = await screen.run(() => {
+      orbit.clear();
+      const value = orbit.state("pdf");
+      orbit.stand("seg", () => orbit.createElement("div", { class: "orbit", style: { display: "grid", gap: "8px" } },
+        orbit.createElement("div", { class: "orbit", id: "ref" }, "PDF"),
+        orbit.createElement(orbit.Segmented, { label: ["格式", "Format"], value, options: [{ id: "pdf", label: ["PDF", "PDF"] }, { id: "word", label: ["Word", "Word"] }, { id: "one", label: ["i", "i"] }] })), "width:320px;padding:20px");
+      const refLeft = document.getElementById("ref")!.getBoundingClientRect().left;
+      const options = [...document.querySelectorAll<HTMLElement>("#seg [role=radio]")];
+      return options.map(option => {
+        const box = option.getBoundingClientRect();
+        const nameEl = option.querySelector<HTMLElement>(".orbit-segmented-name")!;
+        const name = nameEl.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(nameEl.firstChild!);
+        const glyphs = range.getBoundingClientRect();
+        return {
+          text: option.textContent,
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+          padLeft: Math.round(glyphs.left - box.left),
+          padRight: Math.round(box.right - glyphs.right),
+          padTop: Math.round(glyphs.top - box.top),
+          padBottom: Math.round(box.bottom - glyphs.bottom),
+          alignDrift: Math.round(Math.abs(name.left - refLeft)),
+        };
+      });
+    });
+    assert.equal(measured[0]!.alignDrift, 0, "first option letters stay aligned with the row above");
+    assert.deepEqual(measured.filter(one => one.width < 24 || one.height < 24), []);
+    assert.deepEqual(measured.filter(one => one.padLeft < 6 || one.padRight < 6 || one.padTop < 4 || one.padBottom < 4), []);
+  } },
   { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
-    await shelf(screen, "segmented", 2);
+    await shelf(screen, "segmented", "blocked");
     await screen.key("Tab"); await screen.key("ArrowRight");
     const { role, name, description, disabled } = await heard(screen);
     assert.deepEqual([role, name.replace(/\s+/g, ""), description, disabled], ["radio", "语义", "索引还在建立，大约还要 3 分钟", true]);
     await screen.key("Enter");
     assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-checked")), "false");
+  } },
+  { name: "in a column Segmented with notes, unselected options stand in ink, notes stay quieter, and a blocked option is still told apart", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("b");
+      orbit.stand("seg-col", () => orbit.createElement(orbit.Segmented, {
+        label: ["方案", "Options"],
+        along: "column",
+        value,
+        options: [
+          { id: "a", label: ["轻型纸", "Lightweight paper"], note: ["优点：书轻 90 克", "For: The book weighs 90 g less"] },
+          { id: "b", label: ["哑粉纸", "Matte coated paper"], note: ["缺点：贵 11%", "Against: Costs 11% more"] },
+          { id: "c", label: ["牛皮纸", "Kraft paper"], note: ["库存不足", "Out of stock"], blocked: ["暂时缺货", "Temporarily unavailable"] },
+        ],
+      }), "width:420px;padding:20px");
+    });
+    const check = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const root = document.querySelector<HTMLElement>("#seg-col")!;
+      const [unselected, chosen, blocked] = [...root.querySelectorAll<HTMLElement>("[role=radio]")] as [HTMLElement, HTMLElement, HTMLElement];
+      const probe = root.appendChild(document.createElement("i"));
+      const of = (v: string) => { probe.style.color = ""; probe.style.color = v; return getComputedStyle(probe).color; };
+      const problems: string[] = [];
+      for (const theme of ["default-light", "default-dark", "orbit-light", "orbit-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        const ink = of("var(--orbit-ink)"), soft = of("var(--orbit-soft)");
+        const uColor = getComputedStyle(unselected).color;
+        const cColor = getComputedStyle(chosen).color;
+        const bColor = getComputedStyle(blocked).color;
+        const uNoteColor = getComputedStyle(unselected.querySelector(".orbit-segmented-note")!).color;
+        const uRing = getComputedStyle(unselected.querySelector(".orbit-segmented-ring")!).boxShadow;
+        const bRing = getComputedStyle(blocked.querySelector(".orbit-segmented-ring")!).boxShadow;
+        if (uColor !== ink) problems.push(`${theme}: unselected color ${uColor} !== ink ${ink}`);
+        if (cColor !== ink) problems.push(`${theme}: chosen color ${cColor} !== ink ${ink}`);
+        if (uNoteColor !== soft) problems.push(`${theme}: note color ${uNoteColor} !== soft ${soft}`);
+        if (bColor !== soft) problems.push(`${theme}: blocked color ${bColor} !== soft ${soft}`);
+        if (bColor === uColor) problems.push(`${theme}: blocked matches unselected color`);
+        if (bRing === uRing) problems.push(`${theme}: blocked ring matches unselected ring`);
+      }
+      probe.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return problems;
+    });
+    assert.deepEqual(check, []);
   } },
   { name: "a filter says whether it is on, and one in effect is removed with Delete", async run({ screen }) {
     await shelf(screen, "filter-chip", 0);
