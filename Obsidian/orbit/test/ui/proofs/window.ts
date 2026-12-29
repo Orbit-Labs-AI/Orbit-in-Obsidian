@@ -54,8 +54,7 @@ export const windows: readonly Proof[] = [
     assert.deepEqual([less.top, less.height < full.height], [full.top, true]);
     const head = await screen.at(".orbit-dialog-head");
     await screen.drag(head, { x: head.x + 40, y: head.y + 90 });
-    const put = await fill(2);
-    assert.equal((await fill(9)).top, put.top);
+    assert.deepEqual([(await fill(2)).top - less.top, (await fill(9)).top - less.top], [90, 90]);
     await screen.key("Escape");
   } },
   { name: "on a phone it stands below the clock with round corners and ends above the bar there, and its ground goes on to the lower edge", async run({ screen }) {

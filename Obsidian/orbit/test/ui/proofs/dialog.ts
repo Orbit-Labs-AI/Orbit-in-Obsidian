@@ -213,7 +213,7 @@ export const dialog: readonly Proof[] = [
     await screen.key("Escape"); await screen.key("Escape");
     assert.equal(await screen.run(there), false);
   } },
-  { name: "the sign and the head are dragged by a finger, and a tap on the sign explains the keys", async run({ screen }) {
+  { name: "a finger takes the dialog by its head, and no sign for keys stands where there are only fingers", async run({ screen }) {
     await screen.size(1100, 800, true);
     await screen.run(view);
     await screen.run(() => { document.querySelector<HTMLElement>("#view .orbit-unfolding-action")!.click(); });
@@ -227,13 +227,9 @@ export const dialog: readonly Proof[] = [
       return (await screen.run(frame)).map((value, index) => value - before[index]!);
     };
     const [left, top] = await screen.run(frame);
-    assert.deepEqual([await pull({ x: left + 160, y: top + 20 }), await pull(await screen.at(`${SIGN} .orbit-icon`)), await screen.run(keysTold)], [[-40, 30, 0, 0], [-40, 30, 0, 0], 0]);
-    const at = await screen.at(`${SIGN} .orbit-icon`);
-    await screen.touch("touchStart", at);
-    await screen.touch("touchEnd");
-    await screen.rest(60);
-    assert.equal(await screen.run(keysTold), 1);
-    await screen.key("Escape"); await screen.key("Escape");
+    assert.deepEqual(await pull({ x: left + 160, y: top + 20 }), [-40, 30, 0, 0]);
+    assert.equal(await screen.run((sign: string) => document.querySelector(sign)?.getClientRects().length ?? 0, SIGN), 0);
+    await screen.key("Escape");
   } },
   { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
     await screen.run(view);

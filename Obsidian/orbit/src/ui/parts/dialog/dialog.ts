@@ -164,6 +164,7 @@ export const Dialog = component({
     if (page.peek()) return null;
     settle();
     const from = real(), before = [box.peek(), height.peek(), sized] as const, wasMoved = moved;
+    moved = true;
     return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value, sized] = before; moved = wasMoved; } };
   };
   /** An edge is there only while the window is none of a phone, and what it does with it. */
