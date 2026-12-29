@@ -1,11 +1,14 @@
-import { equal, match } from "node:assert/strict";
-import { test } from "node:test";
+import { doesNotMatch, equal, match } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
+import { packer, type Packer } from "../../../src/contracts/context.ts";
 import { permission, receiveRequest } from "../../../src/contracts/agent.ts";
 import { comments, createComment } from "../../../src/contracts/comment.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, fileRegister, getFile, type FileRegister } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
+import { contract, give, implement, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { questionFor } from "../../../src/modules/alphaino/question.ts";
 import { about, here, LINE, NOTE, NOW, parts } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -13,6 +16,54 @@ import { MemoryPages } from "../docmodel/pages.ts";
 const delivery = contract({
   id: "delivery",
   gives: [give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} })],
+});
+
+async function team(t: TestContext, notes: MemoryPages, extra: readonly Module[] = []) {
+  const lab = new Lab({ notes, more: [
+    ...parts, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }, ...extra,
+  ] });
+  const start = lab.device.setup.bind(lab.device), host = lab.device.host.bind(lab.device);
+  lab.device.host = () => ({ ...host(), privacy: { tell: () => {} } });
+  lab.device.setup = () => ({ ...start(), workspace: { kind: "team", name: "Harbour" } });
+  await lab.open();
+  t.after(async () => { await lab.device.close(); lab.workers.dispose(); });
+  for (const id of ["guard", "document"]) await lab.soon(lab.orbit.part(id).start());
+  return lab;
+}
+
+test("a shared team note receives an answer without sending the explicitly chosen private note", {
+  tags: ["agent.answer-in-note", "context.privacy", "alphaino.program"],
+}, async t => {
+  const notes = new MemoryPages(), secret = "Private/secret.md";
+  notes.files.set(NOTE, NOW);
+  notes.files.set(secret, "The private mooring code.");
+  const pane = notes.open(NOTE);
+  const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
+  const { me } = lab.orbit;
+  await lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
+  const { file } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
+  const chosen = (await lab.soon(me.call(ensureFile, { path: secret }))).out.file;
+  const request = lab.request({
+    words: "Summarize this public note", answer: "below",
+    about: [here({ to: "file", file }), { ...here({ to: "file", file: chosen }), why: "chosen" }],
+  });
+  const pack = await lab.soon(new Promise<Packer>((resolve, reject) => {
+    me.items(packer, ([item]) => { if (item) void item.load().then(resolve, reject); });
+  }));
+  const packet = await lab.soon(pack.pack(me, request.ask, 60_000));
+  equal(packet.sources.find(source => source.why === "here")?.private, false);
+  equal(packet.sources.find(source => source.why === "chosen")?.private, true);
+  const prompt = questionFor(request.ask, packet, { length: "as-needed", instructions: "" });
+  match(prompt, /Nine of the boats pay/);
+  doesNotMatch(prompt, /mooring code|secret\.md/);
+  lab.door.play = sent => { sent.say("Three do not pay."); sent.end(); };
+  await lab.send(request);
+  await lab.ends(request);
+  equal(lab.door.sent.length, 1);
+  match(lab.door.sent[0]!.event.body, /Nine of the boats pay/);
+  doesNotMatch(lab.door.sent[0]!.event.body, /mooring code|secret\.md/);
+  equal(lab.state(request)[0], "answered");
+  match(pane.text, /Three do not pay/);
 });
 
 const access = contract({ id: "access", guards: true });
@@ -24,26 +75,21 @@ for (const change of ["shared", "private", "unknown", getFile.id, getBlocks.id, 
     const notes = new MemoryPages();
     notes.files.set(NOTE, NOW);
     let denied = (_id: string) => false;
-    const lab = new Lab({ notes, more: [
+    const lab = await team(t, notes, [
       { of: access, load: async () => ({ default: implement(access, () => ({ guard: {
         may: ({ by, operation }) => by.agent && denied(operation.id)
           ? { yes: false, code: "not-allowed", says: { en: "Cannot read", zh: "不能读" } } : { yes: true },
         sees: () => true,
       } })) }) },
-      ...parts, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
       { of: delivery, load: async () => ({ default: implement(delivery, context => ({
         gives: { "delivery.permission": () => ({
           from: { person: "lee", device: "tablet", key: "tablet-key", letter: "letter" },
           signal: context.signal, valid: () => true,
         }) },
       })) }) },
-    ] });
-    const start = lab.device.setup.bind(lab.device);
-    lab.device.setup = () => ({ ...start(), workspace: { kind: "team", name: "Harbour" } });
-    await lab.open();
-    t.after(async () => { await lab.device.close(); lab.workers.dispose(); });
+    ]);
+    await lab.soon(lab.orbit.part("delivery").start());
     const { me } = lab.orbit;
-    for (const id of ["guard", "document", "delivery"]) await lab.soon(lab.orbit.part(id).start());
     const scope = (name: string | null) => lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: name } }));
     let register: FileRegister | undefined;
     me.items(fileRegister, ([item]) => { register = item?.code; });
