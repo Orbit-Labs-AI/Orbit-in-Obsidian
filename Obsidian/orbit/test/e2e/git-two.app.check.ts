@@ -83,6 +83,38 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
   assert.deepEqual(kept, { count: 1, text: "from Ann\n" });
   said("different notes crossed; the open editor changed and the guard has the exact previous words");
   await picture(ben, "open");
+  const cursor = await ben.host.eval(async (path: string) => {
+    const { workspace } = (window as any).app;
+    const { view } = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === path);
+    const { editor } = view;
+    editor.setCursor({ line: 0, ch: 0 });
+    editor.replaceSelection("Ben typed. ");
+    await view.save();
+    view.containerEl.dataset.beforeRename = "same";
+    return editor.getCursor();
+  }, path);
+  await sync(ben);
+  await sync(ann);
+  const typed = "Ben typed. Ann changed the open page.\n", moved = "Renamed.md";
+  await read(ann, path, typed);
+  await ann.host.eval(async (from: string, to: string) => {
+    const { vault } = (window as any).app;
+    await vault.rename(vault.getFileByPath(from), to);
+  }, path, moved);
+  await sync(ann);
+  await sync(ben);
+  await read(ben, moved, typed);
+  const following = await ben.host.eval((to: string) => {
+    const { workspace } = (window as any).app;
+    const view = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === to)?.view;
+    if (!view) return null;
+    const before = view.editor.getCursor();
+    view.editor.undo();
+    return { same: view.containerEl.dataset.beforeRename, before, after: view.editor.getValue() };
+  }, moved);
+  assert.deepEqual(following, { same: "same", before: cursor, after: "Ann changed the open page.\n" });
+  said("the renamed tab kept its cursor and undo");
+  await picture(ben, "renamed");
   await Promise.all([write(ann, "Both.md", "Together.\n"), write(ann, "Stay.md", "Before deletion.\n")]);
   await sync(ann);
   await sync(ben);

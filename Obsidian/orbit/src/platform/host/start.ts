@@ -42,7 +42,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
-  readonly pages?: Pick<PagesRuntime, "note">;
+  readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;

@@ -4,6 +4,7 @@ import type { App, FileSystemAdapter } from "obsidian";
 import type { Clock } from "../../../kernel/index.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
+import { fileIssue } from "./folder.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
@@ -12,7 +13,7 @@ interface Place {
   readonly clock: Clock;
   readonly obsidianSync: () => boolean;
   readonly signal: AbortSignal;
-  readonly pages: Pick<PagesRuntime, "note"> | undefined;
+  readonly pages: Pick<PagesRuntime, "note" | "carriedMoves"> | undefined;
 }
 
 async function deviceDir(): Promise<string> {
@@ -23,14 +24,15 @@ async function deviceDir(): Promise<string> {
   return folder;
 }
 
-export function incomingNotes(pages: Place["pages"], blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
+const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
+  seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
+
+export function incomingNotes(pages: Pick<PagesRuntime, "note"> | undefined, blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
   return {
     waits: path => !pages && isNote(path) ? "later" : blocked(path) ? "open" : null,
     async note(path, seen, bytes, install, guard) {
       if (!pages || blocked(path)) return false;
-      const isSeen = (now: Uint8Array | null) => now === null ? seen === null :
-        seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
-      return pages.note(path, isSeen, bytes, { guard, install: ready => install(() => !blocked(path) && ready()) });
+      return pages.note(path, sameVersion(seen), bytes, { guard, install: ready => install(() => !blocked(path) && ready()) });
     },
   };
 }
@@ -48,6 +50,9 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
   const carrier = new GitCarrier({
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
     ...incomingNotes(pages, blocked),
+    ...(pages && { carriedMoves: (pairs, verify) => pages.carriedMoves(
+      pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue,
+    ) }),
   });
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });

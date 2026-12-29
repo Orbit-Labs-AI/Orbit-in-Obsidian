@@ -482,6 +482,34 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
+  async moving(paths: readonly string[], move: (ready: () => boolean) => Promise<void>): Promise<void> {
+    const names = [...new Set(paths)].sort();
+    const checks: (() => boolean)[] = [];
+    const reserve = async (at: number): Promise<void> => {
+      if (at === names.length) return move(() => checks.every(check => check()));
+      const path = names[at]!;
+      if (isValidPagePath(path) !== path) return;
+      await this.#on(path, async page => {
+        if (page.gone || page.path !== path || this.#adapter.signal.aborted || this.#adapter.panesOf(path).some(item => item.isComposing())) return;
+        const drafts = this.#unsaved(page);
+        checks.push(() => this.#ready(page, drafts));
+        await this.#keepDrafts(page, drafts);
+        await reserve(at + 1);
+      });
+    };
+    await reserve(0);
+  }
+
+  #ready(page: Page, drafts: readonly LooseWords[]): boolean {
+    if (page.gone || this.#adapter.signal.aborted || this.#adapter.panesOf(page.path).some(item => item.isComposing())) return false;
+    const latest = this.#unsaved(page);
+    return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+  }
+
+  async #keepDrafts(page: Page, drafts: readonly LooseWords[]): Promise<void> {
+    for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+  }
+
   async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
     const { signal, protection } = this.#adapter;
@@ -499,16 +527,12 @@ export class PagesEngine {
       const plan = this.#plan(page, next ?? now ?? "", current);
       const drafts = this.#unsaved(page);
       if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
-      const ready = () => {
-        if (page.gone || page.path !== clean || signal.aborted || this.#adapter.panesOf(clean).some(item => item.isComposing())) return false;
-        const latest = this.#unsaved(page);
-        return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
-      };
+      const ready = () => page.path === clean && this.#ready(page, drafts);
       if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
       else if (found && protection) await protection.keep(clean, found, "carrier");
       if (landing && drafts.length) {
         if (!ready()) return false;
-        for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+        await this.#keepDrafts(page, drafts);
       }
       if (found && (landing || protection) || landing && drafts.length) {
         if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
