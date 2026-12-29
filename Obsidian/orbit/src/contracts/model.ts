@@ -51,7 +51,7 @@ export const longestAnswer = setting({
     en: "An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.",
   },
   words: [
-    { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
+    { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },
     { zh: "回答写到一半就断了", en: "answer is cut off in the middle" },
   ],
   says: {
