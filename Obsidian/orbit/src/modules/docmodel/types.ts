@@ -1,5 +1,5 @@
 import type { NoteCandidate, NoteRefusal, NoteWhy } from "../../contracts/docmodel.ts"
-import type { By, Pages } from "../../kernel/index.ts"
+import type { By, Pages, RequestVia } from "../../kernel/index.ts"
 import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 
@@ -74,7 +74,7 @@ export interface Host {
 }
 
 /** Asked in every turn: throws if the caller may not do there any more what he is about to do, and gives the lasting key of the note at this path. */
-export type CheckNote = (path: string) => string | null
+export type CheckNote = ((path: string) => string | null) & { readonly requested?: RequestVia | undefined }
 
 export interface PatchRequest {
   readonly check?: CheckNote | undefined

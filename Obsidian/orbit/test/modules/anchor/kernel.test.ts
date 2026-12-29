@@ -164,6 +164,48 @@ async function startPair(notes?: Readonly<Record<string, string>>) {
   };
 }
 
+for (const after of ["Fees: 40 food, 55 rent", "Fees: 40 food, 40 rent"]) {
+  for (const editorFirst of [false, true]) for (const change of ["whole", "small", "several"] as const) {
+    test(`another device's edit, repeated by the editor as ${change} before the file event=${editorFirst}, proves nothing: ${after}`, { tags: ["anchor.follow-typing", "anchor.agent-read"] }, async t => {
+      const body = "# Fees\n\nFees: 40 rent, paid every May by the skipper.\n", disk = body.replace("Fees: 40 rent", after);
+      const { world, ann, bo, file, meet, close } = await startPair({ [NOTE_PATH]: body, [OTHER_PATH]: OTHER_TEXT });
+      t.after(close);
+      const from = body.indexOf("40"), evidence = await ann.anchors.read(file, ann.anchors.versionOf(body), { from, to: from + 2 });
+      const { out: { anchor } } = await ann.call<typeof evidence, { anchor: AnchorKey }>(createAnchor, evidence);
+      await meet();
+      let last: Shown | undefined;
+      const stop = ann.anchors.watch(file, all => { last = all.get(anchor); });
+      await world.run();
+      ann.anchors.see(file, body);
+      await world.run();
+      ann.services.files.put(NOTE_PATH, disk);
+      if (!editorFirst) await world.run(world.now + 200);
+      const middle = body.replace("40 rent", "40 food, rent");
+      const steps = change === "whole" ? [Edits.of([{ from: 0, to: body.length, insert: disk }])]
+        : change === "small" ? [Edits.of([minimalChange(body, disk)])]
+        : [Edits.of([minimalChange(body, middle)]), Edits.of([minimalChange(middle, disk)])];
+      ann.anchors.see(file, body);
+      ann.anchors.see(file, disk, steps);
+      await world.run();
+      const report = async (node: typeof ann) => (await world.finish(node.orbit.me.call(getPassage, { anchors: [anchor] }))).out.passages[0]!.now;
+      const here = await report(ann);
+      assert.ok(!("target" in here && here.target), "a writer must not receive the price of food as the rent");
+      assert.equal(ann.get(anchor)?.step, null);
+      assert.ok(last?.standing.is !== "here" || !last.standing.proven);
+      if (after.endsWith("40 rent")) {
+        assert.equal(last?.standing.is, "unsure");
+        if (last?.standing.is === "unsure") assert.deepEqual(last.standing.among.map(one => one.words?.from), [disk.indexOf("40 food"), disk.indexOf("40 rent")]);
+      }
+      bo.services.files.put(NOTE_PATH, disk);
+      await world.run();
+      await meet();
+      const there = await report(bo);
+      assert.ok(!("target" in there && there.target));
+      stop();
+    });
+  }
+}
+
 test("anchor.create works inside with:[createAnchor] of comment/task operations and syncs unchanged across devices", { tags: ["anchor.find"] }, async () => {
   const notesCol = collection({
     id: "synthetic.items",
@@ -656,12 +698,12 @@ test("anchors.watch updates on create, move, live edits, file edits, and stops c
 
     // Agent is refused for setStep; person succeeds
     await assert.rejects(
-      ann.as({ person: "gh-ann", agent: { id: "alphaino" } })(setStep, { anchor }),
+      ann.as({ person: "gh-ann", agent: { id: "alphaino" } })(setStep, { anchors: [anchor] }),
       refused("not-seen"),
     );
-    await ann.call(setSeen, { anchor });
+    await ann.call(setSeen, { anchors: [anchor] });
     assert.ok(ann.seen(anchor)?.step);
-    await ann.call(setStep, { anchor });
+    await ann.call(setStep, { anchors: [anchor] });
     assert.ok(ann.get(anchor)?.step);
 
     // Unsubscribe stops further callbacks
@@ -690,8 +732,8 @@ test("setStep and setSeen refuse unclaimed steps and a shared step proves target
     const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
     await meet();
 
-    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
-    await assert.rejects(ann.call(setSeen, { anchor }), refused("not-seen"));
+    await assert.rejects(ann.call(setStep, { anchors: [anchor] }), refused("not-seen"));
+    await assert.rejects(ann.call(setSeen, { anchors: [anchor] }), refused("not-seen"));
 
     const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
@@ -705,7 +747,7 @@ test("setStep and setSeen refuse unclaimed steps and a shared step proves target
     assert.equal(boBefore.out.passages[0].now.is, "rewritten");
 
     // Ann shares step -> Bo now finds "55 crowns" with a proven target
-    await ann.call(setStep, { anchor });
+    await ann.call(setStep, { anchors: [anchor] });
     await meet();
     const boAfter = await bo.call<any, any>(getPassage, { anchors: [anchor] });
     assert.equal(boAfter.out.passages[0].now.is, "here");
@@ -931,7 +973,7 @@ test("createAnchor refuses cross-file evidence before writing, and a choice ends
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
     ann.anchors.see(file, INITIAL_TEXT);
     ann.anchors.see(file, editedText, [shift]);
-    await ann.call(setStep, { anchor });
+    await ann.call(setStep, { anchors: [anchor] });
 
     const pumpFrom = INITIAL_TEXT.indexOf("pump team");
     await bo.call(moveAnchor, { anchor, to: { at: file, since, span: { from: pumpFrom, to: pumpFrom + "pump team".length } } });
@@ -1043,11 +1085,10 @@ for (const watch of [false, true]) {
       if (watch) {
         assert.deepEqual(lastShown?.span, { from: expectedFrom, to: expectedFrom + "40 crowns".length });
       }
-      await ann.call(setStep, { anchor });
-      assert.deepEqual(ann.get(anchor)!.step?.span, {
-        from: expectedFrom,
-        to: expectedFrom + "40 crowns".length,
-      });
+      await ann.call(setStep, { anchors: [anchor] });
+      assert.equal(ann.get(anchor)!.step, null, "no shared act when the record already finds the words");
+      await ann.call(setSeen, { anchors: [anchor] });
+      assert.deepEqual(ann.seen(anchor)?.step?.span, { from: expectedFrom, to: expectedFrom + "40 crowns".length });
     } finally {
       await ann.close();
     }
@@ -1135,8 +1176,10 @@ for (const how of ["autosave", "outside"] as const) {
       assert.equal(nd.text, "40 crowns");
       assert.ok(nd.target);
       assert.deepEqual(lastShown?.span, { from: truth, to: truth + "40 crowns".length });
-      await ann.call(setStep, { anchor });
-      assert.deepEqual(ann.get(anchor)!.step?.span, { from: truth, to: truth + "40 crowns".length });
+      await ann.call(setStep, { anchors: [anchor] });
+      assert.equal(ann.get(anchor)!.step, null, "an unchanged paragraph needs no shared step");
+      await ann.call(setSeen, { anchors: [anchor] });
+      assert.deepEqual(ann.seen(anchor)?.step?.span, { from: truth, to: truth + "40 crowns".length });
 
       ann.services.files.put(NOTE_PATH, d);
       await world.run();
@@ -1164,7 +1207,7 @@ test("edits passed to see() without a prior see() or after note deletion are dro
     const afterDropped = await now();
     assert.ok(afterDropped.is !== "here" || afterDropped.text === "40 crowns");
     assert.equal(afterDropped.target, null);
-    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
+    await assert.rejects(ann.call(setStep, { anchors: [anchor] }), refused("not-seen"));
 
     await ann.services.files.service.trash(NOTE_PATH);
     await world.run();
@@ -1177,7 +1220,7 @@ test("edits passed to see() without a prior see() or after note deletion are dro
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
     ann.anchors.see(file, afterRestoreEdit, [shift]);
     await world.run();
-    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
+    await assert.rejects(ann.call(setStep, { anchors: [anchor] }), refused("not-seen"));
   } finally {
     await ann.close();
   }
@@ -1395,7 +1438,7 @@ test("a key retired by a private move cannot reveal the current version through 
   for (const at of [file, mine]) {
     await assert.rejects(world.finish(me.call(moveAnchor, { anchor, to: { at, since: "stale" } })), refused("private"));
   }
-  await assert.rejects(world.finish(me.call(setStep, { anchor })), refused("private"));
+  await assert.rejects(world.finish(me.call(setStep, { anchors: [anchor] })), refused("private"));
 });
 
 test("anchor.create, anchor.move, and anchor.set-step refuse with private before any write unless the note is shared (talk-16)", async () => {
@@ -1433,7 +1476,7 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
       refused("private"),
     );
     await assert.rejects(
-      soloNode.call(setStep, { anchor }),
+      soloNode.call(setStep, { anchors: [anchor] }),
       refused("private"),
     );
     assert.equal((await world.finish(soloNode.orbit.store.history(passages, anchor))).length, historyBeforeTrash.length);
@@ -1497,7 +1540,7 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
       refused("private"),
     );
     await assert.rejects(
-      teamNode.call(setStep, { anchor: seededAnchor }),
+      teamNode.call(setStep, { anchors: [seededAnchor] }),
       refused("private"),
     );
 
@@ -1631,7 +1674,7 @@ test("incremental reparse and same-tree cache match fresh shownOf bit-for-bit ac
     const shiftedAgain = "# Top\n\n" + editedCrowns;
     ann.anchors.see(file, shiftedAgain, [insertStep(0, "# Top\n\n".length)]);
     await world.run();
-    await ann.call(setStep, { anchor: crownsKey });
+    await ann.call(setStep, { anchors: [crownsKey] });
     const expectedFrom = shiftedAgain.indexOf("55 crowns");
     assert.deepEqual(ann.get(crownsKey)!.step?.span, { from: expectedFrom, to: expectedFrom + "55 crowns".length });
     stop();
@@ -1928,6 +1971,289 @@ test("agent cannot create a passage from invented raw words or altered tail/head
   }
 });
 
+async function manyPassages() {
+  const setup = await setupLiveNote();
+  const { world, ann, file, anchor } = setup;
+  const read = ann.get(anchor)!.read!;
+  await world.finish(ann.orbit.store.commit({
+    by: { person: "gh-ann" }, via: "test", op: "anchor.create",
+    do: Array.from({ length: 199 }, (_, i) => ({
+      in: passages.id, id: "anchor:restartharbour" + i, made: true, seen: [], set: { file, read, old: null, chosen: null, step: null },
+    })),
+  }, ann.orbit.me.signal));
+  return { ...setup, read };
+}
+
+test("rapid autosaves coalesce checked positions, keeping the latest proof on leaving the note and on sleep", { tags: ["anchor.restart", "anchor.follow-typing"] }, async t => {
+  const { world, ann, file, anchor } = await manyPassages();
+  t.after(ann.close);
+  const watch = () => ann.anchors.watch(file, () => {});
+  const stop = watch(), other = watch();
+  let text = INITIAL_TEXT;
+  ann.anchors.see(file, text);
+  await world.run();
+  const saved = () => ann.seen(anchor)!.$.last.act;
+  const edit = async (price: number) => {
+    const next = INITIAL_TEXT.replace("40 crowns", price + " crowns");
+    ann.anchors.see(file, next, [Edits.of([minimalChange(text, next)])]);
+    text = next;
+    ann.services.files.put(NOTE_PATH, text);
+    await world.run(world.now + 500);
+  };
+  const writes = new Set([saved()]);
+  for (let price = 41; price <= 48; price++) {
+    await edit(price);
+    writes.add(saved());
+  }
+  assert.ok(writes.size <= 2, `eight saves inside four seconds made ${writes.size - 1} writes`);
+  const first = saved();
+  stop();
+  await world.run(world.now + 500);
+  assert.equal(saved(), first, "the second pane is still open");
+  await world.run(world.now + 10_000);
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text));
+  await edit(49);
+  other();
+  await world.run(world.now + 500);
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text), "last pane closed");
+  const close = watch();
+  await edit(50);
+  await edit(51);
+  await world.finish(ann.orbit.leaving());
+  assert.equal(ann.seen(anchor)?.checked, ann.anchors.versionOf(text), "host leaving");
+  assert.equal(new Set([...ann.orbit.me.all(seen)].map(row => row.$.last.act)).size, 1);
+  close();
+});
+
+test("200 passages share one useful step per note in ten seconds over ten minutes and flush the last edit on leaving", { tags: ["anchor.share-step"] }, async t => {
+  const { world, ann, file, anchor } = await manyPassages();
+  t.after(ann.close);
+  const stop = ann.anchors.watch(file, () => {});
+  let text = INITIAL_TEXT;
+  ann.anchors.see(file, text);
+  await world.run();
+  const start = world.now;
+  for (let i = 0; i < 120; i++) {
+    const next = INITIAL_TEXT.replace("40 crowns", (100 + i) + " crowns");
+    ann.anchors.see(file, next, [Edits.of([minimalChange(text, next)])]);
+    text = next;
+    if (i % 3 === 0) ann.services.files.put(NOTE_PATH, next);
+    await world.run(start + (i + 1) * 5_000);
+  }
+  const end = text.replace("219 crowns", "350 crowns");
+  ann.anchors.see(file, end, [Edits.of([minimalChange(text, end)])]);
+  stop();
+  await world.run(world.now + 1_000);
+  assert.equal(ann.get(anchor)?.step?.version, ann.anchors.versionOf(end));
+  const log = await world.finish(ann.orbit.store.history(passages, anchor));
+  const acts = log.filter(act => act.op === setStep.id);
+  const scheduled = acts.slice(0, -1);
+  assert.equal(scheduled.length, 61, "first save and every ten seconds up to and including the ten-minute mark");
+  assert.ok(acts.every(act => act.do.length === 200));
+  assert.ok(scheduled.slice(1).every((act, i) => Date.parse(act.at) - Date.parse(scheduled[i]!.at) >= 10_000));
+  assert.ok(Date.parse(acts.at(-1)!.at) - start < 601_000, "leaving flushes without waiting another ten seconds");
+});
+
+test("a restart shows 200 cached positions before disk I/O without making them writable, then records a loss once", { tags: ["anchor.restart"] }, async t => {
+  const { world, ann, file, anchor, read } = await manyPassages();
+  t.after(ann.close);
+  const stop = ann.anchors.watch(file, () => {});
+  await world.run();
+  assert.equal(ann.seen(anchor)?.is, "here");
+  assert.equal(new Set([...ann.device.orbit.me.all(seen)].map(row => row.$.last.act)).size, 1);
+  stop();
+  await ann.device.close();
+  await ann.device.open();
+  await world.finish(ann.services.attach(ann.device.orbit));
+  for (const mod of [documentModule, anchorModule]) await world.finish(ann.device.orbit.part(mod.id).start());
+  let restarted: Anchors | undefined;
+  const drop = ann.device.orbit.me.items(anchors, items => { restarted = items[0]?.code; });
+  await world.run();
+  assert.equal(ann.seen(anchor)?.is, "here");
+  ann.services.files.seed(NOTE_PATH, "# Harbour\n\nThe lighthouse is closed.\n");
+  const frames: ReadonlyMap<AnchorKey, Shown>[] = [];
+  const unwatch = restarted!.watch(file, next => frames.push(next));
+  assert.equal(frames[0]?.size, 200);
+  assert.deepEqual(frames[0]?.get(anchor)?.span, read.span);
+  assert.ok([...frames[0]!.values()].every(one => !one.target && one.standing.is === "looking"));
+  await world.run();
+  assert.equal(frames.at(-1)?.get(anchor)?.standing.is, "gone");
+  assert.equal(ann.seen(anchor)?.is, "gone");
+  const last = ann.seen(anchor)?.$.last.act;
+  unwatch();
+  const again = restarted!.watch(file, () => {});
+  await world.run();
+  assert.equal(ann.seen(anchor)?.$.last.act, last);
+  again();
+  drop();
+});
+
+test("a missing version wakes the watched passage on arrival, not on a clock, and releases the listener", { tags: ["anchor.follow-versions"] }, async t => {
+  const world = new World(341);
+  const now = "# Harbour\n\nThe lighthouse is closed.\n";
+  let ready = false, calls = 0;
+  const listeners = new Set<() => void>();
+  const history = contract({
+    id: "delayed-history", name: { zh: "历史", en: "History" }, what: { zh: "修改记录", en: "Edit history" },
+    gives: [give(versionHistory, { id: "delayed-history.versions", feature: "anchor.follow-versions", data: {} })],
+  });
+  const provider: VersionsNeed = {
+    onArrival(wake) { listeners.add(wake); return () => { listeners.delete(wake); }; },
+    async getVersions(wanted) {
+      calls++;
+      return wanted.map(() => ready
+        ? { is: "versions", texts: [INITIAL_TEXT, now].map(text => ({ version: versionOf(parse(text)), text, more: false, at: null })) }
+        : { is: "not-here-yet" });
+    },
+  };
+  const mod: Module = { of: history, load: async () => ({ default: implement(history, () => ({ gives: { "delayed-history.versions": provider } })) }) };
+  const ann = await startNode(world, "gh-ann", { extraModules: [mod] });
+  t.after(ann.close);
+  const { out: { file } } = await world.finish(ann.orbit.me.call(ensureFile, { path: NOTE_PATH }));
+  const from = INITIAL_TEXT.indexOf("40 crowns");
+  const read = await ann.anchors.read(file, ann.anchors.versionOf(INITIAL_TEXT), { from, to: from + 9 });
+  const { out: { anchor } } = await world.finish(ann.orbit.me.call(createAnchor, read));
+  ann.services.files.seed(NOTE_PATH, now);
+  let last: Shown | undefined;
+  const stop = ann.anchors.watch(file, map => { last = map.get(anchor); });
+  await world.run(world.now + 60_000);
+  assert.equal(last?.now.is === "gone" && last.now.history, "not-here-yet");
+  assert.equal(calls, 1);
+  ready = true;
+  for (const wake of listeners) wake();
+  await world.run();
+  assert.equal(calls, 2);
+  assert.equal(last?.now.is === "gone" && last.now.last?.text, "40 crowns");
+  assert.equal(ann.seen(anchor)?.ended?.last, read.read.version);
+  for (const wake of listeners) wake();
+  await world.run();
+  assert.equal(calls, 2);
+  stop();
+  assert.equal(listeners.size, 0);
+});
+
+test("an asleep device rechecks one shared batch on a renamed note; the private cache never follows it", { tags: ["anchor.share-step", "anchor.restart"] }, async t => {
+  const { world, ann, bo, file, meet, close } = await startPair();
+  t.after(close);
+  const from = INITIAL_TEXT.indexOf("40 crowns");
+  const read = await ann.anchors.read(file, ann.anchors.versionOf(INITIAL_TEXT), { from, to: from + 9 });
+  const make = async () => (await world.finish(ann.orbit.me.call(createAnchor, read))).out.anchor;
+  const anchor = await make(), also = await make();
+  await meet();
+  const stop = ann.anchors.watch(file, () => {});
+  await world.run();
+  ann.anchors.see(file, INITIAL_TEXT);
+  const edit = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+  ann.anchors.see(file, edit, [Edits.of([minimalChange(INITIAL_TEXT, edit)])]);
+  ann.services.files.put(NOTE_PATH, edit);
+  await world.run();
+  assert.equal(ann.get(anchor)?.step?.version, ann.anchors.versionOf(edit));
+  assert.equal(ann.get(anchor)?.$.last.act, ann.get(also)?.$.last.act);
+  const otherPath = "Notes/Fees.md";
+  ann.services.files.rename(NOTE_PATH, otherPath, { is: "other" });
+  ann.services.files.flush();
+  await world.run();
+  bo.services.files.rename(NOTE_PATH, otherPath, { is: "other" });
+  bo.services.files.flush();
+  await meet();
+  const there = async () => (await world.finish(bo.orbit.me.call(getPassage, { anchors: [anchor] }))).out.passages[0]!.now;
+  const asleep = await there();
+  assert.equal(asleep.is === "here" && asleep.text, "40 crowns");
+  assert.ok(!("target" in asleep && asleep.target), "an older local copy does not authorize a write after a newer shared hint");
+  assert.equal(bo.seen(anchor), undefined);
+  bo.services.files.put(otherPath, edit);
+  await world.run();
+  const after = await there();
+  assert.equal(after.is === "here" && after.text, "55 crowns");
+  assert.equal(after.is === "here" && after.target?.since, bo.anchors.versionOf(edit));
+  const wrong = { ...bo.get(anchor)!.step!, blocks: "0000000000000000" };
+  await world.finish(bo.orbit.store.commit({
+    by: { person: "gh-bo" }, via: "test", op: "anchor.set-step",
+    do: [{ in: passages.id, id: anchor, seen: [bo.get(anchor)!.$.last.act], set: { step: wrong } }],
+  }, bo.orbit.me.signal));
+  const forged = await there();
+  assert.equal(forged.is, "rewritten");
+  stop();
+});
+
+test("a private note's quotation, surroundings, choice and automatic step only enter its private log", { tags: ["anchor.share-step"] }, async t => {
+  const path = "Private/Fees.md", secret = INITIAL_TEXT.replace("pump team", "secret manifest");
+  const world = new World(171);
+  const ann = await startNode(world, "gh-ann", { notes: { [path]: secret, [NOTE_PATH]: INITIAL_TEXT } });
+  t.after(ann.close);
+  const { out: { file } } = await world.finish(ann.orbit.me.call(ensureFile, { path }));
+  const from = secret.indexOf("40 crowns"), since = ann.anchors.versionOf(secret);
+  const read = await ann.anchors.read(file, since, { from, to: from + 9 });
+  const { out: { anchor } } = await world.finish(ann.orbit.me.call(createAnchor, read));
+  assert.equal(ann.get(anchor)?.$.private, true);
+  const stop = ann.anchors.watch(file, () => {});
+  await world.run();
+  const other = secret.indexOf("secret manifest");
+  await ann.call(moveAnchor, { anchor, to: { at: file, since, span: { from: other, to: other + 15 } } });
+  ann.anchors.see(file, secret);
+  const next = secret.replace("secret manifest", "hidden manifest");
+  ann.anchors.see(file, next, [Edits.of([minimalChange(secret, next)])]);
+  ann.services.files.put(path, next);
+  await world.run();
+  assert.equal(ann.get(anchor)?.step?.version, ann.anchors.versionOf(next));
+  assert.equal(ann.seen(anchor)?.is, "here");
+  const log = (folder: string) => ann.device.disk.names(folder).map(p => ann.device.disk.peek(p)).join("");
+  assert.ok(log("private/log").includes("secret manifest"));
+  for (const word of [anchor, "secret manifest", "40 crowns", "hidden manifest"]) assert.ok(!log("log").includes(word));
+  const agent = ann.as({ person: "gh-ann", agent: { id: "alphaino" } });
+  for (const op of [setSeen, setStep]) await assert.rejects(agent(op, { anchors: [anchor] }), refused("not-seen"));
+  stop();
+});
+
+test("after an editor splits a paragraph, equal words from the last followed paragraph come before matches elsewhere", { tags: ["anchor.find"] }, async () => {
+  const initial = "# Harbour fees\n\nThe fee is 40 crowns for every boat. The pump team meets on Monday. Pay 40 now and 40 later, as [[Tide]] says.\n\nSkippers report cargo before the northern gate opens.\n";
+  const world = new World(5);
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: initial } });
+  try {
+    const { out: { file } } = await ann.call<any, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const from = initial.indexOf("40 later");
+    const read = await ann.anchors.read(file, ann.anchors.versionOf(initial), { from, to: from + 2 });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read);
+    let last: Shown | undefined;
+    const stop = ann.anchors.watch(file, map => { last = map.get(anchor); });
+    let text = initial;
+    ann.anchors.see(file, text);
+    await world.run();
+    for (const [before, words] of [["The fee", "Since May: "], ["Pay 40", "\n\nFrom now on please "]] as const) {
+      const pos = text.indexOf(before);
+      text = insertAt(text, pos, words);
+      ann.anchors.see(file, text, [insertStep(pos, words.length)]);
+      ann.services.files.put(NOTE_PATH, text);
+      await world.run();
+    }
+    assert.equal(last?.span?.from, text.indexOf("40 later"));
+    const disk = text.replace("# Harbour fees\n", "# Harbour fees\n\nA first paragraph from another device.\n").replace("Pay 40", "Pay just 40").replace("every boat", "each boat");
+    ann.services.files.put(NOTE_PATH, disk);
+    await world.run();
+    const doubtful = () => {
+      assert.equal(last?.target, null);
+      assert.equal(last?.standing.is, "unsure");
+      if (last?.standing.is === "unsure") {
+        assert.deepEqual(last.standing.among.map(s => s.words?.from), [disk.indexOf("40 now"), disk.indexOf("40 later")]);
+      }
+    };
+    doubtful();
+    ann.anchors.see(file, text);
+    const paragraph = text.indexOf("From now on please");
+    ann.anchors.see(file, disk, [Edits.of([
+      { from: text.indexOf("Since May"), to: paragraph - 2, insert: "A first paragraph from another device." },
+      { from: paragraph, to: text.indexOf("40 now"), insert: disk.slice(disk.indexOf("Since May"), disk.indexOf("40 now")) },
+    ])]);
+    await world.run();
+    doubtful();
+    assert.equal(ann.seen(anchor)?.is, "unsure");
+    assert.equal(ann.get(anchor)?.step, null);
+    stop();
+  } finally {
+    await ann.close();
+  }
+});
+
 test("acknowledgement of our own older autosave keeps newer live editor text, while an unrelated external change replaces it", { tags: ["anchor.follow-typing"] }, async () => {
   const put = (t: string, p: number, s: string) => t.slice(0, p) + s + t.slice(p);
   for (const withEdits of [false, true]) {
@@ -1953,8 +2279,11 @@ test("acknowledgement of our own older autosave keeps newer live editor text, wh
         if (how === "autosave") ann.services.files.put(NOTE_PATH, B);
         else ann.services.files.put(NOTE_PATH, externalText);
 
-        const C = put(B, q + 5, " and moor");
-        ann.anchors.see(file, C, withEdits ? [insertStep(q + 5, 9)] : undefined);
+        let C = B;
+        for (let i = 0; i < 80; i++) {
+          C = put(C, q + 5 + i, "x");
+          ann.anchors.see(file, C, withEdits ? [insertStep(q + 5 + i, 1)] : undefined);
+        }
         await world.run();
 
         const atC = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0].now;
