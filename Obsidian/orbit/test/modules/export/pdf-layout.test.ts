@@ -15,7 +15,7 @@ import {
 import { DEFAULT_SETTINGS, PAPER } from "../../../src/modules/export/pdf/settings.ts";
 
 describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", () => {
-  it("computes paper geometry for all 7 standard sizes, landscape, custom size, single page and margins", () => {
+  it("computes paper geometry for all 7 standard sizes, landscape, custom size, single page and margins", { tags: ["export.pdf-paper"] }, () => {
     assert.equal(Object.keys(PAPER).length, 7);
     const a4 = computeGeometry({ ...DEFAULT_SETTINGS }, 700);
     assert.deepEqual([a4.width, a4.height, a4.top, a4.right, a4.bottom, a4.left, a4.scale], [210, 297, 20, 18, 20, 18, 1]);
@@ -34,7 +34,7 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.equal(clamped.right, 95);
   });
 
-  it("shrinks wide content iteratively until it fits without dropping below 0.2", () => {
+  it("shrinks wide content iteratively until it fits without dropping below 0.2", { tags: ["export.pdf-paper"] }, () => {
     const tried: number[] = [];
     const widthAt = (zoom: number) => {
       tried.push(zoom);
@@ -56,7 +56,7 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     }
   });
 
-  it("quotes custom font names safely and picks CJK fallbacks on macOS", () => {
+  it("quotes custom font names safely and picks CJK fallbacks on macOS", { tags: ["export.pdf-fonts"] }, () => {
     assert.equal(cjkFallbackFonts("M+ 1p", true), '"M+ 1p"');
     assert.equal(fontList('Lato 2.0, \'Songti SC\', "PingFang SC", serif'), '"Lato 2.0", \'Songti SC\', "PingFang SC", serif');
     assert.equal(fontList('"Half typed; }'), '"Half typed"');
@@ -65,7 +65,7 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.equal(cjkFallbackFonts("", false, ["zh-CN"]), "");
   });
 
-  it("renders header and footer templates with title, date, time, vault, page and pages counters", () => {
+  it("renders header and footer templates with title, date, time, vault, page and pages counters", { tags: ["export.pdf-header"] }, () => {
     const vars = { title: "Demo", date: "2026-12-29", time: "03:00", vault: "Main" };
     assert.equal(tplContent("{{title}} · {{page}} / {{pages}}", vars), '"Demo" " · " counter(page) " / " counter(pages)');
     assert.equal(tplContent("{{date}} {{vault}}", vars), '"2026-12-29" " " "Main"');

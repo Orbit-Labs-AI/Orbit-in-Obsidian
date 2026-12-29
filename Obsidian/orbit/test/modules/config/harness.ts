@@ -468,3 +468,4 @@ export function renderTabPageInto(
 }
 
 export { buildTabGroups, connectSettingsTab };
+export { drawSearch, search } from "../../../src/modules/config/search.ts";

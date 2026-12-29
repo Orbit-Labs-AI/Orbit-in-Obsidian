@@ -49,4 +49,32 @@ export const folds: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await count(), await seen(screen)], [[1, null], [true]]);
   } },
+  { name: "Advanced wraps its Reset action inside 328 px at phone width and 20 px English type without horizontal spill", async run({ screen }) {
+    await screen.size(360, 760, true);
+    await screen.run(() => {
+      orbit.speak("en");
+      document.body.style.setProperty("--font-text-size", "20px");
+      const { createElement: e, Advanced, sentence } = orbit;
+      orbit.stand("adv-narrow", () => e(Advanced, {
+        holds: ["隔多久看一次。", "How often it checks for changes."],
+        changed: 1,
+        onReset: () => {},
+      }, sentence(["里面的一句。", "A sentence inside."], {})), "width:328px");
+    });
+    await screen.rest(60);
+    const geo = await screen.run(() => {
+      const box = document.querySelector<HTMLElement>("#adv-narrow")!;
+      const root = box.querySelector<HTMLElement>(".orbit-root")!;
+      const action = box.querySelector<HTMLElement>(".orbit-disclosure-head > .orbit-unfolding-action")!;
+      const br = box.getBoundingClientRect(), ar = action.getBoundingClientRect();
+      return {
+        rootSpill: Math.round(root.scrollWidth - box.clientWidth),
+        actionRightOver: Math.round(ar.right - br.right),
+        actionW: Math.round(ar.width),
+        boxW: Math.round(br.width),
+      };
+    });
+    await screen.run(() => { document.body.style.removeProperty("--font-text-size"); });
+    assert.ok(geo.rootSpill <= 1 && geo.actionRightOver <= 1, `Advanced Reset must fit 328 px without spill: ${JSON.stringify(geo)}`);
+  } },
 ];

@@ -49,6 +49,11 @@ export function localDay(at: number | string): Day {
   return asDay(new Date(date.getTime() - date.getTimezoneOffset() * 60_000))
 }
 
+export function endOfDay(day: Day): string {
+  timeOf(day)
+  return new Date(day + "T23:59:59.999").toISOString()
+}
+
 export function daysBetween(from: Day, to: Day): number {
   return (timeOf(to) - timeOf(from)) / dayLength
 }

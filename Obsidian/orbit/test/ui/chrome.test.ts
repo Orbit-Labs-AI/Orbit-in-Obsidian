@@ -51,6 +51,21 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
     } finally { await chrome.close(); }
   });
 
+  test("a page that opens or closes leaves the focus of the others and what they compose alone", async () => {
+    const chrome = await openChrome();
+    try {
+      const page = await chrome.page("data:text/html,<input autofocus>");
+      await page.run(() => { const seen: string[] = []; Object.assign(window, { seen }); for (const kind of ["compositionend", "blur"]) addEventListener(kind, () => { seen.push(kind); }, true); document.querySelector("input")!.focus(); });
+      await page.compose("zhong");
+      const other = await chrome.page("about:blank");
+      await page.rest(100);
+      await other.close();
+      await page.rest(100);
+      assert.deepEqual(await page.run(() => (window as unknown as { seen: string[] }).seen), []);
+      await page.type("中");
+      assert.deepEqual(await page.run(() => [document.querySelector("input")!.value, ...(window as unknown as { seen: string[] }).seen]), ["中", "compositionend"]);
+    } finally { await chrome.close(); }
+  });
   test("a window that closes ends what waits for it", async () => {
     const chrome = await openChrome();
     try {

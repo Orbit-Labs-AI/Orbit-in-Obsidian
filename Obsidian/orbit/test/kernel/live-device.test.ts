@@ -126,7 +126,7 @@ test("a watched answer that did not read a device collection or record is not re
 test("a watched answer follows device and person settings exactly once per act", async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
-    type: whole(0, 99), normal: 1, for: "device", level: "main",
+    type: whole(0, 99), normal: 1, for: "person", level: "main",
   });
   const readCtx = operation({ id: "pref.ctx", feature: "pref.f", does: "read", agent: "may", name: words("c"), what: words("c"), input: shape({}), output: whole(0, 99) });
   const readAsync = operation({ id: "pref.async", feature: "pref.f", does: "read", agent: "may", name: words("a"), what: words("a"), input: shape({}), output: whole(0, 99) });
@@ -162,6 +162,31 @@ test("a watched answer follows device and person settings exactly once per act",
   deepStrictEqual(viaAsync, [1, 5, 9, 1, 3]);
   deepStrictEqual(viaEye, [1, 5, 9, 1, 1]);
   await world.finish(orbit.close());
+});
+
+test("a shared act triggered by a device record never publishes its local cause", { tags: ["ops.operator-attribution"] }, async () => {
+  const draft = collection({ id: "post.draft", feature: "post.send", place: "device", key: { id: key("d") }, fields: { n: whole(0, 9) } });
+  const shared = collection({ id: "post.shared", feature: "post.send", key: { id: key("s") }, fields: { n: whole(0, 9) } });
+  const base = { feature: "post.send", does: "write", agent: "may", name: words("post"), what: words("post"), input: shape({}) } as const;
+  const save = operation({ ...base, id: "post.save", silent: true, writes: [writes(draft, { create: true })] });
+  const send = operation({ ...base, id: "post.send", says: () => "send", writes: [writes(shared, { create: true })] });
+  const of = contract({ id: "post", collections: [draft, shared], operations: { save, send } });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    context.live(draft, {}, rows => {
+      if (rows.length) context.work.once("send", "now", async caller => { await caller.call(send, {}); });
+    });
+    return { operations: {
+      save(tx) { tx.create(draft, { n: 1 }, { key: "d:1" }); },
+      send(tx) { tx.create(shared, { n: 1 }, { key: "s:1" }); },
+    } };
+  }) }) }]);
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(save, {}));
+  await world.run();
+  const id = orbit.me.get(shared, "s:1")!.$.made.act;
+  const act = await world.finish(orbit.store.log.find(id));
+  deepStrictEqual([act?.op, act?.cause], [send.id, undefined]);
+  await device.close();
 });
 
 test("nothing of a device record or device setting enters the common log, everywhere followers, or another device", async () => {

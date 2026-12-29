@@ -452,7 +452,7 @@ export class Shown extends Component {
   }
 }
 
-export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component {
+export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOptions): Shown {
   const shown = new Shown(host.app, parent, {
     text: options.text,
     ...(options.shape ? { shape: options.shape } : {}),
