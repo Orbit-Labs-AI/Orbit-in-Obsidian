@@ -161,7 +161,7 @@ export class ProgramDriver implements Driver {
     }
   }
   async #note(run: RunKey, models: readonly ProgramModel[]): Promise<void> {
-    if (JSON.stringify(models) === JSON.stringify(this.#context.get(programs, `program:${this.#kind}`)?.models)) return;
+    if (JSON.stringify(models) === JSON.stringify(this.#parts.programs.models(this.#kind))) return;
     await this.#context.work.run({ lane: "now" }, me => me.call(noteModels, { run, kind: this.#kind, models: [...models] })).catch((error: unknown) => { this.#report(error); });
   }
   #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw error; }); }

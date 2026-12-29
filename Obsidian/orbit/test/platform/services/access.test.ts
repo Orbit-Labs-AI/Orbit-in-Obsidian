@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentModule } from "../../../src/contracts/agent.ts";
-import { connectProgram, probes, scanPrograms } from "../../../src/contracts/crew.ts";
+import { connectProgram, disconnectProgram, listPrograms, probes, programs as programCollection, scanPrograms, type ProgramKind } from "../../../src/contracts/crew.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
-import { contract, flag, implement, offer, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, offer, operation, Orbit, Refusal, setting, shape, text, updateSettings, writes, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { piOwner } from "../../../src/modules/agent/pi-profile.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { createSecrets } from "../../../src/platform/services/secrets.ts";
 
@@ -203,11 +204,250 @@ test("another member on a shared device does not inherit a connected Pi DeviceAc
   await here.close();
   await startAs("bob");
   const bobProc = access.processes(fake.service).for({
-    by: { person: "bob" }, module: "agent", signal: life.signal, via: "window", pressed: false,
+    by: { person: "bob" }, module: "agent", signal: life.signal, via: "window",
   });
   await assert.rejects(async () => {
     const h = bobProc.open({ program: "/opt/bin/pi", args: ["--agent-dir", "~/.orbit-pi-12345678901234567890", "--mode", "rpc"] }, life.signal);
     await h.ended;
   }, error => error instanceof Refusal && error.code === "off");
   await here.close();
+});
+
+test("two members on a shared device connect and disconnect Claude, Codex and AGY independently", { tags: ["host.offline-default", "agent.programs"] }, async t => {
+  const world = new World(22);
+  const agent = modules.find(({ of }) => of === agentModule)!;
+  const here = new Device(world, [agent], "ada");
+  const life = new AbortController();
+  const access = new DeviceAccess();
+  const versions: Record<string, string> = {
+    claude: "1.0.0 (Claude Code)\n",
+    codex: "codex-cli 0.180.0\n",
+    agy: "1.6.5\n",
+  };
+  const fake = createFakeProcesses({
+    signal: life.signal,
+    async run({ program, args }) {
+      if (args.includes("--version") && Object.hasOwn(versions, program)) {
+        return { program: "/opt/bin/" + program, code: 0, out: new TextEncoder().encode(versions[program]!), err: "" };
+      }
+      return { program, code: 1, out: new Uint8Array(), err: "" };
+    },
+    open() {
+      return { ended: Promise.resolve(0), out: (async function* () {})(), async write() {}, async closeInput() {} };
+    },
+  });
+  t.after(async () => { access.dispose(); life.abort(); await fake.dispose(); });
+  const baseHost = here.host.bind(here), baseSetup = here.setup.bind(here);
+  const startAs = async (person: string) => {
+    here.host = () => ({ ...baseHost(), profile: { prefix: "" } });
+    here.setup = () => ({ ...baseSetup(), person, services: [offer(processes, access.processes(fake.service))] });
+    here.orbit = await world.finish(Orbit.open(here.host(), [agent], here.setup()));
+    await world.finish(here.orbit.caughtUp());
+    access.attach(here.orbit);
+    await world.run();
+    await new Promise(setImmediate);
+  };
+  const kinds: readonly ProgramKind[] = ["claude", "codex", "agy"];
+  const listed = async () => {
+    const out = (await world.finish(here.orbit.me.call(listPrograms, {}))).out.programs;
+    return new Map(out.map(p => [p.kind, p] as const));
+  };
+  const settle = async () => { await world.run(); await new Promise(setImmediate); };
+  const openAs = async (person: string, kind: ProgramKind) => access.processes(fake.service).for({
+    by: { person }, module: "agent", signal: life.signal, via: "window",
+  }).open({ program: "/opt/bin/" + kind, args: [] }, life.signal).ended;
+  const off = (error: unknown) => error instanceof Refusal && error.code === "off";
+
+  await startAs("ada");
+  const adaScanned = (await world.finish(here.orbit.me.call(scanPrograms, { kinds }, { press: here.orbit.press() }))).out.programs;
+  for (const kind of kinds) {
+    const row = adaScanned.find(p => p.kind === kind)!;
+    await world.finish(here.orbit.me.call(connectProgram, { kind, notice: row.notice.id }, { press: here.orbit.press() }));
+  }
+  await settle();
+  for (const kind of kinds) {
+    assert.equal((await listed()).get(kind)?.connected, true);
+    assert.equal(await openAs("ada", kind), 0);
+  }
+  await here.close();
+
+  await startAs("bob");
+  for (const kind of kinds) {
+    const row = (await listed()).get(kind)!;
+    assert.equal(row.status, "unchecked");
+    assert.equal(row.connected, false);
+    await assert.rejects(() => openAs("bob", kind), off);
+  }
+  const bobScanned = (await world.finish(here.orbit.me.call(scanPrograms, { kinds }, { press: here.orbit.press() }))).out.programs;
+  for (const kind of kinds) {
+    const row = bobScanned.find(p => p.kind === kind)!;
+    await world.finish(here.orbit.me.call(connectProgram, { kind, notice: row.notice.id }, { press: here.orbit.press() }));
+  }
+  await settle();
+  for (const kind of kinds) {
+    assert.equal((await listed()).get(kind)?.connected, true);
+    assert.equal(await openAs("bob", kind), 0);
+  }
+  await world.finish(here.orbit.me.call(disconnectProgram, { kind: "claude" }));
+  await settle();
+  assert.equal((await listed()).get("claude")?.connected, false);
+  await assert.rejects(() => openAs("bob", "claude"), off);
+  assert.equal(await openAs("bob", "codex"), 0);
+  assert.equal(await openAs("bob", "agy"), 0);
+  await here.close();
+
+  await startAs("ada");
+  for (const kind of kinds) {
+    assert.equal((await listed()).get(kind)?.connected, true);
+    assert.equal(await openAs("ada", kind), 0);
+  }
+  for (const kind of kinds) {
+    await world.finish(here.orbit.me.call(disconnectProgram, { kind }));
+  }
+  await settle();
+  for (const kind of kinds) {
+    assert.equal((await listed()).get(kind)?.connected, false);
+    await assert.rejects(() => openAs("ada", kind), off);
+  }
+  await here.close();
+
+  await startAs("bob");
+  assert.equal((await listed()).get("claude")?.connected, false);
+  assert.equal((await listed()).get("codex")?.connected, true);
+  assert.equal((await listed()).get("agy")?.connected, true);
+  await assert.rejects(() => openAs("bob", "claude"), off);
+  assert.equal(await openAs("bob", "codex"), 0);
+  assert.equal(await openAs("bob", "agy"), 0);
+  const bobClaude = (await listed()).get("claude")!;
+  await world.finish(here.orbit.me.call(connectProgram, { kind: "claude", notice: bobClaude.notice.id }, { press: here.orbit.press() }));
+  await settle();
+  assert.equal(await openAs("bob", "claude"), 0);
+  await here.close();
+
+  await startAs("ada");
+  for (const kind of kinds) {
+    assert.equal((await listed()).get(kind)?.connected, false);
+    await assert.rejects(() => openAs("ada", kind), off);
+  }
+  await here.close();
+});
+
+test("claiming a team identity keeps solo program grants while excluding another member, and legacy rows stay scoped", { tags: ["host.offline-default", "agent.programs"] }, async t => {
+  const world = new World(23);
+  const agent = modules.find(({ of }) => of === agentModule)!;
+  const here = new Device(world, [agent], "me");
+  const life = new AbortController();
+  const access = new DeviceAccess();
+  const fake = createFakeProcesses({
+    signal: life.signal,
+    async run({ program, args }) {
+      if (program === "claude" && args.includes("--version")) return { program: "/opt/bin/claude", code: 0, out: new TextEncoder().encode("1.0.0 (Claude Code)\n"), err: "" };
+      if (program === "pi" && args.includes("--version")) return { program: "/opt/bin/pi", code: 0, out: new TextEncoder().encode("1.12.0\n"), err: "" };
+      if (args.includes("--list-models")) return { program: "/opt/bin/pi", code: 0, out: new TextEncoder().encode("provider model context max-out thinking images\nlocal m 32K 8K no no\n"), err: "" };
+      return { program, code: 1, out: new Uint8Array(), err: "" };
+    },
+    open() {
+      return { ended: Promise.resolve(0), out: (async function* () {})(), async write() {}, async closeInput() {} };
+    },
+  });
+  t.after(async () => { access.dispose(); life.abort(); await fake.dispose(); });
+  const baseHost = here.host.bind(here), baseSetup = here.setup.bind(here);
+  const start = async (person: string, workspace: { readonly kind: "solo" | "team"; readonly name: string }, shared = false) => {
+    here.host = () => shared ? { ...baseHost(), profile: { prefix: "" } } : { ...baseHost() };
+    here.setup = () => ({ ...baseSetup(), person, workspace, services: [offer(processes, access.processes(fake.service))] });
+    here.orbit = await world.finish(Orbit.open(here.host(), [agent], here.setup()));
+    await world.finish(here.orbit.caughtUp());
+    access.attach(here.orbit);
+    await world.run();
+    await new Promise(setImmediate);
+  };
+  const listed = async () => new Map((await world.finish(here.orbit.me.call(listPrograms, {}))).out.programs.map(p => [p.kind, p] as const));
+  const openAs = async (person: string, program: string) => access.processes(fake.service).for({
+    by: { person }, module: "agent", signal: life.signal, via: "window",
+  }).open({ program, args: [] }, life.signal).ended;
+  const off = (error: unknown) => error instanceof Refusal && error.code === "off";
+
+  await start("me", { kind: "solo", name: "" });
+  const scanned = (await world.finish(here.orbit.me.call(scanPrograms, { kinds: ["claude", "pi"] }, { press: here.orbit.press() }))).out.programs;
+  for (const kind of ["claude", "pi"] as const) {
+    await world.finish(here.orbit.me.call(connectProgram, { kind, notice: scanned.find(p => p.kind === kind)!.notice.id }, { press: here.orbit.press() }));
+  }
+  await world.run();
+  await new Promise(setImmediate);
+  assert.equal(await openAs("me", "/opt/bin/claude"), 0);
+  assert.equal(await openAs("me", "/opt/bin/pi"), 0);
+  await here.close();
+
+  await start("ann", { kind: "team", name: "team" });
+  assert.equal((await listed()).get("claude")?.connected, true);
+  assert.equal((await listed()).get("pi")?.connected, true);
+  assert.equal(await openAs("ann", "/opt/bin/claude"), 0);
+  assert.equal(await openAs("ann", "/opt/bin/pi"), 0);
+  await here.close();
+
+  await start("bob", { kind: "team", name: "team" }, true);
+  assert.equal((await listed()).get("claude")?.status, "unchecked");
+  assert.equal((await listed()).get("pi")?.status, "unchecked");
+  await assert.rejects(() => openAs("bob", "/opt/bin/claude"), off);
+  await assert.rejects(() => openAs("bob", "/opt/bin/pi"), off);
+  await here.close();
+
+  const seed = operation({
+    id: "agent.seed-legacy",
+    feature: "agent.programs",
+    does: "write",
+    silent: true,
+    agent: "may",
+    name: { en: "Seed", zh: "种子" },
+    what: { en: "Seed", zh: "种子" },
+    input: shape({ key: text(80), executable: text(200), agreed: text(80) }),
+    writes: [writes(programCollection, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt", "agreed"] })],
+  });
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "Agent" }, collections: [programCollection], operations: { seed } });
+  const stub: Module = {
+    of,
+    load: async () => ({
+      default: implement(of, () => ({
+        operations: {
+          seed(tx, { key, executable, agreed }) {
+            tx.create(programCollection, {
+              status: "ready", executable, version: "1.0.0", models: [], why: null, place: null,
+              checkedAt: tx.now, agreed: agreed || null,
+            }, { key: key as `program:${string}` });
+          },
+        },
+      })),
+    }),
+  };
+  const legacyDevice = new Device(world, [stub], "ada");
+  const legacyHost = legacyDevice.host.bind(legacyDevice), legacySetup = legacyDevice.setup.bind(legacyDevice);
+  const openLegacy = async (person: string) => {
+    legacyDevice.host = () => ({ ...legacyHost(), profile: { prefix: "" } });
+    legacyDevice.setup = () => ({ ...legacySetup(), person });
+    legacyDevice.orbit = await world.finish(Orbit.open(legacyDevice.host(), [stub], legacyDevice.setup()));
+    await world.finish(legacyDevice.orbit.caughtUp());
+    access.attach(legacyDevice.orbit);
+    await world.run();
+    await new Promise(setImmediate);
+  };
+  await openLegacy("ada");
+  await world.finish(legacyDevice.orbit.me.call(seed, { key: "program:claude", executable: "/opt/bin/claude", agreed: "n1" }));
+  await world.finish(legacyDevice.orbit.me.call(seed, { key: "program:pi", executable: "/opt/bin/pi", agreed: "n2" }));
+  await world.run();
+  await new Promise(setImmediate);
+  assert.equal(await openAs("ada", "/opt/bin/claude"), 0);
+  await assert.rejects(() => openAs("ada", "/opt/bin/pi"), off);
+  await legacyDevice.close();
+
+  await openLegacy("bob");
+  await assert.rejects(() => openAs("bob", "/opt/bin/claude"), off);
+  await legacyDevice.close();
+
+  await openLegacy("ada");
+  const owner = piOwner({ device: legacyDevice.orbit.store.device, me: "ada" });
+  await world.finish(legacyDevice.orbit.me.call(seed, { key: `program:claude-${owner}`, executable: "/opt/bin/claude", agreed: "" }));
+  await world.run();
+  await new Promise(setImmediate);
+  await assert.rejects(() => openAs("ada", "/opt/bin/claude"), off);
+  await legacyDevice.close();
 });

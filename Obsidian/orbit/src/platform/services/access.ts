@@ -1,8 +1,8 @@
 import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
-import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
+import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
 import { deviceSettings, digest, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
-import { belongsTo } from "../../shared/model/profiles.ts";
+import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
 type Bound<T> = { for(who: ServiceCall): T };
@@ -64,12 +64,20 @@ export class DeviceAccess {
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
     const mine = belongsTo({ me: orbit.person, device: orbit.store.device, linked: orbit.store.log.linked });
-    const ownPi = `program:pi-${digest(JSON.stringify([orbit.store.device, orbit.person]))}`;
+    const owner = digest(JSON.stringify([orbit.store.device, ownerId({ me: orbit.person, linked: orbit.store.log.linked })]));
+    const kinds = Object.keys(programKinds);
+    const ownKeys = new Set(kinds.map(kind => `program:${kind}-${owner}`));
+    const legacyKinds = new Map(kinds.filter(kind => kind !== "pi").map(kind => [`program:${kind}`, `program:${kind}-${owner}`]));
     if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
+      const shadowed = new Set<string>();
+      for (const row of rows) {
+        if (typeof row.program === "string" && ownKeys.has(row.program) && mine(row)) shadowed.add(row.program);
+      }
       const next = new Set<string>();
       for (const row of rows) {
-        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row)) continue;
-        if (typeof row.program === "string" && row.program.startsWith("program:pi-") && row.program !== ownPi) continue;
+        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row) || typeof row.program !== "string") continue;
+        const scoped = legacyKinds.get(row.program);
+        if (!ownKeys.has(row.program) && (!scoped || shadowed.has(scoped))) continue;
         next.add(row.executable);
       }
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
