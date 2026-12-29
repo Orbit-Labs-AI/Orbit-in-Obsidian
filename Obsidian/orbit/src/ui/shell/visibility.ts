@@ -13,6 +13,14 @@ export type WatchableWorkspace = {
   offref?(ref: unknown): void;
 };
 
+export type WatchableLeaf = {
+  readonly view?: { readonly containerEl?: WatchableElement | null } | null;
+};
+
+export type LeafWorkspace = {
+  getLeavesOfType(type: string): readonly WatchableLeaf[];
+};
+
 export type VisibilityAround = {
   readonly clock: Clock;
   report(error: unknown): void;
@@ -21,6 +29,9 @@ export type VisibilityAround = {
 const VISIBILITY_EVENTS = ["layout-change", "active-leaf-change", "resize"] as const;
 const shownNow = (el: WatchableElement) =>
   el.ownerDocument?.hidden !== true && (typeof el.isShown !== "function" || el.isShown() !== false);
+
+export const anyLeafShown = (workspace: LeafWorkspace, types: readonly string[]): boolean =>
+  types.some(type => workspace.getLeavesOfType(type).some(leaf => !!leaf.view?.containerEl && shownNow(leaf.view.containerEl)));
 
 export function whenTabVisible(
   around: VisibilityAround,

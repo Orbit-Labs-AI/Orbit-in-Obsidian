@@ -3,7 +3,7 @@ import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { signal } from "@preact/signals";
 import { Life, type Around, type Win } from "../../../src/ui/life.ts";
-import { whenTabVisible } from "../../../src/ui/shell/visibility.ts";
+import { anyLeafShown, whenTabVisible, type LeafWorkspace, type WatchableLeaf } from "../../../src/ui/shell/visibility.ts";
 import { fakeClock } from "../fakes.ts";
 
 function fakeWindow(hidden: boolean) {
@@ -153,4 +153,20 @@ test("whenTabVisible waits for visibilitychange, layout events or window migrati
   shown = true;
   workspace.emit("layout-change");
   assert.deepEqual([cancelledDraw, workspace.count, winB.listeners, migrationReleased], [0, 0, 0, 3]);
+});
+
+test("a view is visible only while one of its leaves stands in a window that is not hidden", { tags: ["jobs.visible-work"] }, () => {
+  const popout = Object.assign(new EventTarget(), { hidden: true });
+  const main = Object.assign(new EventTarget(), { hidden: false });
+  const leaf = (doc: EventTarget & { hidden: boolean }, shown: () => boolean) => ({ view: { containerEl: { ownerDocument: doc, isShown: shown } } });
+  const workspace = (leaves: readonly { type: string; leaf: WatchableLeaf }[]): LeafWorkspace => ({
+    getLeavesOfType: (type: string) => leaves.filter(one => one.type === type).map(one => one.leaf),
+  });
+  const type = "orbit-detail.side";
+  assert.deepEqual([
+    anyLeafShown(workspace([{ type, leaf: leaf(popout, () => true) }]), [type]),
+    anyLeafShown(workspace([{ type, leaf: leaf(main, () => true) }]), [type]),
+    anyLeafShown(workspace([{ type, leaf: leaf(main, () => false) }, { type, leaf: leaf(popout, () => true) }]), [type]),
+    anyLeafShown(workspace([{ type: "orbit-other", leaf: leaf(main, () => true) }]), [type]),
+  ], [false, true, false, false]);
 });
