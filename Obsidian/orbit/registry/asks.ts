@@ -119,6 +119,7 @@ export const stays = [
   { kind: "operation", id: "review.send-back", gate: "never", zone: "work", rule: "final-acts", why: "Sends a note version back with a reason; done only by a person." },
   { kind: "operation", id: "store.stop-waiting", gate: "asks", zone: "core", rule: "irreversible", why: "Permanently stops waiting for missing changes on all devices when only the person knows a device is lost." },
   { kind: "operation", id: "sync.choose", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses whether to send this file or accept the other version." },
+  { kind: "operation", id: "system.copy-report", gate: "never", zone: "quality", rule: "only-person-knows", why: "Only the person chooses when to replace the system clipboard with device diagnostics." },
   { kind: "operation", id: "task.finish", gate: "never", zone: "work", rule: "final-acts", why: "Accepts finished work; one press by a person." },
   { kind: "operation", id: "task.import-tasks", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
   { kind: "operation", id: "task.import-tasks-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
