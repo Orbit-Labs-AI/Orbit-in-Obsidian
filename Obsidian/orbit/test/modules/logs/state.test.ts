@@ -43,7 +43,7 @@ async function desk(t: TestContext, modules: readonly Module[], { health = healt
   const device = new Desk(world, [logs, store, ...modules], "ada");
   const orbit = await device.open();
   t.after(() => device.close());
-  await world.run();
+  await world.finish(orbit.part("logs").start());
   const read = async (input: { bucket?: StateEntry["bucket"]; module?: string } = {}) => (await world.finish(orbit.me.call(getState, input))).out;
   return { world, orbit, now, read };
 }
