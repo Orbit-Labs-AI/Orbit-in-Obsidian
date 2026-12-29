@@ -110,7 +110,7 @@ const underTarget = (who: () => IdentityReads | undefined, kind: "comment" | "me
           waiting && !capped && sentence(kind === "message"
             ? ["用你的模型账号读取这条共享消息和相关内容，并在这里回答。", "Use your model account to read this shared message and related material and reply here."]
             : ["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared thread and related material and reply here."], {}),
-          waiting && capped && sentence(["这台设备今天已达到每日异地请求上限（{limit} 个）。只允许这一次吗？", "This device has reached its daily remote request limit ({limit}) for today. Allow just this one request?"], { limit: asWritten(String(limit)) }),
+          waiting && capped && sentence(["这台设备今天已达到每日异地请求限额（{limit} 个）。只允许这一次吗？", "This device has reached its daily remote request limit ({limit}) for today. Allow just this one request?"], { limit: asWritten(String(limit)) }),
           waiting && !capped && h(ActionRow, { key: "allow:" + request, label },
             h(Button, { tone: "main", label: ["总是允许这台设备", "Always allow this device"], onPress: decide(true, false) }),
             h(Button, { label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
