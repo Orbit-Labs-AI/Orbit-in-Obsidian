@@ -279,11 +279,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         wakeInbox(context);
         schedulePublish();
       });
-    context.live(devices, {}, refresh);
+    context.live(devices, {}, () => { refresh(); proofChanged(); });
     if (team) context.live(people, {}, () => { refresh(); places!.again(); });
     const previous = new Map<Source, Rec<typeof known>>();
     context.live(known, {}, (rows, change, caller) => {
       if (over()) return;
+      proofChanged();
       const own = now().get(me.key);
       if (own && rules.hasLeft(own)) {
         announce(caller);
@@ -383,7 +384,6 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const proof = context.use(kernelProof);
     const judge: ActProver = (key: string, act: Act) => rules.proves(now(), me, claims, key, act.device, act.by.person, act.act, isCurrent());
     const proofChanged = proof.share(judge, context.signal);
-    context.hear(identityChanged, proofChanged);
     const unconfirmed = { read: () => proof.unconfirmed(), watch: (hear: () => void, signal: AbortSignal) => proof.watch(hear, signal) };
 
     const unanswered = () => {

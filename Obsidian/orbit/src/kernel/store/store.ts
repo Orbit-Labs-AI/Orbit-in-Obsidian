@@ -190,13 +190,14 @@ export class Store {
   readonly #proofWatchers = new Set<() => void>();
   #prover: ActProver | undefined;
   #proofQueued = false;
+  #proofForce = false;
   #team = false;
 
   shareProof(judge: ActProver, signal: AbortSignal): () => void {
     this.#prover = judge;
-    const again = () => { if (!signal.aborted && this.#prover === judge) this.#proofChanged(); };
-    signal.addEventListener("abort", () => { if (this.#prover === judge) { this.#prover = undefined; this.#proofChanged(); } }, { once: true });
-    this.#proofChanged();
+    const again = () => { if (!signal.aborted && this.#prover === judge) this.#proofChanged(true); };
+    signal.addEventListener("abort", () => { if (this.#prover === judge) { this.#prover = undefined; this.#proofChanged(false); } }, { once: true });
+    this.#proofChanged(false);
     return again;
   }
   unconfirmed(): readonly Unconfirmed[] {
@@ -212,20 +213,24 @@ export class Store {
   #proofTell(): void {
     for (const hear of [...this.#proofWatchers]) try { hear(); } catch (error) { this.#work.report("kernel:proof", error); }
   }
-  #proofChanged(): void {
-    if (this.#proofQueued || this.#stop.aborted) return;
+  #proofChanged(force: boolean): void {
+    if (force) this.#proofForce = true;
+    if (this.#proofQueued || this.#stop.aborted || (!force && !this.#unconfirmed.size)) return;
     this.#proofQueued = true;
     void this.#work.once("kernel:proof", "now", async () => {
       this.#proofQueued = false;
+      const rebuild = this.#proofForce;
+      this.#proofForce = false;
       if (this.#stop.aborted) return;
       this.#recheckUnconfirmed();
-      let retry = false;
       for (const id of this.#proven) {
         const image = this.#images.get(id);
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(id);
-        if (this.#tables.has(id)) { this.#retry.add(id); retry = true; }
       }
+      if (!rebuild) return;
+      let retry = false;
+      for (const id of this.#proven) if (this.#tables.has(id)) { this.#retry.add(id); retry = true; }
       if (retry) await this.#rebuild();
       else this.#retry.clear();
     });
