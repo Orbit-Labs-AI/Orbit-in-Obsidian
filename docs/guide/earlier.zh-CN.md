@@ -10,9 +10,9 @@ Orbit 启动时会先检查 `community-plugins.json` 和正在运行的插件，
 
 1. 点击状态栏的**新版 Orbit 已暂停，查看切换方式**（如果 Orbit 正在运行，也可在命令面板运行**查看旧版插件**），打开**切换 Orbit 插件**弹窗。
 2. 展开**详细信息**，查看**旧版类型**、**设置与草稿**以及这台设备使用的同步方式。
-3. 把 `community-plugins.json` 留在这台设备上。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。
+3. 把 `community-plugins.json` 留在本机。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。
 
-Orbit 会拒绝最早期的旧版安装（`orbit-service`、`orbit-core-service`、`Orbit/store-v1.json` 或 `.orbit-personal-v1`）。如果 Obsidian 或旧版插件有未保存的修改或正在同步，切换同样会中止。
+Orbit 会拒绝最早期的旧版安装（`orbit-service`、`orbit-core-service`、`Orbit/store-v1.json` 或 `.orbit-personal-v1`）。如果 Obsidian 或旧版插件有未保存的改动或正在同步，切换同样会中止。
 
 ## 哪些会带过来
 
