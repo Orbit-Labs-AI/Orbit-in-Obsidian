@@ -912,6 +912,13 @@ export const isCovered = ({ host, win }: Ground) => Boolean(host.front(win.peek(
 /** What of ours stands in front of the views of this window and can be pressed. */
 export const inFront = (ground: Ground): readonly Element[] => stacks.get(ground.host)?.get(ground.win.peek())?.layers.filter(({ kind }) => kind !== "hint" && kind !== "message").map(({ element }) => element) ?? [];
 
+/** Closes the dialogs open in this window, newest first, as a person closes them by hand: what was typed is kept and a question comes first. */
+export function closeDialogs(ground: Ground, reason: Reason = "closed"): void {
+  const stack = stacks.get(ground.host)?.get(ground.win.peek());
+  if (!stack) return;
+  for (const layer of [...stack.layers].reverse()) if (layer.kind === "dialog" && layer.open) layer.close(reason);
+}
+
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
 export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {
   if (owner.ended) return () => {};
