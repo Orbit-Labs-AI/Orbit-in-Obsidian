@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import path from "node:path";
 import { it } from "node:test";
 import { packageRelease } from "../../installer/package-release.mjs";
-import { createInstaller, run, supported, tree } from "./helpers/one-step-installer.mjs";
+import { createInstaller, powerShellInstallerFiles, run, supported, tree } from "./helpers/one-step-installer.mjs";
 
 const snap = "snap/obsidian/current/.config/obsidian";
 const flatpak = ".var/app/md.obsidian.Obsidian/config/obsidian";
@@ -48,8 +48,11 @@ function fixture(t, registry) {
     const args = ["--offline", release, "--yes", ...(explicit ? ["--vault", target] : [])];
     const env = { ...probes, PATH: bin + path.delimiter + process.env.PATH, ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" };
     if (windows) {
-      const probe = "function Get-Process {}\n& $env:INSTALLER -Offline $env:RELEASE -Yes" +
-        (explicit ? " -Vault $env:TARGET" : "") + "; exit $LASTEXITCODE";
+      const probe = [
+        powerShellInstallerFiles,
+        "function Get-Process {}",
+        "& $env:INSTALLER -Offline $env:RELEASE -Yes" + (explicit ? " -Vault $env:TARGET" : "") + "; exit $LASTEXITCODE",
+      ].join("\n");
       try {
         const result = await run(pwsh, ["-NoProfile", "-NonInteractive", "-Command", probe], {
           cwd: root, timeout: 40000,
