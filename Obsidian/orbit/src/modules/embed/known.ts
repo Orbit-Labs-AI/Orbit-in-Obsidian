@@ -1,7 +1,9 @@
+import { kinds, type KindCode, type KindData } from "../../contracts/component.ts";
 import { items as detailItems, openItem, type ItemCode, type ItemData, type ItemNow, type Line, type Said } from "../../contracts/detail.ts";
-import { linkedKinds, type LinkedCode, type LinkedKind, type LinkedNow } from "../../contracts/embed.ts";
-import type { Context, Eye, Item, Key, Name, Stay, Stop } from "../../kernel/index.ts";
-import { kindOfItem } from "../../shared/item-link.ts";
+import { linkedKinds, type LinkedCode, type LinkedKind, type LinkedNow, type LinkForm } from "../../contracts/embed.ts";
+import { Refusal, type Context, type Eye, type Item, type Key, type Name, type Stay, type Stop } from "../../kernel/index.ts";
+import { kindsFor, type Knows } from "../../shared/block/read.ts";
+import { kindOfItem, writeItemMarkdown } from "../../shared/item-link.ts";
 
 export interface KnownEntry {
   readonly item: Key;
@@ -56,13 +58,33 @@ export class KnownItems {
   readonly #subs = new Map<Key, Sub>();
   #detailItems: readonly Item<ItemData, ItemCode>[] = [];
   #linkedKinds: readonly Item<LinkedKind, LinkedCode>[] = [];
+  #blocks: readonly Item<KindData, KindCode>[] = [];
   #disposed = false;
 
   constructor(context: Context) {
     this.#context = context;
     context.defer(context.items(detailItems, all => { this.#detailItems = all; }));
     context.defer(context.items(linkedKinds, all => { this.#linkedKinds = all; }));
+    context.defer(context.items(kinds, all => { this.#blocks = all; }));
     context.defer(() => this.dispose());
+  }
+
+  get blocks(): Knows {
+    const workspace = this.#context.workspace.kind === "solo" ? "alone" : "team";
+    const all = this.#blocks.flatMap(({ data, code }) => code?.lines["id"] ? [{ ...data, ...code }] : []);
+    return { kinds: kindsFor(all, workspace), workspace, acts: () => [], act: () => null };
+  }
+
+  block(item: Key) {
+    const kind = this.blocks.kinds.find(one => one.name === kindOfItem(item));
+    const id = kind?.lines["id"]?.takes.read(item);
+    return id && "value" in id && id.value === item ? kind : undefined;
+  }
+
+  markdown(item: Key, title: string, form: LinkForm, prefix = ""): string {
+    const kind = form === "block" ? this.block(item) : form;
+    if (!kind) throw new Refusal("no-block", { zh: "这种条目没有实时块。", en: "This kind of item has no live block." });
+    return writeItemMarkdown(item, title, kind, prefix);
   }
 
   #say(name: Name): string {

@@ -17,7 +17,7 @@ Run every command below from the repository root.
 | `npm run check:look` | Generated look stylesheet matches its source |
 | `npm run check:registry` | Module registry, feature declarations, origin mapping, and word list |
 | `npm run check:docs` | Guide manifest, generated entry tables, bilingual pairs, links, anchors, bold spacing, and code names |
-| `npm run check:budgets` | Bundle byte limits (`manifest.json`, `main.js`, `styles.css`) and third-party notices |
+| `npm run check:budgets` | Bundle outputs (`manifest.json`, `main.js`, `styles.css`), the size of each part, and third-party notices |
 | `npm run check:notices` | `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` matches bundled dependencies |
 | `npm run check:public` | Pre-public readiness: provenance, distribution checks, and branch rulesets |
 | `npm run build` | Builds the unified plugin into `Obsidian/orbit/dist/` (or pass `-- --out <dir>`) |
@@ -51,6 +51,7 @@ The publisher advances `ci/next` to the newest published `next` at most once eve
 - `Verify` confirms every required job succeeded.
 
 For each checked package, the publisher advances the `ci/package` branch once to build and stage its artifact (retained for 7 days) and call `.github/workflows/windows-app.yml` for the Windows Obsidian app check.
+The first shard of that workflow also runs `Obsidian/orbit/test/e2e/installer-app.mjs`: it packages the staged plugin with `Obsidian/installer/package-release.mjs`, extracts `orbit-installer.zip` and runs it on synthetic vaults on Windows (`install.ps1` and `Install-Orbit.cmd`) and Linux (`install.sh`, also without a terminal). It covers a first installation into an empty vault whose path has blanks and Chinese characters, the same archive again, an update over an older version that keeps settings and other plugins, a vault with an old plugin still active, a damaged archive, a rollback after a failure in the middle, and an install with `curl` unusable and the release addresses unreachable.
 
 For a non-draft pull request to `next`, add `state: ready` first, then add `ci: cross-platform` to trigger `Verify`: `Fast checks`, the selected package test groups (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`), `windows` on `windows-latest`, and `cross-platform` on `macos-latest`. Ordinary pushes to a topic branch, title or body edits, draft state changes, and unrelated labels do not start these checks. Adding `ci: cross-platform` before `state: ready` does not run them either. To run them again after a change, remove and reapply `ci: cross-platform`.
 
