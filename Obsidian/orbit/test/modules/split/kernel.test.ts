@@ -403,3 +403,28 @@ test("filesChanged updates rules on local rename, keeps carrier rename device-lo
     { code: "regex-unsupported" },
   );
 });
+
+test("panes made offline and after a restart keep their names and folders on both devices", { tags: ["split.manage-panes"] }, async () => {
+  const world = new World(30), hub = new Hub(world);
+  const ann = new Device(world, [splitMod], "ann"), ben = new Device(world, [splitMod], "ben");
+  const open = (device: Device) => world.finish(Orbit.open(device.host(), [splitMod], {
+    ...device.setup(), workspace: { kind: "team", name: "Team" },
+    services: [offer(files, memoryFiles({}).service), offer(splitHost, makeHost())],
+  }));
+  const add = (orbit: Orbit, name: string, path: string) => world.finish(orbit.me.call(updatePane, {
+    action: "create", name: { zh: name, en: name }, folders: [{ path, icon: "folder" }],
+  }));
+  const first = await open(ann), b = await open(ben);
+  await add(first, "Reading", "A");
+  await world.finish(first.close());
+  const a = await open(ann);
+  await add(a, "Projects", "B");
+  await add(b, "Music", "C");
+  for (const device of [ann, ben, ann, ben]) await world.finish(hub.meet(device, "git"));
+  for (const orbit of [a, b]) {
+    await world.finish(orbit.still());
+    const rows = (await world.finish(orbit.me.call(listPanes, {}))).out.panes;
+    assert.deepEqual(rows.flatMap(({ pane }) => pane.folders.map(f => pane.name.en + ":" + f.path)).sort(),
+      ["Music:C", "Projects:B", "Reading:A"]);
+  }
+});

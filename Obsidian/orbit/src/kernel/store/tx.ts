@@ -1,7 +1,7 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
 import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
-import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import { plain, Refusal, type Each, type Fields, type ListChange, type Type } from "./schema.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
 
@@ -98,10 +98,15 @@ export class Tx {
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
     return edit;
   }
+  fresh<K extends string>(type: Type<K>): K {
+    this.#check();
+    const id = this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
+    return type.check((type.prefix ? type.prefix + ":" : "") + id, "key");
+  }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
     if (more.private) throw new Refusal("off", "a private log is not available");
-    const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
-    const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
+    const type = Object.values(of.key)[0]!;
+    const id = more.key === undefined ? this.fresh(type) : type.check(more.key, "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
     const edit = this.#edit(of, id);
     edit.made = true;

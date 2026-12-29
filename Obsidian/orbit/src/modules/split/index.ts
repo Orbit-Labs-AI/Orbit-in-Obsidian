@@ -4,7 +4,7 @@ import {
   type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { files, filesChanged, implement, Refusal, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { files, filesChanged, implement, key, Refusal, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
@@ -41,7 +41,7 @@ export default implement(splitModule, context => {
     subscribe: changed => host?.subscribeIconic?.(changed) ?? (() => {}),
   };
 
-  let nextPaneNumber = 1;
+  const paneKey = key("pane");
 
   const watchChanged = <C extends Parameters<Context["live"]>[0]>(
     col: C,
@@ -580,7 +580,7 @@ export default implement(splitModule, context => {
 
         let next: PaneConfig[] = current.map(p => ({ ...p }));
         if (action === "create") {
-          const id = `pane:${nextPaneNumber++}` as PaneId;
+          const id = tx.fresh(paneKey);
           const paneName = name ?? { zh: "新建分栏", en: "New pane" };
           next.push({
             id,
