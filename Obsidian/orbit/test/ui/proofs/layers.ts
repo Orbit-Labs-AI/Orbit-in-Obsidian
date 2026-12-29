@@ -303,7 +303,7 @@ export const layers: readonly Proof[] = [
     await screen.size(390, 700, true);
     await screen.run(() => {
       orbit.stand("write", () => orbit.createElement("textarea", {
-        id: "compose", style: { height: "240px", lineHeight: "20px", padding: "0", border: "0" }, value: "\\n".repeat(8) + "@",
+        id: "compose", style: { height: "240px", lineHeight: "20px", padding: "0", border: "0" }, value: "\n".repeat(8) + "@",
       }), "position:absolute;top:60px");
       const anchor = document.querySelector<HTMLTextAreaElement>("#compose")!;
       anchor.focus();
