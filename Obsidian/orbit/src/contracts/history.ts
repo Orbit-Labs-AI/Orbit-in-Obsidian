@@ -7,7 +7,6 @@ import { versionHistory } from "./anchor.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 
-import { touching } from "./access-touches.ts";
 
 export const sources = {
   git: { zh: "Git", en: "Git" },
