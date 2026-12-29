@@ -211,6 +211,23 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       assert.equal(openedBesideWide.metrics.columns.limit, 2);
       assert.ok(!openedBesideWide.excesses.some(e => e.metric === "columns"));
 
+      const flat = await evalCentre(
+        screen,
+        `<main id="root">
+          <h1>Board</h1>
+          <div class="acts"><button class="flat">Filter</button><button class="flat">Display</button><button class="main">New task</button></div>
+          <div class="tabs"><button>Today</button><button>List</button></div>
+          <p>Written in <a href="#note" class="flat">Harbour</a>.</p>
+        </main>`,
+        `#root{padding:16px}.acts,.tabs{display:flex;gap:8px;margin:12px 0}
+         button{font-size:14px;padding:6px 10px;background:transparent;border:none;color:#1f2328}
+         .flat{color:#7c3aed}.main{background:#7c3aed;color:#fff}`,
+        "#root",
+        { kind: "page" },
+      );
+      assert.deepEqual(flat.metrics.accent.items.map(i => i.words), ["New task", "Harbour"], "a flat button wears the accent; what is filled and what is no button counts");
+      assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail?.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
+
       const exclusions = await evalCentre(
         screen,
         `<div id="root" role="dialog" aria-modal="true">
