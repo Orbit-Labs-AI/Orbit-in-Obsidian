@@ -41,6 +41,7 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
       if (change.field === "thread" && change.new !== row.thread) return no("private");
       if (change.field === "message" && change.new !== row.message) return no("private");
       if (change.field === "said") {
+        if (row.$.made.old && change.wrote("said")?.old && !by.restores) return yes;
         const problem = checkEditRight(row, change.wrote("said"), by, credit);
         return problem ? { yes: false, code: problem, says: updateComment.refuses[problem] } : yes;
       }
