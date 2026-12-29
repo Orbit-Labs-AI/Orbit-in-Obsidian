@@ -1,13 +1,13 @@
 import { cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import type { Answering, Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
-import { askProgram, OWN_MODEL, programs, type ProgramSummary } from "../../contracts/crew.ts";
+import { askProgram, noteModels, OWN_MODEL, programs, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import { processes } from "../../contracts/services.ts";
 import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
 import { isConfirmed, questionFor, Readings, sentOf } from "../../shared/agent/question.ts";
 import { Line, TooMuch, type Harness, type Launch, type Question, type Said } from "./harness.ts";
-import type { Offered, Programs } from "./programs.ts";
+import type { Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
 /** The moment in which a program that is stopped can cancel what it has under way with its provider. */
@@ -16,12 +16,15 @@ const LEAVES = 500;
 /** What the confirmed runs start. The kernel records that a question goes out before it lets one begin, and none begins twice. */
 export class Starts {
   readonly #all = new Map<RunKey, () => Promise<void>>();
+  readonly #running = new Set<RunKey>();
   set(run: RunKey, start: () => Promise<void>): void { this.#all.set(run, start); }
-  forget(run: RunKey): void { this.#all.delete(run); }
+  forget(run: RunKey): void { this.#all.delete(run); this.#running.delete(run); }
+  isRunning(run: RunKey): boolean { return this.#running.has(run); }
   async begin(run: RunKey): Promise<void> {
     const start = this.#all.get(run);
     if (!start) throw cannot("over");
     this.#all.delete(run);
+    this.#running.add(run);
     await start();
   }
 }
@@ -32,12 +35,12 @@ type Heard = Extract<Said, { readonly kind: "answered" | "failed" }>;
 /** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
 export class ProgramDriver implements Driver {
   readonly #context: Context;
-  readonly #kind: Offered;
+  readonly #kind: ProgramKind;
   readonly #parts: Parts;
   readonly #readings: Readings;
   #packers: readonly Item<Record<never, never>, Packer>[] = [];
 
-  constructor(context: Context, kind: Offered, parts: Parts) {
+  constructor(context: Context, kind: ProgramKind, parts: Parts) {
     this.#context = context;
     this.#kind = kind;
     this.#parts = parts;
@@ -53,7 +56,7 @@ export class ProgramDriver implements Driver {
     const model = wish.model ?? OWN_MODEL, chosen = program.models.find(one => one.model === model), { thinking } = wish;
     if (!chosen || chosen.blocked || (thinking !== null && !chosen.levels.includes(thinking))) throw cannot("unavailable", chosen?.blocked ?? undefined);
     return {
-      model, thinking, account: `program:${this.#kind}`, destination: program.provider ?? program.name,
+      model, thinking, account: `program:${this.#kind}`, destination: program.provider ?? wish.model?.split("/")[0] ?? program.name,
       seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model, thinking])),
     };
   }
@@ -63,7 +66,7 @@ export class ProgramDriver implements Driver {
     if (!known.canRunHere) throw cannot("no-home");
     const program = known.about(this.#kind), may = as.may(askProgram);
     if (!program.connected) throw cannot("unavailable", program.says);
-    if (program.bounds !== "read-only" && ask.asker !== ask.to.person) throw cannot("not-trusted");
+    if (program.bounds === "unbounded-own" && ask.asker !== ask.to.person) throw cannot("not-trusted");
     if (!may.yes) throw cannot("rule", may.says);
     const terms = this.#terms(request, program);
     try {
@@ -80,7 +83,7 @@ export class ProgramDriver implements Driver {
     const { ask, as, request, run, terms, signal } = handoff, { work } = this.#context, { answers, starts, harness, programs: known } = this.#parts;
     const program = known.about(this.#kind);
     if (!program.connected || !program.executable || this.#terms(handoff, program).seal !== terms.seal) return "changed";
-    const { newer, read } = this.#readings.during(as, ask), isBounded = program.bounds === "read-only";
+    const { newer, read } = this.#readings.during(as, ask), isBounded = program.bounds !== "unbounded-own";
     const may = (me: Speaker): boolean => this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(askProgram, { request, run }).yes);
     const compose = async (me: Speaker) => {
       const reading = await read();
@@ -113,12 +116,14 @@ export class ProgramDriver implements Driver {
 
   /** Starts the program, hears it to its last word and ends it, also when he disconnects it meanwhile. */
   async #ask(handoff: Handoff, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void): Promise<Heard> {
-    const { request, run, signal } = handoff, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController();
+    const { request, run, signal } = handoff, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController(), over = new AbortController();
     const later = (then: () => void): void => { if (open.aborted) then(); else work.after(LEAVES, `leaves:${run}`, then); };
     let line: Line | undefined;
     const unwatch = this.#context.live(programs, {}, () => { if (!known.about(this.#kind).connected) cut.abort(); });
+    const life = AbortSignal.any([signal, cut.signal, over.signal]);
     starts.set(run, async () => {
-      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command(launch) }, stop), AbortSignal.any([signal, cut.signal]), later);
+      const door = await known.door(this.#kind, handoff.as, life);
+      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
       await line.started();
     });
     try {
@@ -127,6 +132,7 @@ export class ProgramDriver implements Driver {
       for await (const said of harness.talk(line, launch, question)) {
         if (said.kind === "text") say(said.text);
         else if (said.kind === "usage") handoff.used(said.cost);
+        else if (said.kind === "offers") await this.#note(run, said.models);
         else return said;
       }
       return { kind: "failed", why: cut.signal.aborted ? "changed" : await line.ending() };
@@ -139,7 +145,12 @@ export class ProgramDriver implements Driver {
       unwatch();
       starts.forget(run);
       line?.close();
+      over.abort();
     }
+  }
+  async #note(run: RunKey, models: readonly ProgramModel[]): Promise<void> {
+    if (JSON.stringify(models) === JSON.stringify(this.#context.get(programs, `program:${this.#kind}`)?.models)) return;
+    await this.#context.work.run({ lane: "now" }, me => me.call(noteModels, { run, kind: this.#kind, models: [...models] })).catch((error: unknown) => { this.#report(error); });
   }
   #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw error; }); }
 }

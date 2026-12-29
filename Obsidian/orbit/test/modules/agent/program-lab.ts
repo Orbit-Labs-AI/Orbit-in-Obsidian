@@ -6,7 +6,7 @@ import { requests } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { privacy } from "../../../src/contracts/context.ts";
 import { connectProgram, listPrograms, programPaths, scanPrograms, type ProgramKind } from "../../../src/contracts/crew.ts";
-import { guardModule } from "../../../src/contracts/guard.ts";
+import { transferGuard, type Guard as Transfers } from "../../../src/contracts/guard.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Refusal, updateSettings, type Guard, type Module } from "../../../src/kernel/index.ts";
@@ -16,7 +16,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 import { aboutLine, NOTE, NOW, parts, type Harbour } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 
-const standIns: Readonly<Partial<Record<ProgramKind, string>>> = { agy: "fake-acp" };
+const standIns: Readonly<Partial<Record<ProgramKind, string>>> = { agy: "fake-acp", pi: "fake-rpc" };
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 export const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -32,6 +32,13 @@ export class Rules {
 export const SECRET = "Private/Offers.md";
 const hides = contract({ id: "hides", gives: [give(privacy, { id: "hides.privacy", feature: "context.privacy", data: {} })] });
 export const secrets: Module = { of: hides, load: async () => ({ default: implement(hides, () => ({ gives: { "hides.privacy": { classify: (_, path) => path === SECRET ? "private" : "shared" } } })) }) };
+
+/** Says of every note in a team that its members share it. */
+const guards = contract({ id: "guard", points: [transferGuard], gives: [give(transferGuard, { id: "guard.shares", feature: "guard.private-folder", data: null })] });
+const never = (): never => { throw new Error("Nothing is carried in this test"); };
+const shares: Module = { of: guards, load: async () => ({ default: implement(guards, () => ({ gives: { "guard.shares": {
+  generation: 1, limit: 0, excluded: () => false, beforeWrite: async () => {}, privacy: () => "shared", ignoresChanged: () => {}, delivered: () => {}, going: never, coming: never,
+} satisfies Transfers } })) }) };
 
 interface Seen { readonly kind: ProgramKind; readonly checked?: readonly string[]; readonly pid?: number; readonly args?: readonly string[]; readonly cwd?: string; readonly beside?: readonly string[]; readonly env?: readonly string[]; readonly input?: string }
 export type Desk = Harbour & {
@@ -62,7 +69,7 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-crew-"))), life = new AbortController();
   const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4 }), access = new DeviceAccess(), notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
-  const lab = new Lab({ notes, more: [...parts, ...more, ...isTeam ? [{ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }] : []] }), setup = lab.device.setup;
+  const lab = new Lab({ notes, more: [...parts, ...more, ...isTeam ? [shares] : []] }), setup = lab.device.setup;
   lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, ...isTeam && { workspace: { kind: "team", name: "Harbour" } as const }, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };
   await lab.open();
   access.attach(lab.orbit);

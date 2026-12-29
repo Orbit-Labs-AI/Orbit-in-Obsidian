@@ -3,7 +3,7 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
@@ -230,7 +230,7 @@ export const agentModule = contract({
   uses: [agentEntry],
   settings: [maxMinutes, programPaths],
   operations: {
-    askProgram, confirmAnswer, connectProgram, createRequest, disconnectProgram, dropAnswer, keepAnswer, listPrograms, moveRequest, placeAnswer, scanPrograms, settleRequest, stopRequest, viewAnswer,
+    askProgram, confirmAnswer, connectProgram, createRequest, disconnectProgram, dropAnswer, keepAnswer, listPrograms, moveRequest, noteModels, placeAnswer, scanPrograms, settleRequest, stopRequest, viewAnswer,
   },
   points: [answering, belowAnswer, desk, drivers, programsHere, requestsView],
   gives: [
@@ -241,6 +241,7 @@ export const agentModule = contract({
     give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),
     give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),
     give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
+    give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),

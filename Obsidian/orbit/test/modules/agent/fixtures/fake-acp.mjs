@@ -18,6 +18,11 @@ const chunk = (words, messageId = "m1", sessionId = session) => update({ session
 const wants = (method, params) => new Promise(done => { const id = ++asks; waiting.set(id, done); say({ id, method, params: { sessionId: session, ...params } }); });
 const ends = stopReason => say({ id: prompt, result: { stopReason, usage: { inputTokens: 60, outputTokens: 20, cachedReadTokens: 5, totalTokens: 85 } } });
 
+const chosen = { model: "neon", effort: "medium" };
+const options = () => act !== "names" && act !== "fewer" ? {} : { configOptions: [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: chosen.model, options: [{ group: "gemini", name: "Gemini", options: [{ value: "neon", name: "Gemini Neon" }, ...act === "names" ? [{ value: "helium", name: "Gemini Helium" }] : []] }] },
+  { id: "effort", name: "Thinking", category: "thought_level", type: "select", currentValue: chosen.effort, options: chosen.model === "helium" ? [{ value: "low", name: "Low" }] : [{ value: "medium", name: "Medium" }, { value: "high", name: "High" }] },
+] };
 async function work() {
   if (act === "tools") {
     chunk("I will look at the folder first.", "m0");
@@ -44,8 +49,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (act === "signed-out") { say({ id, error: { code: -32000, message: "Authentication required" } }); continue; }
     if (act === "replays") chunk("An old answer.");
     const modes = act === "auto" || act === "only-auto" ? { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }, ...act === "auto" ? [{ id: "default", name: "Default" }] : []] } : undefined;
-    say({ id, result: { sessionId: session, modes } });
+    say({ id, result: { sessionId: session, modes, ...options() } });
   } else if (method === "session/set_mode") { note({ mode: params.modeId }); say({ id, result: {} }); }
+  else if (method === "session/set_config_option") { chosen[params.configId] = params.value; note({ chosen: { ...chosen } }); say({ id, result: options() }); }
   else if (method === "session/prompt") { prompt = id; note({ input: params.prompt.map(one => one.text).join("") }); void work(); }
   else if (method === "session/cancel") { note({ cancelled: params.sessionId }); ends("cancelled"); }
 }

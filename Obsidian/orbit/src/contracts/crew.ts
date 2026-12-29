@@ -376,6 +376,22 @@ export const disconnectProgram = operation({
   example: { input: { kind: "claude" } },
 });
 
+export const noteModels = operation({
+  id: "agent.note-models",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "记下程序提供的模型", en: "Note the models that a program offers" },
+  what: {
+    zh: "只由提问的运行自己记录：程序在回答之前列出的模型和思考档位，供下次选择。",
+    en: "Recorded only by the run that asks: the models and thinking levels that the program named before it answered, to choose from next time.",
+  },
+  input: shape({ run: key("run"), kind: one(programKinds), models: list(programModel, crewLimits.maxModels) }),
+  writes: [writes(programs, { fields: ["models"] })],
+  refuses: { over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" } },
+});
+
 export const askProgram = operation({
   id: "agent.ask-program",
   feature: "agent.programs",
