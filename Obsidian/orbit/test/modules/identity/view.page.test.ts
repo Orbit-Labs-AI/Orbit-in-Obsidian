@@ -181,7 +181,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     renewed: [
       ["12-new", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /当作新设备|counts this device as a new one/],
-      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /重新算作新设备之前|before this device counted as a new one/],
+      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /被识别为新设备之前|before this device was treated as a new one/],
     ],
   };
   for (const [story, steps] of Object.entries(scenes)) for (const language of ["zh", "en"] as const) test(`${story}: each state says what holds, and no words are squeezed at 1100 and 360 px (${language})`, { timeout: 60_000, tags: ["identity.overview", "identity.devices"] }, async t => {
@@ -264,6 +264,7 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     });
     await enter(page, w.show);
     await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 5);
+    await page.settled();
     const rows = await rowsOf(page), of = (name: string) => rows.find(row => row.includes(name)) ?? "";
     assert.ok(of("Ada").includes(w.you) && of("Bob Miller").includes("@bob") && of("Bob Miller").includes(w.waits) && of("Lin").includes(w.unchecked), rows.join(" | "));
     assert.ok(!of("Ada").includes(w.unchecked) && rows.at(-1)!.includes("Gus"), rows.join(" | "));
@@ -299,7 +300,6 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await row("Dana");
     await screen.move(await screen.at("[data-row]"));
     await screen.click(await screen.at("[data-row] button.orbit-unfolding-action"));
-    await enter(page, w.rename);
     await page.until("the slip of the row", () => document.activeElement?.matches(".orbit-popover input"));
     await screen.run(() => { (document.activeElement as HTMLInputElement).select(); });
     await screen.type("Dana Lee");

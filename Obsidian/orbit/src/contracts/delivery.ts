@@ -15,7 +15,7 @@ export const refusals = {
   ...reasons,
   stopped: { zh: "请求已撤回", en: "The request was withdrawn" },
   "owner-stop": { zh: "Agent 的主人停止了这次请求", en: "The agent’s owner stopped this request" },
-  limit: { zh: "模型账号已达到用量限额", en: "The model account has reached its limit" },
+  limit: { zh: "已达到每日请求或模型账号用量上限", en: "The daily request limit or model account limit has been reached" },
   trust: { zh: "这台设备不再接受该设备的请求", en: "This device no longer accepts requests from that device" },
   off: { zh: "这个 Agent 不再接受异地请求", en: "This agent no longer answers remote requests" },
   declined: { zh: "对方没有同意这次请求", en: "The owner declined this request" },

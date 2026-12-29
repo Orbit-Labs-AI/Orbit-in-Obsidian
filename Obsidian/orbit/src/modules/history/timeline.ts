@@ -1,17 +1,17 @@
 import type { VersionsGiven, VersionsWanted } from "../../contracts/anchor.ts";
-import type { FileKey, FileRegister } from "../../contracts/document.ts";
+import { lruGet, lruSet } from "./recent.ts";
+import type { NoteResolver, ResolvedNote } from "./resolver.ts";
 import {
   getAuthors, getVersion, listVersions, looks, noteVersions, sourceSays,
   type LineAuthor, type NoteSource, type SourceId, type SourceList, type SourceState, type VersionInfo,
 } from "../../contracts/history.ts";
-import { files, Refusal, type Context, type Files, type Look, type Moment, type Of, type Speaker, type Words } from "../../kernel/index.ts";
+import { Refusal, type Context, type Look, type Moment, type Of, type Speaker, type Words } from "../../kernel/index.ts";
 import { TextCache, textCacheKey, textVersionOf, type ReadOutcome, type TextRequest } from "./texts.ts";
 
 const DEFAULT_MOST = 50;
 const MAX_MOST = 200;
 const MAX_CURSORS = 64;
 const MAX_KNOWN_VERSIONS = 10_000;
-const MAX_RENAMES = 2_000;
 const MAX_SCAN_PAGES = 5;
 const MAX_AUTHOR_LINES = 5_000;
 const VERSION_BATCH_LIST = 200;
@@ -36,11 +36,6 @@ const AGENT_DENIED_KEPT: NoteSource = {
     return new Map(versions.map(v => [v.id, { is: "gone" as const }]));
   },
 };
-
-export interface ResolvedNote {
-  readonly path: string;
-  readonly key: FileKey | undefined;
-}
 
 interface FrozenLane {
   readonly source: SourceId;
@@ -69,11 +64,6 @@ interface WorkingLane {
   seenIds: Set<string>;
 }
 
-interface KnownVersion {
-  readonly source: SourceId;
-  readonly path: string;
-}
-
 export type ListInput = Of<typeof listVersions.input>;
 export type ListOutput = Of<typeof listVersions.output>;
 export type GetVersionInput = Of<typeof getVersion.input>;
@@ -83,33 +73,6 @@ export type GetAuthorsOutput = Of<typeof getAuthors.output>;
 
 function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
-export function normalizeNotePath(raw: string): string | null {
-  const trimmed = raw.trim().replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC");
-  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
-  const parts = trimmed.split("/");
-  if (parts.some(part => !part || part === "." || part === "..")) return null;
-  return trimmed;
-}
-
-function lruGet<V>(map: Map<string, V>, key: string): V | undefined {
-  const hit = map.get(key);
-  if (hit !== undefined) {
-    map.delete(key);
-    map.set(key, hit);
-  }
-  return hit;
-}
-
-function lruSet<V>(map: Map<string, V>, key: string, value: V, max: number): void {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > max) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) break;
-    map.delete(oldest);
-  }
 }
 
 function saysFor(source: SourceId, state: SourceState): Words | null {
@@ -164,128 +127,6 @@ function thinEvenly<T>(items: readonly T[], limit: number): readonly { readonly 
   }));
 }
 
-export class NoteResolver {
-  readonly #context: Context;
-  readonly #getRegister: () => FileRegister | undefined;
-  readonly #prevPaths = new Map<string, readonly string[]>();
-
-  constructor(context: Context, getRegister: () => FileRegister | undefined) {
-    this.#context = context;
-    this.#getRegister = getRegister;
-  }
-
-  #disk(): Files | undefined {
-    return this.#context.has(files) ? this.#context.use(files) : undefined;
-  }
-
-  #sees(path: string, eye: Look): boolean {
-    const register = this.#getRegister();
-    const privacy = register?.privacy(path, eye) ?? "unknown";
-    return privacy === "shared" || eye.readPrivate();
-  }
-
-  recordMove(from: string, to: string, folder: boolean): void {
-    const cleanFrom = normalizeNotePath(from);
-    const cleanTo = normalizeNotePath(to);
-    if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return;
-    if (!folder) {
-      const prior = this.#prevPaths.get(cleanFrom) ?? [];
-      const existing = this.#prevPaths.get(cleanTo) ?? [];
-      const merged = [...new Set([cleanFrom, ...prior, ...existing])];
-      lruSet(this.#prevPaths, cleanTo, merged, MAX_RENAMES);
-      return;
-    }
-    const prefix = cleanFrom + "/";
-    for (const [knownTo, origins] of [...this.#prevPaths.entries()]) {
-      if (knownTo.startsWith(prefix)) {
-        const nextTo = cleanTo + knownTo.slice(cleanFrom.length);
-        const merged = [...new Set([knownTo, ...origins, ...(this.#prevPaths.get(nextTo) ?? [])])];
-        lruSet(this.#prevPaths, nextTo, merged, MAX_RENAMES);
-      }
-    }
-    lruSet(this.#prevPaths, cleanTo + "/", [cleanFrom + "/"], MAX_RENAMES);
-  }
-
-  tryResolve(asked: string, eye: Look): ResolvedNote | null {
-    const register = this.#getRegister();
-    const disk = this.#disk();
-    if (asked.startsWith("file:")) {
-      const state = register?.about(asked as FileKey, eye);
-      if (state?.is !== "here" || !this.#sees(state.path, eye)) return null;
-      return { path: state.path, key: register!.canonical(state.key, eye) };
-    }
-    const clean = normalizeNotePath(asked);
-    if (!clean) return null;
-    let resolvedPath = clean;
-    if (disk) {
-      const exact = disk.get(clean);
-      const info = exact ?? (!/\.md$/i.test(clean) ? disk.get(clean + ".md") : undefined);
-      if (!info || info.folder) return null;
-      resolvedPath = info.path;
-    }
-    if (!this.#sees(resolvedPath, eye)) return null;
-    const rawKey = register?.keyOf(resolvedPath, eye);
-    const key = rawKey ? register!.canonical(rawKey, eye) : undefined;
-    return { path: resolvedPath, key };
-  }
-
-  resolve(asked: string, eye: Look): ResolvedNote {
-    const found = this.tryResolve(asked, eye);
-    if (!found) throw new Refusal("no-note", listVersions.refuses["no-note"]);
-    return found;
-  }
-
-  async readCheckedDisk(path: string, eye: Look, overrideDisk?: Files): Promise<{ readonly is: "ok"; readonly raw: string } | { readonly is: "missing" | "unreadable" }> {
-    const disk = overrideDisk ?? this.#disk();
-    if (!disk) return { is: "missing" };
-    const info = disk.get(path);
-    if (!info || info.folder) return { is: "missing" };
-    if (!this.#sees(info.path, eye)) return { is: "missing" };
-    let raw: string;
-    try {
-      raw = await disk.read(info.path);
-    } catch {
-      return disk.get(info.path) ? { is: "unreadable" } : { is: "missing" };
-    }
-    if (!this.#sees(info.path, eye)) return { is: "missing" };
-    return { is: "ok", raw };
-  }
-
-  lookKeyFor(path: string, eye: Look): string {
-    const register = this.#getRegister();
-    if (path.startsWith("file:")) {
-      return register ? register.canonical(path as FileKey, eye) : path;
-    }
-    const clean = normalizeNotePath(path) ?? path;
-    const rawKey = register?.keyOf(clean, eye);
-    return rawKey ? register!.canonical(rawKey, eye) : clean;
-  }
-
-  lookCandidates(path: string, key: FileKey | undefined, eye: Look): readonly string[] {
-    const register = this.#getRegister();
-    const keys: string[] = [];
-    const push = (value: string | undefined) => {
-      if (value && !keys.includes(value)) keys.push(value);
-    };
-    push(key);
-    if (register) {
-      for (const alias of register.keysOf(key ?? path, eye)) push(alias);
-    }
-    push(path);
-    const directPrev = this.#prevPaths.get(path);
-    if (directPrev) {
-      for (const prev of directPrev) push(prev);
-    }
-    for (const [folderTo, folderFroms] of this.#prevPaths.entries()) {
-      if (folderTo.endsWith("/") && path.startsWith(folderTo)) {
-        const suffix = path.slice(folderTo.length);
-        for (const folderFrom of folderFroms) push(folderFrom + suffix);
-      }
-    }
-    return keys;
-  }
-}
-
 export interface TimelineOptions {
   readonly context: Context;
   readonly resolver: NoteResolver;
@@ -297,7 +138,7 @@ export class HistoryTimeline {
   readonly #resolver: NoteResolver;
   readonly #texts: TextCache;
   readonly #cursors = new Map<string, CursorSnapshot>();
-  readonly #knownVersions = new Map<string, KnownVersion>();
+  readonly #knownVersions = new Map<string, string>();
   #cursorSeq = 0;
 
   constructor(options: TimelineOptions) {
@@ -306,17 +147,8 @@ export class HistoryTimeline {
     this.#texts = options.texts;
   }
 
-  #rememberVersion(source: SourceId, id: string, path: string): void {
-    lruSet(this.#knownVersions, source + "\0" + id, { source, path }, MAX_KNOWN_VERSIONS);
-    lruSet(this.#knownVersions, id, { source, path }, MAX_KNOWN_VERSIONS);
-  }
-
-  #knownFor(source: SourceId | null, id: string): KnownVersion | undefined {
-    if (source) {
-      const exact = lruGet(this.#knownVersions, source + "\0" + id);
-      if (exact) return exact;
-    }
-    return lruGet(this.#knownVersions, id);
+  #versionKey(note: ResolvedNote, source: SourceId, id: string): string {
+    return textCacheKey(source, id, (note.key ?? "") + "\0" + note.path);
   }
 
   #sinceMarksFor(resolved: ResolvedNote, eye: Look): Record<string, string> {
@@ -342,7 +174,7 @@ export class HistoryTimeline {
 
   async #fetchLane(
     lane: WorkingLane,
-    path: string,
+    note: ResolvedNote,
     most: number,
     since: string | null,
     signal: AbortSignal,
@@ -351,7 +183,7 @@ export class HistoryTimeline {
     const prevNext = lane.started ? lane.next : null;
     let listed: SourceList;
     try {
-      listed = await lane.source.list(path, { most, after: prevNext, since }, signal);
+      listed = await lane.source.list(note.path, { most, after: prevNext, since }, signal);
     } catch (error) {
       if (signal.aborted) throw abortError(signal);
       lane.state = "unreadable";
@@ -365,7 +197,7 @@ export class HistoryTimeline {
     lane.started = true;
     let added = 0;
     for (const entry of listed.versions) {
-      this.#rememberVersion(lane.source.id, entry.id, entry.path);
+      lruSet(this.#knownVersions, this.#versionKey(note, lane.source.id, entry.id), entry.path, MAX_KNOWN_VERSIONS);
       if (lane.seenIds.has(entry.id) || lane.buffer.some(existing => existing.id === entry.id)) continue;
       lane.buffer.push({ ...entry, source: lane.source.id });
       added++;
@@ -426,7 +258,7 @@ export class HistoryTimeline {
       const emptyActive = lanes.filter(lane => lane.buffer.length === 0 && !lane.exhausted);
       if (emptyActive.length > 0) {
         await Promise.all(emptyActive.map(lane =>
-          this.#fetchLane(lane, resolved.path, most, sinceMarks[lane.source.id] ?? null, signal),
+          this.#fetchLane(lane, resolved, most, sinceMarks[lane.source.id] ?? null, signal),
         ));
       }
       let bestLane: WorkingLane | null = null;
@@ -478,7 +310,7 @@ export class HistoryTimeline {
 
   async #scanForVersionPath(
     source: NoteSource,
-    currentPath: string,
+    note: ResolvedNote,
     versionId: string,
     signal: AbortSignal,
   ): Promise<string | null> {
@@ -487,13 +319,13 @@ export class HistoryTimeline {
       if (signal.aborted) throw abortError(signal);
       let listed: SourceList;
       try {
-        listed = await source.list(currentPath, { most: MAX_MOST, after, since: null }, signal);
+        listed = await source.list(note.path, { most: MAX_MOST, after, since: null }, signal);
       } catch (error) {
         if (signal.aborted) throw abortError(signal);
         return null;
       }
       for (const entry of listed.versions) {
-        this.#rememberVersion(source.id, entry.id, entry.path);
+        lruSet(this.#knownVersions, this.#versionKey(note, source.id, entry.id), entry.path, MAX_KNOWN_VERSIONS);
         if (entry.id === versionId) return entry.path;
       }
       if (!listed.next || listed.next === after) break;
@@ -503,7 +335,7 @@ export class HistoryTimeline {
   }
 
   async readVersionById(
-    resolvedPath: string,
+    note: ResolvedNote,
     versionId: string,
     eye: Look,
     signal: AbortSignal,
@@ -513,40 +345,20 @@ export class HistoryTimeline {
     if (signal.aborted) throw abortError(signal);
     const sources = this.#sourcesFor(eye, undefined, speaker, preloaded);
     const hintedSource = prefixSource(versionId);
-    const known = this.#knownFor(hintedSource, versionId);
-    const targetSourceId = known?.source ?? hintedSource;
-
-    const candidates = targetSourceId
-      ? sources.filter(source => source.id === targetSourceId)
-      : sources;
-    if (!candidates.length) throw new Refusal("gone", getVersion.refuses.gone);
-
-    const primaryPath = known?.path ?? resolvedPath;
-    const initialReqs: TextRequest[] = candidates.map(source => ({
-      source: source.id,
-      id: versionId,
-      path: known && known.source === source.id ? known.path : primaryPath,
-    }));
-    const batch = await this.#texts.readBatch(candidates, initialReqs, signal);
-
+    const candidates = sources.filter(source => (!hintedSource || source.id === hintedSource) && source !== AGENT_DENIED_KEPT);
+    const requests: TextRequest[] = [];
+    for (const source of candidates) {
+      const path = lruGet(this.#knownVersions, this.#versionKey(note, source.id, versionId))
+        ?? await this.#scanForVersionPath(source, note, versionId, signal);
+      if (path) requests.push({ source: source.id, id: versionId, path });
+    }
+    const batch = await this.#texts.readBatch(candidates, requests, signal);
     let lastFailure: ReadOutcome = { is: "gone" };
-    for (const req of initialReqs) {
+    for (const req of requests) {
       const outcome = batch.get(textCacheKey(req.source, req.id, req.path));
       if (outcome?.is === "text") return { text: outcome.text, version: outcome.version };
       if (outcome && outcome.is !== "gone") lastFailure = outcome;
     }
-
-    if (lastFailure.is === "gone") {
-      for (const source of candidates) {
-        const historicalPath = await this.#scanForVersionPath(source, resolvedPath, versionId, signal);
-        if (!historicalPath || historicalPath === primaryPath) continue;
-        const retry = await this.#texts.readBatch([source], [{ source: source.id, id: versionId, path: historicalPath }], signal);
-        const outcome = retry.get(textCacheKey(source.id, versionId, historicalPath));
-        if (outcome?.is === "text") return { text: outcome.text, version: outcome.version };
-        if (outcome && outcome.is !== "gone") lastFailure = outcome;
-      }
-    }
-
     if (lastFailure.is === "too-large") throw new Refusal("too-large", getVersion.refuses["too-large"]);
     if (lastFailure.is === "unreadable") throw new Refusal("unreadable", getVersion.refuses.unreadable);
     throw new Refusal("gone", getVersion.refuses.gone);
@@ -554,7 +366,7 @@ export class HistoryTimeline {
 
   async getVersion(input: GetVersionInput, eye: Look, signal: AbortSignal, preloaded?: readonly NoteSource[]): Promise<GetVersionOutput> {
     const resolved = this.#resolver.resolve(input.path, eye);
-    return this.readVersionById(resolved.path, input.version, eye, signal, undefined, preloaded);
+    return this.readVersionById(resolved, input.version, eye, signal, undefined, preloaded);
   }
 
   async getVersions(
@@ -623,7 +435,6 @@ export class HistoryTimeline {
         if (!isUnavailableState(listed.state)) allUnavailable = false;
         if (listed.state === "unreadable") hadUnreadable = true;
         for (const entry of listed.versions) {
-          this.#rememberVersion(source, entry.id, entry.path);
           entries.push({
             source,
             id: entry.id,
@@ -752,7 +563,6 @@ export class HistoryTimeline {
         const listed = await authorSource.list(path, { most: 1, after: null, since: null }, signal);
         const top = listed.versions[0];
         if (top) {
-          this.#rememberVersion(authorSource.id, top.id, top.path);
           tops.set(path, { state: listed.state, newest: { id: top.id, path: top.path } });
           readReqs.push({ source: authorSource.id, id: top.id, path: top.path });
         } else {

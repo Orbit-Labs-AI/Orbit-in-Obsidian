@@ -2,11 +2,12 @@ import { askToEdit, clearCrossings, listCrossings } from "../../contracts/access
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
+import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
 import { calm, said, stillHere, together, troubled, turns, type Said, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
@@ -14,7 +15,7 @@ import { steps, type Step } from "./ways-out.ts";
 type Held = Of<typeof syncHeld.output>;
 type Waiting = Of<typeof guardStatus.output>["waiting"][number];
 type Rows = readonly HeldBack[];
-const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "That didn't work. Try again."];
+const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "Could not complete that action. Try again."];
 const title: Words = ["同步", "Sync"];
 const settings: Words = ["同步设置", "Sync settings"];
 const carriers = {
@@ -32,6 +33,7 @@ export const page: Draw = (screen, stay) => {
     surface.title(title);
     const now = state<Status | null>(null), held = state<Held | null>(null), waiting = state<readonly Waiting[]>([]), offset = state(0);
     const failure = state<Words | null>(null), told = state<Words | null>(null), busy = (error: unknown) => { failure.value = why(error); };
+    const backup = backupSection(stay, busy);
     const nothing = () => { held.value = null; };
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
@@ -54,11 +56,12 @@ export const page: Draw = (screen, stay) => {
       again: () => stay.call(syncNow, {}), on: () => git(true), off: () => git(false),
       follow: async () => { await git(false); await git(true); },
     };
+    const recover = (enabled: boolean) => attempt(() => stay.call(chooseDevice, { enabled }));
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
       if (!accepted) told.value = ["文件刚刚有变化，请重新查看后再选择。", "The file has just changed. Look at it again, then choose."];
-      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
@@ -104,17 +107,20 @@ export const page: Draw = (screen, stay) => {
       const { head, kept } = ownCommits, label: Words = ["怎样处理你自己的提交", "What to do about your own commits"];
       const again = h(Button, { key: "follow", label: pair(followAgain.name), tone: kept || waiting.value.length ? "quiet" : "main", onPress: answer(followAgain, head) });
       return [
-        kept ? sentence(["这个分支保留着你自己的提交，暂不跟随共享版本。", "This branch keeps your own commits and doesn't follow the shared version."], {}) : says && h(AlertBar, { key: "branch", tone: "warn", text: pair(says) }),
-        sentence(pair(followAgain.what), {}, "side"),
+        kept ? sentence(["这个分支保留着你自己的提交，暂不跟随共享版本。", "This branch keeps your own commits and doesn't follow the shared version."], {}) : says && h(AlertBar, { key: "branch", tone: "warn", text: fill(["{says}{what}", "{says} {what}"], { says: pair(says), what: pair(followAgain.what) }) }),
+        (kept || !says) && sentence(pair(followAgain.what), {}, "side"),
         h(ActionRow, { key: "branch-answers", label }, again, !kept && h(Button, { key: "keep", label: pair(keepBranch.name), onPress: answer(keepBranch, head) })),
       ];
     };
 
     const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
-      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, more: ({ says }) => pair(says), empty: null,
-      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
-        row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
-        row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
+      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, empty: null, facts: [],
+      more: row => !row.actions.length ? pair(row.says) : [
+        sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
+        h(ActionRow, { label: asWritten(row.path) },
+          row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
+          row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
+      ],
     });
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
       offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
@@ -148,8 +154,8 @@ export const page: Draw = (screen, stay) => {
     const none = (computer: boolean) => h(EmptyState, {
       kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改不会同步到其他设备。", "Changes stay on this device."],
       detail: computer
-        ? ["如需在多台设备上使用，可以通过 Git 同步，或在 Obsidian 设置的“核心插件”中开启“同步”。", "To use several devices, sync through Git, or switch on Sync under Core plugins in Obsidian's settings."]
-        : ["手机和平板不支持 Git。如需与其他设备同步，请在 Obsidian 设置的“核心插件”中开启“同步”。", "Phones and tablets have no Git. To sync with other devices, switch on Sync under Core plugins in Obsidian's settings."],
+        ? ["如需在多台设备上使用，可以通过 Git 同步，或在 Obsidian 设置的“核心插件”中启用“同步”。", "To use several devices, sync through Git, or enable Sync under Core plugins in Obsidian's settings."]
+        : ["手机和平板不支持 Git。如需与其他设备同步，请在 Obsidian 设置的“核心插件”中启用“同步”。", "Phones and tablets have no Git. To sync with other devices, enable Sync under Core plugins in Obsidian's settings."],
       ...computer && { primary: button("on") }, exits: [{ label: settings, onPress: openSetting }],
     });
     const stands = ({ mark, long, asks }: Said) => asks ? h(AlertBar, { key: "state", tone: "warn", text: long }) : mark ? h(StateMark, { key: "state", state: mark, label: long }) : sentence(long, {});
@@ -167,28 +173,52 @@ export const page: Draw = (screen, stay) => {
     return () => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
+      const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
+      const tone = waiting.value.length || own?.kept === false ? "quiet" : "main";
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
         ...status.conflicts ? {
           act: {
-            icon: "git-compare",
+            tone, icon: "git-compare",
             label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
             onPress: attempt(() => stay.call(showConflicts, {})),
           },
-          more: [
-            ...sync ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+          tools: [
+            ...sync && !status.holds && !status.paused ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...status.paused ? [{ id: "sync.resume", label: ["继续同步", "Resume sync"] as Words, icon: "play", onPress: attempt(() => stay.call(syncResume, {})) }] : [],
             ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
           ],
-        } : sync ? {
-          act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
-          more: [{ id: "sync.settings", ...configure }],
+        } : status.paused ? {
+          act: { tone, label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
+          tools: [{ id: "sync.settings", ...configure }],
+        } : sync && !status.holds ? {
+          act: { tone, label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          tools: [
+            { id: "sync.pause-menu", label: ["暂停同步", "Pause sync"], icon: "pause", onPress: menu([
+              { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
+              { id: "sync.pause", label: ["暂停到我继续", "Pause until I resume"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
+            ], { label: ["暂停同步", "Pause sync"] }) },
+            { id: "sync.settings", ...configure },
+          ],
         } : status.by.length ? { act: configure } : {},
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
-      !status.by.length && none(computer),
+      status.damaged && h(AlertBar, { tone: "warn", text: ["无法读取本机同步设置，Git 同步已关闭。原文件不会被替换。", "Git sync is off because this device’s settings could not be read. The original file will not be replaced."] }),
+      status.damaged && h(ActionRow, { label: ["本机同步方式", "Sync on this device"] },
+        h(Button, { label: ["保持关闭", "Keep sync off"], onPress: recover(false) }),
+        h(Button, { label: ["用 Git 同步此仓库", "Sync this vault with Git"], onPress: recover(true) })),
+      status.paused?.long && h(AlertBar, { tone: "warn", text: ["同步已暂停超过一天。继续同步后，其他设备才能收到这里的修改。", "Sync has been paused for more than a day. Resume to share your changes with other devices."] }),
+      status.holds?.map(row => h(ActionRow, { key: row.operation, label: pair(row.for) },
+        h(StateMark, { state: "waiting", label: fill(row.interrupted ? ["{name}未完成", "{name} was interrupted"] : ["正在{name}", "{name} in progress"], { name: pair(row.for) }) }),
+        row.interrupted && h(Button, { label: ["继续同步现有修改", "Resume with the changes so far"], onPress: attempt(() => stay.call(syncRelease, { token: row.token })) }))),
+      status.teamGit && !status.damaged && h(EmptyState, {
+        kind: "off", icon: "git-branch", reason: ["需要 Git 同步", "Git sync required"], detail: pair(status.teamGit),
+        ...(computer && { primary: { label: ["设置 Git 同步", "Set up Git sync"], onPress: openSetting } }),
+      }),
+      !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
       settled && [
         stands(said(status)),
@@ -209,7 +239,8 @@ export const page: Draw = (screen, stay) => {
               review();
             }) })];
         },
-      }] }));
+      }] }),
+      summary);
     };
   });
 };

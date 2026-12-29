@@ -45,6 +45,43 @@ const looked = async (session: { readonly look: { readonly value: unknown } }) =
 };
 
 describe("exporting to Word, on a computer and on a phone", () => {
+  it("refuses unshared Word dependencies before reading either a note or an image", { tags: ["export.word"] }, async () => {
+    const files = { "A.md": "![[Local/Diary]]", "B.md": "![[Local/photo.png]]", "Local/Diary.md": "Secret", "Local/photo.png": "private" };
+    const world = await createMockPdfWorld({ files });
+    try {
+      const reads: string[] = [];
+      const adapter = { ...world.adapter, shared: (path: string) => !path.startsWith("Local/"),
+        readNoteMarkdown: (note: ReturnType<typeof world.note>) => { reads.push(note.path); return world.adapter.readNoteMarkdown(note); } };
+      const word = { ...world.word.adapter, async readBinaryAsset(path: string) { reads.push(path); return null; } };
+      for (const name of ["A.md", "B.md"]) {
+        await assert.rejects(inspectNotesForWord([world.note(name)], adapter, word), { code: "no-note" });
+      }
+      assert.deepEqual(reads, ["A.md", "B.md"]);
+    } finally { world.dispose(); }
+  });
+
+  it("does not publish a Word document if an embedded note turns private during rendering", { tags: ["export.word"] }, async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "![[Other]]", "Other.md": "shared when read" } });
+    try {
+      let hidden = false;
+      const adapter = { ...world.adapter, shared: (path: string) => !hidden || path !== "Other.md" };
+      const render = world.word.adapter.renderWord;
+      assert.ok(render);
+      const wordAdapter: typeof world.word.adapter = {
+        ...world.word.adapter,
+        async renderWord(...args) {
+          const result = await render(...args);
+          hidden = true;
+          return result;
+        },
+      };
+      await assert.rejects(runExportOperation({ files: ["A.md"], format: "docx", destination: "/out/A.docx" },
+        { adapter, wordAdapter, pdf: world.module, language: "en" }), { code: "no-note" });
+      assert.ok(hidden);
+      assert.equal(world.writtenFiles.size, 0);
+    } finally { world.dispose(); }
+  });
+
   it("explains a held Word target, lets the user pick another and opens only the saved file", { tags: ["export.word"] }, async () => {
     const world = await createMockPdfWorld({ files: { "A.md": "# A" }, language: "en" });
     try {
@@ -206,7 +243,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       const { session } = await world.open(["Report.md"], { format: "docx" });
       await looked(session);
       const told = session.look.value!.found.omissions.map(({ message }) => message.zh).join("\n");
-      for (const words of ["已移除笔记属性", "已移除笔记注释", "已将指向库内其他笔记的链接转为纯文字"]) assert.ok(told.includes(words), words);
+      for (const words of ["已移除笔记属性", "已移除笔记注释", "已将指向仓库内其他笔记的链接转为纯文字"]) assert.ok(told.includes(words), words);
       assert.equal(world.word.written.size, 0);
       assert.equal(await session.save(), true);
       assert.deepEqual(validateDocxPackage(world.word.written.get("/exports/FromDialog.docx")!).errors, []);

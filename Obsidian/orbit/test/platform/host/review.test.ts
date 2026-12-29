@@ -12,6 +12,7 @@ import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { conflictFiles, type ConflictFiles } from "../../../src/contracts/conflict.ts";
 import { getIdentity, renewDevice } from "../../../src/contracts/identity.ts";
 import { leaving, Orbit, switchModule, type Name, type Stamp } from "../../../src/kernel/index.ts";
 import { postComment } from "../../kit/world/contracts/comments.ts";
@@ -83,7 +84,7 @@ function failSync(t: TestContext, failure: (directory: boolean) => string | unde
 
 test("desktop whole writes retry real directory errors once and report a persistent failure", { skip: process.platform === "win32", tags: ["host.atomic-write"] }, async t => {
   const root = await folder(t), told: Name[] = [];
-  await mkdir(join(root, "Orbit"));
+  await mkdir(join(root, "Orbit-Ob"));
   let code = "EIO", attempts = 0;
   failSync(t, directory => directory && ++attempts !== 2 ? code : undefined);
   const checked = guarded(computer(root), () => true, message => told.push(message));
@@ -364,7 +365,7 @@ test("a desktop write staged before the first sign cannot publish after it", asy
   t.after(() => { fs.open = open; syncBuiltinESMExports(); });
   const disk = guarded(computer(root), () => true, () => assert.fail("not a device failure"), state.paused);
   await assert.rejects(disk.write("log/me/comment.jsonl", "unsent"), { code: "read-only" });
-  assert.deepEqual(await readdir(join(root, "Orbit/log/me")), []);
+  assert.deepEqual(await readdir(join(root, "Orbit-Ob/log/me")), []);
 });
 
 test("a team sign immediately blocks both logs and a staged comment, never device drafts", { tags: ["runtime.solo-workspace-mode"] }, async () => {
@@ -394,7 +395,7 @@ test("a team sign immediately blocks both logs and a staged comment, never devic
   await assert.rejects(storage.write("private/log/me/one.jsonl", "private"), { code: "read-only" });
   await local.write(new Map([["draft", "unsent"]]));
   assert.equal((await local.read(["draft"])).get("draft"), "unsent");
-  const files = (await vault.list("Orbit/log/" + host.device.id)).files;
+  const files = (await vault.list("Orbit-Ob/log/" + host.device.id)).files;
   assert.equal(files.length, 1);
   assert.match(await vault.read(files[0]!), /before/);
   state.arrived("Collaboration/store.json");
@@ -407,7 +408,7 @@ test("a phone can replace a file, although Obsidian refuses to rename onto one",
   await disk.write("log/me/one.jsonl", "old");
   await disk.write("log/me/one.jsonl", "new");
   assert.equal(await disk.read("log/me/one.jsonl"), "new");
-  assert.deepEqual((await adapter.list("Orbit/log/me")).files, ["Orbit/log/me/one.jsonl"]);
+  assert.deepEqual((await adapter.list("Orbit-Ob/log/me")).files, ["Orbit-Ob/log/me/one.jsonl"]);
 });
 
 test("a phone restores a displaced file after a crash, even outside the log", async () => {
@@ -418,22 +419,22 @@ test("a phone restores a displaced file after a crash, even outside the log", as
   adapter.rename = async (from, to) => {
     if (displaced) throw new Error("interrupted");
     await move(from, to);
-    displaced = from === "Orbit/Tasks.md";
+    displaced = from === "Orbit-Ob/Tasks.md";
   };
   await assert.rejects(disk.write("Tasks.md", "new"));
   assert.equal(displaced, true);
   adapter.rename = move;
   await phone(adapter).list("log", 2);
   assert.equal(await disk.read("Tasks.md"), "old");
-  assert.deepEqual((await adapter.list("Orbit")).files, ["Orbit/Tasks.md"]);
+  assert.deepEqual((await adapter.list("Orbit-Ob")).files, ["Orbit-Ob/Tasks.md"]);
 });
 
 test("one file with an odd name does not stop a phone from listing the others", async () => {
   const ignored: string[] = [], adapter = obsidian(), disk = phone(adapter, path => ignored.push(path));
   await disk.write("log/me/one.jsonl", "act");
-  await adapter.write("Orbit/log/me/one (12:30).jsonl", "foreign");
-  await adapter.mkdir("Orbit/log/conflict ");
-  await adapter.write("Orbit/log/conflict /x.jsonl", "ignored");
+  await adapter.write("Orbit-Ob/log/me/one (12:30).jsonl", "foreign");
+  await adapter.mkdir("Orbit-Ob/log/conflict ");
+  await adapter.write("Orbit-Ob/log/conflict /x.jsonl", "ignored");
   assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
   assert.deepEqual(ignored.sort(), ["log/conflict ", "log/me/one (12:30).jsonl"]);
 });
@@ -441,9 +442,9 @@ test("one file with an odd name does not stop a phone from listing the others", 
 test("one folder with an odd name does not stop a computer from listing the others", { skip: process.platform === "win32" }, async t => {
   const root = await folder(t), disk = computer(root);
   await disk.write("log/me/one.jsonl", "act");
-  await mkdir(join(root, "Orbit/log/old 12:30"));
-  await mkdir(join(root, "Orbit/log/conflict "));
-  await writeFile(join(root, "Orbit/log/conflict /x.jsonl"), "ignored");
+  await mkdir(join(root, "Orbit-Ob/log/old 12:30"));
+  await mkdir(join(root, "Orbit-Ob/log/conflict "));
+  await writeFile(join(root, "Orbit-Ob/log/conflict /x.jsonl"), "ignored");
   assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
 });
 
@@ -469,13 +470,20 @@ test("small files stay while another device shares the folder and nothing proves
   await orbit.settled;
   for (let i = 0; i < 20; i++) await orbit.me.call(switchModule, { module: "m" + i, on: false, for: "person" }, { press: orbit.press() });
   await orbit.close();
-  const names = await readdir(join(root, "Orbit/log", identity.id));
+  const names = await readdir(join(root, "Orbit-Ob/log", identity.id));
   assert.equal(names.filter(name => !name.startsWith("joined.")).length, 20);
 });
 
 async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }, manifests: Record<string, { name: string; version: string }> = {}, isMobile = false) {
   const messages: { message: unknown; duration?: number }[] = [];
-  const document = Object.assign(new EventTarget(), { documentElement: { style: {} }, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
+  const style = () => ({ getPropertyValue: () => "", setProperty() {}, removeProperty() {} });
+  const document = Object.assign(new EventTarget(), {
+    body: { style: style(), classList: { contains: () => false, toggle() {}, remove() {} } },
+    documentElement: { style: style() },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createDocumentFragment: () => ({ createDiv: () => ({}) }),
+  });
   Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
     Reflect.deleteProperty(globalThis, "window");
@@ -517,7 +525,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const metadataCache = { resolvedLinks: {}, unresolvedLinks: {}, getFirstLinkpathDest() { return null; }, on() {}, offref() {} };
   const app = { isMobile, registrations, plugins, appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: import("../../../src/platform/host/start.ts").Running; pages?: import("../../../src/platform/pages/obsidian.ts").PagesRuntime })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -532,6 +540,184 @@ const within = (ms: number, work: Promise<unknown>) => {
   void work.then(() => { clearTimeout(timer); resolve("done"); });
   return promise;
 };
+
+async function previousLog() {
+  const act = JSON.stringify({ v: 1, act: "abcdefghijkl.1", n: 1, at: "2026-12-01", by: { person: "ada" }, device: "me", via: "window", op: "test", do: [] }) + "\n";
+  const log = act + JSON.stringify({ seal: "", of: 1, sum: (await hash(act)).slice(0, 20) }) + "\n";
+  const path = "log/me/abcdefghijkl-1-1." + (await hash(log)).slice(0, 20) + ".jsonl";
+  return { path, log };
+}
+
+test("a phone verifies its previous log before migration without dropping the device's drafts", { tags: ["store.locate-folder"] }, async t => {
+  profile(t);
+  const { path, log: data } = await previousLog();
+  const adapter = obsidian(new Map([["Orbit/" + path, data]]), new Set(["Orbit", "Orbit/log", "Orbit/log/me"]));
+  const place = { folder: "phone", files: phone(adapter) }, signal = new AbortController().signal;
+  const prior = await owner(place, signal, () => {});
+  await prior.registration!.remember("me");
+  await prior.registration!.written(path, data);
+  await prior.local.write(new Map([["draft", "keep"]]));
+  await prior.close();
+  const next = await owner(place, signal, () => {});
+  try {
+    assert.equal((await next.local.read(["draft"])).get("draft"), "keep");
+    await place.files.migrateRoot(next.local, () => {}, () => {}, () => true);
+  } finally { await next.close(); }
+  assert.equal(await adapter.read("Orbit-Ob/" + path), data);
+  await adapter.remove("Orbit-Ob/" + path);
+  const replacement = await owner(place, signal, () => {});
+  try { assert.equal((await replacement.local.read(["draft"])).has("draft"), false); }
+  finally { await replacement.close(); }
+});
+
+test("a destination created while staging wins and a private copy waits for permission", { tags: ["store.locate-folder"] }, async () => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const guide = renderStoreReadme("team"), path = "private/conflicts/held.json";
+  const conflict = JSON.stringify({ schema: 1, id: "held", path: "N.md", kind: "text", at: 1, from: 0, to: 1, base: "a", ours: "b", theirs: "c" });
+  const files = new Map([["Orbit/README.md", guide], ["Orbit/" + path, conflict]]);
+  const adapter = obsidian(files, new Set(["Orbit", "Orbit/private", "Orbit/private/conflicts"]));
+  const local = projection(), notices: string[] = [], write = adapter.write;
+  adapter.write = async (name, data) => {
+    await write(name, data);
+    files.set("Orbit-Ob/README.md", "someone else");
+  };
+  const migrate = (allow: boolean) => phone(adapter).migrateRoot(local, words => notices.push(words.en), () => {}, () => allow);
+  await migrate(false);
+  assert.equal(files.get("Orbit-Ob/README.md"), "someone else");
+  assert.equal(files.has("Orbit-Ob/" + path), false);
+  assert.ok(notices.some(line => line.includes("private/")));
+  await migrate(true);
+  assert.equal(files.get("Orbit-Ob/" + path), conflict);
+  assert.equal(files.get("Orbit/" + path), conflict);
+  assert.ok(![...files.keys()].some(name => name.endsWith(".part")));
+});
+
+async function rootFixture(t: TestContext, initial: Record<string, string>) {
+  profile(t);
+  const files = new Map(Object.entries(initial)), dirs = new Set<string>();
+  for (const path of files.keys()) {
+    for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) dirs.add(path.slice(0, at));
+  }
+  const adapter = obsidian(files, dirs), { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock }), notices: string[] = [];
+  t.after(() => sync.dispose());
+  async function open() {
+    const session = start(app, [], {}, words => notices.push(words.en), {
+      language: () => "en", sync, clock, device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
+      restart: () => assert.fail("unexpected restart"),
+    });
+    try { await session.ready; } finally { await session.close(); }
+  }
+  return { adapter, files, notices, open };
+}
+
+test("a team with Sync off never migrates private files without proof from Git", { tags: ["store.locate-folder"] }, async t => {
+  const { path, log } = await previousLog(), source = "Orbit/private/" + path;
+  const { files, notices, open } = await rootFixture(t, {
+    "Collaboration/store.json": "{}", ".gitignore": "/Orbit/private/\n", [source]: log,
+  });
+  await open();
+  assert.equal(files.has("Orbit-Ob/private/" + path), false);
+  assert.equal(files.get(source), log);
+  assert.ok(notices.some(line => line.includes("Orbit/private/") && line.includes("Git")));
+});
+
+test("a truncated Orbit log keeps sealed acts and a warning; an unsealed file is retried after repair", { tags: ["store.locate-folder"] }, async t => {
+  const { path, log } = await previousLog(), partial = log + '{"v":1', other = path.replace("/me/", "/other/");
+  const { files, notices, open } = await rootFixture(t, {
+    ["Orbit/" + path]: partial, ["Orbit/" + other]: log.split("\n")[0]!,
+  });
+  await open();
+  assert.equal(files.get("Orbit-Ob/" + path), partial);
+  assert.equal(files.get("Orbit/" + path), partial);
+  assert.ok(notices.some(line => line.includes(path)));
+  assert.equal(files.has("Orbit-Ob/" + other), false);
+  assert.ok(notices.some(line => line.includes(other)));
+  files.set("Orbit/" + other, log);
+  await open();
+  assert.equal(files.get("Orbit-Ob/" + other), log);
+});
+
+test("a deferred private migration never replays verified guides or task pages after regeneration", { tags: ["store.locate-folder"] }, async () => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const { digest } = await import("../../../src/kernel/index.ts");
+  const task = (text: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(text) + " -->\n" + text + "\n<!-- orbit-readable:end -->";
+  const { path, log } = await previousLog(), local = projection(), notices: string[] = [];
+  const files = new Map([["Orbit/README.md", renderStoreReadme("solo")], ["Orbit/Tasks.md", task("old")], ["Orbit/private/" + path, log]]);
+  const adapter = obsidian(files, new Set(["Orbit", "Orbit/private", "Orbit/private/log", "Orbit/private/log/me"]));
+  const run = (allowed: boolean) => phone(adapter).migrateRoot(local, words => notices.push(words.en), () => {}, () => allowed);
+  await run(false);
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("solo"));
+  assert.equal(files.get("Orbit-Ob/Tasks.md"), task("old"));
+  files.set("Orbit-Ob/README.md", renderStoreReadme("team"));
+  files.set("Orbit-Ob/Tasks.md", task("current"));
+  notices.length = 0;
+  await run(true);
+  assert.equal(files.get("Orbit-Ob/private/" + path), log);
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("team"));
+  assert.equal(files.get("Orbit-Ob/Tasks.md"), task("current"));
+  assert.deepEqual(notices, []);
+});
+
+test("an unrelated Orbit tree, including lookalikes and old Personal sources, stays untouched", { tags: ["store.locate-folder"] }, async t => {
+  const notes = {
+    "Orbit/README.md": "# Orbit\nMy book", "Orbit/Tasks.md": "<!-- orbit-readable:begin -->my words<!-- orbit-readable:end -->",
+    "Orbit/log/me/records.jsonl": '{"act":"not a record"}', "Orbit/private/diary.md": "mine",
+    "Orbit/private/conflicts/random.json": '{"schema":1}', "Orbit/data/tasks/notes.md": "old Personal",
+    "Orbit/Orbit.md": "other",
+  };
+  const { files, open } = await rootFixture(t, notes);
+  await open();
+  assert.deepEqual(Object.fromEntries(files), notes);
+});
+
+test("verified logs, private records, the guide and the marked task page copy once and stay backed up in place", { tags: ["store.locate-folder"] }, async t => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const { digest } = await import("../../../src/kernel/index.ts");
+  const { path, log } = await previousLog();
+  const sources = {
+    ["Orbit/" + path]: log, ["Orbit/private/" + path]: log,
+    "Orbit/README.md": renderStoreReadme("solo"),
+    "Orbit/Tasks.md": "<!-- orbit-readable:begin -->\n<!-- " + digest("tasks") + " -->\ntasks\n<!-- orbit-readable:end -->",
+    "Orbit/private/conflicts/c1.json": JSON.stringify({ schema: 1, id: "c1", path: "N.md", kind: "text", at: 1, from: 0, to: 1, base: "a", ours: "b", theirs: "c" }),
+  };
+  const { files, open } = await rootFixture(t, { ...sources, "Orbit/Note.md": "mine" });
+  await open();
+  for (const [name, bytes] of Object.entries(sources)) {
+    assert.equal(files.get(name), bytes);
+    assert.equal(files.get(name.replace("Orbit/", "Orbit-Ob/")), bytes, name);
+  }
+  assert.equal(files.has("Orbit-Ob/Note.md"), false);
+  files.delete("Orbit-Ob/README.md");
+  await open();
+  assert.equal(files.has("Orbit-Ob/README.md"), false);
+});
+
+test("a different target is never replaced and the conflict names both folders", { tags: ["store.locate-folder"] }, async t => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const notes = { "Orbit/README.md": renderStoreReadme("team"), "Orbit-Ob/README.md": "already here" };
+  const { files, open, notices } = await rootFixture(t, notes);
+  await open();
+  assert.deepEqual(Object.fromEntries(files), notes);
+  assert.ok(notices.some(line => line.includes("Orbit/") && line.includes("Orbit-Ob/") && line.includes("README.md")));
+});
+
+test("interrupted migration retries only an unpublished copy and never discards either original", { tags: ["store.locate-folder"] }, async t => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const guide = renderStoreReadme("team").replace("所有共享与设备记录。", "所有协作与本机记录。")
+    .replace("根据事件记录生成的只读任务视图，修改请通过 Orbit 进行。", "根据事件日志生成的只读任务视图，改动请通过 Orbit 进行。");
+  const { adapter, files, open } = await rootFixture(t, { "Orbit/README.md": guide });
+  const rename = adapter.rename;
+  adapter.rename = async () => { throw new Error("interrupted"); };
+  await assert.rejects(open(), /interrupted/);
+  assert.deepEqual([...files], [["Orbit/README.md", guide]]);
+  adapter.rename = rename;
+  await open();
+  assert.equal(files.get("Orbit-Ob/README.md"), guide);
+});
 
 test("G1: production roster, live appointment, handoff, sync and a cold new device", { tags: ["guard.maintainer-chain", "guard.hand-over-maintainers"] }, async t => {
   profile(t);
@@ -595,13 +781,20 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   for (const [path, text] of hub.files) await disk.write(path, text);
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
-  let restarted = false;
-  const openHost = () => start(app, guard, {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarted = true; } });
+  let restarts = 0;
+  const openHost = () => start(app, guard, {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
   const initialHost = openHost();
   try {
-    await (await initialHost.ready).changePerson({ kind: "signIn", name: "bob" });
-    assert.ok(restarted);
+    const { pendingIdentity } = await initialHost.ready;
+    assert.ok(pendingIdentity);
+    await pendingIdentity.choose("new");
+    assert.equal(restarts, 1);
   } finally { await initialHost.close(); }
+  const signInHost = openHost();
+  try {
+    await (await signInHost.ready).changePerson({ kind: "signIn", name: "bob" });
+    assert.equal(restarts, 2);
+  } finally { await signInHost.close(); }
   const session = openHost();
   try {
     const { orbit: cold } = await session.ready;
@@ -678,7 +871,7 @@ test("the plugin opens no store on a new device until Sync drains the first down
     f.instance.ready = true;
     f.instance.newServerFiles.push({ path: "Note.md" });
     f.emit("status-change");
-    assert.equal((await adapter.list("Orbit/log")).folders.length, 0);
+    assert.equal((await adapter.list("Orbit-Ob/log")).folders.length, 0);
     assert.ok(!orbit.running && f.listenerCount() > 0);
     f.instance.newServerFiles.length = 0;
     f.emit("status-change");
@@ -703,7 +896,7 @@ test("before the first download settles, a private write stays off the vault eve
     await adapter.mkdir("Collaboration");
     await adapter.mkdir("Collaboration/log");
     assert.match(said, /this device only/);
-    assert.equal(await adapter.stat("Orbit/private/files/early.md"), null);
+    assert.equal(await adapter.stat("Orbit-Ob/private/files/early.md"), null);
     assert.equal(running.me.workspace.kind, "team");
   } finally { await orbit.close(); }
 });
@@ -778,7 +971,42 @@ test("with the old board listed but not loaded, Orbit registers just the status 
   assert.deepEqual(registrations, ["status"]);
   assert.equal(orbit.running, undefined);
   assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
-  assert.deepEqual(await adapter.list("Orbit"), { files: [], folders: [] });
+  assert.deepEqual(await adapter.list("Orbit-Ob"), { files: [], folders: [] });
+});
+
+test("conflict files can read the active device before Orbit opens", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  const open = Orbit.open;
+  let result: PromiseSettledResult<readonly string[]> | undefined;
+  t.mock.method(Orbit, "open", async (...args: Parameters<typeof open>) => {
+    const files = args[2].services?.find(([key]) => key === conflictFiles)?.[1] as ConflictFiles | undefined;
+    if (files) [result] = await Promise.allSettled([files.local(t.signal)]);
+    return open(...args);
+  });
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.deepEqual(result, { status: "fulfilled", value: [] });
+    assert.ok(orbit.running);
+  } finally { await orbit.close(); }
+});
+
+test("a late host close cannot detach the next profile's page storage", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const { running, pages } = orbit;
+    assert.ok(running && pages);
+    const closing = running.close();
+    const release = pages.bindStorage(projection());
+    await closing;
+    assert.deepEqual(await pages.conflicts.local(t.signal), []);
+    release();
+    await assert.rejects(pages.conflicts.local(t.signal), /storage of this device is not open/);
+  } finally { await orbit.close(); }
 });
 
 test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["transfer.plugin-takeover"] }, async t => {
@@ -842,7 +1070,7 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
     await me.call(switchModule, { module: "unsaved-words", on: false, for: "person" }, { press: running.press() });
   });
   await quit();
-  const names = await Promise.all((await adapter.list("Orbit/log")).folders.map(folder => adapter.list(folder)));
+  const names = await Promise.all((await adapter.list("Orbit-Ob/log")).folders.map(folder => adapter.list(folder)));
   const kept = await Promise.all(names.flatMap(({ files }) => files).map(file => adapter.read(file)));
   assert.deepEqual({ open, kept: kept.some(text => text.includes("unsaved-words")), closed: me.signal.aborted }, { open: true, kept: true, closed: true });
 });

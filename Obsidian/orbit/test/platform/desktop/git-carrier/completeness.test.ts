@@ -18,7 +18,7 @@ async function empty(t: TestContext) {
 test("an empty clone sends allowed bytes once and never recreates a deleted upstream", { tags: ["git.first-push", "git.fixed-branch"] }, async t => {
   const s = await empty(t), a = await s.open("First");
   await a.write("Plan.md", "first");
-  await a.write("Orbit/private/secret.json", "private");
+  await a.write("Orbit-Ob/private/secret.json", "private");
   const state = await a.now();
   assert.equal(state.phase, "settled", state.says?.en);
   assert.equal(await s.at(s.server, "ls-tree", "--name-only", "main"), "Plan.md");

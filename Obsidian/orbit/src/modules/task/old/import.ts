@@ -1,6 +1,6 @@
 import type { OldFile, OldKind, OldSource } from "../../../contracts/old-records.ts";
 import { oldTaskWriter, tasks } from "../../../contracts/task.ts";
-import type { Look } from "../../../kernel/index.ts";
+import { sha256, type Look } from "../../../kernel/index.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 import { inTurns, timeOf, UUID, type Remark } from "../../../shared/old.ts";
 import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.ts";
@@ -44,7 +44,7 @@ function *journalTasks(files: OldFile[], remarks: Remark[]): Generator<void, Old
 }
 
 function *documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
-  const { byNote, entries } = yield* oldDocuments(files, source, remarks, unread);
+  const { byNote, entries } = yield* oldDocuments(files, source, remarks, unread, sha256);
   return (task: OldTask): OldTask => {
     if (task.kind !== "document" || task.edition !== "team") return task;
     const lines = byNote.get(source.file(task.place.path, task.updatedAt) ?? task.place.path);

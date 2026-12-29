@@ -259,3 +259,80 @@ test("a list keeps room for the devices of this person however many strangers ar
   assert.ok(known.fields.card.check(card).ok);
   assert.ok(devices.fields.line.check(JSON.stringify(card)).ok);
 });
+
+test("pre-team solo me records map consistently to the joined team person across trusted devices without granting untrusted rights", { tags: ["identity.join", "identity.writer"] }, async () => {
+  const [annDev, bobDev, strangerDev] = (await Promise.all([host(), host(), host()])) as [ThisDevice, ThisDevice, ThisDevice];
+  const annMe: Me = { key: annDev.key!, device: annDev.id, person: "ann" };
+  const bobMe: Me = { key: bobDev.key!, device: bobDev.id, person: "bob" };
+  const annFirst = { name: "Ann Mac", form: "computer" as const, called: "Ann" };
+  const bobFirst = { name: "Bob Mac", form: "computer" as const, called: "Bob" };
+  const annFound = new Map([[annDev.key!, await proven(annDev, cardOf(annDev, "ann", { name: "Ann Mac", called: "Ann" }))]]);
+  const strangerFound = new Map([[strangerDev.key!, await proven(strangerDev, cardOf(strangerDev, "eve", { name: "Eve Mac" }))]]);
+
+  const annList = rules.begin(annMe, annFirst);
+  let bobList: List = rules.begin(bobMe, bobFirst);
+  const soloStamp = { by: { person: rules.ME }, device: annDev.id };
+
+  assert.equal(rules.who(annList, annMe, rules.ME, { device: annDev.id }), "ann");
+  assert.equal(rules.author(annList, annMe, soloStamp), "ann");
+  assert.deepEqual(
+    { you: true, name: "Ann", person: "ann", sure: "known" },
+    (({ you, name, person, sure }) => ({ you, name, person, sure }))(rules.byline(annList, annMe, annFirst, soloStamp, () => undefined)),
+  );
+
+  assert.equal(rules.who(bobList, bobMe, rules.ME, { device: annDev.id }), null);
+  assert.equal(rules.author(bobList, bobMe, soloStamp), null);
+  assert.equal(rules.byline(bobList, bobMe, bobFirst, soloStamp, () => undefined).person, null);
+
+  bobList = accept(bobList, bobMe, annFound, annDev, "ann");
+  assert.equal(rules.who(bobList, bobMe, rules.ME, { device: annDev.id }), "ann");
+  assert.equal(rules.author(bobList, bobMe, soloStamp), "ann");
+  assert.deepEqual(
+    { you: false, name: "Ann", person: "ann", sure: "known" },
+    (({ you, name, person, sure }) => ({ you, name, person, sure }))(rules.byline(bobList, bobMe, bobFirst, soloStamp, () => undefined)),
+  );
+
+  const wordsOnly = put(bobList, rules.claim(bobList, bobMe, strangerDev.key!, strangerFound.get(strangerDev.key!), true));
+  const strangerSolo = { by: { person: rules.ME }, device: strangerDev.id };
+  assert.equal(rules.who(wordsOnly, bobMe, rules.ME, { device: strangerDev.id }), null);
+  assert.equal(rules.author(wordsOnly, bobMe, strangerSolo), null);
+  assert.equal(rules.byline(wordsOnly, bobMe, bobFirst, strangerSolo, () => undefined).sure, "named");
+
+  assert.equal(rules.who(annList, annMe, rules.ME, { device: null }), null);
+  assert.equal(rules.who(annList, annMe, rules.ME, { device: annDev.id, old: { from: "personal/decisions" } }), null);
+  assert.equal(rules.author(annList, annMe, { ...soloStamp, old: { from: "personal/decisions" } }), null);
+  assert.equal(rules.author(annList, annMe, { by: { person: "gh-stranger" }, device: annDev.id }), null);
+});
+
+test("byline validates and exposes agent program and model in solo and team without accepting control chars or @", { tags: ["identity.writer"] }, async () => {
+  const self = await host();
+  const me: Me = { key: self.key!, device: self.id, person: "me" };
+  const first = { name: "Mac", form: "computer" as const, called: "Ada" };
+  const list = rules.begin(me, first);
+  const clean = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "  Claude  Code  ", model: " Opus 4.6 " } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(clean.agent, { name: "AlphainO", program: "Claude Code", model: "Opus 4.6", mine: true });
+
+  const invalid = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "bad@prog", model: "line1\nline2" } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(invalid.agent, { name: "AlphainO", model: null, mine: true });
+
+  const tooLong = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "a".repeat(41), model: "b".repeat(41) } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(tooLong.agent, { name: "AlphainO", model: null, mine: true });
+});

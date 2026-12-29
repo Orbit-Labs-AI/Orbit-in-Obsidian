@@ -1,13 +1,15 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
-import { h, state, type Ground } from "../component.ts";
+import { h, state, type Child, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -27,7 +29,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
-import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
+import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -89,7 +91,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.#pluginHost.life, this.#sections, () => this.host));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
@@ -163,6 +165,7 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      searchVault: query => searchVault(this.#plugin.app, query),
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
@@ -193,14 +196,16 @@ export class Shell extends Component {
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
       text, action, lasting: !!action,
-      note: { title: path, onOpen: () => this.#notes.show(path) },
+      note: { title: path, onOpen: async () => { await this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;
   }
 
   override onload() {
-    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
+    const { app } = this.#plugin, registry = "viewRegistry" in app && app.viewRegistry;
+    const registered = registry && typeof registry === "object" && "viewByType" in registry && registry.viewByType;
+    const commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
@@ -208,7 +213,7 @@ export class Shell extends Component {
       const { what } = declared;
       if (what.to === views) {
         const { type } = what.data as ViewData, View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around);
-        const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
+        const types = [typeOf(declared), ...type && registered && typeof registered === "object" && !Object.hasOwn(registered, type) ? [type] : []];
         for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
         shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
@@ -265,6 +270,7 @@ export class Shell extends Component {
     void this.#pictures?.keepOnly([...this.#openPictures]).catch(() => {});
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
+    for (const declared of this.#declared.values()) if (declared.what.to === views) substitute(this.#plugin.app, declared, stay, this.refused);
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());
@@ -355,13 +361,19 @@ export class Shell extends Component {
   }
 
   #dialog(declared: Declared, input: unknown) {
-    const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
+    const { what } = declared, given = state(pair(what.name)), heading = state<(() => Child) | null>(null), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
     const layer = openDialog(here, host.life, {
       key: input === undefined ? what.id : `${what.id}:${JSON.stringify(input)}`, width: (what.data as DialogData).size, start: {},
-      get title() { return title.value; },
+      get title() { return title.value; }, heading: () => heading.value?.(),
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
-        signal: ending.signal, input, title: words => { given.value = [words, words]; }, close: () => layer?.close("done"),
-        draw: (code, screen, stay) => code(screen, stay),
+        signal: ending.signal, input, title: words => { given.value = [words, words]; }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done"),
+        draw: async (code, screen, stay) => {
+          await code(screen, stay);
+          layer?.life.frame(() => {
+            const { element, open } = layer;
+            if (open && element.ownerDocument.activeElement === element) focusDialog(layer, [".orbit-dialog-title", ".orbit-dialog-body"].map(part => element.querySelector(part)), { skipOnTouch: true });
+          });
+        },
       }) }),
       onClose: () => ending.abort(),
     });
@@ -378,12 +390,15 @@ export class Shell extends Component {
     this.#fences.set(declared, () => { for (const end of ends) end(); });
     owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
-      const { app } = this.#plugin, ignored = app.metadataCache as unknown as { isUserIgnored?(path: string): boolean };
+      const { app } = this.#plugin, cache = app.metadataCache;
       let path = context.sourcePath;
       child.register(() => ending.abort());
       child.registerEvent(app.vault.on("rename", (file, old) => { if (old === path) path = file.path; }));
       context.addChild(child);
-      const stands = standing(place, context, { path: () => path, excluded: path => ignored.isUserIgnored?.(path) === true, orbit: () => this.#running, pressed: this.pressed });
+      const stands = standing(place, context, {
+        path: () => path, orbit: () => this.#running, pressed: this.pressed,
+        excluded: file => "isUserIgnored" in cache && typeof cache.isUserIgnored === "function" && cache.isUserIgnored(file) === true,
+      });
       this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, { ...screen, stands }, stay) });
     }, error => {
       const orbit = this.#running;

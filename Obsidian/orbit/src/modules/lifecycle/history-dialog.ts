@@ -17,7 +17,7 @@ export async function showMoves(screen: Screen, stay: Stay) {
     rows.value.length === 0
       ? h(EmptyState, { reason: ["还没有归档或删除记录。", "No archived or deleted files yet."] })
       : list<Listed>({
-          label: ["归档与删除记录", "Archived and deleted"],
+          label: ["归档与删除记录", "Archived and deleted files"],
           place: "lifecycle.moves",
           rows: rows.value,
           id: row => row.ticket,
@@ -49,7 +49,7 @@ export async function showMoves(screen: Screen, stay: Stay) {
                     await stay.call(retryMove, { ticket: row.ticket }, { press: screen.pressed(from.event) });
                     await reload();
                   } catch {
-                    toast(ui.ground, { text: ["无法重试。", "Could not retry."], tone: "crit" });
+                    toast(ui.ground, { text: ["重试失败，请稍后再试。", "Could not retry this move. Try again later."], tone: "crit" });
                   }
                 },
               }];

@@ -60,13 +60,13 @@ export class Mac {
     const sample: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "sample.driver": this.program } })) }) };
     const front: Screens | undefined = this.ui && {
       host: this.ui.host, here: this.ui.ground, note: state(null), lines: () => [],
-      notes: { picked: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
+      notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
       stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
       open: async () => { throw new Error("unexpected window"); },
       again: () => { throw new Error("unexpected redraw request"); },
     };
     this.orbit = await Orbit.open({
-      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
+      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id }, privacy: { tell() {} },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),

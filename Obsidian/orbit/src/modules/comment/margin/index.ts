@@ -9,9 +9,8 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
-import { discussionOf, type WindowInput } from "../discussion.ts";
+import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
-import type { CommentPlace } from "../places.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { cardOf, draftCard, NEW, reactionsByThread } from "./cards.ts";

@@ -30,6 +30,8 @@ jobs:
         run: |
           node scripts/release-draft.mjs source "$GITHUB_REF_NAME"
           npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:public
+          npm run check:notices
           npm run typecheck
           npm run check:boundaries
           npm run check:craft

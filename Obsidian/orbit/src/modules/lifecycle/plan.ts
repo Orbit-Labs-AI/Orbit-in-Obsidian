@@ -1,25 +1,26 @@
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveFolder, archiveNote, archiveOf, attachmentLists, inArchive, limits, moves, noteLinks, outcomes,
-  type Away, type Confirmation, type NoteLinks,
+  type Away, type Confirmation, type Disposal, type NoteLinks,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type Action, type PathRule, type Reference, type References } from "../../contracts/reference.ts";
-import { surroundings } from "../../contracts/services.ts";
+import { planDeletion } from "./deletion.ts";
 import {
   digest, files, Refusal, type Context, type Eye, type FileInfo, type Files, type Item, type Look, type Rec, type Revision, type Words,
 } from "../../kernel/index.ts";
+import { resolvedMembers } from "./members.ts";
 import { localDay } from "../../shared/day.ts";
 import { normalizeVaultPath, pathKey, planAttachments, type PlannedAttachment, type PrivacyState } from "./attachments.ts";
 
 export const expectedModules = ["task", "comment", "decision", "review", "project", "message", "attachments"] as const;
-const MOBILE_COPY_LIMIT = 20 * 1024 * 1024;
 const DATED_SUFFIX = /^(.*) \(archived (\d{4}-\d{2}-\d{2})\)(?: (\d+))?$/;
 
 export const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
 const privateRefusal = () => new Refusal("private", ensureFile.refuses!.private!);
 const teamRulesMissing = () => new Refusal("not-allowed", {
-  en: "Orbit can't check here who may move these files.",
-  zh: "Orbit 无法在此检查谁可以移动这些文件。",
+  en: "Orbit cannot verify who has permission to move these files here, so nothing was moved.",
+  zh: "当前无法检查谁有权移动这些文件，因此未执行移动。",
 });
 
 export type ProofFn = (vault: Files, path: string, kind?: "auto" | "note" | "attachment") => Promise<string>;
@@ -66,6 +67,7 @@ export interface ActionPlan {
   readonly roots: readonly PlannedRoot[];
   readonly entries: readonly PlannedEntry[];
   readonly along: readonly PlannedAlong[];
+  readonly disposal?: Disposal;
   readonly answer: {
     readonly stamp: string;
     readonly roots: readonly { readonly path: string; readonly destination: string; readonly folder: boolean; readonly files: number }[];
@@ -88,7 +90,7 @@ export function isSystemProtected(path: string): boolean {
   if (!clean || /[\0:]/.test(clean)) return true;
   const parts = clean.split("/");
   if (parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))) return true;
-  return /^orbit$/i.test(parts[0]!);
+  return isOrbitRoot(parts[0]!);
 }
 
 
@@ -230,7 +232,7 @@ async function checkTeamRules(
       if (!verdict.yes) {
         throw new Refusal(verdict.code ?? "not-allowed", verdict.says ?? {
           en: "You do not have permission to change this file.",
-          zh: "你没有权限更改此文件。",
+          zh: "你没有权限修改这个文件。",
         });
       }
     }
@@ -274,7 +276,7 @@ function findMoveForRestore(
       if ((actualDest && pathKey(actualDest) === key) || pathKey(row.path) === key) {
         return { move: row, outcome, partial: false };
       }
-      const member = row.along.find(item => (item.to && pathKey(item.to) === key) || pathKey(item.path) === key);
+      const member = resolvedMembers(row, outcome).find(item => (item.to && pathKey(item.to) === key) || pathKey(item.path) === key);
       if (member) {
         return { move: row, outcome, member, partial: true };
       }
@@ -303,15 +305,16 @@ async function planRestore(
     const match = findMoveForRestore(eye, targetPath, archive);
     if (existing && existing.folder) {
       if (!inArchive(existing.path, archive)) {
-        throw new Refusal("invalid", { en: "Choose an archived or deleted file or folder to restore.", zh: "请选择已归档或已删除的文件或文件夹来恢复。" });
+        throw new Refusal("invalid", { en: "Choose an archived or deleted file or folder to restore.", zh: "请选择已归档或已删除的文件或文件夹进行恢复。" });
       }
       const prefix = pathKey(existing.path) + "/";
       const children = [...vault.all()]
         .filter(info => !info.folder && pathKey(info.path).startsWith(prefix))
         .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-      const memberMap = new Map((match?.move.along ?? []).map(item => [pathKey(item.to), item.path]));
+      const memberMap = new Map((match ? resolvedMembers(match.move, match.outcome) : []).map(item => [pathKey(item.to), item.path]));
       const plannedFiles: PlannedFile[] = [];
       for (const child of children) {
+        if (match && !memberMap.has(pathKey(child.path))) continue;
         const orig = memberMap.get(pathKey(child.path))
           ?? (inArchive(child.path, archive) ? child.path.slice(archive.length + 1) : child.path);
         const ev = await deps.proof(vault, child.path);
@@ -336,7 +339,7 @@ async function planRestore(
         && !!match
         && pathKey(match.member?.path ?? match.move.path) === pathKey(existing.path);
       if (!inArchive(existing.path, archive) && !returnedInPlace) {
-        throw new Refusal("invalid", { en: "Choose an archived or deleted file to restore.", zh: "请选择已归档或已删除的文件来恢复。" });
+        throw new Refusal("invalid", { en: "Choose an archived or deleted file to restore.", zh: "请选择已归档或已删除的文件进行恢复。" });
       }
       const orig = returnedInPlace
         ? existing.path
@@ -376,7 +379,7 @@ async function planRestore(
           partialRestore: true,
         });
       } else if (move.folder) {
-        const plannedFiles: PlannedFile[] = move.along.map(item => {
+        const plannedFiles: PlannedFile[] = resolvedMembers(move, match.outcome).filter(item => !match.outcome?.back.includes(item.path)).map(item => {
           const k = deps.register.keyOf(item.path, eye);
           for (const fk of deps.register.keysOf(item.path, eye)) allKeys.add(fk);
           privacyPaths.push(item.path);
@@ -403,7 +406,7 @@ async function planRestore(
           path: move.destination || orig,
           destination: orig,
           folder: false,
-          files: [{ path: move.destination || orig, destination: orig, evidence: move.evidence, key }],
+          files: [{ path: match.outcome?.destination || move.destination || orig, destination: orig, evidence: move.evidence, key }],
           evidence: move.evidence,
           moveTicket: move.ticket,
           partialRestore: false,
@@ -420,7 +423,7 @@ async function planRestore(
       if (existingByKey.has(pathKey(file.destination))) {
         throw new Refusal("conflict", {
           en: "Another file is already at that path.",
-          zh: "原路径已经存在其他文件。",
+          zh: "目标路径已存在其他文件。",
         });
       }
     }
@@ -490,7 +493,7 @@ export async function planAction(
   const foundInfos: FileInfo[] = [];
   for (const targetPath of targets) {
     if (action === "archive" && inArchive(targetPath, archive)) {
-      throw new Refusal("invalid", { en: "This file is already in the archive.", zh: "此文件已在归档中。" });
+      throw new Refusal("invalid", { en: "This file is already in the archive.", zh: "这个文件已在归档中。" });
     }
     const info = vault.get(targetPath);
     if (!info) throw changed();
@@ -507,8 +510,6 @@ export async function planAction(
   const allPrivacyPaths: string[] = [];
   const allRulePaths: string[] = [];
   let totalFiles = 0;
-  let uncopied = 0;
-  const isMobile = deps.context.has(surroundings) && deps.context.use(surroundings).form !== "computer";
 
   for (const root of deduped) {
     if (root.folder) {
@@ -526,7 +527,7 @@ export async function planAction(
       const memberFiles: PlannedFile[] = [];
       for (const child of children) {
         if (isSystemProtected(child.path)) {
-          throw new Refusal("invalid", { en: "This folder contains protected files.", zh: "此文件夹包含受保护的文件。" });
+          throw new Refusal("invalid", { en: "This folder contains protected files.", zh: "这个文件夹包含受保护的文件。" });
         }
         const rel = child.path.slice(root.path.length + 1);
         const dest = action === "archive"
@@ -543,7 +544,6 @@ export async function planAction(
           allPrivacyPaths.push(dest);
           allRulePaths.push(dest);
         }
-        if (action === "delete" && isMobile && child.bytes > MOBILE_COPY_LIMIT) uncopied++;
       }
       plannedRoots.push({
         path: root.path,
@@ -580,7 +580,6 @@ export async function planAction(
         allPrivacyPaths.push(dest);
         allRulePaths.push(dest);
       }
-      if (action === "delete" && isMobile && root.bytes > MOBILE_COPY_LIMIT) uncopied++;
     }
   }
 
@@ -627,10 +626,12 @@ export async function planAction(
   const records = entries.map(({ id, module, title, stays, along: sub = [] }) => ({ id, module, title, stays, along: sub }));
   const expect = [...new Set(entries.flatMap(entry => entry.revisions))];
   const rootsOut = plannedRoots.map(r => ({ path: r.path, destination: r.destination, folder: r.folder, files: r.files.length }));
-  const goes = action === "archive" ? "archive" : "vault";
+  const disposal = action === "delete" ? await planDeletion(deps.context, vault, [...allFilePaths, ...along.map(item => item.path)]) : undefined;
+  const goes = disposal?.goes ?? "archive";
+  const uncopied = disposal?.withoutCopy.length ?? 0;
   const stamp = digest(JSON.stringify([
     action, rootsOut, plannedRoots.map(r => r.evidence), keys, unknown, records, expect,
-    adjustedAttachments ?? null, attPlan.linksCount ?? null, along, isPrivate,
+    adjustedAttachments ?? null, attPlan.linksCount ?? null, along, isPrivate, disposal,
   ]));
 
   return {
@@ -639,13 +640,14 @@ export async function planAction(
     roots: plannedRoots,
     entries,
     along,
+    ...(disposal ? { disposal } : {}),
     answer: {
       stamp,
       roots: rootsOut,
       records,
       unknown,
       expect,
-      goes,
+      ...(goes === "unknown" ? {} : { goes }),
       ...(uncopied > 0 ? { uncopied } : {}),
       ...(attPlan.known && adjustedAttachments !== undefined && attPlan.linksCount !== undefined
         ? { attachments: adjustedAttachments, links: attPlan.linksCount }

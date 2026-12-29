@@ -1,6 +1,7 @@
 import type { Extension, StateField } from "@codemirror/state";
 import { editorInfoField, MarkdownView, Notice, type App } from "obsidian";
 import { offer, type Clock, type Module, type Service } from "../../kernel/index.ts";
+import type { Local } from "../host/local.ts";
 import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
@@ -11,6 +12,7 @@ import { deviceJournal } from "./journal.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];
+  bindStorage(local: Local): () => void;
   readonly conflicts: ConflictAccess;
   readonly module: Module;
 }
@@ -30,7 +32,7 @@ function tellKept(language: "zh" | "en", path: string, others: readonly string[]
   const other = others.map(text => text.trim()).find(Boolean) ?? "";
   const short = other.length > 200 ? other.slice(0, 200) + "…" : other;
   new Notice(language === "zh"
-    ? `《${note}》中你正在输入的这一段刚在别处改过。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
+    ? `《${note}》中你正在输入的这一段刚在别处被修改。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
     : `The passage of “${note}” that you are typing in was changed elsewhere. Your text stays; the other version is kept on this device${short ? ":\n" + short : ": the passage was deleted there."}`, 15000);
 }
 
@@ -42,16 +44,16 @@ export function createObsidianPages(options: {
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly origins: OriginTracker;
   readonly protection: Protection;
-  readonly storage: Parameters<typeof deviceClashes>[0];
   readonly registerEditorExtension: (extension: Extension) => void;
 }): PagesRuntime {
-  const { storage, ...rest } = options;
+  let binding: { local: Local } | undefined;
+  const storage = () => binding?.local;
   const lifetime = new AbortController();
   const clashes = deviceClashes(storage);
   const backups = noteBackups(options.protection);
   const journal = deviceJournal(storage);
   const controller = createPagesAdapter({
-    ...rest,
+    ...options,
     protection: backups.protection,
     signal: lifetime.signal,
     clashes,
@@ -63,6 +65,10 @@ export function createObsidianPages(options: {
   });
   return {
     ...controller,
+    bindStorage(local) {
+      const owner = binding = { local };
+      return () => { if (binding === owner) binding = undefined; };
+    },
     entry: offer<Pages>(pages, controller.service),
     module: pagesModule(clashes),
     conflicts: conflictAccess({

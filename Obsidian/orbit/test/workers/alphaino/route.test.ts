@@ -9,10 +9,16 @@ import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.mode
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { createWorkerBundlePlugin } from "../../../scripts/build.ts";
-import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
+import { STREAM_WINDOW_BYTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
+import { routes } from "../../../src/shared/model/routes.ts";
+import { Asking, hosted } from "../../kit/accounts.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
-import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/route.ts";
+import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/usage.ts";
+import Anthropic from "../../../src/workers/alphaino/shims/anthropic-sdk.ts";
+import { GoogleGenAI } from "../../../src/workers/alphaino/shims/google-genai.ts";
+import { ProviderHttpError } from "../../../src/workers/alphaino/shims/http.ts";
+import OpenAI from "../../../src/workers/alphaino/shims/openai-sdk.ts";
 import { workerBundle } from "./probe.ts";
 
 const scope = { vaultId: "route-lab", agentId: "one" };
@@ -135,13 +141,69 @@ function lab() {
   return { worker, disks, locks };
 }
 
+test("hosted SDK adapters keep the request signal, filtered headers and provider errors on the same POST path", async () => {
+  const { signal } = new AbortController();
+  const sent: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    assert.equal(init?.method, "POST");
+    assert.ok(init?.signal === signal);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.equal(headers.get("x-stainless-test"), null);
+    assert.equal(headers.get("x-trace"), "request");
+    sent.push(String(input));
+    return Response.json({ error: { type: "busy", message: "Later", details: [1] } }, { status: 429, headers: { "retry-after": "5" } });
+  };
+  const headers = { "x-stainless-test": "skip", "x-trace": "request" };
+  const requests = [
+    new OpenAI({ fetch }).responses.create({}, { headers, signal }).withResponse(),
+    new GoogleGenAI({ apiKey: "placeholder", httpOptions: { fetch } }).models.generateContentStream({
+      model: "sample", contents: [], config: { abortSignal: signal, httpOptions: { headers } },
+    }),
+    new Anthropic({ fetch }).beta.messages.create({}, { headers, signal }).asResponse(),
+  ];
+  await Promise.all(requests.map((request, i) => assert.rejects(request, (error: unknown) => {
+    assert.ok(error instanceof ProviderHttpError);
+    assert.equal(error.message, "429 Later");
+    assert.equal(error.status, 429);
+    assert.equal(error.headers.get("retry-after"), "5");
+    assert.equal(error instanceof Anthropic.APIError, i === 2);
+    if (error instanceof Anthropic.APIError) {
+      assert.equal(error.type, "busy");
+      assert.deepEqual(error.details, [1]);
+    }
+    return true;
+  })));
+  assert.deepEqual(sent, [
+    "https://api.openai.com/v1/responses",
+    "https://generativelanguage.googleapis.com/v1beta/models/sample:streamGenerateContent?alt=sse",
+    "https://api.anthropic.com/v1/messages?beta=true",
+  ]);
+});
+
+test("hosted chat accepts only inline pictures, one capped model and client-side tools", { tags: ["model.disclosure", "model.longest-answer"] }, () => {
+  for (const route of routes.filter(one => one.api === "openai-completions" || one.api === "mistral-conversations")) {
+    const provider = route.provider === "openrouter" ? { provider: { allow_fallbacks: false, require_parameters: true } } : {};
+    const id = "test", photo = "data:image/png;base64,YQ==";
+    const messages = (url: string) => [{ role: "user", content: [{ type: "image_url", image_url: route.provider === "mistral" ? url : { url } }] }];
+    const valid = route.cut({ model: id, stream: true, messages: messages(photo), ...provider }, 100);
+    assert.equal(route.read(valid, id)?.asked, 100, route.provider);
+    assert.equal(route.read(route.cut(valid, 7), id)?.asked, 7, route.provider);
+    for (const change of [
+      { model: "different" }, { models: ["alternate"] }, { fallbacks: [id] }, { provider: { allow_fallbacks: true } },
+      { tools: [{ type: "web_search" }] }, { store: true }, { messages: messages("https://example.invalid/image") },
+      { max_tokens: 30, max_completion_tokens: 20 }, { reasoning: { max_tokens: 500 } },
+    ]) assert.equal(route.read({ ...valid, ...change }, id), null, route.provider + " " + JSON.stringify(change));
+  }
+});
+
 test("supported worker routes advertise google, anthropic and openai api-key honestly", { tags: ["model.why-not", "alphaino.program"] }, () => {
   for (const [provider, api] of [
     ["google", "google-generative-ai"],
     ["anthropic", "anthropic-messages"],
     ["openai", "openai-responses"],
   ] as const) {
-    assert.ok(SUPPORTED_WORKER_ROUTES.some(route =>
+    assert.ok(routes.some(route =>
       route.provider === provider && route.api === api && route.methods.includes("api-key")), provider);
   }
 });
@@ -215,7 +277,7 @@ test("unpriced google model reports costMicrodollars null rather than zero", { t
   const { worker } = lab();
   const peer = worker();
   await peer.open();
-  const route = googleRoute({ model: gemma, level: "high", longest: 1000 });
+  const route = googleRoute({ model: gemma, level: "high" });
   peer.send({ kind: "submit", callId: "g-free", revision: "r1", model: route.model, text: "Hello", route });
   await peer.next("accepted");
   const req = await peer.next("send");
@@ -660,7 +722,7 @@ test("unsupported provider, model, method, level, invalid route and oversized in
   await peer.open();
 
   const cases: readonly { id: string; model: string; text?: string; route: ModelRoute; expected: string }[] = [
-    { id: "bad-prov", model: "openrouter/model-x", route: googleRoute({ model: "openrouter/model-x" }), expected: "unsupported-provider" },
+    { id: "bad-prov", model: "kimi-coding/model-x", route: googleRoute({ model: "kimi-coding/model-x" }), expected: "unsupported-provider" },
     { id: "bad-bedrock", model: "amazon-bedrock/claude", route: googleRoute({ model: "amazon-bedrock/claude" }), expected: "unsupported-provider" },
     { id: "bad-model", model: "google/does-not-exist", route: googleRoute({ model: "google/does-not-exist" }), expected: "unsupported-model" },
     { id: "bad-method", model: neon, route: googleRoute({ method: "plan" }), expected: "unsupported-method" },
@@ -700,7 +762,7 @@ test("unsupported provider, model, method, level, invalid route and oversized in
   await peer.close();
 });
 
-test("bundled worker stays lazy on list and runs real google exchange offline without touching network or Node APIs", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage"] }, async () => {
+test("bundled worker stays lazy on list and streams through each hosted driver offline without touching network or Node APIs", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage"] }, async () => {
   const bundle = await workerBundle();
   assert.deepEqual(bundle.imports, []);
   assert.deepEqual(bundle.source.match(/["'`]node:[\w/-]+/g) ?? [], []);
@@ -898,6 +960,34 @@ parentPort.on("message", data => self.onmessage({ data }));
     assert.equal(oUsed.usage.read, 11);
     assert.equal(oUsed.usage.reread, 2);
     assert.equal(oUsed.usage.written, 8);
+
+    for (const [provider, id, path] of hosted) {
+      const model = provider + "/" + id, route: ModelRoute = {
+        model, level: provider === "mistral" ? "off" : "high", longest: 4_000, method: "api-key", handle: "handle:" + provider,
+      };
+      runThread.postMessage({ kind: "submit", callId: provider, revision: "one", model, text: "A short answer.", route } satisfies Command);
+      assert.equal((await nextMsg()).kind, "accepted", provider);
+      const request = await nextMsg();
+      assert.equal(request.kind, "send", provider);
+      const { exchangeId } = request, asking = new Asking(path, request.headers, request.body, new AbortController().signal, provider);
+      assert.equal(asking.parsed.model, id);
+      if (provider === "openrouter") assert.deepEqual(asking.parsed.provider, { allow_fallbacks: false, require_parameters: true });
+      asking.say("Hello ");
+      asking.say(provider);
+      asking.end({ read: 12, written: 3 });
+      runThread.postMessage({ kind: "status", exchangeId, status: 200 } satisfies Command);
+      for await (const bytes of asking.out()) runThread.postMessage({ kind: "bytes", exchangeId, bytes } satisfies Command);
+      runThread.postMessage({ kind: "end", exchangeId } satisfies Command);
+      let counted = false;
+      for (;;) {
+        const event = await nextMsg();
+        if (event.kind === "used") counted = event.usage.status === "known" && event.usage.written === 3;
+        if (event.kind !== "settled") continue;
+        assert.equal(event.status, "done", provider);
+        assert.deepEqual([event.text, counted], ["Hello " + provider, true], provider);
+        break;
+      }
+    }
 
     runThread.postMessage({ kind: "close" } satisfies Command);
     assert.deepEqual(await nextMsg(), { kind: "closed" });

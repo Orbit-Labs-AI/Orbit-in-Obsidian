@@ -7,7 +7,7 @@ import { digest, type Context, type Eye, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 
 const ASSISTED_BY = /^Assisted-by:[ \t]*([^\r\n]+)$/im;
-const AGENT_PAGE = /(?:^|\/)(?:agents|orbit\/agents)\/([^/]+)(?:\/|$)/i;
+const AGENT_PAGE = /(?:^|\/)agents\/([^/]+)(?:\/|$)/i;
 const CLEAN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 export interface ParsedTrailer {
@@ -262,11 +262,7 @@ export function describeAttributionHandler(context: Context, getIdentity: () => 
       },
     );
 
-    const baseWords = visiblePerson || !solo
-      ? authorLabel(named)
-      : agentId
-        ? named.name
-        : (["我", "Me"] as const);
+    const baseWords = !visiblePerson && solo && !agentId ? ["我", "Me"] as const : authorLabel(named);
     const personWords = named.kind === "agent"
       ? (named.behalf ?? (visiblePerson === context.me ? (["我", "Me"] as const) : null))
       : visiblePerson
@@ -277,9 +273,7 @@ export function describeAttributionHandler(context: Context, getIdentity: () => 
       ? (visiblePerson === context.me ? personWords?.[1] ?? "Me" : null)
       : (personWords?.[1] ?? null);
 
-    const label = agentId
-      ? formatWithModel(baseWords[0], baseWords[1], model)
-      : { zh: baseWords[0], en: baseWords[1] };
+    const label = { zh: baseWords[0], en: baseWords[1] };
 
     const kindZh = input.kind === "comment" ? "评论" : input.kind === "message" ? "消息" : "修改";
     const kindEn = input.kind === "comment" ? "comment" : input.kind === "message" ? "message" : "edit";

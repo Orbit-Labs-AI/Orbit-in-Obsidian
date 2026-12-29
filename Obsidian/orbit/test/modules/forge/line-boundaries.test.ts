@@ -1,7 +1,9 @@
 import { documentModule } from "../../../src/contracts/document.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { connection, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import type { Account } from "../../../src/contracts/forge-act.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, type Net, type Secrets } from "../../../src/contracts/services.ts";
@@ -20,7 +22,13 @@ const reason = (reply: Reply) => reply.is === "refused" ? reply.why : reply.is;
 
 async function desk(t: TestContext, fake = new FakeGitHub(), person: keyof typeof keys = "alice", service: Net = fake.controller.service) {
   const world = new World();
-  const device = new Device(world, [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], person);
+  const device = new Device(world, [
+    ...taskModules,
+    { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
+  ], person);
   const values = new Map<string, string>();
   const vault: Secrets = {
     get: async name => values.get(name),
@@ -185,10 +193,18 @@ test("offline, a refusal and a redirect do not disclose a key to another destina
   fake.intercept = () => response(422, { message: "Invalid value: " + keys.alice });
   const rejected = await post(current);
   assert.equal(rejected.is, "refused");
+  fake.intercept = () => response(409, { message: "x".repeat(295) + keys.alice });
+  const split409 = await post(current);
+  assert.equal(split409.is, "refused");
+  assert.ok(!JSON.stringify(split409).includes(keys.alice.slice(0, 8)));
+  fake.intercept = () => response(200, { errors: [{ type: "FORBIDDEN", message: "y".repeat(295) + keys.alice }] });
+  const splitGql = await current.graph("query { viewer { login } }", {}, new AbortController().signal);
+  assert.equal(splitGql.is, "refused");
+  assert.ok(!JSON.stringify(splitGql).includes(keys.alice.slice(0, 8)));
   fake.intercept = () => response(307, {}, { location: "https://elsewhere.test/comments" });
   const moved = await post(current);
   assert.notEqual(moved.is, "done");
-  assert.equal(fake.requests.length, count + 2);
+  assert.equal(fake.requests.length, count + 4);
   assert.ok(fake.requests.every(request => !request.follow));
   assert.ok(!JSON.stringify([rejected, moved, fake.requests]).includes(keys.alice));
   for (const disk of [device.local, device.disk]) {

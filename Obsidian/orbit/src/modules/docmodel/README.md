@@ -17,7 +17,7 @@ Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 - `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. A module gives a function and is handed notes of its own through it: `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. Such a module has `needs: [docmodelModule]`.
 - For an undo after restart, keep `rawBack` from a managed write and pass it unchanged to the inverse `write`. `make` still supplies the authorized text edit. Each `from` and `to` counts positions in the normalized result of the original write; `insert` keeps the deleted line endings. A mismatch, invalid range or oversize input is refused as `changed`. The receipt omits `rawBack` when nothing changed or its JSON exceeds `rawBackLimit` (1,000,000 UTF-16 code units). Repeating the same work key after a crash returns it while the note still matches the write. The file host preserves the byte order mark even on an empty note.
 - `blocksChanged` (`docmodel.blocks-changed`): one signal when typing rests. `changes` gives the earlier and current ranges and indexes of blocks added, removed, changed or moved. `moved` also records a move during an edit. The signal contains no note text and confers no permission to read or write. A shifted offset alone is not a move.
-- `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same.
+- `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same. A read operation passes its own `Eye` to `readAs({ file }, eye)` to read the current text and version under the same access checks as `docmodel.get`, including unsaved edits.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
 - `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key. A run whose answer others read never sees them. The same key in a private and in a shared answer of one agent is two pieces of work, for writes and for drafts.
 
@@ -64,5 +64,4 @@ An answer ends with its caller until `finish` is called. From then on it is writ
 
 - In Obsidian a person or their private agent can request an edit in a private note. Automatic and incoming changes to excluded folders fail with `forbidden`.
 - The box is drawn in the editor, not in Reading view.
-- `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
 - Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.

@@ -1,4 +1,5 @@
 import { accessReads, noteLock, protectPlace, type AccessReads, type NoteLock } from "../../../src/contracts/access.ts";
+import { maintainers } from "../../../src/contracts/maintainers.ts";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
 import { contract, implement, offer, pages, type AnyOperation, type By, type Call, type Module, type Of, type Operation, type Options, type Origin, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -20,7 +21,10 @@ export class Home extends Device {
   constructor(texts: Readonly<Record<string, string>>, { person = "me", team = false, more = [], lock, only = ["access", "document", "docmodel", "guard"], world = new World() }: HomeOptions = {}) {
     const kit = createTestServices({ clock: new Device(world, []).clock, person });
     const watcher: Module = { of: contract({ id: "watcher" }), load: async () => ({ default: context => { context.items(accessReads, items => { void items[0]?.load().then(code => { this.reads = code; }); }); return {}; } }) };
-    super(world, [...kit.modules, ...modules.filter(one => only.includes(one.of.id)), watcher, ...more], person);
+    const supplied = more.some(({ of }) => of.gives?.some(gift => gift.to === maintainers));
+    const parts = modules.filter(one => only.includes(one.of.id)).map(part =>
+      supplied && part.of.id === "guard" ? { ...part, of: { ...part.of, gives: (part.of.gives ?? []).filter(gift => gift.to !== maintainers) } } : part);
+    super(world, [...kit.modules, ...parts, watcher, ...more], person);
     this.kit = kit;
     this.isTeam = team;
     this.lock = lock;

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { VersionInfo, VersionMark } from "../../../src/contracts/history.ts";
 import { openThread } from "../../../src/contracts/comment.ts";
 import {
-  analyzeProperties, attachVersionMarks, availablePeople, buildDisplayRows, DEFAULT_FILTERS, filterVersions,
+  analyzeProperties, attachVersionMarks, availablePeople, buildDayGroups, buildDisplayRows, copyNoteTitle,
+  dayKeyOf, DEFAULT_FILTERS, filterVersions, findUndoKeptId, folderOf,
 } from "../../../src/modules/history/rows.ts";
 
 const makeVersion = (over: Partial<VersionInfo> & Pick<VersionInfo, "id" | "source" | "at">): VersionInfo => ({
@@ -108,4 +109,37 @@ test("detects property-only changes and strips frontmatter cleanly when hiding p
   assert.deepEqual(analysis.changedKeys, ["Author", "updated"]);
   assert.equal(analysis.beforeBody, "Body stays.\n");
   assert.equal(analysis.afterBody, "Body stays.\n");
+});
+
+test("groups versions by local day, derives safe new-note titles, and identifies newly kept undo versions", { tags: ["history.note-timeline", "history.restore"] }, () => {
+  const now = new Date(2026, 11, 29, 15, 0, 0);
+  const todayIso = new Date(2026, 11, 29, 10, 30, 0).toISOString();
+  const yesterdayIso = new Date(2026, 11, 28, 9, 15, 0).toISOString();
+  const olderIso = new Date(2026, 11, 20, 8, 0, 0).toISOString();
+  const rows = buildDisplayRows([
+    makeVersion({ id: "git:1", source: "git", at: todayIso }),
+    makeVersion({ id: "git:2", source: "git", at: yesterdayIso }),
+    makeVersion({ id: "git:3", source: "git", at: olderIso }),
+  ]);
+  const groups = buildDayGroups(rows, now.getTime());
+  assert.deepEqual(groups.map(g => g.name), [
+    ["今天", "Today"],
+    ["昨天", "Yesterday"],
+    [dayKeyOf(olderIso), dayKeyOf(olderIso)],
+  ]);
+
+  assert.equal(folderOf("Projects/Delta.md"), "Projects");
+  assert.equal(folderOf("Root.md"), "");
+  const title0 = copyNoteTitle("Projects/Delta.md", todayIso, 0);
+  assert.equal(title0.includes(":"), false);
+  assert.match(title0, /^Delta \(2026-12-29 \d\d-\d\d\)$/);
+  assert.equal(copyNoteTitle("Projects/Delta.md", todayIso, 1), `${title0} 2`);
+
+  const before = [makeVersion({ id: "kept:1", source: "kept", at: yesterdayIso })];
+  const after = [
+    makeVersion({ id: "kept:2", source: "kept", at: todayIso }),
+    makeVersion({ id: "kept:1", source: "kept", at: yesterdayIso }),
+  ];
+  assert.equal(findUndoKeptId(before, after), "kept:2");
+  assert.equal(findUndoKeptId(before, before), null);
 });

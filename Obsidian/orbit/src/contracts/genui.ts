@@ -19,6 +19,7 @@ export const numbersKind = give(kinds, {
     name: "numbers", icon: "hash", words: { zh: "数字", en: "Numbers" },
     when: { zh: "并排几个数，从笔记里的表格算出，最多六个。", en: "Up to six numbers side by side, counted from a table in the note." },
     examples: [
+      { zh: "numbers: 记录数\nshow: rows", en: "numbers: Records\nshow: rows" },
       { zh: "numbers: 这一季\nshow: rows, sum of 数量, latest 日期", en: "numbers: This season\nshow: rows, sum of Count, latest Date" },
       { zh: "numbers: 预算\nshow: sum of 金额\ngoal: at most 6000", en: "numbers: Budget\nshow: sum of Amount\ngoal: at most 6000" },
     ],
@@ -49,6 +50,7 @@ export const formKind = give(kinds, {
   },
 });
 
+export const completeBlock = give(triggers, { id: "genui.complete", feature: "genui.complete", data: { opens: "", where: ["orbit-fence"] } });
 export const insertBlock = give(triggers, { id: "genui.insert", feature: "genui.insert", data: { opens: "/", where: ["note"], order: 200 } });
 export const editBlock = dialog({
   id: "genui.edit", feature: "genui.edit", name: { zh: "改交互块", en: "Change a block" }, icon: "sliders-horizontal", size: "small",
@@ -59,5 +61,9 @@ export const genuiModule = contract({
   id: "genui",
   name: { zh: "交互块", en: "Interactive blocks" },
   what: { zh: "笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。", en: "Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them." },
-  gives: [buttonKind, formKind],
+  skill: {
+    en: `Use component.list-kinds to see the available lines and their examples. Under a table, try this block and check it with component.check:\n\`\`\`orbit\n${chartKind.data.examples[0].en}\n\`\`\``,
+    zh: `用 component.list-kinds 查看可用的行和例子。可以在表格下方试用这个块，再用 component.check 检查：\n\`\`\`orbit\n${chartKind.data.examples[0].zh}\n\`\`\``,
+  },
+  gives: [buttonKind, chartKind, completeBlock, contentsKind, editBlock, formKind, insertBlock, numbersKind],
 });

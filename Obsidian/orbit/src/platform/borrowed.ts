@@ -28,7 +28,12 @@ export interface DesktopProbes {
   readonly print?: unknown;
 }
 
+export interface NewMarkdown {
+  createNewMarkdownFile(...args: unknown[]): Promise<import("obsidian").TFile>;
+}
+
 export interface BorrowedMap {
+  readonly newMarkdown: NewMarkdown;
   readonly customCss: CustomCssApi;
   readonly vaultConfig: VaultConfigApi;
   readonly syncPlugin: SyncPluginApi;
@@ -54,7 +59,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
+function canCreateMarkdown(value: unknown): value is NewMarkdown {
+  return typeof asRecord(value)?.["createNewMarkdownFile"] === "function";
+}
+
 export const BORROWED: readonly BorrowedEntry[] = [
+  {
+    id: "newMarkdown",
+    path: "app.fileManager.createNewMarkdownFile",
+    feature: "document.auto-attribution",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit can record the creator automatically only when you use Orbit's New note command.",
+      zh: "只有使用 Orbit 的“新建笔记”命令时，才能自动记录创建者。",
+    },
+    read(app) {
+      const manager = asRecord(app)?.["fileManager"];
+      if (canCreateMarkdown(manager)) return manager;
+    },
+  },
   {
     id: "customCss",
     path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
@@ -76,7 +99,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot read Obsidian appearance preferences directly and will read display settings from the window instead.",
+      en: "Orbit cannot read Obsidian appearance settings directly and will read display settings from the window instead.",
       zh: "Orbit 无法直接读取 Obsidian 外观设置，将改为从窗口样式读取显示信息。",
     },
     read(app) {
@@ -91,7 +114,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot check Obsidian Sync status automatically; carrier detection will use other signals.",
+      en: "Orbit cannot check Obsidian Sync status automatically; sync method detection will use other signals.",
       zh: "Orbit 无法自动检查 Obsidian Sync 状态，将通过其他信号判断同步方式。",
     },
     read(app) {
@@ -217,7 +240,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
     get: <K extends BorrowedId>(id: K) => found.get(id) as BorrowedMap[K] | undefined,
     explain(id) {
       const entry = BORROWED.find(one => one.id === id);
-      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `此功能当前不可用：${id}` };
+      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `这项功能当前不可用：${id}` };
       return entry.missing;
     },
   };

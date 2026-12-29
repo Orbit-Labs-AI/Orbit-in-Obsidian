@@ -1,36 +1,27 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { accessModule, recordRule } from "../../../src/contracts/access.ts";
 import {
-  createGroup, createMember, deleteGroup, groups, identityModule, identitySeed, join, known, memberFolders, people,
-  takeFolder, thisDevice, updateFolders, updateMember,
+  createGroup, createMember, deleteGroup, devices, groups, identitySeed, join, memberFolders, people,
+  takeFolder, thisDevice, update, updateFolders, updateMember,
 } from "../../../src/contracts/identity.ts";
-import { offer, Orbit, resolveConflict, undo, type Contract, type Given, type Module } from "../../../src/kernel/index.ts";
+import { filesChanged, offer, Orbit, resolveConflict, undo } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { createSignalBridge } from "../../../src/platform/services/index.ts";
 import { device } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
-const guarded = (of: Contract, ...rules: Given[]): Contract => ({
-  ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
-});
-
-const mods: readonly Module[] = [
-  { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
-  {
-    of: guarded(identityModule, recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])),
-    load: () => import("../../../src/modules/identity/index.ts"),
-  },
-];
+const mods = modules.filter(({ of }) => of.id === "identity" || of.id === "access");
 
 let seed = 1;
-async function openPeer(disk: Disk, person: string, name: string) {
+async function openPeer(disk: Disk, person: string, name: string, bridge?: ReturnType<typeof createSignalBridge>) {
   const host = await device(projection()), rng = random(seed++);
   const orbit = await Orbit.open(
     {
       disk, local: new Disk(), clock: new Time(), device: { id: host.id }, hash: async s => hash(s),
       random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
     },
-    mods,
+    bridge ? [...mods, bridge.module] : mods,
     {
       workspace: { kind: "team", name: "Harbour" },
       language: "en",
@@ -39,6 +30,7 @@ async function openPeer(disk: Disk, person: string, name: string) {
     },
   );
   await orbit.caughtUp();
+  if (bridge) await orbit.part(bridge.module.of.id).start();
   await orbit.part("identity").start();
   await orbit.still();
   return orbit;
@@ -99,6 +91,43 @@ test("conflict resolution cannot overwrite a joined member's name by another per
     async () => { await alice.me.call(resolveConflict, { of: people.id, key: "gh-bob", field: "name", take: aliceRename.act! }, { expect: rev }); },
     { code: "his-own" },
   );
+});
+
+test("a peer follows observed moves of a joined member’s folder but cannot assign one directly", { tags: ["identity.member-folders"] }, async t => {
+  const disk = new Disk(), bridge = createSignalBridge();
+  const alice = await openPeer(disk, "gh-alice", "Mac");
+  const bob = await openPeer(disk, "gh-bob", "Book", bridge);
+  t.after(async () => { await alice.close(); await bob.close(); });
+  await alice.me.call(join, { name: "Alice" }, { press: alice.press() });
+  await alice.me.call(takeFolder, { which: "own", path: "Area/Alice" }, { press: alice.press() });
+  await alice.still();
+  await bob.caughtUp();
+  const assign = () => bob.me.call(updateFolders, { folders: [{ person: "gh-alice", own: "New/Alice" }] });
+  await assert.rejects(async () => await assign(), { code: "theirs" });
+  assert.equal(bob.me.get(memberFolders, "gh-alice")?.own, "Area/Alice");
+  bridge.emit(filesChanged, { files: [], moved: [{ from: "Area", to: "Moved", folder: true, origin: { is: "typed" } }] });
+  await bob.still();
+  await alice.caughtUp();
+  assert.equal(alice.me.get(memberFolders, "gh-alice")?.own, "Moved/Alice");
+  await assert.rejects(async () => await assign(), { code: "theirs" });
+});
+
+for (const action of ["undo", "resolve"]) test(`a peer cannot ${action} another device’s signed publication`, { tags: ["identity.devices"] }, async t => {
+  const disk = new Disk();
+  const alice = await openPeer(disk, "gh-alice", "Mac");
+  const bob = await openPeer(disk, "gh-bob", "Book");
+  t.after(async () => { await alice.close(); await bob.close(); });
+  const mac = [...alice.me.all(devices)].find(row => JSON.parse(row.line).name === "Mac")!;
+  await alice.me.call(update, { device: "Desk" }, { press: alice.press() });
+  await alice.still();
+  await bob.caughtUp();
+  const desk = bob.me.get(devices, mac.key)!;
+  assert.equal(JSON.parse(desk.line).name, "Desk");
+  await assert.rejects(async () => {
+    if (action === "undo") await bob.me.call(undo, { act: desk.$.last.act });
+    else await bob.me.call(resolveConflict, { of: devices.id, key: mac.key, field: "line", take: "shown" }, { expect: desk.$.revision });
+  }, { code: "other-device" });
+  assert.equal(bob.me.get(devices, mac.key)?.$.revision, desk.$.revision);
 });
 
 test("undo on identity.folders blocks another member's overwrite and blocks restoring an overlapping folder", { tags: ["identity.member-folders"] }, async t => {

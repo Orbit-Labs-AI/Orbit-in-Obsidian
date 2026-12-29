@@ -104,7 +104,7 @@ await it.all(async () => {
     }
     await it.leave();
     await wait(500);
-    ok("nothing new names the private note in a shared file", !moved(was, it.disk()).some(one => /^(new|changed) Orbit\/(?!private\/)/.test(one)), moved(was, it.disk()));
+    ok("nothing new names the private note in a shared file", !moved(was, it.disk()).some(one => /^(new|changed) Orbit-Ob\/(?!private\/)/.test(one)), moved(was, it.disk()));
   });
   const s2 = await it.state();
   await it.session.quit();

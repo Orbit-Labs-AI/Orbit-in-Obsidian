@@ -46,7 +46,7 @@ export function pageHost(language: Language = "zh"): Watched {
     clock,
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {
-      const drawn = shapes[name], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      const drawn = shapes[name.replace(/^lucide-/, "")], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
       if (!drawn) { errors.push(`no icon ${name}`); return null; }
       picture.setAttribute("viewBox", "0 0 24 24");
       for (const [tag, values] of drawn) { const part = document.createElementNS(svg, tag); for (const [key, value] of Object.entries(values)) part.setAttribute(key, String(value)); picture.append(part); }

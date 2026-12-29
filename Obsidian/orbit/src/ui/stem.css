@@ -5,11 +5,6 @@
     margin-inline-start: 0.5em;
   }
 
-  .orbit-stems-direct {
-    display: inline-flex;
-    visibility: hidden;
-  }
-
   .orbit-stems [data-kind="group"]:is(:hover, :focus-within) .orbit-stems-direct {
     visibility: visible;
   }
@@ -63,7 +58,6 @@
     max-inline-size: min(20em, 90vw);
     padding: 8px 12px;
     border: 1px solid var(--orbit-line);
-    border-radius: var(--orbit-round);
     color: var(--orbit-here);
     background: var(--orbit-ground);
     box-shadow: var(--orbit-shadow);
@@ -93,20 +87,14 @@
 
   /* The sign to collapse hangs in the margin, as in a list of Obsidian: headings and signs begin at one edge, and each level goes in by the same step. */
   .orbit-stem {
-    --orbit-from: calc(var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in));
+    --orbit-from: calc(var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in));
     position: relative;
-  }
-
-  .orbit-stems[data-slim] {
-    --orbit-deepest: 3;
   }
 
   .orbit-stem::before {
     content: "";
-    position: absolute;
-    inset-block: 0;
     inset-inline-start: calc(var(--orbit-gutter, 0px) + var(--orbit-pick) + 8px);
-    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in));
+    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in));
     background: repeating-linear-gradient(to right, var(--indentation-guide-color, var(--orbit-line)) 0 var(--indentation-guide-width, 1px), transparent var(--indentation-guide-width, 1px) var(--orbit-in));
   }
 
@@ -123,17 +111,13 @@
 
   .orbit-stem-fold {
     inline-size: 16px;
-    inset-inline-start: calc(var(--orbit-gutter, 0px) + min(var(--orbit-level), 1) * var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest, 5)) * var(--orbit-in) - 18px);
-    color: var(--orbit-soft);
+    inset-inline-start: calc(var(--orbit-gutter, 0px) + min(var(--orbit-level), 1) * var(--orbit-pick) + min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in) - 18px);
     cursor: pointer;
   }
 
   .orbit-stem-fold > .orbit-icon {
     inline-size: 14px;
     block-size: 14px;
-  }
-
-  .orbit-stem-fold > .orbit-icon {
     transition: rotate var(--orbit-quick);
   }
 
@@ -164,33 +148,17 @@
   }
 
   .orbit-whereabouts {
-    display: flex;
-    align-items: center;
     gap: 2px;
     block-size: 30px;
     border-block-end: 1px solid var(--orbit-line);
-    background: var(--orbit-ground);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     white-space: nowrap;
   }
 
   .orbit-whereabouts-steps {
     flex: 1 1 0;
-    display: flex;
-    align-items: center;
     gap: 2px;
     min-inline-size: 0;
     overflow: hidden;
-  }
-
-  .orbit-whereabouts-step {
-    flex: 0 1 auto;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 24px;
-    cursor: pointer;
   }
 
   .orbit-whereabouts-step:first-child:not(:last-child) {
@@ -198,11 +166,7 @@
   }
 
   .orbit-whereabouts-news {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
     gap: 4px;
-    margin-inline-start: auto;
     padding-inline-start: 1em;
     color: var(--orbit-here);
     font-weight: 600;

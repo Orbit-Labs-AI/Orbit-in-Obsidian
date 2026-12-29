@@ -4,7 +4,7 @@ import { versionHistory, type VersionsNeed } from "../../../src/contracts/anchor
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile, registerChanged } from "../../../src/contracts/document.ts";
 import {
-  getAuthors, getVersion, getVersions, historyModule, keepLook, listVersions, looks, noteVersions, openHistory, sourceSays,
+  getAuthors, getVersion, getVersions, historyModule, historyView, keepLook, listVersions, looks, noteVersions, openHistory, sourceSays,
   type LineAuthor, type NoteSource, type NoteVersions, type SourceId, type SourceList, type SourceState, type VersionInfo, type VersionText,
 } from "../../../src/contracts/history.ts";
 import { syncChanged } from "../../../src/contracts/sync.ts";
@@ -15,6 +15,8 @@ import {
 import { TextCache, textVersionOf } from "../../../src/modules/history/texts.ts";
 import { createSignalBridge } from "../../../src/platform/services/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -120,6 +122,7 @@ async function startHistory(options: {
   const opened: { readonly view: string; readonly input: unknown }[] = [];
   const fakeScreens = {
     here: { host: { life: { ended: true } } },
+    notes: { text: async (path: string) => memPages.files.get(path) ?? null },
     async open(what: { readonly id: string }, input?: unknown) {
       opened.push({ view: what.id, input });
     },
@@ -237,6 +240,31 @@ async function startHistory(options: {
   };
 }
 
+test("open-history mounts the note timeline with the current note and restore control", { tags: ["history.note-timeline", "history.restore"] }, async t => {
+  const path = "Projects/Notes/History.md";
+  const git = fakeSource("git", {
+    entries: [{ id: "git:shown", at: "2026-12-29T10:00:00.000Z", path, note: path, text: "Earlier" }],
+  });
+  const h = await startHistory({ sources: [git], noteFiles: { [path]: "Current" } });
+  const ui = domHost();
+  const orbit = h.device.orbit, pages = new Pages(orbit, ui.host);
+  t.after(async () => { pages.end(); await h.close(); ui.dispose(); });
+  await h.world.finish(orbit.me.call(openHistory, { path, version: "git:shown" }));
+  assert.equal(h.opened[0]?.view, historyView.id);
+  const el = ui.win.document.createElement("div");
+  ui.win.document.body.appendChild(el);
+  pages.open(el, historyModule, historyView, { input: h.opened[0]!.input });
+  await h.world.run();
+  ui.flushFrames();
+  assert.equal(ui.errors.length, 0, String(ui.errors[0]));
+  assert.match(el.textContent ?? "", /Earlier/);
+  assert.match(el.textContent ?? "", /Restore this version/);
+  assert.equal(el.querySelector(".orbit-page")?.hasAttribute("data-wide"), false);
+  assert.equal(el.querySelector(".orbit-page-title")?.firstChild?.textContent, "History");
+  assert.equal(el.querySelector(".orbit-page-beside")?.textContent, "Projects/Notes");
+  assert.doesNotMatch(el.textContent ?? "", /Hide property-only/);
+});
+
 test("K-way merge across four sources pages cleanly with immutable cursors and bilingual source states", { tags: ["history.note-timeline"] }, async t => {
   const git = fakeSource("git", {
     entries: [
@@ -279,6 +307,23 @@ test("K-way merge across four sources pages cleanly with immutable cursors and b
   const onlyGit = (await h.world.finish(h.device.orbit.me.call(listVersions, { path: "Notes/Delta.md", from: ["git"], most: 10 }))).out;
   assert.deepEqual(onlyGit.versions.map(v => v.id), ["git:c4", "git:c2", "git:c1"]);
   assert.equal(onlyGit.sources.length, 1);
+});
+
+test("a partial Git source shows wording that allows a failed backup alongside a shallow clone", { tags: ["history.note-timeline"] }, async t => {
+  const path = "Notes/Partial.md";
+  const git = fakeSource("git", {
+    state: "partial",
+    entries: [{ id: "git:head", at: "2026-12-29T10:00:00.000Z", path, text: "current" }],
+  });
+  const h = await startHistory({ sources: [git], noteFiles: { [path]: "current" } });
+  t.after(() => h.close());
+  const page = (await h.world.finish(h.device.orbit.me.call(listVersions, { path }))).out;
+  assert.deepEqual(page.versions.map(v => v.id), ["git:head"]);
+  assert.deepEqual(page.sources, [{ source: "git", state: "partial", says: sourceSays.git.partial }]);
+  assert.match(sourceSays.git.partial.zh, /只有 Git 的部分历史/);
+  assert.match(sourceSays.git.partial.zh, /备份读取失败/);
+  assert.match(sourceSays.git.partial.en, /Only part of Git’s history/);
+  assert.match(sourceSays.git.partial.en, /backup couldn’t be read/);
 });
 
 test("pre-rename getVersion tracks historical path and TextCache enforces byte budget", { tags: ["history.note-timeline"] }, async t => {

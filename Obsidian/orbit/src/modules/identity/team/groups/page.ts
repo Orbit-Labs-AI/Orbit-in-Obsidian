@@ -62,7 +62,7 @@ export function groupPage(surface: Surface<Screen, Stay>, members: Directory, ba
   return {
     draw: () => h(Page, {
       title: W.title,
-      turns: [{ id: "identity.back", icon: "arrow-left", label: W.back, onPress: back }],
+      tools: [{ id: "identity.groups.back", icon: "arrow-left", label: W.back, onPress: back }],
       act: { icon: "plus", tone: "main", label: W.make, onPress: making },
     }, list({ ...shows, rows: members.groups() })),
   };

@@ -15,8 +15,10 @@ import { W } from "./words.ts";
 export interface MemberWays {
   /** Whether I look after this team; only then I may say of somebody else who has joined that he has left. */
   maintains(): boolean;
+  /** Verified authority role read from guard.maintainers only, never from names or claims. */
+  role(member: Member): "administrator" | "maintainer" | null;
   /** The one act of the page; nothing before I have joined myself. */
-  invite(): { label: Words; icon: string; tone: "main"; onPress: () => Promise<void> } | null;
+  invite(): { readonly label: Words; readonly icon?: string; readonly tone?: "main" | "quiet" | "danger"; readonly onPress: (from: From) => unknown } | undefined;
   renameMe(me: Member): void;
   groups(): void;
   back(): void;
@@ -85,6 +87,7 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
     title: (row: Member) => h(PersonMark, { name: row.name, kind: row.me ? "me" : "person", seal: true, hue: row.hue, left: row.left }),
     more: clash,
     facts: [
+      { id: "role", name: W.role, width: 120, draw: (row: Member) => { const r = ways.role(row); return r === "administrator" ? W.administrator : r === "maintainer" ? W.maintains : null; } },
       { id: "username", name: W.who, width: 130, draw: (row: Member) => { const login = usernameOf(row.key); return login && login !== row.name.toLowerCase() ? `@${login}` : null; } },
       { id: "stands", name: W.stands, width: 170, draw: standing },
     ],
@@ -97,17 +100,17 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
   return {
     draw() {
       const note = members.note();
-      const invite = ways.invite();
       const lines = [
         { id: "identity.add-member", icon: "user-plus", label: W.add, order: 1, onPress: adding },
         { id: "identity.groups", icon: "users", label: groupWords.title, note: counted(members.groups().length, "个", "group", "groups"), order: 2, onPress: ways.groups },
         { id: "identity.roster-note", icon: "file-text", label: W.fromNote, note: note ? asWritten(note.path) : W.noNote, order: 3, onPress: toNote },
       ];
+      const act = ways.invite();
       return h(Page, {
         title: W.title,
-        turns: [{ id: "identity.back", icon: "arrow-left", label: joinWords.back, onPress: ways.back }],
+        tools: [{ id: "identity.members.back", icon: "arrow-left", label: joinWords.back, onPress: ways.back }],
         more: lines,
-        ...invite && { act: invite },
+        ...act && { act },
       }, [
         note?.trouble && h(AlertBar, { key: "note", tone: "warn", text: fill(note.trouble === "missing" ? W.missing : W.noNames, { path: note.path }), exits: [{ label: W.choose, onPress: toNote }] }),
         list({ ...shows, rows: members.list() }),

@@ -20,8 +20,8 @@ export default implement(componentModule, context => {
     }
   };
 
-  const signalSubs = new Map<Signal<any>, Set<() => void>>();
-  const onSignal = (sig: Signal<any>, hear: () => void): Stop => {
+  const signalSubs = new Map<Signal<never>, Set<() => void>>();
+  const onSignal = (sig: Signal<never>, hear: () => void): Stop => {
     let set = signalSubs.get(sig);
     if (!set) {
       set = new Set();

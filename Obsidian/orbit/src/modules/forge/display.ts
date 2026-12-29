@@ -1,4 +1,4 @@
-import { projects, repository } from "../../contracts/project.ts";
+import { projects, repository, type Project } from "../../contracts/project.ts";
 import type { Task } from "../../contracts/task.ts";
 import type { Key, Look } from "../../kernel/index.ts";
 import type { Item } from "../../contracts/forge.ts";
@@ -20,8 +20,8 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
 };
 
 export type CopyTarget = { readonly comment: number } | { readonly review: number } | { readonly branch: string } | { readonly whole: "repository" };
-export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget): string {
-  const base = `https://github.com/${repo}`;
+export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget, host = "github.com"): string {
+  const base = `https://${host || "github.com"}/${repo}`;
   if (!of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
   if ("whole" in of) return base;
   if ("branch" in of) return `${base}/tree/${of.branch.split("/").map(encodeURIComponent).join("/")}`;
@@ -29,14 +29,58 @@ export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: Co
   return `${base}/pull/${item.number}#pullrequestreview-${of.review}`;
 }
 
-export function select(items: readonly Item[], search: string, kind: string, state: string) {
-  const terms = search.trim().toLowerCase().split(/\s+/);
+export const destination = (host: string, repo: string) => host.toLowerCase() === "github.com" ? repo : host + "/" + repo;
+export const newPullUrl = (repo: string, host = "github.com") => `https://${host || "github.com"}/${repo}/compare`;
+
+export function projectForFolder(all: readonly Project[], rawPath: string): Project | undefined {
+  const clean = rawPath.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  if (!clean) return undefined;
+  let best: Project | undefined, depth = -1;
+  for (const project of all) {
+    if (project.archived) continue;
+    for (const folder of Object.values(project.folders)) {
+      const f = folder.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+      if (f === "" || clean === f || clean.startsWith(f + "/")) {
+        const d = f === "" ? 0 : f.split("/").length;
+        if (d > depth) { best = project; depth = d; }
+      }
+    }
+  }
+  return best;
+}
+
+export function select(items: readonly Item[], search: string, kind: string, state: string, mine = false) {
+  const trimmed = search.trim().toLowerCase();
+  const terms = trimmed ? trimmed.split(/\s+/) : [];
   return items.filter(item => {
     if (kind !== "all" && item.kind !== kind) return false;
     if (state !== "all" && item.state !== state && !(state === "closed" && item.state === "merged")) return false;
+    if (mine && !item.facts?.mine) return false;
+    if (!terms.length) return true;
     const haystack = [item.title, "#" + item.number, "@" + item.author, ...item.labels].join(" ").toLowerCase();
     return terms.every(term => haystack.includes(term));
   });
+}
+
+export function parseUnifiedPatch(patch: string): { readonly before: string; readonly after: string } {
+  const before: string[] = [], after: string[] = [];
+  for (const line of patch.replace(/\r\n?/g, "\n").split("\n")) {
+    if (line.startsWith("@@") || line.startsWith("\\ No newline")) continue;
+    if (line.startsWith("-")) before.push(line.slice(1));
+    else if (line.startsWith("+")) after.push(line.slice(1));
+    else if (line.startsWith(" ")) { const rest = line.slice(1); before.push(rest); after.push(rest); }
+    else if (line.length) { before.push(line); after.push(line); }
+  }
+  return { before: before.join("\n"), after: after.join("\n") };
+}
+
+export function noteReferencesItem(text: string, repo: string, number: number): boolean {
+  const low = repo.toLowerCase();
+  const escaped = low.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const urlRe = new RegExp(`https?:\\/\\/[^\\s/]+\\/${escaped}\\/(?:pull|pulls|issues)\\/${number}(?=$|[^0-9])`, "i");
+  if (urlRe.test(text)) return true;
+  const shortRe = new RegExp(`(?:^|[^a-z0-9_/-])${escaped}#${number}(?=$|[^0-9])`, "i");
+  return shortRe.test(text);
 }
 
 export function foreign(text: string) {

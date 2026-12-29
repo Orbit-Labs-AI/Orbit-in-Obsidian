@@ -120,7 +120,7 @@ const stop = async (kill: boolean) => {
   const { gone, portClosed } = await session.quit();
   assert.ok(gone && portClosed, "Obsidian did not end");
   if (await disk() !== kept.note) wrong.push("the note on disk changed while Obsidian closed");
-  const folder = join(session.vault, "Orbit", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")).sort(), acts = new Map<string, Record<string, unknown>>();
+  const folder = join(session.vault, "Orbit-Ob", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")).sort(), acts = new Map<string, Record<string, unknown>>();
   for (const name of files) for (const line of (await readFile(join(folder, name), "utf8")).split("\n")) {
     if (!line.startsWith("{")) continue;
     const parsed = JSON.parse(line) as Record<string, unknown>;
@@ -130,7 +130,7 @@ const stop = async (kill: boolean) => {
   }
   const log = JSON.stringify([...acts.values()]);
   const missing = [...kept.tasks.flatMap(task => [task.title, task["description"], task["due"]]), ...passed.has("comments") ? [COMMENT, REPLY] : []].filter(one => one && !log.includes(JSON.stringify(one)));
-  wrong.push(...missing.map(one => `${JSON.stringify(one)} was written but is not in Orbit/log`));
+  wrong.push(...missing.map(one => `${JSON.stringify(one)} was written but is not in Orbit-Ob/log`));
 };
 const thread = (bodies: readonly string[], draft: string | null = null) => hand.until(`${bodies.length} entries${draft === null ? "" : ` and the draft “${draft}”`}`, (bodies: readonly string[], draft: string | null) => {
   const box = document.querySelector(".orbit-dialog");

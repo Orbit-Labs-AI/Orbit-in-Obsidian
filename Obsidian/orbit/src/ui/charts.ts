@@ -3,15 +3,32 @@ import type { Language, Words } from "./words.ts";
 export type ChartTone = "ink" | "here" | "ai" | "warn" | "good" | "crit" | "soft";
 export type ValueFormat = "number" | "percent" | "hours" | ((value: number, language: Language, opts?: { readonly compact?: boolean; readonly digits?: number }) => string);
 
+export const chartWords = {
+  empty: ["这一时间段没有数据", "No data in this period"],
+  loading: ["正在载入统计图…", "Loading chart…"],
+  asTable: ["查看数据表", "View as table"],
+} as const satisfies Record<string, Words>;
+
 export const SERIES_TONES: readonly ChartTone[] = ["ink", "here", "ai", "warn"];
 export const SERIES_DASHES: readonly string[] = ["", "6 3", "2 3", "8 3 2 3"];
 export const SERIES_SHAPES: readonly ("circle" | "square" | "diamond" | "triangle")[] = ["circle", "square", "diamond", "triangle"];
 
 export const toneVar = (tone: ChartTone): string => `var(--orbit-${tone})`;
 
+export function chartMark(attributes: { readonly class: string }) {
+  return { ...attributes, class: `${attributes.class} orbit-chart-mark` };
+}
+
 export const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
 
 export const round1 = (value: number): number => Math.round(value * 10) / 10;
+
+export function plotHit(width: number, left: number, index: (offset: number) => number) {
+  return (el: Element, clientX: number): number => {
+    const rect = el.getBoundingClientRect();
+    return rect.width <= 0 ? 0 : index((clientX - rect.left) / rect.width * width - left);
+  };
+}
 
 const MINUS = "−";
 const numberFormats = new Map<string, Intl.NumberFormat>();
@@ -67,6 +84,11 @@ export function formatValue(
   let text = getFormat(language, useCompact, frac).format(abs);
   if (useCompact && language === "zh") text = text.replace(/(\d)(?=[^\d\s.,])/u, "$1 ");
   return clean < 0 && /[1-9]/.test(text) ? `${MINUS}${text}` : text;
+}
+
+export function valueFormatter(language: Language, format: ValueFormat | undefined) {
+  const options = format ? { format } : {};
+  return (value: number | null | undefined, compact = false) => formatValue(value, language, { compact, ...options });
 }
 
 export function formatTicks(

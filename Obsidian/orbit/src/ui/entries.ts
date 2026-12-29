@@ -1,7 +1,7 @@
 import type { Child } from "./component.ts";
 import type { ToolbarAction } from "./parts/toolbar/toolbar.ts";
 import { s } from "./schema.ts";
-import type { Words } from "./words.ts";
+import { assertWords, type Words } from "./words.ts";
 
 /** What a place in a row may hold: components, words of ours, or data as it was written. */
 export type Cell = Child | Words | string | number;
@@ -30,6 +30,17 @@ export type Fact<T> = {
   /** Below a title the name stands before the value, for what does not explain itself. */
   readonly named?: boolean;
 };
+
+export function assertFacts<T>(facts: readonly Fact<T>[], where: string): void {
+  for (const fact of facts) {
+    if (!fact.id) throw new Error(`${where}: a fact needs an ID of its own`);
+    const at = `${where}.${fact.id}`;
+    assertWords(fact.name, at);
+    for (const [what, width] of [["width", fact.width], ["least", fact.least]] as const) {
+      if (width !== undefined && (!Number.isFinite(width) || width <= 0)) throw new Error(`${at}: ${what} must be a number above zero, got ${width}`);
+    }
+  }
+}
 
 export type Group = {
   readonly id: string;

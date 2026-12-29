@@ -53,6 +53,11 @@ function safeEnd(text: string, limit: number): number {
   return end;
 }
 
+export function shortLine(words: string, limit: number): string {
+  const line = words.replace(/\s+/g, " ").trim(), letters = [...line];
+  return letters.length > limit ? letters.slice(0, limit - 1).join("") + "…" : line;
+}
+
 export function previewText(text: string, limit: number): TextPreviewResult {
   if (text.length <= limit) return { whole: wellFormed(text), preview: null };
   const end = safeEnd(text, limit);
@@ -81,7 +86,7 @@ export function wholeTextRefusal(
   editOp?: string,
 ): { readonly zh: string; readonly en: string } {
   const byEditZh = editOp ? `；添加步骤、勾选步骤或修改一处文字请用 ${editOp}` : "";
-  const byEditEn = editOp ? `, or use ${editOp} to add/tick a step or change one passage` : "";
+  const byEditEn = editOp ? `, or use ${editOp} to add or check a step or change one passage` : "";
   if (code === "unread") {
     return {
       zh: `说明共有 ${length} 字，超过了 ${limit} 字的预览上限。替换全文前请先用 ${readOp} 读取全文并传回校验值${byEditZh}。`,
@@ -89,7 +94,7 @@ export function wholeTextRefusal(
     };
   }
   return {
-    zh: `说明在读取后已有变动，或传入的校验值与当前全文不符。请重新用 ${readOp} 读取全文并传回新的校验值。`,
+    zh: `说明在读取后已有修改，或传入的校验值与当前全文不符。请重新用 ${readOp} 读取全文并传回新的校验值。`,
     en: `The description changed since it was read, or the digest does not match the current text. Read it again with ${readOp} and pass back the fresh digest.`,
   };
 }

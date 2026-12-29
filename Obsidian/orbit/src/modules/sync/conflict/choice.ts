@@ -7,7 +7,8 @@ import { accessReads, type AccessReads } from "../../../contracts/access.ts";
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type Reach, type Values } from "../../../kernel/index.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
-import { canonical, sha256 } from "../../../shared/old.ts";
+import { canonical } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 import { receiptKey } from "./records.ts";
 import { alternatives, decoded } from "./review.ts";
 

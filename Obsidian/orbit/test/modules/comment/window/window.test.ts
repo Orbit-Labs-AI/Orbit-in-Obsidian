@@ -253,16 +253,14 @@ test("mere note rename does not refuse toast Undo while losing write scope still
     });
     try {
       await settle(world, dom);
-      await view.clickButton("More actions", view.root.querySelector("[data-entry]") ?? view.root);
-      await view.clickButton("Delete comment");
+      await view.clickButton("Delete comment", view.root.querySelector("[data-entry]") ?? view.root);
       assert.equal(me.get(comments, comment), undefined);
 
       notePath = "Notes/Harbour-Renamed.md";
       await view.clickButton("Undo");
       assert.equal(me.get(comments, comment)?.said.text, "Keep after rename", "Undo works after mere rename of shared note");
 
-      await view.clickButton("More actions", view.root.querySelector("[data-entry]") ?? view.root);
-      await view.clickButton("Delete comment");
+      await view.clickButton("Delete comment", view.root.querySelector("[data-entry]") ?? view.root);
       assert.equal(me.get(comments, comment), undefined);
 
       scope = "unknown";

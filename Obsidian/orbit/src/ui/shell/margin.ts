@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import { Refusal } from "../../kernel/index.ts";
-import type { App, MarkdownView } from "obsidian";
+import type { App, Editor, MarkdownPreviewView, MarkdownView } from "obsidian";
 import { state, type Ground, type Live } from "../component.ts";
 import type { Host, MarginOwner, NoteMargin } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
@@ -38,7 +38,7 @@ class ReadingLines implements MarginLines {
   /** Obsidian draws only the sections near the window and keeps the height of all others. */
   #table(): readonly Row[] {
     let top = this.text.offsetTop + parseFloat(this.text.ownerDocument.defaultView!.getComputedStyle(this.text).paddingTop);
-    return (this.#view.previewMode as unknown as { readonly renderer: { readonly sections: readonly Drawn[] } }).renderer.sections.flatMap(({ el, height, shown, start, end }) => {
+    return (this.#view.previewMode as MarkdownPreviewView & { readonly renderer: { readonly sections: readonly Drawn[] } }).renderer.sections.flatMap(({ el, height, shown, start, end }) => {
       const row = { el, shown, top, from: start.line, to: end.line };
       if (shown) top += height;
       return el.matches(".mod-header, .mod-footer") ? [] : [row];
@@ -95,7 +95,7 @@ export class Margins {
     box.className = "orbit orbit-margin-box";
     let life: Life | null = null;
     const look = () => {
-      const editor = (view.editor as unknown as { readonly cm?: { readonly scrollDOM?: HTMLElement } }).cm, writes = view.getMode() === "source";
+      const editor = (view.editor as Editor & { readonly cm?: { readonly scrollDOM?: HTMLElement } }).cm, writes = view.getMode() === "source";
       const scroller = writes ? editor?.scrollDOM : view.contentEl.querySelector<HTMLElement>(".markdown-reading-view > .markdown-preview-view");
       if (!scroller || scroller === lines.peek()?.scroller && box.parentElement === scroller) return;
       life?.end();

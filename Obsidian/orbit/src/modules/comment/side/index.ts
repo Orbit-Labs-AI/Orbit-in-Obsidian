@@ -9,9 +9,8 @@ import {
   AlertBar, asWritten, Button, derived, EmptyState, fill, find, FootLine, h, LoadingState, mount, Page, sentence, state, toast, together,
   type Child, type Live, type PickerOption, type RowStay, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
-import { discussionOf, type WindowInput } from "../discussion.ts";
+import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
-import type { CommentPlace } from "../places.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { words as shared } from "../window/words.ts";

@@ -1,6 +1,7 @@
 import type { SourceId, VersionInfo, VersionMark } from "../../contracts/history.ts";
 import { localDay } from "../../shared/day.ts";
 import { FileText } from "../../shared/markdown/text.ts";
+import type { Words } from "../../ui/index.ts";
 
 export type TimeRange = "all" | "24h" | "7d" | "30d";
 export type CompareMode = "previous" | "now";
@@ -315,4 +316,66 @@ export function previousVersionOf(selectedId: string, versions: readonly Version
   const index = versions.findIndex(item => item.id === selectedId);
   if (index < 0 || index + 1 >= versions.length) return null;
   return versions[index + 1]!;
+}
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+export function dayKeyOf(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "0000-00-00";
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export function dayLabelOf(dayKey: string, nowMs: number): Words {
+  const today = new Date(nowMs);
+  const todayKey = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+  if (dayKey === todayKey) return ["今天", "Today"];
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const yesterdayKey = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())}`;
+  if (dayKey === yesterdayKey) return ["昨天", "Yesterday"];
+  return [dayKey, dayKey];
+}
+
+export function buildDayGroups(
+  rows: readonly DisplayRow[],
+  nowMs: number,
+): readonly { readonly id: string; readonly name: Words }[] {
+  const seen = new Set<string>();
+  const groups: { readonly id: string; readonly name: Words }[] = [];
+  for (const row of rows) {
+    const id = dayKeyOf(row.primary.at);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    groups.push({ id, name: dayLabelOf(id, nowMs) });
+  }
+  return groups;
+}
+
+export function folderOf(notePath: string): string {
+  const slash = notePath.lastIndexOf("/");
+  return slash < 0 ? "" : notePath.slice(0, slash);
+}
+
+export function copyNoteTitle(notePath: string, atIso: string, attempt = 0): string {
+  const leaf = notePath.slice(notePath.lastIndexOf("/") + 1).replace(/\.md$/i, "") || "Note";
+  const ms = Date.parse(atIso);
+  let stamp = "copy";
+  if (Number.isFinite(ms)) {
+    const d = new Date(ms);
+    stamp = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}-${pad2(d.getMinutes())}`;
+  }
+  const base = `${leaf} (${stamp})`;
+  return attempt > 0 ? `${base} ${attempt + 1}` : base;
+}
+
+export function findUndoKeptId(
+  before: readonly VersionInfo[],
+  after: readonly VersionInfo[],
+): string | null {
+  const seen = new Set(before.filter(v => v.source === "kept").map(v => v.id));
+  for (const item of after) {
+    if (item.source === "kept" && !seen.has(item.id)) return item.id;
+  }
+  return null;
 }

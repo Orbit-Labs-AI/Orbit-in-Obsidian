@@ -556,6 +556,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         return { total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 };
       },
       run: (program, ...args) => steps.push(`run:${program} ${args.join(" ")}`),
+      runWithEnv: (env, program, ...args) => steps.push(`runWithEnv:${Object.entries(env).map(([key, value]) => `${key}=${value}`).join(",")} ${program} ${args.join(" ")}`),
       npm: (...args) => steps.push(`npm:${args.join(" ")}`),
       reproduce: build => {
         steps.push("reproduce:begin");
@@ -966,7 +967,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run typecheck",
       "npm:run check:boundaries",
       "npm:run check:budgets",
-      "run:node --test --test-timeout=60000 --test-concurrency=2 scripts/ci.test.mjs"
+      "run:node --test --test-timeout=60000 --test-concurrency=2 scripts/ci.test.mjs",
+      "runWithEnv:ORBIT_RACE_COUNT=2000 node --test Obsidian/orbit/test/kernel/races/histories.test.ts"
     ]
   );
 
@@ -996,6 +998,65 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   });
   assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "MIT" }, "bad title")), /type\(scope\)/);
   assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "GPL-3.0" }, "docs(repo): note")), /Check license/);
+});
+
+test("daily phase runs the 2000-seed race histories sweep while fast and group keep the default seeds", () => {
+  const repoFiles = [
+    ...old,
+    "kit/alpha/src/input.js",
+    "scripts/ci.mjs",
+    "package.json",
+    "package-lock.json",
+    "Obsidian/orbit/tsconfig.json"
+  ];
+  const manifestText = JSON.stringify({ name: "orbit", license: "MIT" });
+  const lockText = JSON.stringify({ packages: { "": { license: "MIT" } } });
+  const record = (phase, extra = {}) => {
+    const calls = [];
+    const env = { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): race sweep" };
+    verify("origin/next", {
+      env,
+      phase,
+      group: extra.group ?? null,
+      execPath: "node",
+      log: () => {},
+      git: (...args) => {
+        if (args[0] === "merge-base") return "base123\n";
+        if (args[0] === "ls-files") return repoFiles.join("\0") + "\0";
+        if (args[0] === "diff") return "scripts/ci.mjs\0";
+        if (args[0] === "log") return "fix(core): race sweep\n";
+        if (args[0] === "rev-parse") return "current\n";
+        throw new Error(`Unexpected git: ${args.join(" ")}`);
+      },
+      read: file => file === "package.json" ? manifestText : file === "package-lock.json" ? lockText : "{}",
+      checkTitle: () => {},
+      checkRange: () => {},
+      checkLicenses: () => {},
+      checkLineEndings: () => ({ total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 }),
+      checkProvenance: () => ({ ok: true, errors: [] }),
+      discoverPackageTests: () => ["test/kernel/a.test.ts"],
+      selectPackageTests: () => [],
+      writeOutput: () => {},
+      run: (program, ...args) => calls.push({ kind: "run", env: null, program, args }),
+      runWithEnv: (childEnv, program, ...args) => calls.push({ kind: "runWithEnv", env: childEnv, program, args }),
+      npm: (...args) => calls.push({ kind: "npm", env: null, program: "npm", args }),
+      reproduce: build => build("TMP")
+    });
+    return calls;
+  };
+  const daily = record("daily");
+  const raceCalls = daily.filter(call => call.args.some(arg => arg.endsWith("Obsidian/orbit/test/kernel/races/histories.test.ts")));
+  assert.deepEqual(raceCalls, [{
+    kind: "runWithEnv",
+    env: { ORBIT_RACE_COUNT: "2000" },
+    program: "node",
+    args: ["--test", "Obsidian/orbit/test/kernel/races/histories.test.ts"]
+  }]);
+  for (const phase of ["fast", "group"]) {
+    const calls = record(phase, phase === "group" ? { group: "kernel" } : {});
+    assert.ok(!calls.some(call => call.env?.ORBIT_RACE_COUNT === "2000"), `${phase} must not force 2000 seeds`);
+    assert.ok(!calls.some(call => call.args.some(arg => arg.endsWith("Obsidian/orbit/test/kernel/races/histories.test.ts"))), `${phase} must not run the daily race sweep`);
+  }
 });
 
 test("policy-only changes run scripts/ci.test.mjs with zero third-party dependencies", () => {
@@ -1253,7 +1314,7 @@ test("gitattributes enforces LF on source/markdown/jsonl fixtures while preservi
   }
 });
 
-test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", t => {
+test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", async t => {
   const root = mkdtempSync(join(tmpdir(), "orbit-stage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dist = join(root, "dist");
@@ -1303,6 +1364,13 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
     "staged zip must be reproducible byte for byte"
   );
   assert.equal(readFileSync(join(out1, "SHA256SUMS"), "utf8"), readFileSync(join(out2, "SHA256SUMS"), "utf8"));
+  const { extractPackage } = await import("../Obsidian/orbit/test/e2e/windows-app.mjs");
+  const work = join(root, "hosted");
+  await extractPackage(out1, res1.artifactName, work);
+  assert.deepEqual(readFileSync(join(work, "orbit", "main.js")), readFileSync(join(dist, "main.js")));
+  assert.deepEqual(readFileSync(join(work, "orbit", "THIRD_PARTY_NOTICES.txt")), readFileSync(notices));
+  writeFileSync(join(out2, res2.zipName), "modified archive");
+  await assert.rejects(extractPackage(out2, res2.artifactName, join(root, "bad")), /SHA-256 mismatch/);
 
   assert.throws(
     () => stageNextPackage({ out: out1, from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
@@ -1332,7 +1400,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
   assert.deepEqual(requiredContexts, ["Verify"]);
 
-  function auditWorkflow(name, text, expectedCheckouts, expectedRuns, maxTimeout = 6) {
+  function auditWorkflow(name, text, expectedCheckouts, expectedRuns, maxTimeout = 6, stepTimeouts = 0) {
     const actions = [...text.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
     assert.ok(actions.length > 0, name);
     for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/, `${name}: ${ref}`);
@@ -1375,7 +1443,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     );
     const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
     const runners = Object.values(jobBlocks).filter(job => !/^    uses: /m.test(job));
-    assert.equal(timeouts.length, runners.length, name);
+    assert.equal(timeouts.length, runners.length + stepTimeouts, name);
+    for (const job of runners) assert.match(job, /^    timeout-minutes: \d+$/m, name);
     for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= maxTimeout, `${name} timeout ${minutes} exceeds ${maxTimeout} min`);
     return { actions, jobBlocks };
   }
@@ -1449,7 +1518,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  assert.match(appWorkflow, /^on:\n  workflow_call:\n\n/m);
+  auditWorkflow("windows-app.yml", appWorkflow, 1, 2, 10, 1);
+  assert.match(appWorkflow, /- name: Run packaged app checks\n        timeout-minutes: 8\n/);
+  assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n\n/m);
+  assert.match(appWorkflow, /actions\/download-artifact@[a-f0-9]{40}[^\n]*\n        with:\n          name: \$\{\{ inputs\.artifact_name \}\}/);
+  assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}/);
+  assert.match(packageWorkflow, /uses: \.\/\.github\/workflows\/windows-app\.yml\n    with:\n      artifact_name: \$\{\{ needs\.package\.outputs\.artifact_name \}\}/);
   assert.doesNotMatch(appWorkflow, /^  (?:workflow_dispatch|push|schedule|pull_request):/m);
   const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
   assert.deepEqual(Object.keys(pkg.jobBlocks), ["package", "app"]);

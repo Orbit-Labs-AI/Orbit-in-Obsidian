@@ -1,3 +1,4 @@
+import { isOrbitRoot } from "./orbit-root.ts";
 import { normalizeVaultPath as cleaned } from "./path.ts";
 import type { FileKey } from "../contracts/document.ts";
 import type { Project, ProjectKey } from "../contracts/project.ts";
@@ -60,11 +61,11 @@ export function movedFolder(folder: string, from: string, to: string): string | 
   return now === own ? null : now;
 }
 
-const kept = { team: /^(?:archive|collaboration|orbit)$/i, solo: /^orbit$/i }, isPrivate = /^(?:私有|私人|private)$/i;
+const kept = /^(?:archive|collaboration)$/i, isPrivate = /^(?:私有|私人|private)$/i;
 export type NoFolder = "all" | "hidden" | "kept" | "private";
 /** Why no project can have this folder. Alone the whole vault may belong to one, and what is private to nobody else is no secret. */
 export function whyNoProject(folder: string, workspace: "solo" | "team"): NoFolder | null {
   const own = cleaned(folder), parts = own.split("/");
   if (!own) return workspace === "team" ? "all" : null;
-  return parts.some(part => part.startsWith(".")) ? "hidden" : kept[workspace].test(parts[0]!) ? "kept" : workspace === "team" && parts.some(part => isPrivate.test(part)) ? "private" : null;
+  return parts.some(part => part.startsWith(".")) ? "hidden" : isOrbitRoot(parts[0]!) || workspace === "team" && kept.test(parts[0]!) ? "kept" : workspace === "team" && parts.some(part => isPrivate.test(part)) ? "private" : null;
 }

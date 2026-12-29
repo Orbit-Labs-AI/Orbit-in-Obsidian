@@ -3,6 +3,9 @@ import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { messageBoard, messageModule } from "../../contracts/message.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { messageAnswers } from "./answers.ts";
+import { followWithdrawnRequests } from "./asking.ts";
+import { messagesKindCode } from "./blocks.ts";
 import { boardView } from "./board.ts";
 import { composeDialog } from "./compose.ts";
 import { messageItemCode } from "./item.ts";
@@ -27,6 +30,7 @@ export default implement(messageModule, context => {
     void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
   }));
   const deps = { context, register: () => registerNow, identity: () => identityNow };
+  followWithdrawnRequests(context);
   return {
     operations: {
       ...writeOps(deps),
@@ -39,6 +43,8 @@ export default implement(messageModule, context => {
       },
     },
     gives: {
+      "message.answers": messageAnswers(deps),
+      "message.block": messagesKindCode,
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
       "message.new": composeDialog(deps),

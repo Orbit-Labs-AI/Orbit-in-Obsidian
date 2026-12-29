@@ -12,6 +12,16 @@ import {
   type AuthorIdentity,
 } from "../../src/shared/author.ts";
 
+test("person, helper and recorded model travel together without repeating the owner or naming colleagues in solo", { tags: ["agent.notification-attribution", "agent.activity-credit"] }, () => {
+  const owner = { me: "kai", nameOf: (id: string) => id === "lin" ? "Lin" : "Kai", workspace: "team" as const };
+  assert.deepEqual(authorLabel(nameAuthor({ person: "lin" }, owner)), ["Lin", "Lin"]);
+  const by = { person: "lin", agent: "alphaino", model: "sonnet" };
+  const named = nameAuthor(by, owner);
+  assert.deepEqual(authorLabel(named), ["Lin的 AlphainO · sonnet", "Lin’s AlphainO · sonnet"]);
+  assert.deepEqual(authorLabel({ ...named, name: ["Lin 的助手", "Lin's helper"] }), ["Lin 的助手 · sonnet", "Lin's helper · sonnet"]);
+  assert.deepEqual(authorLabel(nameAuthor({ ...by, person: "kai" }, { ...owner, workspace: "solo" })), ["AlphainO · sonnet", "AlphainO · sonnet"]);
+});
+
 const HEX_A = "007b8bd58364f8eb83035483f531845f";
 const HEX_B = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 const ED25519_KEY = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk012345";
@@ -200,7 +210,7 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
     { me: HEX_A, workspace: "team", device: "dev-a" },
   );
   assert.deepEqual(ownAlphaino, { kind: "agent", name: ["AlphainO", "AlphainO"], model: "claude", you: false, otherDevice: false });
-  assert.deepEqual(authorLabel(ownAlphaino), ["AlphainO", "AlphainO"]);
+  assert.deepEqual(authorLabel(ownAlphaino), ["AlphainO · claude", "AlphainO · claude"]);
 
   const localNamed = nameAuthor(
     { person: HEX_A, agent: "custom-01" },
@@ -272,4 +282,16 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
     assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
   }
   assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
+
+  const soloProgram = nameAuthor(
+    { by: { person: HEX_A, agent: { id: "alphaino", program: "Claude Code", model: "Opus" } }, device: "dev-a" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(soloProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], program: "Claude Code", model: "Opus", you: false, otherDevice: false });
+
+  const badProgram = nameAuthor(
+    { person: HEX_A, agent: "alphaino", program: "bad@name", model: "ok\u0007bad" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(badProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], you: false, otherDevice: false });
 });

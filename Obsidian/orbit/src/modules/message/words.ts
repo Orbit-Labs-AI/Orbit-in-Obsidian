@@ -1,6 +1,6 @@
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { limits, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
-import type { Name } from "../../kernel/index.ts";
+import { concernOf, limits, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
+import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import type { Language, Words } from "../../ui/index.ts";
 
@@ -16,6 +16,22 @@ export const words = {
   toMyAgents: ["写给我的 Agent 的", "To my agents"],
   fromMe: ["我写的", "From me"],
   unreadOnly: ["仅未读", "Unread only"],
+  waitingOnly: ["等待回复", "Waiting"],
+  updatesGroup: ["版本更新", "Orbit updates"],
+  gotIt: ["知道了", "Got it"],
+  gotItDone: ["已告知对方知道了", "Told the sender you got it"],
+  gotItBy: ["已知悉：{who}", "Got it: {who}"],
+  confirmCoSender: ["确认共同发送", "Confirm as co-sender"],
+  confirmCoSenderDone: ["已确认作为共同发送者", "Confirmed as co-sender"],
+  coSenderPending: ["邀请你作为共同发送者，确认后才会显示。", "You are listed as a co-sender; confirm to appear as a sender."],
+  waitingOnPeople: ["等待回复：{who}", "Waiting for reply: {who}"],
+  askingYouToReply: ["正在等待你的回复", "Waiting for your reply"],
+  markReplied: ["标为已回复", "Mark replied"],
+  markedReplied: ["已标为已回复", "Marked as replied"],
+  endWaiting: ["结束等待", "End waiting"],
+  endedWaiting: ["已结束等待回复", "Ended waiting for replies"],
+  waitingAgentsLine: ["等待 Agent 处理：{n} 项", "Waiting on agents: {n}"],
+  everyoneTeam: ["所有成员（不含 Agent）", "Everyone (members only)"],
   putAwayAllRead: ["收起 {n} 条已读", "Put away {n} read"],
   putAway: ["收起", "Put away"],
   putBack: ["放回消息板", "Put back"],
@@ -110,7 +126,20 @@ export interface NamingContext {
 
 export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
   if (workspace === "solo") return () => true;
-  return (person, written) => !written.old && (person === me || identity?.who(person, { device: written.device, old: written.old }) === me);
+  return (person, written) => person === me || identity?.who(person, { device: written.device, old: written.old }) === me;
+}
+
+export function messageConcern(
+  row: Pick<Message, "message" | "to" | "automatic" | "coSenders" | "askReply" | "$">,
+  by: By,
+  mine: Mine,
+  look: Pick<Eye, "get">,
+  alone: boolean,
+): Concern | null {
+  const base = concernOf(row, by, mine);
+  if (base !== null) return base;
+  if (!alone && !by.agent && look.get(replyWaits, waitOf(row.message, by.person)) !== undefined) return "to-me";
+  return null;
 }
 
 export function clip(raw: string, most: number): string {

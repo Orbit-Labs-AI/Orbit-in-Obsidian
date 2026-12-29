@@ -7,6 +7,7 @@ import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { noteLock } from "../../contracts/access.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { createNoteLock } from "./note-lock.ts";
+import { keptVersionPurge } from "../../contracts/erase.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -55,8 +56,11 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
+import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { localNotes } from "../../contracts/document.ts";
+import { localNoteHost } from "./local-notes.ts";
 import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -190,14 +194,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
   const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
-  let defaultCwd: string | undefined;
+  let vault: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
     borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
-      defaultCwd = basePath;
+      vault = basePath;
       detectGit = () => desktopProbes.hasGitRepository(basePath);
     }
   }
@@ -208,7 +212,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   let guard: Guard | undefined;
   const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
+  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const filesCtrl = createObsidianFiles({
+    trashOption: () => borrowed.read("vaultConfig", vault => vault.getConfig("trashOption")),
+    readDeletion: copiesSvc.readDeletion,
     protection: protectedFiles,
     desktop,
     app,
@@ -253,7 +260,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const noteVersionsCtrl = createNoteVersions({
     app,
     desktop,
-    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    ...(vault !== undefined ? { root: vault } : {}),
     versions: options.versions,
     now: () => time.now(),
     watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
@@ -267,11 +274,11 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
 
-  const secretsSvc = createObsidianSecrets(app, borrowed);
+  const keychain = createObsidianSecrets(app, borrowed), secretsSvc = keychain?.service;
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
-    ...(defaultCwd !== undefined ? { defaultCwd } : {}),
+    ...(vault !== undefined ? { vault } : {}),
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
@@ -317,7 +324,6 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
 
   const ignoresSvc = createObsidianIgnores(app, signal);
-  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const ownWaysCtrl = createObsidianOwnWays(app, signal);
   const linksWithRepair: NoteLinks = {
     get complete() { return linksCtrl.service.complete; },
@@ -340,6 +346,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
       return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
     },
   };
+  const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
@@ -348,6 +355,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Copies>(copies, copiesSvc),
     offer<OwnWays>(ownWays, ownWaysCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer(keptVersionPurge, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
@@ -356,13 +364,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
-    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
+    offer<TemplateHost>(templateHost, templates),
+    offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
   }
-  if (secretsSvc) entries.push(offer<Secrets>(secrets, access.secrets(secretsSvc)));
+  if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

@@ -155,7 +155,10 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
         draw: votes(context, who),
         says: (item, stay, show) => told(item as DecisionKey, stay, () => {
           const row = stay.get(decisions, item as DecisionKey), current = row && pollOf(row, stay);
-          show(row && current ? votesSay(row, current, showPoll(row, current, stay.me, true), stay.me, one => who.name(one, stay)) : null);
+          if (!row || !current) { show(null, null); return; }
+          const info = showPoll(row, current, stay.me, true);
+          const count = current.state === "draft" ? (row.voters.length || null) : row.voters.length ? `${info.ballots.length}/${row.voters.length}` : (info.ballots.length || null);
+          show(votesSay(row, current, info, stay.me, one => who.name(one, stay)), count);
         }),
       },
       objections: rows((row, stay) => {

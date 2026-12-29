@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
 import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
 import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
   byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
-  resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type Module, type Operation, type Options,
+  resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type By, type Change, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { around, desk } from "../memory/fixture.ts";
 
 const books = collection({
   id: "shelf.books", feature: "shelf.edit", key: { key: key("book") },
@@ -313,6 +315,58 @@ test("team settings follow the current maintainer role, personal rows and local 
   assert.equal(orbit.me.get(settings, "metrics")?.values[byMember.id], true);
 });
 
+test("only a person can lift a forgotten memory and undo cannot rewrite its trace", { tags: ["memory.forget", "access.check"] }, async t => {
+  const world = new World();
+  const owner = modules.find(m => m.of.id === "memory")!.of;
+  const of = contract({ id: owner.id, collections: [forgotten], gives: owner.gives!.filter(g => g.to === recordRules && g.id === forgotten.id) });
+  const device = new Device(world, [...access, { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("memory").start());
+  const guard = orbit.part("access").living!.guard!;
+  const marker = { in: forgotten.id, id: "forgotten:harbour", seen: [] };
+  const may = (set: Change["set"], by: By = orbit.me.by, operation: Operation = createEntry, made?: true) => guard.may({
+    operation, by, via: "window", input: {}, changes: [{ ...marker, set, ...made && { made } }],
+  }).yes;
+  const set = { trace: traceOf("harbour"), lifted: false };
+  assert.equal(may(set, orbit.me.by, forgetEntries, true), true);
+  assert.equal(may({ ...set, lifted: true }, orbit.me.by, forgetEntries, true), false);
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: forgetEntries.id, do: [{ ...marker, made: true, set }] }));
+  assert.equal(may({ lifted: true }), true);
+  assert.equal(may({ lifted: true }, { person: "ann", agent: { id: "alphaino" } }), false);
+  assert.equal(may({ trace: traceOf("elsewhere") }, orbit.me.by, undo), false);
+  assert.equal(may({ $gone: true }, { person: "bob" }, undo), false);
+  assert.equal(may({ $gone: true }, orbit.me.by, undo), true);
+});
+
+test("a private forgotten memory can be undone after joining a team under a different name", { tags: ["memory.forget", "access.check"] }, async t => {
+  const world = new World();
+  const device = new Device(world, [...around, ...modules.filter(m => m.of.id === "memory")], "me", { privacy: { git: async () => "excluded" } });
+  const solo = await desk({ world, device });
+  const text = "Check the tide at the harbour.";
+  const entry = await solo.write(text);
+  await solo.call(forgetEntries, { entries: [entry] }, { expect: solo.revision(entry), press: solo.orbit.press() });
+  const lift = await solo.call(createEntry, { text });
+  await solo.close();
+
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const team = await desk({ world, device });
+  t.after(team.close);
+  const [marker] = team.me.all(forgotten);
+  assert.ok(marker?.$.private && marker.lifted);
+  assert.equal(marker.$.made.by?.person, "me");
+  const guard = team.orbit.part("access").living!.guard!;
+  const mayUndo = (set: Change["set"], by: By = team.me.by) => guard.may({
+    operation: undo, by, via: "window", input: {}, changes: [{ in: forgotten.id, id: marker.key, seen: [], set }],
+  }).yes;
+  const agent = { person: "ann", agent: { id: "alphaino" } };
+  assert.deepEqual([mayUndo({ lifted: false }, agent), mayUndo({ $gone: true }, agent)], [false, false]);
+  assert.deepEqual([mayUndo({ lifted: false }), mayUndo({ $gone: true })], [true, true]);
+  await team.undo(lift.act!);
+  assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
+});
+
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
@@ -326,21 +380,24 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts",
-    "alphaino.readings", "alphaino.turns", "anchor.passages", "anchor.seen", "auth.accounts", "board.looks",
-    "board.own-views", "board.views", "component.device", "config.appearance-state", "config.device-settings",
-    "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
-    "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
-    "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
-    "forge.publications", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves", "guard.signer-pin",
-    "history.looks", "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
-    "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves",
-    "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs", "mention.note-calls",
-    "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices",
-    "model.consents", "model.exchanges", "model.payers", "notify.here", "notify.told", "ops.questions",
-    "project.projects", "review.reviews", "review.texts", "sync.conflict-receipts", "template.runs",
-    "transfer.devices", "transfer.personal-devices", "ui.looks",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
+    "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns", "anchor.passages",
+    "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "cite.references",
+    "component.device", "config.appearance-state", "config.device-settings",
+    "config.start", "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters",
+    "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot",
+    "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "forge.news", "forge.publications",
+    "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config",
+    "guard.private-moves", "guard.signer-pin", "history.looks", "identity.folder-moves",
+    "identity.groups", "identity.known", "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots",
+    "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template", "lifecycle.copied",
+    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs",
+    "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings",
+    "message.drafts", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "model.servers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
+    "review.texts", "search.recent", "search.saved", "store.pending-erases", "sync.conflict-receipts",
+    "sync.decisions", "sync.editing", "sync.stops", "template.runs", "tool.approvals", "tool.plans",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
   ]);
 });
 
@@ -349,9 +406,12 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    "search.copy": "reads matching notes and sends the selected text to the clipboard, without changing files",
+    "search.rebuild": "reads vault files to refresh the search index without modifying them",
     "template.create": "managed.create checks the actual template path through docmodel.patch",
     "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
     "template.insert": "managed.write checks the target note through docmodel.patch",
+    "cite.list-candidates": "reads local citation files without writing to the vault",
     "review.hand-in": "submits notes through review.submit and only writes review and message records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,

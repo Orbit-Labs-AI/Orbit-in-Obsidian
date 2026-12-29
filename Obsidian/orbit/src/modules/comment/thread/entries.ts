@@ -54,11 +54,13 @@ export function createThreadEntries(
       id,
       icon,
       label: both(name),
+      stays: true,
       onPress: async ({ event }) => { await env.attempt(() => run(env.pressed(event))); },
     }));
 
   const beneath = (row: Comment): Child => [
-    env.unasked.under(row.comment),
+    env.around.asker.value && h(Native, { key: "unasked:" + row.comment, mount: (element: HTMLElement, own: Life) =>
+      own.effect(() => env.around.asker.value?.box.under(row.comment, element)) }),
     ...others.value.flatMap(({ id, code }) =>
       code
         ? h(Native, {
@@ -119,7 +121,7 @@ export function createThreadEntries(
       draw: element => { element.textContent = env.say(kind === "deleted" ? words.gone : words.onItsWay); },
     },
     ...(goneRow && env.canRestore(goneRow)
-      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restoreComment(goneRow) }] }
+      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, stays: true, onPress: () => restoreComment(goneRow) }] }
       : {}),
   });
 

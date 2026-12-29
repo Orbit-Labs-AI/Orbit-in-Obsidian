@@ -1,6 +1,6 @@
 import { oldPlaceWriter, places, priorities, type Edits, type Place } from "../../contracts/access.ts";
 import type { OldFile, OldKind, OldSource, Reading } from "../../contracts/old-records.ts";
-import type { Values } from "../../kernel/index.ts";
+import { sha256, type Values } from "../../kernel/index.ts";
 import { folderKey } from "../../shared/home.ts";
 import { login } from "../../shared/old-discussion.ts";
 import { oldDocuments, policyFile, type DocumentLine } from "../../shared/old-documents.ts";
@@ -102,7 +102,7 @@ export const oldPlaces: OldKind<typeof places> = {
       if (!folderRules) yield { unread: true, remark: { path: rules, is: "damaged", says: damaged } };
     }
     if (folderRules) yield* folderRules.items;
-    const { entries, byNote } = await inTurns(oldDocuments(logs, source, remarks, damaged), source.pause);
+    const { entries, byNote } = await inTurns(oldDocuments(logs, source, remarks, damaged, sha256), source.pause);
     for (const { words: _words, ...remark } of remarks) yield { unread: true, remark };
     for (const [key, lines] of byNote) {
       await source.pause();

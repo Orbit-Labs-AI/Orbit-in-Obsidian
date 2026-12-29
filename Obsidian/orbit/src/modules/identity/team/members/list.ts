@@ -28,7 +28,7 @@ export function directory(context: Context, now: () => List, me: Me): Directory 
     return grouped!.all;
   };
   if (team) for (const collection of [people, groups, memberFolders] as const)
-    context.live(collection, {}, (_, __, caller) => context.emit(identityChanged, null, caller));
+    context.defer(context.live(collection, {}, (_, __, caller) => context.emit(identityChanged, null, caller)));
   return {
     note,
     list: () => team ? current().rows : [],

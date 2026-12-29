@@ -8,11 +8,11 @@ import type { OrbitAppSession } from "./app.ts";
 const dir = resolve(import.meta.dirname, "../..");
 
 /** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
-export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
+export async function installWith(folder: string, modules: string, name = "modules", beside = false, workers: Readonly<Record<string, string>> = {}) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
-    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
+    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: JSON.stringify(workers) },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
       it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
@@ -102,6 +102,32 @@ export class Hand {
   async clickOn(selector: string) {
     const { left, top, height } = await this.run(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON(), selector) as DOMRect;
     await this.click(left + 12, top + height / 2);
+  }
+  async pageTool(id: string) {
+    const direct = await this.run(id => {
+      const root = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
+      const tool = root.querySelector<HTMLElement>(`[data-tool="${id}"] > button`);
+      if (tool?.getClientRects().length) { tool.click(); return true; }
+      root.querySelector<HTMLElement>(".orbit-page-more button")!.click();
+      return false;
+    }, id);
+    if (direct) return;
+    const selector = `.orbit-menu-line[data-line="${id}"]`;
+    await this.until(id, selector => document.querySelector(selector), selector);
+    await this.clickOn(selector);
+  }
+  async focusPageTitle() {
+    await this.run(() => {
+      const app = (window as any).opener?.app ?? (window as any).app;
+      const root = app.workspace.activeLeaf.view.contentEl as HTMLElement;
+      root.querySelector<HTMLElement>("[data-finding] .orbit-page-find > button")?.click();
+      root.querySelector<HTMLElement>(".orbit-page-title button")!.focus();
+    });
+  }
+  async searchPage() {
+    await this.focusPageTitle();
+    await this.key("/", "Slash", 191);
+    await this.until("search has focus", () => document.activeElement?.matches(".orbit-page-find input"));
   }
   async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
     const text = key === "Enter" ? { text: "\r" } : {};

@@ -70,7 +70,17 @@ export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi)
   return { ...bound(), for: ({ signal }) => bound(signal) };
 }
 
-export function createObsidianSecrets(app: App, borrowed: BorrowedReport): ReturnType<typeof createSecrets> | undefined {
+export function oldGitHubKey(backend: Pick<SecretBackend, "getSecret">) {
+  return {
+    async get(id: string) {
+      if (!/^orbit-projects-github-[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(id)) throw new Refusal("invalid", "Invalid GitHub login.");
+      try { return backend.getSecret(id) || null; }
+      catch { throw secretError(); }
+    },
+  };
+}
+
+export function createObsidianSecrets(app: App, borrowed: BorrowedReport): { service: ReturnType<typeof createSecrets>; old: ReturnType<typeof oldGitHubKey> } | undefined {
   let storage: Partial<SecretBackend> | undefined;
   try {
     storage = app.secretStorage;
@@ -78,7 +88,7 @@ export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Retur
   } catch {
     return undefined;
   }
-  return createSecrets(
+  const service = createSecrets(
     {
       getSecret: id => storage.getSecret!(id),
       setSecret: (id, secret) => storage.setSecret!(id, secret),
@@ -93,4 +103,5 @@ export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Retur
       },
     },
   );
+  return { service, old: oldGitHubKey({ getSecret: id => storage.getSecret!(id) }) };
 }

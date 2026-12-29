@@ -94,7 +94,7 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     for (const id of EDITIONS.team.plugins.filter(id => !PERSONAL.plugins.includes(id))) assert.equal(listed.some(name => name.startsWith(`${id}-`)), false, id);
     assert.match(readFileSync(path.join(release, "install.sh"), "utf8"), /^EDITION_DEFAULT="personal"$/m);
     assert.match(readFileSync(path.join(release, "install.ps1"), "utf8"), /^ {2}\[string\]\$Edition = 'personal',\r?$/m);
-    assert.equal(installerText("install.sh"), readFileSync(INSTALL, "utf8"), "a Team release ships the scripts as they are");
+    assert.equal(installerText("install.sh"), readFileSync(INSTALL, "utf8"), "a stable unified release ships the scripts as they are");
     assert.throws(() => packageRelease({ out: path.join(root, "unlabelled"), label: PERSONAL.version, from: path.join(root, "builds"), edition: "personal" }), /label/, "a Personal release names its version");
   });
 

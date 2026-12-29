@@ -1,3 +1,4 @@
+import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
@@ -45,6 +46,7 @@ export interface CommentOptions {
   readonly draw?: Draw;
   readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly registerReady?: Promise<void>;
   readonly currentPrivacy?: CurrentPrivacy;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
   readonly identity?: IdentitySource | undefined;
@@ -359,6 +361,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       sameAuthor: (event, caller) => settleOwnWords(context, caller, event.record, creditOf(caller.by)),
     },
     gives: {
+      "comment.found": foundComments(context, options.privacy, options.registerReady),
       ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),
@@ -407,7 +410,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           const tell = () => {
             const mine = new Map([...stay.all(threads)].filter(row => row.on === item).map(row => [row.thread, row])), said = Map.groupBy([...stay.all(comments)].filter(row => row.thread !== null && mine.has(row.thread)), row => row.thread);
             const here = [...mine.values()].map(row => projectThread(stay, row, said.get(row.thread) ?? [])).filter(({ thread }) => thread), n = here.reduce((sum, { visible }) => sum + visible.length, 0), over = n > 0 && here.every(({ thread }) => thread!.resolved);
-            show(!n ? { zh: "写评论", en: "Write a comment" } : { zh: `${n} 条评论${over ? "，已解决" : ""}`, en: `${n} ${n === 1 ? "comment" : "comments"}${over ? ", resolved" : ""}` });
+            show(!n ? { zh: "写评论", en: "Write a comment" } : { zh: `${n} 条评论${over ? "，已解决" : ""}`, en: `${n} ${n === 1 ? "comment" : "comments"}${over ? ", resolved" : ""}` }, n > 0 ? n : null);
           };
           const stops = [stay.live(threads, {}, tell), stay.live(comments, {}, tell), stay.rights(tell)];
           return () => { for (const stop of stops) stop(); };

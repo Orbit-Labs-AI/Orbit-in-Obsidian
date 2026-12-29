@@ -68,7 +68,9 @@ const only = (code: string) => (error: unknown) => {
 };
 
 test("message module is registered in src/modules/index.ts", () => {
-  assert.ok(appModules.some(one => one.of === messageModule));
+  const entry = appModules.find(one => one.of.id === messageModule.id);
+  assert.ok(entry);
+  assert.ok(entry.of.gives?.some(g => g.id === messages.id));
 });
 
 test("contract rules from talk-message-cut proof hold for concernOf, mayWithdraw, messageOf, standsUntil, itemsOf and examples", { tags: ["message.board", "message.for-agents", "message.shown-until"] }, () => {
@@ -247,7 +249,7 @@ test("same sending from two solo devices with two person IDs makes one message, 
   assert.equal(toAgent2.out.message, toAgent1.out.message);
 });
 
-test("createFromOrbit deduplicates one matter across two devices regardless of wording and refuses agents", async () => {
+test("createFromOrbit deduplicates one matter across two devices regardless of wording and refuses agents", { tags: ["message.from-orbit"] }, async () => {
   const world = new World(14);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");
@@ -420,7 +422,7 @@ test("messageItemCode watches live and withdrawn messages, hides redundant text,
   stop2();
 });
 
-test("said.names referencing a private note is refused, and offline concurrent createFromOrbit converges to one message", async () => {
+test("said.names referencing a private note is refused, and offline concurrent createFromOrbit converges to one message", { tags: ["message.from-orbit"] }, async () => {
   const world = new World(18);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");
@@ -507,9 +509,18 @@ test("messageItem keeps the full text and its links together in the detail centr
     messageItem,
     messageItem.parts,
     { title: "Report", from: "message:1", to: "message:1", at: "2026-12-29T10:00:00.000Z", said: "Full body text", days: "2027-01-28" },
-    new Set(["about"]),
+    new Set(["said", "about"]),
     () => false,
     "solo",
   );
   assert.deepEqual(arranged.centre, ["said", "about"]);
+  const withoutBody = arrange(
+    messageItem,
+    messageItem.parts,
+    { title: "Report", from: "message:1", to: "message:1", at: "2026-12-29T10:00:00.000Z", said: "", days: "2027-01-28" },
+    new Set(["about"]),
+    () => false,
+    "solo",
+  );
+  assert.deepEqual(withoutBody.centre, ["about"]);
 });

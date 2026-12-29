@@ -5,7 +5,7 @@ import { comments, discussionPrivacy, threads, type Comment, type CommentPassage
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
-import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import type { Asker } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
@@ -18,13 +18,12 @@ import {
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
-  canRestoreComment, creditFor, resolveIdentity,
+  canRestoreComment, commentAuthor, creditFor, resolveIdentity,
   type AuthorCredit, type IdentitySource,
 } from "../rules.ts";
 import type { Selections } from "../selections.ts";
 import { firstWords } from "../window/preview.ts";
 import type { Asks, Writes } from "../window/sending.ts";
-import { unaskedIn, type Unasked } from "../window/unasked.ts";
 import { onDevice, reasonOf, words } from "../window/words.ts";
 import type { ThreadGround, TrashReads } from "./part.ts";
 
@@ -85,7 +84,6 @@ export interface CommentEnv {
   readonly name: Live<string>;
   readonly problem: { value: Words | null; peek(): Words | null };
   readonly trashTick: { value: number; peek(): number };
-  readonly unasked: Unasked;
   say(text: Words): string;
   path(): string;
   unknown(): Words;
@@ -180,15 +178,9 @@ export function createCommentEnv(
     void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
     const fullIdentity = resolvedIdentity as (typeof resolvedIdentity & Partial<AuthorIdentity>) | undefined;
-    const reads: AuthorIdentity | undefined = resolvedIdentity?.byline ? {
-      byline: wrote => {
-        const found = resolvedIdentity.byline!(wrote);
-        const sure = "sure" in found && typeof found.sure === "string"
-          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
-          : (found.you || found.person !== null ? "known" : "open");
-        return { ...found, sure };
-      },
-      ...(resolvedIdentity.mine ? { mine: () => resolvedIdentity.mine!() } : {}),
+    const byline = commentAuthor(resolvedIdentity);
+    const reads: AuthorIdentity | undefined = byline ? {
+      ...byline,
       ...(fullIdentity?.here ? { here: () => fullIdentity.here!() } : {}),
       ...(fullIdentity?.localAgents ? { localAgents: () => fullIdentity.localAgents!() } : {}),
       ...(fullIdentity?.places ? { places: () => fullIdentity.places!() } : {}),
@@ -243,29 +235,24 @@ export function createCommentEnv(
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
   const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
-  const unasked = unaskedIn(stay, life, asker, byPerson);
 
   const typing = state(false);
   let intoBox: (() => void) | null = null;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
-    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
-    own.on(element, "click", keep, { capture: true });
-    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
-    const writes = writesOf({
-      get asker() { return asker.peek(); },
-      fileOf,
-      now: () => host.clock.now(),
-      press: () => {
-        const { event, terms } = last ?? { event: null, terms: new Map() };
-        last = null;
-        return { press: byPerson(event), terms };
-      },
-    });
+    const writes = writesOf({ fileOf, bind(field, plain) {
+      let submit = plain;
+      own.effect(() => {
+        const current = asker.value;
+        if (!current) { submit = plain; return; }
+        const scope = own.child();
+        submit = current.box.send(element, scope, { ...field, busy: () => box.state === "sending" || box.state === "asking" });
+        return () => scope.end();
+      });
+      return (text, sending) => submit(text, sending);
+    } });
     const box = fields(own).composer(element, {
       ...writes,
       asksAgents: true,
-      send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } },
       shape: "short",
       get label() { return say(hint); },
       get hint() { return say(hint); },
@@ -309,7 +296,7 @@ export function createCommentEnv(
   });
 
   return {
-    around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick, unasked,
+    around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick,
     say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
     unknown: () => both(discussionPrivacy(note.value?.path)),
     pressed: byPerson,

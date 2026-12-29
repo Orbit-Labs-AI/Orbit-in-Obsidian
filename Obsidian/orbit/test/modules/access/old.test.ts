@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { places } from "../../../src/contracts/access.ts";
-import { sha256 } from "../../../src/shared/old.ts";
+import { sha256 } from "../../../src/kernel/index.ts";
 import { setup } from "../transfer/records/work.ts";
 
 const root = "Collaboration/records/tasks-db/";

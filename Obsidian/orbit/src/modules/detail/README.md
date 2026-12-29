@@ -44,4 +44,4 @@ node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES phone
 ```
 
-The third opens the page in Chrome with the real kernel and a plain field. The last three need Obsidian Desktop and an isolated vault: the real field, also after Obsidian was killed; giving, sending back, accepting and choosing between versions; and the page on an emulated phone.
+`page.test.ts` opens the page in Chrome with the real kernel and a plain field. The `detail.app.check.ts` scenarios need Obsidian Desktop and an isolated vault: the real field, also after Obsidian was killed; giving, sending back, accepting and choosing between versions; and the page on an emulated phone.

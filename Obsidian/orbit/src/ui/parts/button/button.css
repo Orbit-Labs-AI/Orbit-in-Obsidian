@@ -1,50 +1,30 @@
 @layer orbit.parts {
   .orbit-button {
     position: relative;
-    display: inline-flex;
-    align-items: center;
     justify-content: center;
     gap: 6px;
     min-inline-size: 24px;
-    min-block-size: var(--orbit-target);
     padding: 3px 10px;
-    border-radius: var(--orbit-round);
     color: var(--orbit-here);
     font-size: var(--orbit-text);
     line-height: var(--orbit-lead);
     text-align: start;
-    cursor: pointer;
-  }
-
-  .orbit-button[data-tone="quiet"]:first-child {
-    margin-inline-start: -10px;
   }
 
   .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
     padding-inline: 16px;
-    background: var(--orbit-here);
+    --orbit-button-fill: var(--orbit-here);
+    background: var(--orbit-button-fill);
     color: var(--orbit-ground);
     font-weight: 600;
   }
 
   .orbit-button[data-tone="danger"] {
-    background: var(--orbit-crit);
+    --orbit-button-fill: var(--orbit-crit);
   }
 
   .orbit-button:is([data-tone="main"], [data-tone="danger"]):not([data-blocked]):not([aria-busy]):is(:hover, :active) {
-    background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink));
-  }
-
-  .orbit-button[data-tone="danger"]:not([data-blocked]):not([aria-busy]):is(:hover, :active) {
-    background: color-mix(in oklab, var(--orbit-crit) 86%, var(--orbit-ink));
-  }
-
-  .orbit-button:is([data-blocked], [aria-busy]) {
-    cursor: default;
-  }
-
-  .orbit-button:is([data-tone="main"], [data-tone="danger"])[data-blocked] {
-    background: var(--orbit-chosen);
+    background: color-mix(in oklab, var(--orbit-button-fill) 86%, var(--orbit-ink));
   }
 
   .orbit-button[data-slow]::after {
@@ -63,9 +43,4 @@
     from { scale: 0.12 1; }
   }
 
-  @media (hover: none) {
-    .orbit-button {
-      min-inline-size: var(--orbit-target);
-    }
-  }
 }

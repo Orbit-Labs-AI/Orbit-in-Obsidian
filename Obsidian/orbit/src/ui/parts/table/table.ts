@@ -2,22 +2,21 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Row } from "../../entries.ts";
+import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
 import { filling } from "../../filling.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing, tabbable } from "../../layers.ts";
 import { needing, TEXT_PX } from "../../needs.ts";
-import type { Line } from "../../outline.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { stem, stemming, stems } from "../../stem.ts";
 import { PATH_PX, whereabouts } from "../../whereabouts.ts";
-import { fill, inLanguage, type Language, type Words } from "../../words.ts";
+import { fill, inLanguage, type Words } from "../../words.ts";
 import { list, type ListProps } from "../list/list.ts";
 import { TITLE_LEAST, shares, titleCap } from "./widths.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 /** By which column the rows are ordered; the title is "". Its owner orders the rows. */
 export type Sort = { readonly id: string; readonly down: boolean } | null;
@@ -26,39 +25,24 @@ type Look = { readonly widths: Readonly<Record<string, number>>; readonly order:
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && typeof value.widths === "object" && "order" in value && Array.isArray(value.order);
 
 const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 18, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
-const WORDS = {
-  title: ["标题", "Title"], count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"], more: ["更多", "More"], unread: ["未读", "Unread"],
-} as const satisfies Record<string, Words>;
-
-type Doing = { readonly at: Ui<{}, {}>["at"]; readonly language: Live<Language>; heading(line: Line<Row>): Child; fold(line: Line<Row>): void; actions(line: Line<Row>): void };
-type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "belongs" | "unread" | "actions"> & { readonly facts: readonly Fact<Row>[]; readonly picks: boolean };
-type Inside = { readonly line: Line<Row>; readonly chosen: boolean | null; readonly asked: boolean; readonly how: How; readonly doing: Doing };
+const WORDS = entryWords;
 
 /** What stands in a row. It reads the language, so it is drawn again only when that or one of its properties is another. */
-function Cells({ line, chosen, asked, how, doing }: Inside) {
+function Cells({ line, chosen, asked, how, doing }: EntryCells<EntryLayout>) {
   const { at } = doing, language = doing.language.value, say = (words: Words) => inLanguage(words, language), { kind, row } = line;
   const title = (words: unknown[], extra?: Child) => createElement("div", { ...stemming(at("title"), "orbit-stem"), role: "gridcell" }, stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign }), createElement("span", at("words"), ...words as Child[]), extra);
-  if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done })))], doing.heading(line));
+  if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), groupCount(line, say))], doing.heading(line));
   if (kind === "rest") return title([say(fill(line.said ?? WORDS.rest, { count: line.count }))]);
   const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
     title(
-      [how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
+      [...entryName(row, how, say), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
       !isNothing(belongs) && createElement("span", at("belongs"), drawCell(say, belongs)),
     ),
-    how.facts.map(fact => createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, drawCell(say, fact.draw(row)))),
-    how.actions && createElement("div", { ...at("actions"), role: "gridcell" }, only && (actions.length === 1
-      ? createElement(UnfoldingAction, { icon: only.icon, label: only.label, onPress: only.onPress, tone: only.tone, pressed: only.pressed, blocked: only.blocked, words: "icon", toward: "start" })
-      : createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }))),
+    how.facts.map(fact => factCell(at, fact, drawCell(say, fact.draw(row)))),
+    how.actions && createElement("div", { ...at("actions"), role: "gridcell" },
+      only && (actions.length === 1 ? entryAction(only) : moreActions(doing, line, asked))),
   ];
-}
-function LineView({ index, away, stop, ...inside }: Inside & { readonly index: number; readonly away: number | null; readonly stop: boolean }) {
-  const { line, chosen, how, doing } = inside, row = line.kind === "row";
-  return createElement("div", {
-    ...doing.at("line", { kind: line.kind, away: away !== null, unread: row && how.unread?.(line.row) === true, done: line.quiet, chosen: chosen === true }), role: "row", tabIndex: stop ? 0 : -1, "data-id": line.id,
-    "aria-level": line.level + 1, "aria-posinset": line.position, "aria-setsize": line.of, "aria-rowindex": index + 2, "aria-expanded": line.open ?? undefined, "aria-selected": chosen ?? undefined,
-    style: { "--orbit-level": line.depth, insetBlockStart: away === null ? null : `${away}px` },
-  }, createElement(Cells, inside));
 }
 
 type DenseGiven = TableProps<Row>;
@@ -102,9 +86,9 @@ const DenseTable = component({
   const set = rowset({ life, ground, host, props: outer }, {
     guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
-  }), { rows, steps } = set;
-  const how = steady<How>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
-  const doing: Doing = { at, language: host.language, fold: set.fold, actions: set.actions, heading: set.heading };
+  }), { steps } = set;
+  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
+  const grid = entryGrid(set, at, host.language, how, Cells, false);
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });
   const name = (index: number) => head.current?.children[index] as HTMLElement | undefined;
@@ -207,12 +191,11 @@ const DenseTable = component({
 
   return () => {
     const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value;
-    const { above, below } = rows.span.value, here = steps.here(), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
-    const guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: list_.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
+    const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const names = [{ id: TITLE, name: WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }), ref: dense, style: { "--orbit-gutter": `${GUTTER_PX}px` } },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
-      guard(steps.before),
+      before,
       createElement("div", {
         ...at("view"), ref: view, role: "treegrid", "aria-labelledby": idOfUi("label"), "aria-rowcount": list_.length + 1, "aria-colcount": names.length, "aria-multiselectable": chosen ? true : undefined,
         style: { maxBlockSize: high.value ? `${high.value}px` : null, "--orbit-columns": [`calc(${width}em + var(--orbit-gutter))`, ...[...own.map(widthOf), ...actions ? [HIGH] : []].map(one => `${one}em`)].join(" ") },
@@ -225,14 +208,11 @@ const DenseTable = component({
         createElement("span", { ...at("words"), ...index > 0 ? { "data-fact": one.id } : {} }, say(one.name), sort?.value?.id === one.id && createElement(Icon, { name: sort.value.down ? "arrow-down" : "arrow-up" })),
         createElement("i", { ...at("edge"), onClick: (event: Event) => event.stopPropagation(), onDblClick: () => fit(index) }))),
         line !== null && createElement("i", { ...at("place"), key: "\nplace", style: { insetInlineStart: `calc(${line}em + var(--orbit-gutter))` } })),
-      createElement("div", { ...at("body"), ref: rows.body, role: "rowgroup" },
-        createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { blockSize: `${above}px` } }),
-        set.drawn().map(({ index, away }) => { const line = list_[index]!; return createElement(LineView, { key: line.id, line, index, away, stop: index === here, chosen: chosen && line.row !== null ? chosen.value.has(line.id) : null, asked: set.asked.value === line.id, how: how.value, doing }); }),
-        createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } }), props.moves && createElement("i", { class: "orbit-stems-tail", "aria-hidden": "true" })),
+      body,
       !list_.length && createElement("div", at("empty"), drawCell(say, empty)),
       held.value > 0 && createElement("i", { ...at("fill"), key: "\nheld", "aria-hidden": "true", style: { inlineSize: `${held.value}px` } })),
       createElement("div", { ...at("path"), style: { insetBlockStart: `${head.current?.offsetHeight ?? 0}px` } }, whereabouts(set, props.name, say)),
-      guard(steps.after), set.notice());
+      after, set.notice());
   };
 });
 

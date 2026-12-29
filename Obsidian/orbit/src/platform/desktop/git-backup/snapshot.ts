@@ -1,3 +1,4 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { readLine } from "../../../kernel/store/act.ts";
@@ -98,7 +99,7 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
     }
     const allowed = paths.filter(path => !held.has(path)).sort();
     const receiptsOnly = async (path: string, bytes: Uint8Array) => {
-      if (!path.startsWith("Orbit/log/") || !path.endsWith(".jsonl")) return false;
+      if (!path.startsWith(logFolder) || !path.endsWith(".jsonl")) return false;
       const next = otherChanges(bytes);
       if (!next?.receipts) return false;
       const oid = tracked.get(path);

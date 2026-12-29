@@ -13,7 +13,7 @@ const troubles = {
   unguarded: ["stopped", { zh: "这个版本还不能检查哪些文件可以离开这台设备，所以不用 Git 同步", en: "This version can't check yet what may leave this device, so Git doesn't carry the vault" }],
   "name-clash": ["stopped", { zh: "远端有两个名称在这台设备上会指向同一文件。请查看未同步的文件，改名后再试", en: "Two names on the server refer to the same file on this device. Check the held files and rename one before retrying" }],
   "unread-log": ["paused", { zh: "Orbit 有收到的记录还没能写入或读取。本轮没有发出任何文件，以免沿用旧的共享规则", en: "An incoming Orbit record could not be saved or read. Nothing was sent under the old sharing rules" }],
-  policy: ["paused", { zh: "同步保护规则已变化，Orbit 将按新规则重新检查", en: "Sync protection changed. Orbit will check the files again" }],
+  policy: ["paused", { zh: "同步保护规则已修改，Orbit 将按新规则重新检查", en: "Sync protection changed. Orbit will check the files again" }],
   plugins: ["stopped", { zh: "无法读取已启用的社区插件列表，请先在 Obsidian 中检查", en: "The enabled plugin list is unreadable. Check it in Obsidian before syncing" }],
   unfinished: ["stopped", { zh: "Git 操作尚未完成，请先完成操作或解决冲突", en: "Finish the Git operation or resolve its conflicts before syncing" }],
   conversion: ["stopped", { zh: "这个仓库自动转换换行符，Orbit 无法确认要共享的原始字节", en: "Git converts line endings here. Orbit cannot verify the exact bytes to share" }],
@@ -48,7 +48,7 @@ const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
   rejected: ["working", { zh: "别人正在频繁推送，Orbit 会稍后重试", en: "Others are pushing right now; Orbit tries again shortly" }],
   locked: troubles.locked,
   "no-space": ["failed", { zh: "磁盘空间不足", en: "The disk is full" }],
-  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账户，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
+  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账号，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
   damaged: ["failed", { zh: "这个 Git 仓库有损坏或缺少的对象", en: "This Git repository has damaged or missing objects" }],
 };
 

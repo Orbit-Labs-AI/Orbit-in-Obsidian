@@ -1,6 +1,6 @@
 import type { OldFile, OldSource } from "../contracts/old-records.ts";
 import { login } from "./old-discussion.ts";
-import { compare, plain, sha256, timeOf, type Remark } from "./old.ts";
+import { compare, plain, timeOf, type Remark } from "./old.ts";
 
 export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl$/i;
 
@@ -10,7 +10,7 @@ export interface DocumentLine {
   note: string; op: string; actor: string; patch: Record<string, unknown>;
 }
 
-export function *oldDocuments(files: OldFile[], source: OldSource, remarks: Remark[], unread: Remark["says"]) {
+export function *oldDocuments(files: OldFile[], source: OldSource, remarks: Remark[], unread: Remark["says"], sha256: (text: string) => string) {
   const entries = new Map<string, DocumentLine>(), docs = new Map<string, DocumentLine[]>();
   for (const { path, text } of files) for (const [line, words] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
     yield;
