@@ -155,10 +155,11 @@ export function assertVaultPath(path: string, options: VaultPathOptions = {}): s
   return clean;
 }
 
-export function physicalVaultCheck(raw: unknown, configDir: string, desktop = false) {
+export function physicalVaultCheck(raw: unknown, configDir: string, desktop?: boolean) {
   const adapter = raw as { getBasePath?: () => unknown } | undefined;
+  const local = desktop ?? (typeof adapter?.getBasePath === "function");
   return async (clean: string) => {
-    if (!desktop && typeof adapter?.getBasePath !== "function") return;
+    if (!local) return;
     const base = adapter?.getBasePath?.();
     if (typeof base !== "string" || !base) throw new Refusal("forbidden", {
       en: "Cannot verify vault path boundaries without a base path.",
