@@ -8,6 +8,7 @@ export interface Maintainers {
   maintained(wrote: Stamp): boolean | null;
   /** Whom to ask where nobody else is in charge. */
   people(): readonly string[];
+  administrator(): string | null;
   watch(changed: () => void): () => void;
 }
 export const maintainers = point<Record<string, never>, Maintainers>({
