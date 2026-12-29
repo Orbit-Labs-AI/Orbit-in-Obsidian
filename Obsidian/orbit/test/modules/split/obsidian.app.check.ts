@@ -95,17 +95,19 @@ if (scenario === "legacy") {
     await pastFirstPage(hand);
     if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
     for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
-      await size(width, height);
       await hand.run(() => (window as any).app.workspace.leftSplit.collapse());
       await settle();
+      await size(width, height);
+      await hand.until("new viewport", width => screen.width === width, width);
+      await new Promise(done => setTimeout(done, 600));
       await hand.run(async () => {
         const { workspace } = (window as any).app;
         await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
-        workspace.leftSplit.expand();
+        if (workspace.leftSplit.collapsed) workspace.leftSplit.expand();
       });
       await sidebar();
-      await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
       await settle();
+      await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
       const fit = await hand.run(() => {
         const list = document.querySelector<HTMLElement>(".orbit-split")!;
         const box = list.getBoundingClientRect();
