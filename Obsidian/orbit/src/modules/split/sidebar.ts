@@ -133,12 +133,12 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         previous = signature;
         changes.clear();
         const resolved = engine.resolve(context), vis = engine.visibility(context, resolved);
-        const panes = resolved.visible.filter(p => mode !== "lists" || p.id === resolved.catchAllId || p.id === resolved.agentPaneId);
+        const panes = resolved.visible;
         const ids = panes.map(p => p.id);
         const next = membership(ids, ({ path, children }) => {
           const folder = !!children, section = classifier.sectionOf(path, folder), kind = folder ? null : classifier.kindOf(path);
           if (!folder) classifier.forgetPath(path);
-          const id = mode === "lists" ? (section === "agent" && resolved.agentPaneId || resolved.catchAllId) : resolved.paneFor(path, section, folder);
+          const id = resolved.paneFor(path, section, folder);
           return visibilityOf(path, folder, section, kind, id, vis).visible ? id : null;
         });
         if (!await next.scan(source.root, breathe) || ended) return;

@@ -7,7 +7,7 @@ import {
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
   type SplitHostAdapter,
 } from "../../../src/contracts/split.ts";
-import { contract, files, filesChanged, implement, offer, Orbit, undo, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, filesChanged, implement, offer, Orbit, undo, updateSettings, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
 import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -409,6 +409,21 @@ test("legacy startup, edits and deletion replace only legacy rules and never rew
   assert.equal((await inspect("Notes/plan.md")).section, "human");
   assert.equal((await inspect("Notes/plan.md")).kind, null);
   assert.equal((await inspect("Mine/me.md")).section, "agent");
+});
+
+test("two lists put pinned notes in Files and restoring panes keeps the assignment", { tags: ["split.three-panes", "split.sections"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const call = orbit.me.call;
+  const owner = async () => (await world.finish(call(inspectPath, { path: "Notes/plan.md" }))).out.pane;
+  const ids = async () => (await world.finish(call(listPanes, {}))).out.panes.map(({ pane }) => pane.id);
+  await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] }));
+  assert.equal(await owner(), "upper");
+  await world.finish(call(updateSettings, { for: "device", set: { "split.layout": "lists" } }));
+  assert.deepEqual(await ids(), ["middle", "agent"]);
+  assert.equal(await owner(), "middle");
+  await world.finish(call(updateSettings, { for: "device", set: { "split.layout": "panes" } }));
+  assert.deepEqual(await ids(), ["upper", "middle", "agent"]);
+  assert.equal(await owner(), "upper");
 });
 
 test("one divider gesture preserves all folds and writes both sizes together", { tags: ["split.keyboard-resize", "split.collapse-panes"] }, async () => {

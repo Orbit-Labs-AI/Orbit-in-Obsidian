@@ -116,7 +116,7 @@ export class SplitEngine {
   resolve(look: Look): ResolvedPanes {
     const configured = this.readConfiguredPanes(look);
     const state = this.readDeviceState(look);
-    return resolvePanes(configured, state.localHidden, { agentAvailable: true });
+    return resolvePanes(configured, state.localHidden, { twoLists: this.context.setting(settingLayout) === "lists" });
   }
 
   hiddenRules(look: Look) {

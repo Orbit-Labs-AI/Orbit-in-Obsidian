@@ -34,7 +34,7 @@ export interface ResolvedPanes {
 export function resolvePanes(
   configured: readonly PaneConfig[],
   localHidden: Readonly<Record<string, boolean>> = {},
-  options: { readonly agentAvailable?: boolean } = {},
+  options: { readonly agentAvailable?: boolean; readonly twoLists?: boolean } = {},
 ): ResolvedPanes {
   const agent = options.agentAvailable ?? true;
   const compare = (a: PaneConfig, b: PaneConfig) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -49,8 +49,9 @@ export function resolvePanes(
     visible.sort(compare);
   }
   const agentPaneId = visible.find(p => !human(p))?.id ?? null;
+  const shown = options.twoLists ? visible.filter(p => p.id === catchAll.id || p.id === agentPaneId) : visible;
   const owners = { human: new Map<string, PaneId>(), agent: new Map<string, PaneId>() };
-  for (const pane of visible) {
+  for (const pane of shown) {
     const section = owners[pane.section];
     for (const folder of pane.folders) {
       const top = folder.path.split("/", 1)[0]!.toLowerCase();
@@ -58,7 +59,7 @@ export function resolvePanes(
     }
   }
   return {
-    all, visible, catchAllId: catchAll.id, forcedVisible: marked ? null : catchAll.id,
+    all, visible: shown, catchAllId: catchAll.id, forcedVisible: marked ? null : catchAll.id,
     hasAgentPane: agentPaneId !== null, agentPaneId,
     paneFor(path, section, folder = false) {
       const slash = path.indexOf("/");
