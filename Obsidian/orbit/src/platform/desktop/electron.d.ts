@@ -35,7 +35,8 @@ declare module "electron" {
       showOpenDialog(browserWindow: unknown, options: Record<string, unknown>): Promise<ElectronOpenDialogResult>;
     };
   }
-  export interface ElectronShell { openPath(targetPath: string): Promise<string> | void; }
+  export interface ElectronShell {
+    openExternal(url: string): Promise<void>; openPath(targetPath: string): Promise<string> | void; }
   export const ipcRenderer: ElectronIpcRenderer;
   export const shell: ElectronShell;
   export const remote: ElectronRemote | undefined;

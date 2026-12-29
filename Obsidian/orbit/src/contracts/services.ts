@@ -1,3 +1,4 @@
+import type { HostDevice } from "./platform.ts";
 import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export interface NetRequest {
@@ -11,7 +12,7 @@ export interface NetRequest {
 
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body"> {
-  readonly body?: string | Uint8Array | (() => string);
+  readonly body?: string | Uint8Array | (() => string | undefined);
 }
 
 export interface NetResponse {
@@ -98,7 +99,9 @@ export interface ProcessOpenCommand {
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
+  closeInput?(): Promise<void>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
@@ -126,8 +129,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
   zh: "此设备不支持后台工作线程。",
 }, "named", ["start"]);
 
-export interface Surroundings {
-  readonly form: "computer" | "tablet" | "phone";
+export interface Surroundings extends HostDevice {
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -154,6 +156,7 @@ export interface PageChange {
 }
 
 export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
+
 export const themeFiles = ["theme.css", "manifest.json"] as const;
 export type ThemeFile = typeof themeFiles[number];
 
@@ -199,6 +202,35 @@ export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
   en: "Clipboard access is not available on this device.",
   zh: "此设备不支持写入剪贴板。",
 }, "named");
+
+export type BannerState = "allowed" | "undecided" | "blocked";
+
+export interface Banner {
+  readonly title: string;
+  readonly body: string;
+  /** A newer one with the same tag takes the place of the older one. */
+  readonly tag: string;
+  /** Somebody pressed it. A window of this vault is in front by then. */
+  pressed(): void;
+}
+
+export interface Banners {
+  readonly os: "mac" | "windows" | "linux";
+  changed?(tell: () => void, signal: AbortSignal): void;
+  readonly state: BannerState;
+  /** A window of this vault has the keyboard, so what Orbit says in it is seen. */
+  readonly inFront: boolean;
+  ask(): Promise<BannerState>;
+  /** True once the system has taken it, which does not say that anybody saw it. It is closed when the signal ends. */
+  show(banner: Banner, signal: AbortSignal): Promise<boolean>;
+  /** Opens the page of the system where Obsidian is allowed to send notifications. Not there on systems without such a page. */
+  openSettings?(): Promise<void>;
+}
+
+export const banners: Service<Banners> = service<Banners>("banners", {
+  en: "This device has no banners of the system. Orbit tells you inside Obsidian instead.",
+  zh: "这台设备没有系统横幅，Orbit 会在 Obsidian 里告诉你。",
+}, ["notify"]);
 
 export interface SaveAs {
   save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;

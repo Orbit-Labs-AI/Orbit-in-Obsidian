@@ -158,6 +158,7 @@ export class Gate {
   #next = 0;
   #deciding: Caller | undefined;
   #sightDepth = 0;
+  #judging: Home | undefined;
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
   readonly #creations = new Map<string, number>();
@@ -328,13 +329,15 @@ export class Gate {
   #sight(home: Home, by: By, of: Collection<any>, id: string, sharedAnswer?: Rec<any>): boolean {
     if (this.#sightDepth >= 4) return false;
     this.#sightDepth++;
+    const previous = this.#judging;
+    this.#judging = home;
     try {
       if (!home.living?.guard) return !!home.living?.may;
       const result: unknown = home.living.guard.sees(by, of, id, sharedAnswer);
-      if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
+      if (result instanceof Promise) void result.catch(() => this.#report(home.id, new Error("A visibility rule must answer synchronously")));
       return result === true;
-    } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, error); return false; }
-    finally { this.#sightDepth--; }
+    } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, new Error("A visibility rule failed")); return false; }
+    finally { this.#judging = previous; this.#sightDepth--; }
   }
 
   answer(place: Opening["answer"]): Pick<AgentRun, "shared" | "reads" | "omitted"> {
@@ -388,10 +391,12 @@ export class Gate {
     return { observe, follow, newest };
   }
 
-  look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal"): Look & Archive {
+  look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
     const { lookUp, archive } = this.#store;
     const allowed = (of: AnyCollection, id: string) => {
-      if (signal.aborted || observe?.(of.id, id) === false) return false;
+      if (signal.aborted) return false;
+      if (source && source === this.#judging) return this.#store.visible(by, id);
+      if (observe?.(of.id, id) === false) return false;
       return source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id);
     };
     return {
@@ -903,7 +908,8 @@ export class Gate {
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
-      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved);
+      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
+      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };

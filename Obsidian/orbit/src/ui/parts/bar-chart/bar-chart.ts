@@ -1,8 +1,8 @@
 import { createElement } from "preact";
 import { ChartCursor } from "../../chart-cursor.ts";
+import { binDateBars, type BarItem } from "../../chart-dates.ts";
 import { chartFrame } from "../../chart-frame.ts";
 import {
-  binDateBars,
   clamp,
   formatTicks,
   formatValue,
@@ -20,23 +20,7 @@ import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 
-export type BarPart = {
-  readonly id: string;
-  readonly name: Words;
-  readonly value: number;
-  readonly tone?: ChartTone;
-};
-
-export type BarItem = {
-  readonly id: string;
-  readonly label: Words;
-  readonly short?: Words;
-  readonly value: number;
-  readonly share?: number;
-  readonly tone?: ChartTone;
-  readonly parts?: readonly BarPart[];
-  readonly date?: string;
-};
+export type { BarItem, BarPart } from "../../chart-dates.ts";
 
 const PAD_RIGHT = 12;
 const WORDS = {

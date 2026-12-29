@@ -67,9 +67,11 @@ export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, c
     includeHidden = false,
   ) => ({
     checkUndo,
-    async look(input: I, eye: Eye): Promise<Destination | null> {
-      const row = eye.get(threads, input.thread);
-      return row ? check(destinationOf(row), eye, row) : null;
+    ...change === "visibility" && current ? {} : {
+      async look(input: I, eye: Eye): Promise<Destination | null> {
+        const row = eye.get(threads, input.thread);
+        return row ? check(destinationOf(row), eye, row) : null;
+      },
     },
     do(tx: Tx, input: I, plan: Destination | null): O {
       const live = includeHidden ? tx.get(threads, input.thread) : visibleThread(tx, input.thread);
@@ -77,7 +79,11 @@ export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, c
         onMissing?.(tx, input);
         throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
       }
-      verify(plan, destinationOf(live), tx.visible, live);
+      const on = destinationOf(live);
+      if (change === "visibility" && current) {
+        checkedTask(on, tx.visible);
+        if (!matchesScope(current(on, change, tx.visible), live, change)) refused();
+      } else verify(plan, on, tx.visible, live);
       return work(tx, input, live);
     },
   });

@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -435,4 +436,4 @@ async function runCli() {
   }
 }
 
-if (import.meta.main) void runCli();
+if (isEntryPoint(import.meta)) void runCli();

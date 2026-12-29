@@ -5,6 +5,7 @@ import {
   type StoreInspection,
 } from "../../contracts/store.ts";
 import { implement, type Line, type Lines } from "../../kernel/index.ts";
+import { storeState } from "./logs-source.ts";
 import { ensureReadmeFile } from "./readme.ts";
 import {
   buildStoreCatalog,
@@ -79,6 +80,7 @@ export default implement(storeModule, context => {
     },
     gives: {
       "store.state": drawStoreState(inspection, solo),
+      "store.state-source": storeState(inspection, solo),
       "store.diagnostics": async (screen, stay) => {
         (await import("./screen.ts")).showStoreDiagnostics(screen, stay);
       },

@@ -111,6 +111,8 @@ export const seen = collection({
   fields: {
     step: maybe(step),
     checked: maybe(version),
+    basis: maybe(sum),
+    span: maybe(span),
     is: maybe(one(["here", "rewritten", "unsure", "gone"])),
     ended: maybe(shape({ last: version, lost: version })),
   },
@@ -154,6 +156,7 @@ export interface Target {
 }
 
 export interface EditStep {
+  readonly origin?: "editor" | "disk";
   mapPos(at: number, side?: number): number;
   readonly invertedDesc: EditStep;
 }
@@ -167,8 +170,8 @@ export const notSelected = {
 } as const satisfies Record<string, Name>;
 
 const privateNote: Name = {
-  zh: "私密笔记暂时不能记下原文，以免内容离开这台设备",
-  en: "Private notes can’t keep passages yet, so that nothing leaves this device",
+  zh: "无法确认笔记的共享范围，未保存原文位置",
+  en: "The passage was not saved because the note’s sharing scope could not be verified.",
 };
 
 const exampleEvidence: Evidence = {
@@ -339,6 +342,9 @@ export const moveAnchor = operation({
 
 const notSeen: Name = { zh: "这台设备没有看到这处修改", en: "This device didn't see that edit" };
 
+const batch = shape({ anchors: list(anchorKey, 20_000) });
+const exampleBatch = { input: { anchors: ["anchor:k7m2q9xd4p" as AnchorKey] } };
+
 export const setSeen = operation({
   id: "anchor.set-seen",
   feature: "anchor.restart",
@@ -347,10 +353,10 @@ export const setSeen = operation({
   agent: "may",
   name: { zh: "记住本机找到的位置", en: "Remember the places found here" },
   what: { zh: "由 Orbit 自己调用，只留在本机。", en: "Called by Orbit itself; stays on this device." },
-  input: shape({ anchor: anchorKey }),
-  writes: [writes(seen, { create: true, fields: ["step", "checked", "is", "ended"] })],
+  input: batch,
+  writes: [writes(seen, { create: true, fields: ["step", "checked", "basis", "span", "is", "ended"] })],
   refuses: { "not-seen": notSeen },
-  example: { input: { anchor: "anchor:k7m2q9xd4p" } },
+  example: exampleBatch,
 });
 
 export const setStep = operation({
@@ -363,11 +369,11 @@ export const setStep = operation({
     zh: "由 Orbit 自己调用：本机看着文字修改，其他设备无法自行找到时才写。",
     en: "Called by Orbit itself, only when this device saw the edits and others couldn't find the place by themselves.",
   },
-  input: shape({ anchor: anchorKey }),
+  input: batch,
   writes: [writes(passages, { fields: ["step"] })],
   refuses: { "not-seen": notSeen, private: privateNote },
   says: (_, language) => (language === "zh" ? "更新原文的位置" : "Update where the passage stands"),
-  example: { input: { anchor: "anchor:k7m2q9xd4p" } },
+  example: exampleBatch,
 });
 
 export interface Shown {
