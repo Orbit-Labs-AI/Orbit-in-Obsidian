@@ -562,7 +562,7 @@ test("asks detail/blank.ts:9: uncertain Blank.became checks store automatically 
   stop();
 });
 
-test("detail.place: detail.open-note shows the exact place, tells a gone place without counting it seen, and refuses a missing note", { tags: ["detail.place"] }, async () => {
+test("detail.place: detail.open-note passes line, block and words to the notes service, reports a gone place as note-only, and refuses a missing note", { tags: ["detail.place"] }, async () => {
   const world = new World(21);
   const vdev = new VaultDevice(world, baseModules, "ada");
   vdev.vault.seed("Notes/Place.md", "# Place\nFirst line\n^blk1\n");
@@ -583,10 +583,12 @@ test("detail.place: detail.open-note shows the exact place, tells a gone place w
   stop();
 });
 
-test("detail.open-mode: open-notes is a device setting with known, current and new, and beside asks for a new tab", { tags: ["detail.open-mode"] }, async () => {
+// Tab dispatch for known, current and new is asserted in beside.app.check.ts:102 ("the note opens in the tab that shows it, in the current one or in a new one, as chosen"); this case checks the device values, old openIn remap and the modifier path.
+test("detail.open-mode: open-notes offers known, current and new device values, remaps old openIn, and beside requests a fresh tab", { tags: ["detail.open-mode"] }, async () => {
   strictEqual(openNotes.id, "detail.open-notes");
   strictEqual(openNotes.for, "device");
   strictEqual(openNotes.normal, "known");
+  deepStrictEqual(Object.keys((openNotes.type as unknown as { readonly options: object }).options), ["known", "current", "new"]);
   deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
   const world = new World(23);
   const vdev = new VaultDevice(world, baseModules, "ada");
