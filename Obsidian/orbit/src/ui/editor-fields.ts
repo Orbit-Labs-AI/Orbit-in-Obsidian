@@ -82,10 +82,11 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en", cal
             }),
         }
       : {}),
+    ...(code.going ? { going: now => code.going!(now) } : {}),
     ...(code.onPicks ? { onPicks: update => calls.run(id, "onPicks", () => code.onPicks!(update)) } : {}),
     ...(code.waiting ? { waiting: query => code.waiting!(query) } : {}),
     ...(code.act ? { act: run => code.act!(run) } : {}),
-    ...(code.strip ? { strip: (picks, line, change) => calls.run(id, "strip", () => code.strip!(picks, line, change)) } : {}),
+    ...(code.strip ? { strip: (picks, line, change, now) => calls.run(id, "strip", () => code.strip!(picks, line, change, now)) } : {}),
     ...(code.before ? { before: (asked, signal) => code.before!(asked, signal) } : {}),
     ...(code.sent ? { sent: (asked, made) => code.sent!(asked, made) } : {}),
   };

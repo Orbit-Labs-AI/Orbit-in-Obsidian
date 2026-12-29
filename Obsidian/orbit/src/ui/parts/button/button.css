@@ -46,7 +46,7 @@
     cursor: default;
   }
 
-  .orbit-button[data-blocked] {
+  .orbit-button[data-blocked]:is(*, :hover) {
     background: var(--orbit-near);
     color: var(--orbit-soft);
   }

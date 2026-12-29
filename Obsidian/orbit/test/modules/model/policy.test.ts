@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createModelCapabilityAdapter } from "../../../src/modules/model/index.ts";
+import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
 import { createTestHost } from "./fixtures.ts";
 
 test("distinguishes supported flow, unavailable sign-in and unverified provider on desktop", () => {
