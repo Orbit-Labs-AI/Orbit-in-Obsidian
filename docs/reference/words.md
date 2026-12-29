@@ -203,6 +203,7 @@ Shared glossary from `Obsidian/orbit/registry/words.jsonl`.
 | `reaction` | Reaction | 回应 | An emoji under a comment or message, in place of a reply. | 表态 | All |
 | `reading-view` | Reading view | 阅读视图 | Obsidian's way of showing a note without editing it. | — | All |
 | `ready` | Ready | 可开始 | Said of an open task whose prerequisites are all finished and whose start day has come. | — | All |
+| `rearrange` | Rearrange | 重组 | Moving blocks to another note, splitting a note at its headings and joining notes, with one way back. | — | All |
 | `reason` | Reason | 理由 | Why someone voted, decided, canceled or sent a task back. | — | All |
 | `recent-search` | Recent search | 最近的搜索 | One of the last searches on this device, offered while the field is empty. | — | All |
 | `recipient` | Recipient | 收件人 | Whom a message or request goes to. | — | All |

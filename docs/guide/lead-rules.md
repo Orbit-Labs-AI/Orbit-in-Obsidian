@@ -2,7 +2,7 @@
 
 English | [简体中文](lead-rules.zh-CN.md)
 
-This page covers the sync protections and deletion safeguards that Orbit enforces for a team today.
+Use folder rules to say who may edit a note. To keep a path protected even when folder rules only give reminders, add it to **Protected paths** in team settings.
 
 ## Say who looks after a folder
 
@@ -22,6 +22,8 @@ In Git sync on a computer, **Sort Git-ignored files** is on by default: during s
 
 Under **Protection rules and signing** in team settings, a verified maintainer can configure **Protected paths**, **Restrict top-level folders to maintainers**, and the optional **Check protection before Git commits** hook. Only the single verified **Super administrator** can open **Hand over maintainers** to add or remove maintainers or **Transfer authority**.
 
+Team members can [archive, delete and restore files](files.md) where the rules allow it. Orbit checks permission to remove a file for archiving or deletion and to create it where it will be restored. If Orbit cannot check the team’s rules, it stops before moving the files.
+
 Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
 ## Show the rules in a note
@@ -34,6 +36,6 @@ A maintainer can review incoming Git commits that cross the current edit rules, 
 
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.
 
-Protected paths and top-level folder rules are currently enforced only during Git transfers through Orbit (and optionally by the Git pre-commit hook). Obsidian's editor does not lock protected notes read-only yet, and these checks cannot stop someone sending a file with another Git program.
+If the path is protected against a member’s edits, the note opens read-only for that member in Obsidian, including its title and properties. Orbit cannot prevent someone with access to the files from changing them outside Obsidian or sending them with another Git program.
 
 Before replacing a file or merging incoming changes, Orbit keeps the previous version on this device for 30 days (up to 512 MiB or 20,000 versions); if that space is full, Orbit refuses to replace the file rather than overwriting it without a backup. These kept versions never sync; close the note and restore a kept version from this device when needed.
