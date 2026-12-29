@@ -76,12 +76,12 @@ export const oldFields = Object.keys(rules) as readonly OldField[];
 const known = new Set<string>([...oldFields, "version", "id"]);
 
 export const says = {
-  value: { zh: "这个字段的值无法识别，任务已保留，原值附在这里。", en: "The value of this field can't be understood. The task is kept, and the value stands here as it was." },
-  status: { zh: "旧状态无法识别，任务先放在“待规划”，请重新选择。", en: "The old status can't be understood. The task waits in Backlog; choose its status." },
-  permission: { zh: "旧权限无法识别，任务先只允许提出人修改，请重新选择。", en: "The old permission can't be understood. For now only the person who asked may change the task; choose again." },
-  unknown: { zh: "Orbit 不认识这个字段，原值附在这里。", en: "Orbit doesn't know this field. It stands here as it was." },
-  title: { zh: "标题超过 300 字，已截短，完整标题附在这里。", en: "The title was longer than 300 characters, so it was shortened. The whole title stands here." },
-  untitled: { zh: "任务没有可读的标题，暂时显示为“?”。", en: "The task has no title that can be read, so it is shown as “?” for now." },
+  value: { zh: "这个字段的值无法识别，任务已保留，原值附在这里。", en: "This field value could not be recognized. The task is kept with its original value preserved here." },
+  status: { zh: "旧状态无法识别，任务先放在“待规划”，请重新选择。", en: "The old status could not be recognized. The task is placed in Backlog for now; choose its status again." },
+  permission: { zh: "旧权限无法识别，任务先只允许提出人修改，请重新选择。", en: "The old permission could not be recognized. For now only the person who asked may edit the task; choose it again." },
+  unknown: { zh: "Orbit 无法识别这个字段，原值附在这里。", en: "Orbit does not recognize this field. The original value is preserved here." },
+  title: { zh: "标题超过 300 字，已截短，完整标题附在这里。", en: "The title exceeded 300 characters and was shortened. The full title is preserved here." },
+  untitled: { zh: "任务没有可读的标题，暂时显示为“?”。", en: "This task has no readable title and is shown as “?” for now." },
 } as const;
 
 type About = Pick<Remark, "path" | "line" | "endLine" | "id">;
