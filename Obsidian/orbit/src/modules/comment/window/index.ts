@@ -8,7 +8,8 @@ import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
-import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
+import type { ItemTalk } from "../../../contracts/comment.ts";
+import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
@@ -17,7 +18,7 @@ import {
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
-  canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
+  canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf,
   type IdentitySource,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
@@ -70,7 +71,7 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, identity, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { host, fields, about, same, device, privacy: filePrivacy, trash, identity, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
   { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
@@ -119,18 +120,21 @@ function windowOf(
     return () => { ended = true; };
   });
 
-  const taskKey = derived(() => on.value?.startsWith("task:") ? on.value as TaskKey : null);
-  const taskRow = state<Task | undefined>(undefined);
+  const item = state<ItemTalk | null>(null);
   life.effect(() => {
-    const key = taskKey.value;
-    if (!key) { taskRow.value = undefined; return; }
-    taskRow.value = stay.get(tasks, key);
-    return stay.live(tasks, { where: (row: Task) => row.key === key }, rows => { taskRow.value = rows[0]; });
+    const key = on.value;
+    item.value = null;
+    if (key && isItem(key)) return watchItem(stay, key, talk => { item.value = talk; });
   });
-  const barrier = derived(() => {
-    const key = taskKey.value;
-    return key ? taskBarrier(stay.workspace, key, taskRow.value) : null;
+  const barrier = derived(() => item.value && barrierOf(item.value));
+  const itemTitle = derived(() => {
+    const key = on.value;
+    if (!key || !item.value || !("private" in item.value)) return "";
+    const title = stay.nameOf(key);
+    return title === key ? "" : title;
   });
+  const privacy: CurrentPrivacy = (key, change) => !isItem(key) ? filePrivacy(key, change)
+    : item.value && key === on.value ? itemScope(item.value) : "unknown";
   const readOnly = () => Boolean(barrier.value);
   const identityNow = state<IdentityReads | undefined>(undefined);
   const identityTick = state(0);
@@ -152,7 +156,7 @@ function windowOf(
     return parent && row.$.private === parent.$.private && canWrite(parent, "visibility") && canRestoreComment(row, stay.by, credit.value);
   };
   const note = derived(() => on.value && about(on.value));
-  const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
+  const name = derived(() => note.value?.name ?? itemTitle.value);
   title(derived(() => name.value ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: name.value }) : words.bare));
 
   let pressed = false;
@@ -458,8 +462,8 @@ function windowOf(
     const at = thread === wanted ? input.comment : null;
     const backLabel = input.embedded
       ? words.taskBack
-      : taskKey.value
-        ? (taskRow.value?.title ? fill(words.taskBackNamed, { name: taskRow.value.title }) : words.taskBackGeneric)
+      : item.value
+        ? (itemTitle.value ? fill(words.taskBackNamed, { name: itemTitle.value }) : words.taskBackGeneric)
         : words.back;
     const back = on.value && h(Button, { key: "back", icon: "arrow-left", label: backLabel, onPress: () => show(null) });
     if (!row || (!view.visible.length && !view.deleted.length)) {
@@ -519,7 +523,7 @@ function windowOf(
   };
   return () => [
     barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(barrier.value) }),
-    shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value),
+    item.value?.is === "missing" ? null : shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value),
   ];
 }
 

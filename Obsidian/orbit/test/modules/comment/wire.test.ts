@@ -57,11 +57,11 @@ import {
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
-import { createTask, deleteTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
+import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { give, resolveConflict } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { taskModules } from "../task/fixture.ts";
-import { readThread, taskBarrier } from "../../../src/modules/comment/rules.ts";
+import { readThread } from "../../../src/modules/comment/rules.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
@@ -816,6 +816,7 @@ test("a person and an agent discuss shared tasks alone and in a team, but not af
     assert.equal((await world.finish(device.orbit.me.text(drafts, draft, "text"))).text, send.text);
     await h.reopenIn({ kind: "solo", name: "" });
     const back = device.orbit.me;
+    await world.finish(device.orbit.part("task").start());
     await world.finish(back.call(deleteTask, { tasks: [item] }, { expect: back.get(tasks, item)!.$.revision }));
     await assert.rejects(world.finish(back.call(createComment, send)), { code: "deleted" });
     await assert.rejects(world.finish(back.call(replyTo, reply)), { code: "deleted" });
@@ -1066,7 +1067,7 @@ test("wired comment delete and restore respect solo trash, restart, team privacy
   }
 });
 
-test("deleteComment, restoreComment, and restoreThread re-check checkedTask inside do() when the task is deleted between look() and do()", {
+test("deleteComment, restoreComment, and restoreThread re-check the owner inside do() when the task is deleted between look() and do()", {
   tags: ["comment.delete", "comment.in-item"],
 }, async () => {
   for (const which of ["deleteComment", "restoreComment", "restoreThread"] as const) {
@@ -1076,25 +1077,22 @@ test("deleteComment, restoreComment, and restoreThread re-check checkedTask insi
     const commentMod: Module = {
       of: commentModule,
       load: async () => ({
-        default: createCommentModule({
-          privacy: async (target, eye) => {
-            if (target.startsWith("task:")) {
-              const reason = taskBarrier(device.orbit.me.workspace, target as TaskKey, eye.get(tasks, target as TaskKey));
-              if (reason) throw new Refusal("private", reason);
+        default: async (context, caller) => {
+          const handlers = await createCommentModule()(context, caller);
+          const action = handlers.operations?.[which];
+          if (!action || typeof action === "function" || !action.look) throw new Error("Expected a checked write");
+          const look = action.look.bind(action);
+          return { ...handlers, operations: { ...handlers.operations, [which]: {
+            ...action,
+            async look(...args: Parameters<typeof look>) {
+              const plan = await look(...args);
               const hook = intercept;
-              if (hook) {
-                intercept = null;
-                await hook();
-              }
-              return "shared" as const;
-            }
-            return "shared" as const;
-          },
-          checkTask: (key, look) => {
-            const reason = taskBarrier(device.orbit.me.workspace, key, look.get(tasks, key));
-            if (reason) throw new Refusal("private", reason);
-          },
-        }),
+              intercept = null;
+              await hook?.();
+              return plan;
+            },
+          } } };
+        },
       }),
     };
     device = new Device(world, [...taskModules, commentMod], "me");
@@ -1133,7 +1131,7 @@ test("deleteComment, restoreComment, and restoreThread re-check checkedTask insi
 
       await assert.rejects(
         () => world.finish(runOp()),
-        (err: unknown) => err instanceof Refusal && err.code === "private" && /deleted or is unavailable/.test(err.message),
+        (err: unknown) => err instanceof Refusal && err.code === "deleted",
         which + " must refuse in do() after task deletion between look() and do()",
       );
       await world.run();

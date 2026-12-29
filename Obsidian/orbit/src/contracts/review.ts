@@ -1,4 +1,4 @@
-import { comments, threads } from "./comment.ts";
+import { comments, itemRules, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
@@ -543,6 +543,7 @@ export const reviewModule = contract({
   operations: { approveReview, checkReview, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
   gives: [
+    give(itemRules, { id: "review.talk", feature: "comment.in-item", data: { kind: "review" } }),
     command(approveReview, { needs: "note", icon: "check-circle" }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),

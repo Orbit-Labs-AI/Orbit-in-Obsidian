@@ -1,8 +1,8 @@
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { answering, answers, placeAnswer, viewAnswer, type Answering, type Draft } from "../../../src/contracts/answer.ts";
-import { commentModule, commentOf, comments, createComment, threads, type CommentKey } from "../../../src/contracts/comment.ts";
+import { commentModule, commentOf, comments, createComment, itemRules, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
-import { contract, files, implement, offer, operation, pages, Refusal, text as words, type FileInfo, type Files, type Guard, type Key, type Look, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, give, implement, offer, operation, pages, Refusal, text as words, type FileInfo, type Files, type Guard, type Key, type Look, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { add, base, deskModule, drive, given, notes as records } from "../../kernel/review/desk.ts";
 import { Device } from "../../kit/world/world.ts";
@@ -24,7 +24,16 @@ export class Desk extends Bench {
   constructor({ notes, more = [], hasSecret = false }: { readonly notes?: MemoryPages; readonly more?: readonly Module[]; readonly hasSecret?: boolean } = {}) {
     const gate: Desk["gate"] = { may: () => ({ yes: true }), privacy: "shared" };
     const access = contract({ id: "access", name: { zh: "权限", en: "Access" }, guards: true });
+    const fixture = contract({
+      id: "labels", name: { zh: "标签", en: "Labels" },
+      gives: [give(itemRules, { id: "labels.talk", feature: "comment.in-item", data: { kind: "task" } })],
+    });
     const parts: Module[] = [
+      ...more.some(part => part.of.id === "task") ? [] : [{
+        of: fixture, load: async () => ({ default: implement(fixture, () => ({
+          gives: { "labels.talk": { of: key => key === TASK ? { is: "open", private: gate.privacy === "private" } : { is: "missing" } } },
+        })) }),
+      }],
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => gate.privacy }) }) },
       { of: access, load: async () => ({ default: implement(access, () => ({ guard: { may: asked => gate.may(asked), sees: () => true } })) }) },
       ...hasSecret ? [deskModule, drive(inspectModule, () => ({ operations: { inspect: async ({ id }: { id: string }, eye: Look) => eye.get(records, id)!.title } }))] : [],

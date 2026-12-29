@@ -1,3 +1,4 @@
+import { talk } from "./talk.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, type Item } from "../../kernel/index.ts";
@@ -34,6 +35,7 @@ export default implement(reviewModule, context => {
   return {
     operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
     gives: {
+      "review.talk": talk,
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
       "review.waiting": waitingReviews(context, reads),

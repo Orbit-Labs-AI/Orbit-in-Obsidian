@@ -238,8 +238,10 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
     what: words("Messages"),
     gives: [give(itemRules, { id: "messages.talk", feature: "comment.in-item", data: { kind: "message" } })],
   });
+  const available = new Set<Key>([SECRET_MSG, DELETED_MSG, CLOSED_MSG]);
   const msgRule: ItemRule = {
     of(item: Key): ItemTalk {
+      if (available.has(item)) return { is: "open", private: false };
       if (item === SECRET_MSG) return { is: "missing" };
       if (item === DELETED_MSG) return { is: "deleted" };
       if (item === CLOSED_MSG) return { is: "closed", private: false, says: words("Closed") };
@@ -256,6 +258,8 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
   assert.equal(started, false);
 
   const hidden = await one!.call(createComment, { on: { item: SECRET_MSG }, text: "Not for you" });
+  available.delete(SECRET_MSG);
+  await assert.rejects(one!.call(createComment, { on: { item: SECRET_MSG }, text: "Hidden" }), { code: "missing" });
   await assert.rejects(one!.call(getThread, { thread: hidden.out.thread }), { code: "missing" });
   assert.equal(started, true);
 
@@ -263,6 +267,12 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
   assert.equal((await one!.call(getThread, { thread: open.out.thread })).out.comments[0]!.text, "Allowed here");
 
   const goneItem = await one!.call(createComment, { on: { item: DELETED_MSG }, text: "Item gone" });
+  available.delete(DELETED_MSG);
+  await assert.rejects(one!.call(createComment, { on: { item: DELETED_MSG }, text: "Too late" }), { code: "deleted" });
+  const before = await one!.call(createComment, { on: { item: CLOSED_MSG }, text: "Readable" });
+  available.delete(CLOSED_MSG);
+  assert.equal((await one!.call(getThread, { thread: before.out.thread })).out.comments[0]!.text, "Readable");
+  await assert.rejects(one!.call(createComment, { on: { item: CLOSED_MSG }, text: "Too late" }), { code: "closed", message: "Closed" });
   const goneRead = (await one!.call(getThread, { thread: goneItem.out.thread })).out;
   assert.equal(goneRead.is, "deleted");
   assert.equal(goneRead.comments[0]!.text, "Item gone");
@@ -276,8 +286,7 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
   await assert.rejects(one!.as({ person: "bob", agent: { id: "alphaino" } })(getThread, { thread: priv.out.thread }), { code: "missing" });
   await assert.rejects(one!.as({ person: "me", agent: { id: "alphaino" } })(getThread, { thread: priv.out.thread }), { code: "missing" });
 
-  const unknownKind = await one!.call(createComment, { on: { item: "mystery:abc123456" as Key }, text: "No rule" });
-  await assert.rejects(one!.call(getThread, { thread: unknownKind.out.thread }), { code: "missing" });
+  await assert.rejects(one!.call(createComment, { on: { item: "mystery:abc123456" as Key }, text: "No rule" }), { code: "missing" });
   await one!.device.close();
 });
 
@@ -868,7 +877,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       identity: async () => undefined,
       register: async () => undefined,
       anchors: async () => undefined,
-      itemRule: async () => undefined,
+      itemRule: async () => (await import("../../../src/modules/task/talk.ts")).talk,
     };
     const sharedRead = await readOneThread({ thread: tSharedTask.thread }, sharedEye, env);
     assert.equal(sharedRead.comments[0]!.text, "Public task talk");

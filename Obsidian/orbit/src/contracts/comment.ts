@@ -2,14 +2,13 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
+import type { AnyCollection, Draw, Gesture, KeyOf, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
-import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -171,6 +170,12 @@ const start = (value: string): string => {
   const chars = Array.from(value);
   return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : value;
 };
+
+export const itemRefusals = {
+  missing: { zh: "找不到这个条目。", en: "Item not found." },
+  deleted: { zh: "这个条目已删除，只能查看已有讨论。", en: "This item was deleted. You can still read the discussion." },
+  closed: { zh: "这个条目的讨论只能查看。", en: "Discussions on this item are read-only." },
+} as const;
 
 export const commentRefusals = {
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
@@ -539,7 +544,7 @@ export const commentPassages = point<Record<string, never>, CommentPassages>({
 
 /** What the owner of an item says about talking on it, to this reader and at this moment. Comment knows none of these rules. */
 export type ItemTalk =
-  | { readonly is: "open"; readonly private: boolean }
+  | { readonly is: "open"; readonly private: boolean; readonly resolveAll?: boolean }
   /** It can be read; the words say why nothing can be added. */
   | { readonly is: "closed"; readonly private: boolean; readonly says: Name }
   /** `missing` also where the item isn't meant for this reader: he doesn't learn that it exists. */
@@ -549,6 +554,19 @@ export type ItemLook = Pick<Look, "by" | "get" | "all" | "fate" | "wrote"> & { r
 export interface ItemRule {
   /** Answers at once and from records alone, because it is asked again inside the act that writes. */
   of(item: Key, look: ItemLook): ItemTalk;
+  watch?(item: Key, stay: Stay, changed: () => void): Stop;
+}
+
+export function talkAbout<C extends AnyCollection>(records: C, rule: (row: Rec<C>, look: ItemLook) => ItemTalk): ItemRule {
+  const key = Object.keys(records.key)[0]! as keyof Rec<C>;
+  return {
+    of(item, look) {
+      const id = item as KeyOf<C>, row = look.get(records, id);
+      if (!row) return { is: look.fate(records, id) === "deleted" ? "deleted" : "missing" };
+      return rule(row, look);
+    },
+    watch: (item, stay, changed) => stay.live(records, { where: row => row[key] === item }, changed),
+  };
 }
 /** Nobody starts because of this point. `load()` starts the owner, whose records are open only while it runs, so whoever asks awaits it first. Inside a write `code` answers; without it the item is missing. */
 export const itemRules = point<{ readonly kind: string }, ItemRule>({
@@ -876,7 +894,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles, seen, tasks],
+  reads: [passages, registeredFiles, seen],
   operations: {
     addPassage,
     createComment,
@@ -922,7 +940,7 @@ export const commentModule = contract({
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
