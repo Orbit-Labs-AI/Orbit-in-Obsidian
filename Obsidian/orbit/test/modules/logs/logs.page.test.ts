@@ -170,7 +170,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     const chip = ".orbit-page-searched .orbit-filter-chip";
     await page.until("collapsed query", selector => document.querySelector(selector)?.getClientRects().length, chip);
     assert.deepEqual(await visibleChips(), [query, "Failed or refused"]);
-    await screen.touch("touchStart", await screen.at(chip));
+    await screen.touch("touchStart", await screen.at(".orbit-page-searched"));
     await screen.touch("touchEnd");
     await page.shows("Did not sync");
     assert.deepEqual(await visibleChips(), ["Failed or refused"]);
