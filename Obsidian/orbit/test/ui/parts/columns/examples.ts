@@ -3,7 +3,8 @@ import { state, type Example } from "../../../../src/ui/component.ts";
 import { Button } from "../../../../src/ui/parts/button/button.ts";
 import { TASKS, entries, type Task } from "../list/examples.ts";
 import { StateMark } from "../../../../src/ui/parts/state-mark/state-mark.ts";
-import { columns, type ColumnsProps, type Lane, type Verdict, type Widths } from "../../../../src/ui/parts/columns/columns.ts";
+import type { Verdict } from "../../../../src/ui/entries.ts";
+import { columns, type ColumnsProps, type Lane, type Widths } from "../../../../src/ui/parts/columns/columns.ts";
 
 export const lanes: readonly Lane[] = [
   { id: "backlog", name: ["待规划", "Backlog"] }, { id: "todo", name: ["待处理", "Planned"] }, { id: "in-progress", name: ["进行中", "In progress"] }, { id: "in-review", name: ["待验收", "To accept"] }, { id: "done", name: ["已完成", "Done"], folded: true },

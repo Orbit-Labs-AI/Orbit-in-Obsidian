@@ -1,5 +1,5 @@
 import { noPerson } from "../../contracts/project.ts";
-import { nameOfAssignee, restoreTask, solo as soloWords, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
+import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type LongText, type May, type Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
@@ -106,8 +106,6 @@ const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot
 const byField = {
   parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept",
 } as const satisfies Partial<Record<TaskField, TaskAction>>;
-const step = (from: string, to: string): TaskAction => to === "done" ? "finish" : to === "canceled" ? "cancel" : from === "done" || from === "canceled" ? "reopen"
-  : to === "in-review" ? "submit" : from === "in-review" ? "send-back" : to === "in-progress" ? "start" : from === "in-progress" && to === "todo" ? "pause" : "update";
 
 export function checkTaskRestoreParent(row: Task, parent: Task | null | undefined, solo: boolean): May {
   if (row.archived || closed(row) || !parent || (!parent.archived && !closed(parent))) return yes;
@@ -160,6 +158,6 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (takesBack) return yes;
   if (change.field === "accepted" && !change.new) return may("reopen") ? yes : notYours;
   if (change.field === "files" && may("submit")) return yes;
-  const action = change.field === "status" ? step(change.old, change.new) : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";
+  const action = change.field === "status" ? stepBetween(change.old, change.new) ?? stepBetween("todo", change.new)! : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";
   return may(action) ? yes : notYours;
 }

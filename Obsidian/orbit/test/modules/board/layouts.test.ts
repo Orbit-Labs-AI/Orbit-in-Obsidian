@@ -70,7 +70,7 @@ test("the seat hands over the rows that the view shows and the reading of all ta
 test("what other modules offer on the board is given exactly what is shown", { tags: ["board.layouts"] }, async () => {
   const { make, open, close } = await desk(others), ink = await make("Order ink"), asked: unknown[] = []
   await make("Order paper")
-  const board = await open({ view: { layout: "list", search: "ink" } }, (...all) => { asked.push(all); return [] })
+  const board = await open({ view: { layout: "list", search: "ink" } }, (at, about) => { asked.push([at, about]); return [] })
   deepStrictEqual([board.offered(), asked], [[], [["board", { items: [ink] }]]])
   close()
 })
