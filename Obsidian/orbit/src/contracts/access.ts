@@ -298,14 +298,8 @@ export const enforceRules = setting({
   ],
 });
 
-const protectWay = (id: string, at: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  way("menu", protectPlace, { id: `access.${id}-${at}`, at, group: "change", input, name, icon, order });
-const protectWays = (["file", "folder"] as const).flatMap(at => [
-  protectWay("lock", at, { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
-  protectWay("unlock", at, { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
-  protectWay("keep-agents-out", at, { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
-  protectWay("let-agents-in", at, { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
-]);
+const protectWays = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
+  (["file", "folder"] as const).map(at => way("menu", protectPlace, { id: `access.${id}-${at}`, at, group: "change", input, name, icon, order }));
 
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
@@ -314,10 +308,15 @@ export const accessModule = contract({
   collections: [places], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
   operations: { carryRules, checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
   gives: [
-    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }), { ...recordRule(places, "owner"), id: "access.places" as const },
-    touching(setPriority, ({ path }) => [{ does: "edit", path }]), ...protectWays,
+    ...protectWays("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
+    ...protectWays("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
+    ...protectWays("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    { ...recordRule(places, "owner"), id: "access.places" as const },
+    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
+    touching(setPriority, ({ path }) => [{ does: "edit", path }]),
     command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
+    ...protectWays("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
   ],
   skill: {
     zh: "修改笔记前可用 access.check 查询能否修改。被拒绝时不要换一种方式写入：告诉本人原因和可以询问的人。锁定和对 Agent 的限制只能由本人解除。",

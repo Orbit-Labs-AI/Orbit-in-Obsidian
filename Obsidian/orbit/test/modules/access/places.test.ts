@@ -183,6 +183,21 @@ test("without any rule nobody waits, and neither the register nor identity start
   await one.close();
 });
 
+test("200 rules and 10,000 notes are answered in well under a millisecond a question", { tags: ["access.check"] }, async t => {
+  const paths = Array.from({ length: 10_000 }, (_, n) => `Area ${n % 200}/Part ${n % 40}/Note ${n}.md`), one = await home(Object.fromEntries(paths.map(path => [path, "x\n"])));
+  for (let n = 0; n < 100; n++) { await one.protect(`Area ${n}`, n % 2 ? { locked: true } : { agents: "never" }); await one.protect(paths[100 + n]!, { agents: "never" }); }
+  await one.world.run();
+  const agent = one.agent, each = (ask: (path: string) => unknown) => { const took = paths.map(path => { const from = performance.now(); ask(path); return performance.now() - from; }).sort((a, b) => a - b); return { median: took[5_000]!, most: took[9_900]! }; };
+  const codes = new Map<string, number>();
+  const reads = each(path => { const may = one.reads.may({ does: "edit", path }, agent.by), code = may.yes ? "yes" : may.code; codes.set(code, (codes.get(code) ?? 0) + 1); });
+  const gate = each(path => agent.may(patchNote, { file: path, edits: [] })), about = each(path => one.reads.about(path));
+  const start = performance.now(), root = one.reads.may({ does: "edit", path: "" }, agent.by), whole = performance.now() - start;
+  t.diagnostic(`median and 99 of 100, in ms: ${JSON.stringify({ reads, gate, about, "a folder with everything in it": whole })}`);
+  assert.deepEqual([Object.fromEntries(codes), root.yes], [{ agents: 2_600, locked: 2_500, yes: 4_900 }, false]);
+  for (const { most } of [reads, gate, about]) assert.ok(most < 1, String(most));
+  await one.close();
+});
+
 test("a question says who decides, and the list names every place with a rule once", { tags: ["access.check", "access.rules"] }, async () => {
   const one = await home(VAULT);
   await one.protect("Diary", { agents: "never" });

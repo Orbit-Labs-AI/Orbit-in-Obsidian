@@ -112,6 +112,17 @@ test("a member whom the rule keeps out can't open the folder for the others by r
   await close();
 });
 
+test("a rule for a private folder never reaches a team: its vault can't keep it to one person yet, so it is refused", { tags: ["access.protect"] }, async () => {
+  const { desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
+  bob!.kit.files.seed("Private/Diary/Today.md", "Dear diary.\n");
+  bob!.pages.files.set("Private/Diary/Today.md", "Dear diary.\n");
+  await assert.rejects(bob!.protect("Private/Diary", { agents: "never" }), { code: "private" });
+  await meet();
+  for (const one of [alice!, bob!]) { assert.equal([...one.orbit.me.all(places)].length, 0); assert.ok(!one.disk.names().some(name => one.disk.peek(name)?.includes("Private/Diary"))); }
+  await assert.rejects(bob!.protect("Notes", { agents: "never" }), { code: "maintainers" });
+  await close();
+});
+
 test("while a team only shows its rules, they remind and stop nobody, but a lock and the limit for agents hold", { tags: ["access.enforce", "access.check"] }, async () => {
   const { desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
   await alice!.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] }, duty: "Budget and invoices" });
