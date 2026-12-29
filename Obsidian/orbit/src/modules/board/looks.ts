@@ -12,6 +12,13 @@ export function lookOf(kept: unknown): BoardView {
   return Object.fromEntries(Object.entries(kept).filter(([name, value]) => value !== undefined && boardView.check({ [name]: value }).ok))
 }
 
+const parts = { group: ["group"], order: ["order"], levels: ["levels"], closed: ["done", "showCanceled", "showArchived"], fields: ["fields"] } as const satisfies Record<LayoutData["takes"][number], readonly (keyof BoardView)[]>
+/** What a layout of another module doesn't take has no effect in it; the view keeps it for the others. */
+function takenBy({ takes }: LayoutData, view: BoardView): BoardView {
+  const left = Object.entries(parts).filter(([part]) => !takes.includes(part as keyof typeof parts)).flatMap(([, names]) => names as readonly string[])
+  return Object.fromEntries(Object.entries(view).filter(([name]) => !left.includes(name)))
+}
+
 const isOwn = (layout: string): layout is Layout => Object.hasOwn(layouts, layout)
 const beginsOf = (layout: string, guests: Guests): BoardView => isOwn(layout) ? taskKind.views[layout] : guests.find(one => one.layout === layout)!.begins
 
@@ -24,7 +31,7 @@ export const layoutOf = (view: BoardView, guests: Guests = []): string => {
 export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
   const layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
-  const { swimlane: _, ...rest } = view, merged = { ...beginsOf(layout, guests), ...rest, layout }
+  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : rest, layout }
   return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
 }
 
@@ -39,7 +46,7 @@ export function canUse(field: BoardField, kind: "column" | "group" | "order" | "
 }
 
 export function fieldsOf(view: BoardView, workspace: "solo" | "team", people: boolean, guests: Guests = []): readonly BoardField[] {
-  const layout = layoutOf(view, guests), raw = view.fields ?? (layout === "today" ? taskKind.views.list.fields : beginsOf(layout, guests).fields) ?? []
+  const raw = (layoutOf(view, guests) === "today" ? view.fields ?? taskKind.views.list.fields : askedOf(view, guests).fields) ?? []
   const seen = new Set<BoardField>(), out: BoardField[] = []
   for (const id of raw) {
     if (!(id in taskKind.fields)) continue

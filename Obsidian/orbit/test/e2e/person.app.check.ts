@@ -51,7 +51,7 @@ const openNote = async (path: string) => {
   await hand.until("the note is open", path => (window as any).app.workspace.activeEditor?.file?.path === path, path);
 };
 const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector(".orbit-page")); };
-const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count);
+const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]").length === count, count);
 const shownDue = (expected: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].some(one => {
   if (!one.getClientRects().length || one.hasAttribute("data-missing") || getComputedStyle(one).visibility === "hidden") return false;
   const [labelId, valueId] = (one.getAttribute("aria-labelledby") ?? "").split(/\s+/), value = valueId ? document.getElementById(valueId) : one, rect = value?.getClientRects()[0];
@@ -62,6 +62,7 @@ const undoNotice = (title: string) => [...document.querySelectorAll<HTMLElement>
   const text = (card.querySelector<HTMLElement>(".orbit-toast-text") ?? card).innerText.replace(/\s+/g, " ");
   return text.includes(title) && [...card.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && getComputedStyle(one).visibility !== "hidden" && (one.innerText.trim() === "Undo" || one.getAttribute("aria-label") === "Undo"));
 });
+
 
 type Task = Record<string, unknown> & { key: string; title: string };
 type Kept = { note: string | undefined; editor: string[]; tasks: Task[] };
@@ -240,7 +241,7 @@ try {
     const { tasks } = await call("task.create", { title: AFTER });
     await call("task.update", { tasks, set: { prerequisites: { add: [task] } } });
     await rows(3);
-    await hand.until("what waits says so", (title: string) => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].some(row => row.innerText.includes(title) && /Waits for|等/.test(row.innerText)), AFTER);
+    await hand.until("what waits says so", (title: string) => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]")].some(row => row.innerText.includes(title) && /Waits for|等/.test(row.innerText)), AFTER);
     await look("4-board", ".orbit-page");
   });
   await step("comments", { needs: ["write a note"] }, async () => {
