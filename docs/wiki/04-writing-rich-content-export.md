@@ -1,4 +1,4 @@
-# Chapter 4: Writing, live parts and export
+# Chapter 4: Writing, rich content and export
 
 English | [简体中文](04-writing-rich-content-export.zh-CN.md)
 
@@ -149,7 +149,7 @@ In a personal workspace only your own links, footnotes and tasks follow, with no
 
 ## Component framework (`component`)
 
-Interactive blocks in Orbit look alive inside Obsidian yet stay readable plain text on disk. The component framework has no page of its own; it defines one contract so every module's block draws consistently in Live Preview, Reading view, hover popovers and Canvas cards, renders cleanly in exports, and returns plain text to agents. It also arranges callouts inside a `multi-column` callout side by side when there is space, and keeps reading legacy vote, choice and permissions blocks from earlier Orbit builds without rewriting old notes.
+Interactive blocks in Orbit look alive inside Obsidian yet stay readable plain text on disk. The component framework has no page of its own; it defines one set of rules so every module's block draws consistently in Live Preview, Reading view, hover popovers and Canvas cards, renders cleanly in exports, and returns plain text to agents. It also arranges callouts inside a `multi-column` callout side by side when there is space, and keeps reading legacy vote, choice and permissions blocks from earlier Orbit builds without rewriting old notes.
 
 Below is the plain Markdown behind a live chart block. Even without Orbit, the data table stays ordinary Markdown and the block lines explain what the chart draws:
 
@@ -363,7 +363,7 @@ Local note creation fills missing fields without overwriting values already pres
 
 In Obsidian's Properties panel (and in the note title bar while folded), authors, owner, reviewers and agents appear with their seals and names; changes save once when the picker closes. Only the current owner or a maintainer (or an author when nobody owns the note) can **Hand over** ownership to another registered human member. An agent can never become owner, and ownership handovers record in shared history rather than reversing through editor undo.
 
-Run **Tidy the properties of this note** on a single file, or choose **Tidy the properties of notes…** in Maintenance to scan a folder or the whole vault. Orbit groups identical changes under **Notes that change** and never guesses missing values. Under **What to remove**, you can review redundant tags and custom properties; Orbit pre-selects only tags already stated in the title, folder or another property and unused in body text, queries or bases. Malformed properties stop tidying on that note and report their line number. Up to 50 tidying runs stay on this device; **Undo property tidying…** restores prior properties while leaving notes edited or re-tidied since untouched and grouped by reason.
+Run **Tidy the properties of this note** on a single file, or choose **Tidy the properties of notes…** in Maintenance to scan a folder or the whole vault. Orbit groups identical changes under **Notes that change** and does not guess missing values. Under **What to remove**, you can review redundant tags and custom properties; Orbit pre-selects only tags already stated in the title, folder or another property and unused in body text, queries or bases. Malformed properties stop tidying on that note and report their line number. Up to 50 tidying runs stay on this device; **Undo property tidying…** restores prior properties while leaving notes edited or re-tidied since untouched and grouped by reason.
 
 ### What an agent can do
 
@@ -448,8 +448,8 @@ Export works identically in personal and team workspaces while enforcing private
 
 ## Related pages
 
-- [Chapter 1: How Orbit is built](01-architecture-kernel-store.md) — where `Orbit-Ob/` stores lasting file keys and records, and how `lifecycle` archives or deletes notes.
-- [Chapter 2: Devices, history and access](02-sync-history-security.md) — edit rules on shared notes, private folder boundaries and sync conflicts.
-- [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md) — tasks, decisions, statistics and GitHub publishing connected to notes and blocks.
-- [Chapter 5: Comments and messages](05-collaboration-comments-messages.md) — margin threads, passage anchors and `@` mentions that follow your text.
-- [Generated reference index](../reference/README.md) — full input fields, settings, refusal codes and platform support for every module.
+- [Chapter 1: How Orbit is built](01-architecture-kernel-store.md): where `Orbit-Ob/` stores lasting file keys and records, and how `lifecycle` archives or deletes notes.
+- [Chapter 2: Sync, history, identity and security](02-sync-history-security.md): edit rules on shared notes, private folder boundaries and sync conflicts.
+- [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): tasks, decisions, statistics and GitHub publishing connected to notes and blocks.
+- [Chapter 5: Comments and messages](05-collaboration-comments-messages.md): margin threads, passage anchors and `@` mentions that follow your text.
+- [Reference index](../reference/README.md): full input fields, settings, refusal codes and platform support for every module.
