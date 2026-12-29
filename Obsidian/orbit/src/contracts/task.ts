@@ -16,7 +16,7 @@ import {
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Tx, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
-import { act, detailModule, itemKind, items, openNew, parts as itemParts, relationsTab, unitOf } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew, parts as itemParts, tabs, unitOf } from "./detail.ts";
 import { clipboard } from "./services.ts";
 import { progress as progressPoint, waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -915,17 +915,17 @@ export const taskItem = on.item({
       move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
     }),
     prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
-      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, tab: relationsTab, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
+      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, tab: tabs.relations, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
       add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { prerequisites: { add: all.map(one => one.key) } } }, []) },
       move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
     }),
-    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, tab: relationsTab, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, tab: tabs.relations, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: taskFields.related, place: "folded", order: 220, tab: relationsTab, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
+      name: taskFields.related, place: "folded", order: 220, tab: tabs.relations, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
       add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
     files: on.part<"file">({
-      name: taskFields.files, place: "folded", order: 230, tab: relationsTab, as: "rows",
+      name: taskFields.files, place: "folded", order: 230, tab: tabs.relations, as: "rows",
       says: { one: { zh: "1 篇笔记", en: "1 note" }, many: { zh: "{n} 篇笔记", en: "{n} notes" } },
       add: {
         name: { zh: "关联笔记", en: "Link notes" },
@@ -1018,7 +1018,7 @@ export const taskModule = contract({
     beside, ties,
   ],
   gives: [
-    give(itemParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 236, tab: relationsTab, as: "own" } }),
+    give(itemParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 236, tab: tabs.relations, as: "own" } }),
     taskBlockKind,
     taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),

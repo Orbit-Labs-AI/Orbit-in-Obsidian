@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { copyLinkMenu, history, historyTab, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole } from "../../contracts/detail.ts";
+import { copyLinkMenu, history, tabs, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole } from "../../contracts/detail.ts";
 import type { ComposerHandle } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Day, Key, Name, Open, Revision, Stamp } from "../../kernel/index.ts";
@@ -277,7 +277,7 @@ export class PageView extends View {
   line(line: Line, at: number): Child {
     const read = line.read;
     if (read && this.page.parts.some(part => part.name === history.id)) return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line), exits: [{
-      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; this.#unfolded.value = historyTab.id; },
+      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; this.#unfolded.value = tabs.history.id; },
     }] });
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: kindOf(one.item), bare: true, onOpen: beside => { this.go(one.item, beside); } })]] : []));
     const { mends } = line, exits = mends && this.page.may(mends.field) ? { exits: [{ label: pair(mends.name), onPress: popover({ title: this.nameOf(mends.field), head: "heard", draw: close => this.opened(mends.field, close) }) }] as const } : {};
@@ -606,7 +606,7 @@ export class PageView extends View {
     const hasPrivacy = this.workspace === "team" && Boolean(shown?.private || shown?.privateCopy);
     const hasFacts = n + advanced.length > 0 || hasPrivacy;
     const inlineAdd = this.isPhone() || (groups.length + (hasFacts ? 1 : 0)) <= 1;
-    const tabs: Fold[] = groups.map(group => {
+    const all: Fold[] = groups.map(group => {
       const addable = this.#addableFor(group);
       const end = !inlineAdd && addable.length > 0 ? () => this.#tabAdd(addable, `end:${group.id}`, true) : undefined;
       if (!group.grouped) {
@@ -631,13 +631,13 @@ export class PageView extends View {
       };
     });
     if (hasFacts) {
-      tabs.push({
+      all.push({
         id: "facts", name: words.advanced, ...(n > 0 && { count: n }),
         says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced,
         draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced), this.#privacy(shown)],
       });
     }
-    return tabs;
+    return all;
   }
   part(part: Part, showAdd = true): Child {
     const { page, screen } = this, { name, data, code } = part;

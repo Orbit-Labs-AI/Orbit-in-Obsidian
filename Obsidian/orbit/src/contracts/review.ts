@@ -2,7 +2,7 @@ import { itemRules } from "./comment-items.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
 import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
-import { detailModule, historyTab, itemKind, items } from "./detail.ts";
+import { detailModule, tabs, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
@@ -536,7 +536,7 @@ export const reviewItem = on.item({
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "centre", order: 100, as: "own" }),
     people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "folded", order: 200, as: "own" }),
     comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "folded", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "审阅经过", en: "Course of the review" }, place: "folded", order: 400, tab: historyTab, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "审阅经过", en: "Course of the review" }, place: "folded", order: 400, tab: tabs.history, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 
