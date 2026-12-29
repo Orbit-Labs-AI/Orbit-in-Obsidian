@@ -1,6 +1,6 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Contract, type Look, type Of, type Rec, type Words,
+  type Look, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import type { State, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
@@ -17,7 +17,7 @@ export const crewLimits = {
   maxTimeoutMinutes: 240,
 } as const;
 
-const partStates = ["working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
+const partStates = ["waiting", "working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
 const partReasons = [
   "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
   "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed", "signed-out", "program", "tools",
@@ -222,6 +222,16 @@ export const atOnce = setting({
   },
 });
 
+export const dailyRemote = setting({
+  id: "agent.daily-remote", feature: "agent.limits", agent: "asks", for: "device", level: "advanced", at: "agents/runs", order: 15,
+  when: { workspace: "team" },
+  type: whole(0, 1_000, { zh: "个请求", en: "requests" }), normal: 20,
+  name: {zh: "同事每天可发来的请求总数",en: "Daily requests from teammates"}, short: {zh: "每天的请求",en: "Daily requests"},
+  what: {zh: "这台设备一天内接收的同事请求总数。零表示不接收。按本地午夜结算，自己的其他设备不计入。",en: "Total requests accepted from teammates on this device. Zero blocks them. The count resets at local midnight and excludes your other devices."},
+  words: [{zh: "每天 上限 次数 同事 远程",en: "daily limit remote requests teammates"}],
+  says: {some: {zh: "每天最多接收 {<n> 个同事请求}。",en: "Accept at most {<n|request|requests>} per day from teammates."}},
+});
+
 export const maxMinutes = setting({
   id: "agent.minutes",
   agent: "asks",
@@ -274,7 +284,6 @@ export const programsSettingsPart = settingsPart({
   feature: "agent.programs",
   name: { zh: "其他 Agent 程序", en: "Other agent programs" },
   icon: "terminal",
-  when: { device: "computer" },
 });
 
 export const swarmDialog = dialog({
@@ -455,6 +464,26 @@ export const startPart = operation({
   },
 });
 
+export type Assignment = Omit<Of<typeof startPart.input>, "root" | "parent">;
+export interface Branch {
+  start(input: Assignment, key: string): Promise<Of<typeof startPart.output>>;
+}
+export interface Crew extends Branch {
+  join(text: string): Promise<string>;
+}
+export interface PartWork extends Branch, Assignment {
+  readonly root: RequestKey;
+  readonly request: RequestKey;
+  readonly depth: number;
+  readonly signal: AbortSignal;
+  progress(activity: string, cost?: CostRecord): Promise<void>;
+}
+export interface PartWorker {
+  readonly owner: string;
+  permits(input: Assignment): boolean;
+  work(part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }>;
+}
+
 export const updatePart = operation({
   id: "agent.update-part",
   feature: "agent.progress",
@@ -478,7 +507,7 @@ export const updatePart = operation({
     result: maybe(text(200_000)),
     endedAt: maybe(moment()),
   }),
-  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt"] })],
+  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title"] })],
   refuses: { "not-running": crewRefusals["not-running"] },
   example: { input: { part: "part:k7m2q9xd4p", activity: "Reading note" } },
 });
@@ -545,14 +574,3 @@ export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly 
 export const programsHere = point<Record<never, never>, ProgramsHere>({
   id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
 });
-
-export const crewToBuild = {
-  swarm: {
-    collections: [swarmParts],
-    settings: [atOnce],
-    operations: { listParts, startPart, stopPart, updatePart },
-  },
-  views: {
-    gives: [programsSettingsPart, swarmDialog],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

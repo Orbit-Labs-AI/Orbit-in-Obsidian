@@ -1,6 +1,8 @@
 import { watchPoint } from "../../shared/points.ts";
-import { agentModule, BUILT_IN, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, canDeliver, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
+import { listPrograms, programKinds } from "../../contracts/crew.ts";
+import { programChoices, type ProgramChoice } from "./program-choices.ts";
 import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -40,6 +42,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   watchPoint(context, identityReads, code => { identity.value = code; });
   watchPoint(context, fileRegister, code => { register.value = code; });
   const team = context.workspace.kind === "team";
+  const programs = state<readonly ProgramChoice[]>([]);
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
     const reads = identity.value;
@@ -47,15 +50,16 @@ export function wireMention(context: Context): { readonly around: Around; readon
     const here = reads.here(), person = context.me, ids = [person, here.device, here.key];
     const owner = team ? [here.called, reads.byline({ by: { person }, device: null }).name].find(value => !isOpaqueId(value, ids))?.trim() : undefined;
     const device = isOpaqueId(here.name, ids) ? "" : here.name.trim();
-    const local = here.agents.map(({ id, name }): AgentRow => ({
-      is: "agent", agent: { to: "agent", person, agent: id }, name, device, ...(owner ? { owner } : {}),
-      can: driven.value.filter(one => one === id).length === 1,
+    const installed = programs.value.map(program => ({ id: program.agent, name: program.name, program }));
+    const local = [...here.agents.filter(({ id }) => !Object.hasOwn(programKinds, id)), ...installed].map((one): AgentRow => ({
+      is: "agent", agent: { to: "agent", person, agent: one.id }, name: one.name, device, ...(owner ? { owner } : {}),
+      ...("program" in one && { program: one.program }), can: driven.value.filter(id => id === one.id).length === 1,
     }));
     if (!context.isOn(deliveryModule)) return local;
     return [...local, ...reads.places().filter(place => place.mine || team).map((place): AgentRow => {
       const { agent, person, device } = place;
       const owner = place.mine ? here.called : reads.byline({ by: { person }, device }).name || place.on;
-      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, device: place.on, name: place.mine ? place.name : owner + "/" + place.name, can: agent === BUILT_IN };
+      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, device: place.on, name: place.mine ? place.name : owner + "/" + place.name, can: canDeliver(agent, place.mine) };
     })];
   });
   const names = derived(() => {
@@ -166,7 +170,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
     async question(shown, signal) {
       const reads = identity.peek(), earlier = sent ? [...sent.values()] : [];
-      if (reads && shown.terms.every(term => "remote" in term && !term.tools.length && earlier.some(({ from, to }) =>
+      if (reads && shown.terms.every(term => "remote" in term && earlier.some(({ from, to }) =>
         reads.isHere(from) && from.person === context.me && to.person === term.person && to.agent === term.agent &&
         to.device === term.remote.device && to.key === term.remote.key))) return true;
       return ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent));
@@ -181,6 +185,20 @@ export function wireMention(context: Context): { readonly around: Around; readon
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
   }
+  let stopPrograms: (() => void) | undefined;
+  context.modules(() => {
+    if (context.isOn(agentModule)) {
+      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
+        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
+        offers.renew();
+      }, () => { programs.value = []; });
+    } else {
+      stopPrograms?.();
+      stopPrograms = undefined;
+      programs.value = [];
+    }
+  });
+  context.defer(() => stopPrograms?.());
   let stopModels: (() => void) | undefined, stopAccounts: (() => void) | undefined;
   const stopModelReads = (): void => {
     stopModels?.();

@@ -1,6 +1,6 @@
 import { agentModule, cannot, createRequest, permission, requests, type Permit, type Terms, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { answers as kept } from "../../contracts/answer.ts";
-import { crewRefusals } from "../../contracts/crew.ts";
+import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
@@ -10,6 +10,8 @@ import { screens } from "../../ui/host.ts";
 import { acp } from "./acp.ts";
 import { admit, checked, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
+import { drawPrograms } from "./programs-view.ts";
+import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
 import { once } from "./once.ts";
@@ -30,12 +32,12 @@ export default implement(agentModule, async context => {
       const request = checked(input);
       const permit = remote ? allowed?.(request) : undefined;
       if (remote && !permit) throw cannot("not-trusted");
-      admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent));
-      return { terms: await runs.terms(request, eye.signal, permit), permit, request, now: context.now() };
+      admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
+      return { terms: await runs.terms(request, eye.signal, permit), permit, request };
     },
-    do(tx: Tx, _input: Input, { terms, permit, request, now }: { terms: Terms; permit?: Permit; request: NewRequest; now: number }) {
+    do(tx: Tx, _input: Input, { terms, permit, request }: { terms: Terms; permit?: Permit; request: NewRequest }) {
       const { ask, until } = request;
-      admit(request, context.me, runs.session, now, tx, permit, agent => runs.hasAgent(agent));
+      admit(request, context.me, runs.session, Date.parse(tx.now), tx, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
       tx.create(requests, {
         agent: ask.to.agent, state: "waiting", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
         ...permit && { from: permit.from },
@@ -64,7 +66,9 @@ export default implement(agentModule, async context => {
   const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
     gives: {
+      "agent.programs": drawPrograms,
       "agent.rules": drawBounds,
+      "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
       "agent.happened": agentHappened(context),
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
@@ -80,6 +84,7 @@ export default implement(agentModule, async context => {
     },
     operations: {
       ...answers.operations,
+      ...runs.swarm.operations,
       creditActivity: creditActivityHandler(context),
       describeAttribution: describeAttributionHandler(context, readIdentity),
       settleRequest(tx, { request, answer }) {
@@ -106,9 +111,15 @@ export default implement(agentModule, async context => {
         else if (row.state === "waiting" || row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
-        answers.forget(trim(tx));
+        const retired = trim(tx);
+        runs.swarm.ended(tx, request, retired);
+        answers.forget(retired);
       },
-      moveRequest(tx, input) { answers.forget(runs.move(tx, input)); },
+      moveRequest(tx, input) {
+        const retired = runs.move(tx, input);
+        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
+        answers.forget(retired);
+      },
     },
   };
 });

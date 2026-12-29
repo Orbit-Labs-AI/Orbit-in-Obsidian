@@ -611,6 +611,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "agent.daily-remote"
+        ],
+        "zh": "每天接收多少同事请求",
+        "en": "daily requests from teammates"
+      },
+      {
+        "of": [
           "agent.minutes"
         ],
         "zh": "最长多久",
