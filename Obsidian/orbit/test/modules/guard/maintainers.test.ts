@@ -5,7 +5,7 @@ import {
   type Module, type Revision, type Screen, type Setup, type Stamp, type Stay, type When,
 } from "../../../src/kernel/index.ts";
 import { privateFolder as privateRoot } from "../../../src/shared/orbit-root.ts";
-import { pathPrivacy, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { pathPrivacy, privateFolder, setupFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
   approvePluginBuild, guardGit, handOverMaintainers, heldConfig, importMaintainers, maintainerRoster, maintainers, maintainersChanged, updateProtectedPaths,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type TeamChecks,
@@ -528,6 +528,17 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(pathPrivacy("Private/secret.md", { folder: privateFolder.normal, ignored: false }), "private");
     strictEqual(pathPrivacy("Notes/hello.md", { folder: null, ignored: false }), "unknown");
   });
+});
+
+test("guard.private-folder setup and undecided text describe unconfirmed choices, not only a legacy file", { tags: ["guard.private-folder"] }, () => {
+  for (const lang of ["en", "zh"] as const) {
+    for (const text of [privateFolder.says.undecided[lang], setupFolder.says[lang]]) {
+      ok(!text.includes(lang === "zh" ? "旧保护清单" : "legacy protection"), text);
+      ok(/暂缓|暂不发送/.test(text) || /sending is paused/.test(text), text);
+    }
+    ok(/暂缓/.test(privateFolder.what.zh) && privateFolder.what.zh.includes("冲突"));
+    ok(privateFolder.what.en.includes("sending pauses") && privateFolder.what.en.includes("conflict"));
+  }
 });
 
 describe("guard-team G1: live Orbit integration, transactions, multi-device mutual removal, unverified & host role", () => {
