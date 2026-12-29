@@ -34,6 +34,12 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
 
+## 任务评论
+
+在个人工作区打开已保存的任务，在**评论**下方写下内容，点击**评论**就能发起讨论。要请 AlphainO 回答，请先在 `@` 列表中选中它再发送。它的回复会出现在同一段讨论里。点击**全部讨论**可查看其他讨论或发起新讨论。未发送的草稿保存在当前设备上。已删除的任务和从旧版导入的任务只能查看已有讨论。团队工作区暂不支持发表任务评论。
+
+[评论模块](src/contracts/comment.ts)通过[条目弹窗](src/modules/detail/README.zh-CN.md)的扩展点提供 `comments`。要直接打开某条回复，调用 `detail.open`，将任务编号传给 `item`，将 `comments/comment:…` 传给 `at`。其他任务的评论不会在这里打开。
+
 ## 代码放在哪里
 
 `src/main.ts` 负责组装插件。各目录可以导入自身文件。[导入规则](scripts/policy.ts)列出了 Obsidian 提供的 CodeMirror 和 Lezer 包。这些包的导入规则与 `obsidian` 相同，构建时不打入插件。禁止重新导出外部包。各目录还可导入以下依赖：

@@ -34,6 +34,12 @@ Pass test files or parts of filenames after `npm test --`; omit filters for all 
 
 The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `offered`, `lost`, `team`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
+## Task comments
+
+In a solo workspace, open a saved task and write under **Comments**. **Comment** starts a thread. To ask AlphainO, pick it from the `@` list before posting. Its reply appears in that thread. Choose **All threads** to read another discussion or start one. Unsent drafts stay on this device. Discussions on deleted or imported tasks are read-only. Team workspaces do not yet accept task comments.
+
+The [comment module](src/contracts/comment.ts) contributes `comments` to [the item dialog](src/modules/detail/README.md). To open at a reply, call `detail.open` with the task key as `item` and `comments/comment:…` as `at`. A comment on another task never opens here.
+
 ## Where code goes
 
 `src/main.ts` wires the plugin together. Each folder can import its own files. [The import rules](scripts/policy.ts) list the CodeMirror and Lezer packages provided by Obsidian. They follow the same rules as `obsidian` and stay out of the bundle. Do not re-export packages. Each folder may also import the following:
