@@ -94,5 +94,22 @@ step("after Obsidian was closed everything stands as it was, in the list and in 
   await hand.until("the columns", () => Boolean(document.querySelector(".orbit-columns")))
   await hand.picture("columns")
 })
+step("whoever types in the search goes on while the pane gets narrower and wide again", async () => {
+  const wide = async (width: number) => { await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false }); await new Promise(done => setTimeout(done, 250)) }
+  const field = () => hand.run(() => { const at = document.querySelector<HTMLInputElement>(".orbit-page-find input")!, { left, right, width } = at.getBoundingClientRect(); return { here: document.activeElement === at, seen: width > 100 && left >= 0 && right <= innerWidth, says: at.value } })
+  await wide(1400)
+  await hand.run(() => { const { workspace } = (window as any).app; workspace.leftSplit.collapse(); workspace.rightSplit.collapse() })
+  await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
+  await hand.run(() => { document.querySelector<HTMLElement>(".orbit-page-find input")!.focus() })
+  await hand.type("Print")
+  for (const width of [900, 620, 404]) await wide(width)
+  await hand.type(" the")
+  assert.deepEqual(await field(), { here: true, seen: true, says: "Print the" })
+  await hand.picture("typing-narrow")
+  await wide(1400)
+  await hand.type(" guide")
+  assert.deepEqual(await field(), { here: true, seen: true, says: "Print the guide" })
+  await hand.picture("typing-wide")
+})
 
 await walk(session, hand, "board", ready, steps)
