@@ -84,7 +84,7 @@ export function createObsidianTemplateHost(
       const under = (folder: string) => !folder || path.normalize("NFC").toLowerCase().startsWith(folder.normalize("NFC").toLowerCase() + "/");
       const tp = templaterSettings();
       return this.folders.some(under) || !!(tp?.trigger_on_file_creation && (tp.enable_file_templates ||
-        tp.enable_folder_templates !== false && tp.folder_templates?.some(entry => entry.template && under(cleanFolder(entry.folder)))));
+        tp.enable_folder_templates !== false && Array.isArray(tp.folder_templates) && tp.folder_templates.some(entry => entry.template && under(cleanFolder(entry.folder)))));
     },
     get folders() {
       const list: string[] = [];

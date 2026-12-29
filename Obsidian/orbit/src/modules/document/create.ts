@@ -54,16 +54,16 @@ export function newNotes(context: Context, scope: ScopeController, register: Fil
         return context.work.run({ keys: ["document:new"], lane: "now", from: turn }, async () => {
           const checked = await check(input, turn, input.key !== undefined);
           if (checked.problem !== null) throw new Refusal(checked.problem, nameProblems[checked.problem]);
-          const { path } = checked;
           await (await model)();
           const notes = await door.promise;
-          const made = await notes.create({ path, text: input.text ?? "", key: input.key }, { operation: createNote, input, turn })
+          const made = await notes.create({ path: checked.path, text: input.text ?? "", key: input.key }, { operation: createNote, input, turn })
             .catch(error => {
               if (error instanceof Refusal && error.code === "exists") throw new Refusal("taken", nameProblems.taken);
               throw error;
             });
           if (!made.already) checked.made();
-          const credited = !made.already && await record(path, input.text ?? "", turn);
+          const { path } = made;
+          const credited = !made.already && await record(path, (input.text ?? "").replace(/\r\n?/g, "\n"), turn);
           const authors = context.workspace.kind === "team" ? input.authors ?? [] : [];
           const missed = await coauthors(turn, path, authors, made.already, authors.length > 0 && register.privacy(path, turn) === "private");
           const version = credited || (!made.already && authors.length > missed.length)
