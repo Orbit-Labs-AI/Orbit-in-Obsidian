@@ -59,6 +59,8 @@ export class Desk {
 
   get top(): Shown | null { return this.#ground.peek().at(-1) ?? null; }
   holds(item: Key): boolean { return this.#ground.peek().some(shown => shown.key === item); }
+  /** Something stands below it that Back leads to. */
+  under(shown: Shown): boolean { return this.#ground.value.indexOf(shown) > 0; }
   name(item: Key): string { return this.ports.stay.nameOf(item); }
 
   async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {

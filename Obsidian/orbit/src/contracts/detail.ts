@@ -305,7 +305,7 @@ export const openNotes = setting({
   },
 });
 
-export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: place });
+export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: shape({ item: maybe(item), at: inPlace.at }) });
 
 const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(20_000);
 export const listChanges = operation({
@@ -339,7 +339,7 @@ export const detailModule = contract({
   operations: { dropBlank, keepBlank, openItem, openNew, openNote },
   settings: [openNotes],
   signals: [showing],
-  gives: [itemLink],
+  gives: [itemLink, sideView],
   needs: [editorModule],
   points: [items, parts],
   skill: {

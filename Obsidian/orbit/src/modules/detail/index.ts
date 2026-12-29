@@ -9,26 +9,28 @@ import { Page } from "./page.ts";
 import { Pair } from "./pair.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
+import { Side } from "./side.ts";
 
 const note = { offered: ["Agent 想让你看一处笔记", "An agent wants to show you a place in a note"], show: ["查看", "Show"], gone: ["笔记已打开，但那一处已经不在了", "The note is open, but that place is gone"] } as const;
 
 export default implement(detailModule, context => {
   let pair: Pair | undefined;
+  const seated = <S extends Screen>(screen: S, all: Pair): S => {
+    const { ui } = screen, desk = screen.desk = new Desk({
+      stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),
+      tell: note => { screen.tell(note); }, report: error => { ui.host.report(error); },
+      say: shown => {
+        context.emit(showing, shown);
+        const other = shown.open ? null : all.left(desk)?.top;
+        if (other instanceof Page) context.emit(showing, { item: other.key, open: true });
+      },
+      wait: (ms, run) => ui.host.clock.after(ms, run), random: () => [...crypto.getRandomValues(new Uint32Array(4))].map(part => part.toString(36)).join(""),
+    }, screen);
+    return screen;
+  };
   const start = (): Pair => {
     if (pair) return pair;
-    const ui = context.use(screens), all = new Pair(near => {
-      const screen = new Screen(ui, context.use(fields), all, near), desk = screen.desk = new Desk({
-        stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),
-        tell: note => { screen.tell(note); }, report: error => { ui.host.report(error); },
-        say: shown => {
-          context.emit(showing, shown);
-          const other = shown.open ? null : all.left(desk)?.top;
-          if (other instanceof Page) context.emit(showing, { item: other.key, open: true });
-        },
-        wait: (ms, run) => ui.host.clock.after(ms, run), random: () => [...crypto.getRandomValues(new Uint32Array(4))].map(part => part.toString(36)).join(""),
-      }, screen);
-      return screen;
-    });
+    const all = new Pair(near => seated(new Screen(context.use(screens), context.use(fields), all, near), all));
     return pair = all;
   };
   const registers = new Promise<FileRegister>((found, missing) => { context.items(fileRegister, async ([one]) => { if (one) try { found(one.code ?? await one.load()); } catch (error) { missing(error); } }); });
@@ -39,6 +41,7 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
+    gives: { "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); } },
     operations: {
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
