@@ -9,8 +9,6 @@ import { wireActionDescribedBy, type OutcomeHandler } from "./button.ts";
 
 const asPair = (text: string): Words => [text, text];
 const YES_RE = /^(?:yes|true|on|1|y|是|有|对|开)$/iu;
-let formSaysSeq = 0;
-
 const isYes = (raw: string): boolean => YES_RE.test(raw.trim());
 
 function sameValues(a: Readonly<Record<string, string>> | null, b: Readonly<Record<string, string>> | null): boolean {
@@ -71,15 +69,6 @@ export function createFormSession(reserve = 16): FormSession {
       this.composing = 0; this.syncedDraftId = undefined; this.syncedDraftValues = null; this.lastKept = null;
     },
   };
-}
-
-const standaloneSessions = new Map<string, FormSession>();
-
-function sessionFor(placeKey: string, provided?: FormSession): FormSession {
-  if (provided) return provided;
-  let existing = standaloneSessions.get(placeKey);
-  if (!existing) standaloneSessions.set(placeKey, existing = createFormSession());
-  return existing;
 }
 
 function takeState<T>(pool: State<T>[], initial: T): State<T> {
@@ -165,7 +154,7 @@ export function drawForm(
   placeKey: string,
   options: FormDrawOptions = {},
 ): Child {
-  const session = sessionFor(placeKey, options.formSession);
+  const session = options.formSession ?? createFormSession();
   session.frame = frame;
   session.part = part;
   const draft = frame.draft;
@@ -387,7 +376,7 @@ export function drawForm(
         const win = doc.defaultView;
         root.className = "orbit orbit-block-says-slot";
         const p = doc.createElement("p");
-        p.id = `orbit-block-form-says-${++formSaysSeq}`;
+        p.id = `orbit-block-form-says-${crypto.randomUUID()}`;
         p.className = "orbit orbit-block-says";
         p.textContent = session.says.peek();
         root.replaceChildren(p);

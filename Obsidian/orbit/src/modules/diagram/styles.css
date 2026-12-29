@@ -27,8 +27,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     --orbit-diagram-border: color-mix(in oklab, var(--orbit-diagram-ink) 24%, var(--orbit-diagram-bg));
   }
 
-  body.orbit-diagrams .mermaid { line-height: 1.5; }
-
   body.orbit-diagrams-theme :is(.mermaid, .orbit-diagrams-stage) > svg { filter: none; }
   /* A picture stands on the page as an image does, without a box around it. */
   body.orbit-diagrams-theme .markdown-rendered .mermaid,
@@ -66,7 +64,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   }
 
   .pele-error > p { margin: 0; }
-  .orbit-diagrams-wrong { display: flex; align-items: baseline; gap: 8px; }
   .orbit-diagrams-sign { display: inline-flex; align-self: center; color: var(--orbit-crit); }
   .orbit-diagrams-sign svg { width: 1.1em; height: 1.1em; }
 
@@ -85,8 +82,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     text-decoration: underline wavy 1px var(--orbit-crit);
     text-underline-offset: 0.3em;
   }
-
-  .orbit-diagrams-reason { color: var(--text-muted); font-size: var(--font-ui-small); }
 
   body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn) {
     display: inline-flex;
@@ -176,11 +171,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     background: var(--orbit-diagram-bg, var(--orbit-ground));
   }
 
-  .orbit-dialog[data-page] .orbit-diagram-fullview {
-    flex: 1 1 auto;
-    min-block-size: 0;
-  }
-
   .orbit-diagrams-stage {
     position: absolute;
     inset: 0;
@@ -189,9 +179,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     touch-action: none;
     background: var(--orbit-diagram-bg, var(--orbit-ground));
   }
-
-  .orbit-diagrams-stage:focus { outline: none; }
-  .orbit-diagrams-stage.is-dragging { cursor: grabbing; }
   .orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
 
   .orbit-diagrams-zoombar {
@@ -200,8 +187,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     left: 50%;
     transform: translateX(-50%);
     z-index: 2;
-    display: inline-flex;
-    align-items: center;
     padding: 4px;
     border-radius: var(--orbit-round, 10px);
     background: var(--orbit-ground, var(--background-primary));
@@ -212,8 +197,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   }
 
   .orbit-diagrams-zoombar > .orbit-root {
-    display: inline-flex;
-    align-items: center;
     gap: 2px;
     inline-size: auto;
     block-size: auto;
@@ -245,7 +228,12 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     .orbit-diagrams-zoombar { transition: none; }
   }
 
-  .orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
+  .orbit-diagrams-probe,
+  .orbit-folder-map-body.is-pending {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
 
   body.orbit-diagrams-pele.orbit-diagrams-theme,
   .orbit-diagrams-paper {
@@ -305,7 +293,10 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     --orbit-diagram-label: color-mix(in oklab, var(--orbit-diagram-tone) 50%, var(--orbit-diagram-ink));
   }
 
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g) {
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g),
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
     fill: var(--orbit-diagram-fill);
     stroke: var(--orbit-diagram-stroke);
   }
@@ -324,21 +315,13 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     fill: var(--orbit-diagram-muted);
   }
 
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
-    fill: var(--orbit-diagram-fill);
-    stroke: var(--orbit-diagram-stroke);
-  }
-
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label { fill: var(--orbit-diagram-ink); }
 
   body.orbit-diagrams-pele .mermaid { position: relative; --pele-zoom-top: 6px; --pele-zoom-right: 44px; }
   body.orbit-diagrams-pele .cm-embed-block .mermaid { --pele-zoom-right: 78px; }
-  body.orbit-diagrams-pele .mermaid > svg.pele { display: block; margin-inline: auto; }
-
-  .orbit-folder-map { position: relative; }
-  .orbit-folder-map-body.is-pending { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
+  .orbit-folder-map-body.is-pending {
+    inset: 0 0 auto 0;
+  }
 
   @media print {
     .orbit-diagrams-tools,

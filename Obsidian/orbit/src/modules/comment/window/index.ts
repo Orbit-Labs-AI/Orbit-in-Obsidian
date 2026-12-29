@@ -16,6 +16,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, KeptAfterDelete, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
+import type { Picked } from "../../../ui/host.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
@@ -545,23 +546,26 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
   mount(around.host, screen, stay, surface => windowOf(around, surface, screen.input as WindowInput));
 };
 
+type NoteSelection = { readonly path: string; readonly picked: Picked | null };
+
 export interface Shell {
   readonly about: Around["about"];
   readonly signal?: AbortSignal;
   ready?(eye?: Look): Promise<unknown>;
-  here(eye: Look, still?: () => boolean): Promise<WindowInput | null>;
+  capture(eye: Look): NoteSelection | null;
+  here(note: NoteSelection, eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open, about: locate, ready, signal }: Shell) => {
+export const commentWindow = ({ capture, here, open, about: locate, ready, signal }: Shell) => {
   let opening = 0;
   const still = (turn: number) => turn === opening && !signal?.aborted;
   return {
     async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-      const turn = ++opening;
+      const turn = ++opening, note = on ? null : capture(eye);
       await ready?.(eye);
       if (!still(turn)) return { shown: "here" } as const;
-      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, () => still(turn));
+      const about = on ? { on: writeKey(locate, on, eye) } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
       await open(about);

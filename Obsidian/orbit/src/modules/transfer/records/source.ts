@@ -1,11 +1,10 @@
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal } from "../../../kernel/index.ts";
-import { canonical, plain } from "../../../shared/old.ts";
+import { canonical, oldTeamConfig, plain } from "../../../shared/old.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
 const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
-const teamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
 const unreadable = { en: "This event pack could not be read.", zh: "无法读取这个事件包。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
@@ -42,17 +41,13 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
   }
 }
 
-async function scan(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
-  const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, Scanned>();
+async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
+  const files: Entry[] = [], seen = new Map<string, Scanned>();
   const failedPacks = new Set<string>();
   const packProblem: Note = (remark, waiting) => {
     if (remark.path) failedPacks.add(remark.path);
     note(remark, waiting);
   };
-  for await (const path of host.paths()) {
-    await pause();
-    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
-  }
   const load = async (path: string, pack = false) => {
     let text: string | undefined;
     try { text = await host.read(path); } catch (error) {
@@ -72,7 +67,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && teamConfig.test(path)))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && oldTeamConfig.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });
@@ -144,7 +139,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   const checked = new Set<string>();
   const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
-    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
+    edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
     private(path) {
       if (host.private(path)) return true;
       if (!checked.has(path) && /\.md$/i.test(path)) {
@@ -154,7 +149,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
       }
       return privatePaths.has(path);
     },
-    project, person: login => host.person(login),
+    project, person: login => host.person(login, edition),
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
@@ -189,11 +184,16 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
 export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
+  const paths = new Set<string>();
+  for await (const path of host.paths()) {
+    await pause();
+    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
+  }
   const texts = new Set<string>();
   const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
   const notes = edition === "mixed" ? new Map<string, string>() : undefined;
   for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
-    const source = await scan(host, store, kinds, note, pause, notes);
+    const source = await scan(host, paths, store, kinds, note, pause, notes);
     const ready = new Map<OldKind, OldKind["read"]>();
     for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
     stores.push({ store, source, ready });

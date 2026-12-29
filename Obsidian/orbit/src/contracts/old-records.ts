@@ -33,7 +33,10 @@ export interface OldSource {
   private(path: string): boolean;
   pause(): Promise<void>;
 }
-export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roster"> {
+  person(login: string, edition: OldSource["edition"]): string | null;
+  readonly device?: OldDevice | null;
+  readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;
