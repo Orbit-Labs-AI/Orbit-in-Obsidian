@@ -1,3 +1,4 @@
+import type { Actor as GuardActor, Known, RecordChange } from "../../contracts/access.ts";
 import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type LongText, type May, type Stamp } from "../../kernel/index.ts";
@@ -81,25 +82,9 @@ export function rights(context: Context, look: Look, by: By, row: Task, deleted 
     assignments(row.assignees, who, wrote, solo).change(context.device, add, remove) };
 }
 
-type Written<T> = T extends LongText ? string : T;
-interface KnownTask {
-  readonly before: Task;
-  readonly wrote: (field: TaskField, member?: string) => Stamp | null;
-}
-export interface GuardActor extends By {
-  readonly device: string;
-  readonly maintains: boolean;
-  readonly solo: boolean;
-}
-export type TaskRecordChange = {
-  readonly key: TaskKey;
-  readonly other: (of: typeof tasks, key: TaskKey) => KnownTask | "new" | null;
-  readonly who: (id: By["person"], written: Pick<Stamp, "device"> & { readonly old?: unknown }) => By["person"] | null;
-} & (
-  | { readonly is: "create"; readonly set: { readonly [F in TaskField]?: Written<Task[F]> } }
-  | KnownTask & { readonly is: "delete" | "restore" }
-  | KnownTask & { [F in TaskField]: { readonly is: "change"; readonly field: F; readonly old: Task[F]; readonly new: Written<Task[F]> } }[TaskField]
-);
+export type { GuardActor };
+type KnownTask = Known<typeof tasks>;
+export type TaskRecordChange = RecordChange<typeof tasks>;
 
 const yes: May = { yes: true };
 const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" } };

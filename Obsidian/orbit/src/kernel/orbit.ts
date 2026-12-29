@@ -595,9 +595,11 @@ export class Orbit {
         draw(scope, operation.id, caller => show(answer, caller), act, local);
       })),
       modules: show => watch(scope => {
-        const tell = () => draw(scope, "modules", caller => show(freeze([...this.#parts.values()].map(part => ({
-          of: part.of, state: part.state, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
-        }))), caller));
+        const tell = () => {
+          draw(scope, "modules", caller => show(freeze([...this.#parts.values()].map(part => ({
+            of: part.of, get state() { return part.state; }, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
+          }))), caller));
+        };
         this.#states.add(tell);
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
         this.work.frame(tell, tell);
