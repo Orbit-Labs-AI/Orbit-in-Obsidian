@@ -291,8 +291,8 @@ export class Exchange {
     const audit = !sent && guard.audit;
     if (audit && changes.size) {
       for await (const commit of repo.history(tip, { after: this.#tip, signal })) {
-        const person = /^(?:\d+\+)?([\w-]{1,80})@users\.noreply\.github\.com$/i.exec(commit.author.email)?.[1]?.toLowerCase();
-        if (!person || !Number.isFinite(commit.author.at) || !commit.diffs[0]) continue;
+        const person = /^(?:\d+\+)?([\w-]{1,80})@users\.noreply\.github\.com$/i.exec(commit.author.email)?.[1]?.toLowerCase() ?? null;
+        if (!Number.isFinite(commit.author.at) || !commit.diffs[0]) continue;
         const files: Moving[] = [];
         for (const { path, oldPath, status, before, after } of commit.diffs[0].changes) {
           if (neverMoves(path) || guard.privacy(path, false) !== "shared") continue;

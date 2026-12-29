@@ -2,7 +2,7 @@ import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, known } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, known, personOfLogin } from "../../contracts/identity.ts";
 import { changed as propertiesChanged, propertyReads } from "../../contracts/property.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import { tasks, type Home, type TaskKey } from "../../contracts/task.ts";
@@ -101,8 +101,9 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     },
     people(path) {
       const record = isTeam && properties()?.of(path);
-      if (!record) return uncertain;
-      return { owner: record.owner, authors: record.authors ?? [], unclear: record.owner === null };
+      if (!record || !record.people || record.unclear.some(key => key === "Owner" || key === "orbit_owner" || key === "orbit_author")) return uncertain;
+      const { owner, authors } = record.people;
+      return { owner: owner ? personOfLogin(owner) : null, authors: authors?.map(personOfLogin) ?? [], unclear: false };
     },
     maintainers: () => isTeam ? keepers()?.people() ?? [] : [],
     nameOf(person) {
@@ -209,7 +210,11 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       const homes = new Set<string>();
       const include = (id: TaskKey) => {
         const task = context.get(tasks, id) ?? context.deleted(tasks, id);
-        if (task?.home) homes.add(task.home.file);
+        if (!task?.home) return;
+        const file = task.home.file, state = register()?.about(file, context);
+        if (state?.is === "deleted") {
+          if (state.path) homes.add(state.path);
+        } else homes.add(file);
       };
       if (!changes && operation.does === "write" && operation.id.startsWith("task.") && input) {
         const draft = input as { tasks?: readonly TaskKey[]; parent?: TaskKey; home?: Home; set?: { home?: Home } };

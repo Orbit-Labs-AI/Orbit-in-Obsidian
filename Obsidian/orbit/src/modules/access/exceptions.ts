@@ -1,4 +1,5 @@
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
+import { personOfLogin } from "../../contracts/identity.ts";
 import type { By, Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { folderKey } from "../../shared/home.ts";
@@ -12,6 +13,7 @@ import type { People } from "./judge.ts";
 export const uncertain: People = { owner: null, authors: [], unclear: true };
 const login = (value: unknown) => typeof value === "string" ? value.trim().replace(/^@/, "") : "";
 const names = (value: unknown) => (Array.isArray(value) ? value : [value]).map(login).filter(Boolean);
+const isActor = (name: string, actor: string) => !!name && (actor.startsWith("gh-") ? personOfLogin(name) === actor : name === actor);
 
 function fields(tree: MarkdownTree) {
   const span = tree.properties?.body;
@@ -21,8 +23,8 @@ function fields(tree: MarkdownTree) {
 export function peopleBefore(text: string): People {
   const fm = fields(parse(text));
   if (!fm || "Owner" in fm && "orbit_owner" in fm) return uncertain;
-  const value = fm.Owner ?? fm.orbit_owner, owner = login(value);
-  return { owner: owner || null, unclear: value !== undefined && !owner, authors: names(fm.Author ?? fm.orbit_author) };
+  const value = "Owner" in fm ? fm.Owner : fm.orbit_owner, owner = login(value);
+  return { owner: owner ? personOfLogin(owner) : null, unclear: value !== undefined && !owner, authors: names(fm.Author ?? fm.orbit_author).map(personOfLogin) };
 }
 
 export function ownsVote(look: Pick<Look, "get" | "deleted">, by: By) {
@@ -59,7 +61,7 @@ function resend(before: string, after: string, tree: MarkdownTree, actor: string
   const prior = fields(tree);
   if (!prior || !tree.properties || !actor) return false;
   const senders = names(prior.orbit_notify_senders);
-  if (![...names(prior.Author ?? prior.orbit_author), login(prior.Owner ?? prior.orbit_owner), ...senders].includes(actor) && !senders.includes("all")) return false;
+  if (!senders.includes("all") && ![...names(prior.Author ?? prior.orbit_author), login(prior.Owner ?? prior.orbit_owner), ...senders].some(name => isActor(name, actor))) return false;
   const last = prior.orbit_notify_round ?? 0;
   if (typeof last !== "number" || !Number.isSafeInteger(last) || last < 0 || !Number.isSafeInteger(last + 1)) return false;
   const match = /^orbit_notify_round: (0|[1-9]\d*)\r?$/m.exec(before);
@@ -82,8 +84,8 @@ function review(before: string, after: string, tree: MarkdownTree, actor: string
   const step = banner(after, next, reviewers);
   if (!step || step.key !== old.key || step.at !== old.at) return false;
   if (step.verdict) {
-    if (old.verdict || !reviewers.includes(actor) || !step.line.endsWith("· " + actor + (step.no ? " 要求修改" : " 已审阅通过"))) return false;
-  } else if (!old.no || !step.line.startsWith("> [!info|") || !names(prior.Author ?? prior.orbit_author).includes(actor)) return false;
+    if (old.verdict || !reviewers.some(name => isActor(name, actor) && step.line.endsWith("· " + name + (step.no ? " 要求修改" : " 已审阅通过")))) return false;
+  } else if (!old.no || !step.line.startsWith("> [!info|") || !names(prior.Author ?? prior.orbit_author).some(name => isActor(name, actor))) return false;
   const start = tree.properties.to + 1 + old.at;
   return before.slice(0, start) + step.line + before.slice(start + old.line.length) === after;
 }

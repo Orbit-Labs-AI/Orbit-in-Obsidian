@@ -26,7 +26,7 @@ Use an `orbit` code block with `access:` on the first line. Add `under: Finance`
 
 ## What rules can't prevent
 
-A maintainer can review incoming Git commits with a known GitHub login that cross the current edit rules. Clearing the reviewed entries does not change the files or undo the commits.
+A maintainer can review incoming Git commits that cross the current edit rules, even when the author’s GitHub login is unknown. Clearing the reviewed entries does not change the files or undo the commits.
 
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.
 

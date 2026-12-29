@@ -95,7 +95,7 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
 export interface SentChange {
   readonly commit: string;
-  readonly person: string;
+  readonly person: string | null;
   readonly at: number;
   readonly files: readonly Moving[];
 }

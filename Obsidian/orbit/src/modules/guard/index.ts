@@ -165,7 +165,6 @@ export default implement(guardModule, (context, caller) => {
   const signing = createSignerPart(context, () => maintainersPart.maintainers);
   const maintainersPart = createMaintainersPart(context, caller);
   const sorting = privateSorting(context, maintainersPart.maintainers, signing.remember);
-  const team = teamProtection(context, maintainersPart, signing.remember, sorting.status);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
   let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context);
@@ -180,6 +179,7 @@ export default implement(guardModule, (context, caller) => {
     }
     return rules;
   };
+  const team = teamProtection(context, maintainersPart, signing.remember, sorting.status, () => current().additional);
   const changed = () => {
     generation++;
     reviews.clear();

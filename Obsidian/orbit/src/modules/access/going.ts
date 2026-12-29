@@ -94,9 +94,9 @@ export function outgoing(context: Context, here: Places, local: Map<string, Held
   const judge = (files: readonly Moving[], by: By, signal: AbortSignal, moves: ReadonlyMap<string, string>) =>
     judgeBatch(here, files, by, moves, ownsVote(context, by), signal, () => context.work.breathe());
   const audit = async ({ files, person: login, commit, at }: SentChange) => {
-    const person = personOfLogin(login);
-    if (here.maintains(person) || person === context.me) return;
-    const held = await judge(files, { person }, context.signal, new Map());
+    const person = login ? personOfLogin(login) : null;
+    if (person && (person === context.me || here.maintains(person))) return;
+    const held = await judge(files, { person: person ?? "" }, context.signal, new Map());
     const rows = held.flatMap(({ path, from, code }) => !from || !["locked", "in-charge", "nobody", "protected"].includes(code)
       || path.length > 1_000 || here.scope(path, false) !== "shared" ? [] : [{
         crossing: `crossing:${digest(JSON.stringify([commit, path]))}` as const, path, rule: from, person, commit, at: new Date(at).toISOString(),

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { clearCrossings, goingRule, listCrossings, type Going, type Why } from "../../../src/contracts/access.ts";
 import { privateFolder, type Moving } from "../../../src/contracts/guard.ts";
 import { contract, implement, updateSettings, type Module } from "../../../src/kernel/index.ts";
-import { excepted, voteChange, voteOnly } from "../../../src/modules/access/exceptions.ts";
+import { excepted, peopleBefore, voteChange, voteOnly } from "../../../src/modules/access/exceptions.ts";
 import { judgeBatch } from "../../../src/modules/access/going.ts";
 import { home } from "./home.ts";
 
@@ -39,6 +39,28 @@ test("a permitted link rename, authorized resend or exact reviewer step does not
   assert.equal(ok(note, approved + "!"), false);
 });
 
+test("frontmatter logins identify the committed owner and authors by canonical person id", { tags: ["access.commit-hold"] }, async () => {
+  const before = "---\nOwner: '@MeI'\nAuthor: [Lin]\n---\nText";
+  assert.deepEqual(peopleBefore(before), { owner: "gh-mei", authors: ["gh-lin"], unclear: false });
+  assert.equal(peopleBefore("---\nOwner: null\n---\n").unclear, true);
+  const ask = (person: string) => judgeBatch({ before: (_, actor, prior) => prior.owner === actor.person ? { yes: true } : denied },
+    [edit("Closed/Note.md", { before: async () => before, after: async () => before + "!" })], { person }, new Map(), mine, new AbortController().signal, async () => {});
+  assert.equal((await ask("gh-mei")).length, 0);
+  assert.equal((await ask("gh-lin")).length, 1);
+});
+
+test("canonical actors may resend or sign only their own review banner", { tags: ["access.commit-exceptions"] }, () => {
+  const can = (before: string, after: string, person = "gh-mei") => excepted(before, after, person, mine, new Map());
+  const sent = "---\norbit_notify_senders: [mEi]\norbit_notify_round: 1\n---\nText";
+  assert.ok(can(sent, sent.replace("round: 1", "round: 2")));
+  assert.equal(can(sent, sent.replace("round: 1", "round: 2"), "gh-lin"), false);
+  const review = "---\nReviewer: [Mei, lin]\n---\n> [!danger|orbit-review-3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b] Agent 撰写 · 待 Mei、lin 审阅\n\nBody";
+  const signed = review.replace("danger", "success").replace("待 Mei、lin 审阅", "Mei 已审阅通过");
+  assert.ok(can(review, signed));
+  assert.equal(can(review, signed, "gh-lin"), false);
+  assert.equal(can(review, signed + "!"), false);
+});
+
 test("the committed owner counts, not an owner just typed here; a later grant releases the untouched edits", { tags: ["access.commit-hold"] }, async () => {
   let open = false;
   const file = edit("Closed/Note.md", { before: async () => "---\nOwner: lin\n---\nText", after: async () => "---\nOwner: mei\n---\nOther" });
@@ -72,13 +94,13 @@ test("only a maintainer sees incoming crossings and clearing the displayed rows 
   await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
   await one.world.run();
   await one.protect(path, { locked: true });
-  const audit = (commit: string) => one.world.finish(port!.audit!({ commit, person: "lin", at: one.world.now, files: [edit(path)] }));
+  const audit = (commit: string, person: string | null = "lin") => one.world.finish(port!.audit!({ commit, person, at: one.world.now, files: [edit(path)] }));
   await audit("first");
   const first = (await one.press(listCrossings, {})).out.rows;
   assert.equal(first[0]?.commit, "first");
-  await audit("later");
+  await audit("later", null);
   await one.press(clearCrossings, { seen: first.map(row => row.crossing) }, { expect: first.map(row => row.revision) });
-  assert.deepEqual((await one.press(listCrossings, {})).out.rows.map(row => row.commit), ["later"]);
+  assert.deepEqual((await one.press(listCrossings, {})).out.rows.map(row => [row.commit, row.person]), [["later", null]]);
   assert.equal(one.pages.files.get(path), "Original");
   one.orbit.setRole(null);
   assert.equal(port!.audit, undefined);

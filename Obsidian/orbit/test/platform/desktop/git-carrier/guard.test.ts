@@ -16,6 +16,22 @@ const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | 
   return { seen, guard: { ...simpleGuard, going: say("going"), coming: say("coming") } satisfies Guard };
 };
 
+test("a commit without a GitHub noreply address is audited without exposing its email", { tags: ["access.crossings"] }, async t => {
+  const { add } = await shared(t);
+  const seen: [string | null, string][] = [];
+  const ann = await add("Ann"), ben = await add("Ben", { guard: { ...simpleGuard, async audit({ person, files }) {
+    for (const file of files) seen.push([person, file.path]);
+  } } });
+  await ann.now();
+  await ben.now();
+  seen.length = 0;
+  await ann.write("Plan.md", "Updated\n");
+  await ann.now();
+  await ben.now();
+  assert.equal(await ben.read("Plan.md"), "Updated\n");
+  assert.deepEqual(seen, [[null, "Plan.md"]]);
+});
+
 test("more than 100 deletions wait on both sides, and everything else goes on", { tags: ["sync.skipped-files"] }, async t => {
   const { add, there } = await shared(t, pages);
   const ann = await add("Ann");

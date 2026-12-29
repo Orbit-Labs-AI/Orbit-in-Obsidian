@@ -10,6 +10,27 @@ import { Device, World } from "../../kit/world/world.ts";
 import { helper, taskModules } from "../task/fixture.ts";
 import { home } from "./home.ts";
 
+test("a deleted task home permits detaching and archiving but cannot open a locked destination", { tags: ["access.task-guards"] }, async t => {
+  const one = await home({ "Work/Plan.md": "Plan", "Closed/Other.md": "Other" }, { only: ["access", "document", "guard", "task", "detail", "editor", "project"] });
+  t.after(() => one.close());
+  const file = (await one.press(ensureFile, { path: "Work/Plan.md" })).out.file;
+  const other = (await one.press(ensureFile, { path: "Closed/Other.md" })).out.file;
+  const note = { file, as: "note" as const, at: "", words: "" };
+  const create = async (title: string) => (await one.press(createTask, { title, home: note })).out.tasks[0]!;
+  const edit = await create("Edit"), archive = await create("Archive");
+  await one.protect("Closed", { locked: true });
+  one.kit.files.remove("Work/Plan.md");
+  one.kit.files.flush();
+  await one.world.run();
+  const me = one.orbit.me;
+  await one.press(updateTask, { tasks: [edit], set: { title: "Detached", home: null } });
+  assert.equal(me.get(tasks, edit)?.home, null);
+  assert.equal(me.get(tasks, edit)?.title, "Detached");
+  assert.equal(await one.codeOf(me.call(updateTask, { tasks: [archive], set: { home: { ...note, file: other } } })), "locked");
+  await one.press(archiveTask, { tasks: [archive] }, { expect: me.get(tasks, archive)!.$.revision });
+  assert.equal(me.get(tasks, archive)?.archived, true);
+});
+
 test("a task checks its note and a changed destination even at conflict resolution; a standalone member task needs only its own rights", { tags: ["access.task-guards", "access.member-page-exemption", "access.conflict-right"] }, async t => {
   const one = await home({ "Work/Plan.md": "Plan", "Other.md": "Other" }, { only: ["access", "document", "guard", "task", "detail", "editor", "project"] });
   t.after(() => one.close());

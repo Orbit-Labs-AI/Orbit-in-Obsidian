@@ -27,10 +27,12 @@ export const authors = property({ id: "Author", feature: "property.change-author
 export const owner = property({ id: "Owner", feature: "property.transfer-owner", ...team, type: maybe(person), name: { zh: "所有者", en: "Owner" }, replaces: ["team/orbit-identity/property/Owner"] });
 export const reviewers = property({ id: "Reviewer", feature: "property.change-reviewers", ...team, type: list(person, MOST), name: { zh: "审阅人", en: "Reviewers" }, replaces: ["team/orbit-identity/property/Reviewer"] });
 
-/** What a note says about itself. A property that the note lacks, or whose value can't be read, is null, never empty. */
 export const about = shape({
   path: text(PATH), added: orNull(day()), updated: orNull(day()), agents: orNull(list(agentName, MOST)), types: orNull(list(pageType, 12)),
-  authors: orNull(list(person, MOST)), owner: orNull(person), reviewers: orNull(list(person, MOST)),
+  people: orNull(shape({ authors: orNull(list(person, MOST)), owner: orNull(person), reviewers: orNull(list(person, MOST)) }), {
+    zh: "作者、所有者和审阅人；工作空间不在笔记里记录人员时为 null", en: "Authors, owner and reviewers; null where the workspace keeps no people in its notes",
+  }),
+  unclear: list(propertyName, MOST, { zh: "写了但读不懂的属性", en: "Properties that stand there and can't be read" }),
 });
 export type About = Of<typeof about>;
 export interface PropertyReads {
