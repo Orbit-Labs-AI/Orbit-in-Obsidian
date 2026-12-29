@@ -86,7 +86,7 @@ export const DateSlip = component({
   const activeDay = state<Day>(initialDay);
   const slipRef = createRef<HTMLDivElement>(), inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
   let dayTouched = false, timeTouched = false, repeatTouched = false;
   let lastSavedDate = start.savedDate, lastSavedTime = start.savedTime, lastSavedRepeat = start.savedRepeat;
 

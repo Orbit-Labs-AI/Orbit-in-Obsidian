@@ -153,7 +153,9 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
             onPress: (from: From) => {
               layer.close();
               const latest = lineOf(id), fresh = latest && choices(latest, props.peek()).find(item => item.id === action.id);
-              if (fresh && !fresh.blocked) return fresh.onPress(from);
+              const at = rows.element(id) ?? row;
+              /** This layer is closed by now: what the action opens belongs to the list and stands at the row. */
+              if (fresh && !fresh.blocked) return fresh.onPress({ ...from, at, life });
             },
           })),
         });

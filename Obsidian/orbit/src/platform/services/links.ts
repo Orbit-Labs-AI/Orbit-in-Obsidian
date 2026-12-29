@@ -477,6 +477,8 @@ export function createObsidianLinks(options: {
   readonly app: LinksAppLike;
   readonly clock?: Clock;
   readonly signal: AbortSignal;
+  hasPlace?(path: string, subpath: string): boolean;
+  linkText?(path: string, from: string): string;
 }): ObsidianLinksController {
   const { app, signal } = options;
   const listeners = new Set<() => void>();
@@ -756,6 +758,17 @@ export function createObsidianLinks(options: {
     },
     leads(link: string, from: string): string | null {
       return ensureStarted() ? resolveLinkPath(link, from, app) : null;
+    },
+    follow(link, from, mayRead) {
+      if (disposed || signal.aborted) return null;
+      const target = link.split("|", 1)[0]!.replace(/\\$/, "").trim(), hash = target.indexOf("#");
+      const path = hash === 0 ? normalizeVaultPath(from) : resolveLinkPath(target, from, app);
+      if (!path || !mayRead(path)) return null;
+      const subpath = hash < 0 ? "" : safeDecode(target.slice(hash));
+      return { path, found: !subpath || options.hasPlace?.(path, subpath) === true };
+    },
+    write(path, from) {
+      return disposed || signal.aborted ? path : options.linkText?.(path, from) ?? path;
     },
     watch(changed: () => void): Stop {
       if (!ensureStarted()) return () => {};

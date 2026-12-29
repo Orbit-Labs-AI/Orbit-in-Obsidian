@@ -307,6 +307,32 @@ export const list: readonly Proof[] = [
     await screen.rest(50);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")), null, "deleting a row closes its open actions menu");
   } },
+  { name: "a slip that an action of a row opens stands at the row once the menu has closed, and ends with the list", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement, popover } = orbit;
+      const mounted = orbit.stand("slips", () => orbit.list<Row>({
+        label: ["行", "Rows"], empty: ["没有", "None"], place: "proof:slips", rows: [{ id: "one", name: "One" }, { id: "two", name: "Two" }], id: row => row.id, name: row => row.name, facts: [],
+        actions: row => [
+          { id: "rename", icon: "pencil", label: ["改名", "Rename"], onPress: popover({ title: ["新名字", "New name"], draw: () => createElement("input", { class: "orbit slip", value: row.name }) }) },
+          { id: "archive", icon: "archive", label: ["归档", "Archive"], onPress: () => {} },
+        ],
+      }), "height:200px;width:700px");
+      Object.assign(window, { slips: mounted });
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at('#slips [data-id="two"] .orbit-list-actions .orbit-icon'));
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(300);
+    const stood = await screen.run(() => {
+      const slip = document.querySelector<HTMLInputElement>(".orbit-layer .slip"), row = document.querySelector('#slips [data-id="two"]')!.getBoundingClientRect(), at = slip?.closest(".orbit-layer")!.getBoundingClientRect();
+      return { value: slip?.value, near: !!at && Math.min(Math.abs(at.top - row.bottom), Math.abs(row.top - at.bottom)) < 24 };
+    });
+    assert.deepEqual(stood, { value: "Two", near: true });
+    await screen.run(() => { (window as unknown as { slips: { end(): void } }).slips.end(); document.querySelector("#slips")!.remove(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer .slip")), null);
+  } },
   { name: "the hard workspace loses no task and no fact, and never runs sideways, from 1440 px down to a sidebar", async run({ screen }) {
     await screen.size(1500, 900);
     const wrong = await screen.run(async () => {

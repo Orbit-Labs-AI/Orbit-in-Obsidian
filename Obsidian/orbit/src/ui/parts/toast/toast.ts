@@ -3,23 +3,20 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
+import type { Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
 import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
-/** In a narrow window more than one would cover what the member is doing. */
-const NARROW_PX = 600;
-const mostIn = (win: Win) => roomOf(win).width < NARROW_PX ? 1 : 3;
-
 const words = {
-  close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"], waiting: ["还有 {count} 条，等这几条消失后出现", "{count} more, shown when these are gone"],
+  close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"],
 } satisfies Record<string, Words>;
 
 export const Toast = component({
@@ -40,21 +37,20 @@ export const Toast = component({
     action: ["可以撤销", "With a way to undo it"],
     trouble: ["没有成功，停留得久一些", "Something did not work; it stays longer"],
     lasting: ["一直留到有人处理", "Stays until somebody has decided"],
-    many: ["同时有好几条，一条也不丢", "Several at once, and none is lost"],
+    many: ["只显示最新一条", "Only the newest notice"],
   },
 }, ui => {
-  const { shelf, ground } = ui.props.peek(), { life } = ui, plain = state(true), stack = createRef<HTMLElement>();
+  const { shelf, ground } = ui.props.peek(), { life } = ui, stack = createRef<HTMLElement>();
   let back: HTMLElement | null = null;
   const corner = ui.props.peek().place === "corner";
   let waits: End | null = null;
-  const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon), { cap, most } = shelf.stand;
+  const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon);
   const ask = () => {
     if (!stack.current) return;
     if (corner) {
-      const { fits, fronts, bars, feet } = settleIn(stack.current, ground);
+      const { fits, fronts, feet } = settleIn(stack.current, ground);
       changes.watch([...fronts, ...feet]);
-      plain.value = fronts.every(front => bars.includes(front));
-      most.value = fits < Math.min(shelf.notes.peek().length, cap.peek()) ? fits : cap.peek();
+      shelf.stand.fits.value = fits;
     }
     shelf.hold("dialog", isCovered(ground));
   };
@@ -69,15 +65,16 @@ export const Toast = component({
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
   const go = (event: FocusEvent) => { if (!within(event.relatedTarget)) shelf.hold("focus", false); };
-  const close = (note: Note) => {
+  const close = (note: Note, dismissal?: Event) => {
+    if (note.shelf !== shelf) return;
     const had = within(ground.win.peek().document.activeElement);
     shelf.close(note);
+    if (dismissal) note.spec.closed?.(dismissal);
     if (!had) return;
     shelf.hold("focus", false);
     if (back?.isConnected) back.focus({ preventScroll: true });
   };
-  /** The message there, or the stack for the line that counts; null outside. */
-  const spotOf = (target: EventTarget | null) => within(target) ? (target as Element).closest<HTMLElement>("[data-note]") ?? stack.current : null;
+  const spotOf = (target: EventTarget | null) => within(target) ? (target as Element).closest<HTMLElement>("[data-note]") : null;
   /** A press counts only where it began. A browser hands a finger near an edge to a button beside it, and another message may have come under it since. */
   life.effect(() => {
     const win = ground.win.value;
@@ -94,11 +91,11 @@ export const Toast = component({
   claimKeys(ground, life, event => {
     const spot = event.key === "Escape" ? spotOf(ground.win.peek().document.activeElement) : null, note = spot && shelf.notes.peek().find(({ id }) => String(id) === spot.dataset.note);
     if (!note) return false;
-    close(note);
+    close(note, event);
     return true;
   });
   /** Pressed here: their button shows by itself that it is busy. */
-  const pressed = new Set<Note>();
+  const pressed = new WeakSet<Note>();
   const press = (note: Note) => (from: From) => {
     pressed.add(note);
     return act(note, async () => { await note.spec.action!.onPress({ ...from, ground, life: ui.host.life }); if (note.shelf === shelf) close(note); }, error => ui.host.report(error));
@@ -108,20 +105,21 @@ export const Toast = component({
     return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
       createElement("p", { ...ui.at("text"), id: name },
+        note.spec.note && createElement(ItemLink, { ...note.spec.note, bare: true, to: "note" }),
+        note.spec.note && ui.say(["：", ": "]),
         note.spec.detail && !note.failed.value ? createElement(Tooltip, { says: note.spec.detail }, createElement("span", null, ui.say(text))) : ui.say(text),
         times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
-        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
+        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: ({ event }) => close(note, event) })));
   };
   /** That clicks are heard here makes every message a target for a finger, no matter what lies beside it. */
   const heard = () => {};
   return ({ place }) => {
-    const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most, shown = notes.slice(-shelf.stand.cap.value);
+    const shown = shelf.current.value;
     return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go, onClick: heard },
       ["status", "alert"].map(role => createElement("span", { class: "orbit", key: role, role, "data-unseen": "" }, shelf.said.value.filter(({ tone }) => (tone === "crit") === (role === "alert")).map(({ text }) => ui.say(text)).join(" "))),
-      waiting > 0 && most > 0 && plain.value && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
-      shown.map((note, index) => draw(note, index < shown.length - most)));
+      shown && draw(shown, !shelf.stand.fits.value));
   };
 });
 
@@ -138,13 +136,11 @@ function cornerOf(ground: Ground): Shelf {
   const { host } = ground, win = ground.win.peek(), { corners } = shelvesOf(host), known = corners.get(win);
   if (known) return known;
   const own: Ground = { ...ground, win: signal(win) };
-  const cap = state(mostIn(win)), most = state(cap.peek());
   let layer: Layer | null = null;
   const shelf = new Shelf(own, shelf => ({
-    cap, most,
+    fits: state(true),
     open() {
       if (layer?.open) return layer.life;
-      cap.value = most.value = mostIn(win);
       layer = openLayer(own, host.life, { kind: "message", draw: () => createElement(Toast, { shelf, ground: own }), onClose: () => {
         layer = null;
         corners.delete(win);
@@ -153,7 +149,6 @@ function cornerOf(ground: Ground): Shelf {
       } });
       const view = win.document, sight = () => shelf.hold("hidden", view.hidden);
       layer?.life.on(view, "visibilitychange", sight);
-      layer?.life.on(win, "resize", () => { cap.value = mostIn(win); });
       if (layer) sight();
       return layer?.life ?? null;
     },
@@ -163,23 +158,23 @@ function cornerOf(ground: Ground): Shelf {
   return shelf;
 }
 
-function liftFeetToCorner(host: Host, win: Win, corner: Shelf) {
+function collectFeet(host: Host, win: Win, destination: Shelf) {
   for (const foot of shelvesOf(host).feet.values()) {
-    if (foot.ground.win.peek() !== win || !foot.seen() || !foot.shelf.notes.peek().length) continue;
-    for (const moved of foot.shelf.leave()) corner.take(moved);
+    if (foot.shelf === destination || foot.ground.win.peek() !== win || !foot.shelf.notes.peek().length) continue;
+    for (const moved of foot.shelf.leave()) destination.take(moved);
   }
 }
 
 /** Makes the last line of a view the place for what happens in it. When the line goes, what still stands there goes to the corner. */
 export function footShelf(ground: Ground, life: Life, seen: () => boolean): Shelf {
-  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ cap: state(1), most: state(1), open: () => life, close: () => {} }));
+  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ fits: state(true), open: () => life, close: () => {} }));
   feet.set(ground.view, { ground, shelf, seen });
   life.own(() => {
     if (feet.get(ground.view)?.shelf === shelf) feet.delete(ground.view);
     const left = shelf.leave();
     if (!ground.host.life.ended && left.length) {
       const corner = cornerOf(ground);
-      liftFeetToCorner(ground.host, ground.win.peek(), corner);
+      collectFeet(ground.host, ground.win.peek(), corner);
       for (const note of left) corner.take(note);
     }
   });
@@ -194,7 +189,7 @@ export function untoast(host: Host, key: string, but?: unknown) {
 
 /**
  * Says what has just happened: in the last line of the view, if it has a Foot line, can be seen and the corner is quiet, else in the corner of its window.
- * When the corner speaks, any visible foot-line messages in the same window join it so two stacks never lie over each other.
+ * One window shows one message, even when two views each have a foot line.
  * `host.home` is there for what happens without a view. It outlives the view that says it.
  */
 export function toast(ground: Ground, spec: ToastSpec): { close: End; readonly open: boolean } {
@@ -205,7 +200,7 @@ export function toast(ground: Ground, spec: ToastSpec): { close: End; readonly o
   const foot = feet.get(ground.view), useFoot = Boolean(foot && !cornerBusy && !isCovered(ground) && foot.seen());
   const shelf = useFoot ? foot!.shelf : cornerOf(ground);
   if (spec.key !== undefined) untoast(host, spec.key, shelf);
-  if (!useFoot) liftFeetToCorner(host, win, shelf);
+  collectFeet(host, win, shelf);
   const note = shelf.add(spec);
   return { close: () => note.shelf?.close(note), get open() { return note.shelf !== null; } };
 }

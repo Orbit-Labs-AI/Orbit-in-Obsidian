@@ -1,3 +1,4 @@
+import { noteTitle } from "../../shared/path.ts";
 import { contextLimits, type InclusionReason } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { Refusal, type Speaker } from "../../kernel/index.ts";
@@ -13,7 +14,7 @@ export interface Picked {
   readonly words: string | null;
 }
 
-export const titleOf = (path: string): string => path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
+export const titleOf = (path: string) => noteTitle(path) || path;
 
 interface CutBlock {
   readonly at: string;
