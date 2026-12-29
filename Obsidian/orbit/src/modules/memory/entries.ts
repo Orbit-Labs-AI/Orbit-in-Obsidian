@@ -1,5 +1,5 @@
 import {
-  confirmEntries, createEntry, dimensions, entries, forgotten, getEntry, holdsOn, memoryLimits as limits, keysOf, lookOf, mergeEntries, plainWords, renameSubject, replaceEntry, subjectOf, traceOf, updateEntry, type Memory, type MemoryKey, type Source,
+  canRemoveEntry, confirmEntries, createEntry, dimensions, entries, forgotten, getEntry, holdsOn, memoryLimits as limits, keysOf, lookOf, mergeEntries, plainWords, renameSubject, replaceEntry, subjectOf, traceOf, updateEntry, type Memory, type MemoryKey, type Source,
 } from "../../contracts/memory.ts";
 import { digest, Refusal, type Act, type Context, type Day, type Eye, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
@@ -36,7 +36,7 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
   function sharedOnly(tx: Tx, sources: readonly Source[]) {
     if (sources.length !== publicSources(tx.visible, sources).length) refuse("private-source");
   }
-  const subject = (one: string, shared: boolean) => shared && one === "person:me" ? "person:" + context.me : one;
+  const subject = (one: string, shared: boolean, tx: Tx) => shared && one === "person:me" ? "person:" + tx.by.person : one;
   const today = () => localDay(context.now()) as Day;
   function seen(tx: Tx, key: MemoryKey): Memory {
     const row = tx.visible.get(entries, key) && tx.get(entries, key);
@@ -103,10 +103,10 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
       checkTaken(tx, words, sources);
       checkEnough(tx);
       lift(tx, words, sources, !shared);
-      const subjects = about.length ? new Subjects(tx.visible, context.me) : null;
+      const subjects = about.length ? new Subjects(tx.visible, tx.by.person) : null;
       return {
         entry: tx.create(entries, {
-          text: words, about: about.map(one => subject(subjects!.resolve(one), shared)), sources, always, lent: false,
+          text: words, about: about.map(one => subject(subjects!.resolve(one), shared, tx)), sources, always, lent: false,
           ...(details !== undefined && { details }), ...(since && { since }), ...(until && { until }),
         }, { private: !shared }), already: false,
       };
@@ -124,7 +124,7 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
         const read = checkWholeRead(row.details.length, row.details.digest, 0, detailsDigest);
         if (read !== "ok") refuse(read === "unread" ? "unread" : "details-changed");
       }
-      const subjects = about && new Subjects(tx.visible, context.me), resolved = (all?: readonly string[]) => all?.map(one => subject(subjects!.resolve(one), !row.$.private));
+      const subjects = about && new Subjects(tx.visible, tx.by.person), resolved = (all?: readonly string[]) => all?.map(one => subject(subjects!.resolve(one), !row.$.private, tx));
       const { add, remove, order } = about ?? {};
       tx.change(entries, entry, {
         ...set, ...(words !== undefined && { text: words }),
@@ -138,7 +138,7 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
       if (until && until < since) refuse("backwards");
       if (row.since && row.since > last) refuse("not-before");
       checkSecret({ text: words, details, about, sources });
-      const isPrivate = row.$.private, subjects = about && new Subjects(tx.visible, context.me), resolved = about?.map(one => subject(subjects!.resolve(one), !isPrivate));
+      const isPrivate = row.$.private, subjects = about && new Subjects(tx.visible, tx.by.person), resolved = about?.map(one => subject(subjects!.resolve(one), !isPrivate, tx));
       if (!isPrivate) sharedOnly(tx, sources);
       // An entry that says so already can take in where it comes from, but no other details and no other end.
       const there = details === undefined && until === undefined ? sameThere(tx, words, isPrivate, { since }) : undefined;
@@ -205,6 +205,7 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
       do(tx: Tx, { entries: which, text, details, detailsDigests = [] }: Of<typeof mergeEntries.input>, read: ReadonlyMap<MemoryKey, string>) {
         const rows = [...new Set(which)].map(key => seen(tx, key)), [first, ...rest] = rows, words = sentenceOf(text);
         if (!first || !rest.length || rows.some(row => row.$.private !== first.$.private)) return refuse("not-several");
+        if (rows.some(row => !canRemoveEntry(row, tx.by))) refuse("not-author");
         for (const row of rows) checkVersions(row);
         checkSecret({ text: words, details });
         if (!rows.some(row => row.text === words)) checkTaken(tx, words, []);
@@ -231,7 +232,7 @@ export function entryWrites(context: Context, check: CheckSources, publicSources
     },
 
     renameSubject(tx: Tx, { from, to }: Of<typeof renameSubject.input>) {
-      const subjects = new Subjects(tx.visible, context.me), old = subjects.resolve(from), { in: dimension, name, key } = subjectOf(old);
+      const subjects = new Subjects(tx.visible, tx.by.person), old = subjects.resolve(from), { in: dimension, name, key } = subjectOf(old);
       if (key) refuse("own-page");
       if (name === null && dimension in dimensions) refuse("own-name");
       checkSecret({ about: [to] });
