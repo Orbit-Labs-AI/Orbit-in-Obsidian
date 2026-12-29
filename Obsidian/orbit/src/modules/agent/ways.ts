@@ -1,5 +1,5 @@
 import type { Inverse, KeptAnswer } from "../../contracts/answer.ts";
-import { addAnswer, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { addAnswer, isTeamTurn, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { commentOf, comments, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, undo, type Gesture, type Key, type Operation, type Speaker } from "../../kernel/index.ts";
@@ -9,7 +9,7 @@ export type Undo = (caller: Speaker) => Promise<Inverse>;
 export interface Written { readonly is: "written"; readonly answer: Key | null; readonly undo?: Undo }
 export type Fate = Written | { readonly is: "never" | "unclear" | "gone" };
 export interface Way {
-  readonly chat?: true;
+  readonly chat?: "team" | "private";
   readonly allows: readonly Operation[];
   became(run: Speaker): Promise<Fate>;
   put(run: Speaker, press?: Gesture): Promise<Fate>;
@@ -43,7 +43,7 @@ export function wayTo(request: RequestKey, { to, text, press, inverse, whole = t
   if (inverse && "act" in inverse) return recordWay(undo, { act: inverse.act }, key + "/undo", inverse.plan);
   if (inverse) return noteWay(inverse, text, key + "/undo");
   if (!to) return null;
-  if (to.how === "turn") return { ...recordWay(addAnswer, { request, words: text, whole }, key), chat: true };
+  if (to.how === "turn") return { ...recordWay(addAnswer, { request, words: text, whole }, key), chat: isTeamTurn(to.turn) ? "team" : "private" };
   if (isNote(to)) return noteWay(to, text, press ? `${key}/${press}` : key);
   if (to.how === "reply") return recordWay(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
   return recordWay(createComment, { on: "at" in to.on ? { passages: [to.on] } : to.on, text, comment }, key);

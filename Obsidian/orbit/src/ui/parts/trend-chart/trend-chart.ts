@@ -2,6 +2,9 @@ import { createElement } from "preact";
 import { ChartCursor } from "../../chart-cursor.ts";
 import { chartFrame, chartRow, chartTable, numberCell, numberHeading, plotAxis } from "../../chart-frame.ts";
 import {
+  chartMark,
+  chartWords,
+  plotHit,
   clamp,
   valueFormatter,
   limitSeries,
@@ -32,9 +35,7 @@ export type TrendSeries = {
 
 const SPARK_W = 96, SPARK_H = 26;
 const WORDS = {
-  empty: ["这一时间段没有数据", "No data in this period"],
-  loading: ["正在载入统计图…", "Loading chart…"],
-  asTable: ["查看数据表", "View as table"],
+  ...chartWords,
   asChart: ["查看趋势图", "View as chart"],
   date: ["时间", "Date"],
   latest: ["最新", "Latest"],
@@ -208,12 +209,24 @@ export const TrendChart = component({
     const focusIdx = idx ?? (compact && hasData ? (selectedIdx >= 0 ? selectedIdx : n - 1) : null);
     const focusPoint = showReadout && focusIdx !== null ? points[focusIdx] : null;
 
-    const hitIndex = (el: Element, clientX: number): number => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0) return 0;
-      const localX = ((clientX - rect.left) / rect.width) * boxW;
-      const ratio = clamp((localX - padLeft) / Math.max(1, plotW), 0, 1);
-      return n <= 1 ? 0 : Math.round(ratio * (n - 1));
+    const hitIndex = plotHit(boxW, padLeft, x =>
+      n <= 1 ? 0 : Math.round(clamp(x / Math.max(1, plotW), 0, 1) * (n - 1)));
+    const dim = (id: string) => highlight.value !== null && highlight.value !== id;
+    const hover = (id: string) => ({
+      onPointerEnter: frozen ? undefined : () => { highlight.value = id; },
+      onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
+    });
+    const seriesLabel = (part: "legend" | "readout", item: typeof items[number], value: number | null | undefined) => {
+      const { id, tone, shape, name } = item;
+      const legend = part === "legend";
+      return createElement("span", {
+        key: id,
+        ...ui.at(`${part}-item`, { tone: legend ? undefined : tone, dim: dim(id) }),
+        ...hover(id),
+      },
+        createElement("i", { ...chartMark(ui.at("swatch", { tone, shape })), "aria-hidden": "true" }),
+        createElement("span", ui.at(`${part}-name`), inLanguage(name, lang)),
+        createElement("strong", ui.at(`${part}-val`), fmtVal(value, legend), !legend && unit ? ` ${ui.say(unit)}` : ""));
     };
 
     const renderTable = () => chartTable(ui.at, ui.say("date"),
@@ -226,35 +239,11 @@ export const TrendChart = component({
       caption: unit && !ui.say(title).trimEnd().endsWith(ui.say(unit)) && createElement("p", ui.at("unit"), ui.say(unit)),
     }, renderTable, () => [
       showLegendAbove && createElement("div", ui.at("legend"),
-        ...endMeta.map(m => {
-          const sItem = items[m.sIdx]!;
-          const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-          return createElement("span", {
-            key: sItem.id,
-            ...ui.at("legend-item", { dim: dimmed }),
-            onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
-            onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
-          },
-            createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
-            createElement("span", ui.at("legend-name"), inLanguage(sItem.name, lang)),
-            createElement("strong", ui.at("legend-val"), fmtVal(m.value, true)));
-        })),
+        ...endMeta.map(m => seriesLabel("legend", items[m.sIdx]!, m.value))),
       !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
         focusPoint && createElement("span", ui.at("readout-date"),
           idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
-        ...(focusPoint ? items.map(sItem => {
-          const val = focusIdx !== null ? sItem.values[focusIdx] : null;
-          const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-          return createElement("span", {
-            key: sItem.id,
-            ...ui.at("readout-item", { tone: sItem.tone, dim: dimmed }),
-            onPointerEnter: () => { highlight.value = sItem.id; },
-            onPointerLeave: () => { highlight.value = null; },
-          },
-            createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
-            createElement("span", ui.at("readout-name"), inLanguage(sItem.name, lang)),
-            createElement("strong", ui.at("readout-val"), fmtVal(val), unit ? ` ${ui.say(unit)}` : ""));
-        }) : [])),
+        ...(focusPoint ? items.map(item => seriesLabel("readout", item, focusIdx !== null ? item.values[focusIdx] : null)) : [])),
       createElement("div", {
         ...ui.at("plot"),
         role: "img",
@@ -289,8 +278,7 @@ export const TrendChart = component({
           ...items.map((sItem, sIdx) => {
             const coords = seriesCoords[sIdx]!;
             const color = toneVar(sItem.tone);
-            const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-            const opacity = dimmed ? 0.3 : 1;
+            const opacity = dim(sItem.id) ? 0.3 : 1;
             const showDots = n <= 8;
             return createElement("g", { key: sItem.id, opacity },
               n > 1 && createElement("path", {
@@ -321,12 +309,10 @@ export const TrendChart = component({
             const sItem = items[target.sIdx]!;
             const labelY = round1(endMap.get(target.id) ?? target.y);
             const color = toneVar(sItem.tone);
-            const dimmed = highlight.value !== null && highlight.value !== sItem.id;
             return createElement("g", {
               key: `end-${sItem.id}`,
-              opacity: dimmed ? 0.35 : 1,
-              onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
-              onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
+              opacity: dim(sItem.id) ? 0.35 : 1,
+              ...hover(sItem.id),
             },
               createElement("text", {
                 x: round1(padLeft + plotW + 8),
