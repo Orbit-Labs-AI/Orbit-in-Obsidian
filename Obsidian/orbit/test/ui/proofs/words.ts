@@ -239,6 +239,39 @@ export const words: readonly Proof[] = [
     }
     assert.deepEqual(moved, []);
   } },
+  { name: "row segmented options stay at least 24 px wide on desktop and leave focus-ring air without moving the row", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    const measured = await screen.run(() => {
+      orbit.clear();
+      const value = orbit.state("pdf");
+      orbit.stand("seg", () => orbit.createElement("div", { class: "orbit", style: { display: "grid", gap: "8px" } },
+        orbit.createElement("div", { class: "orbit", id: "ref" }, "PDF"),
+        orbit.createElement(orbit.Segmented, { label: ["格式", "Format"], value, options: [{ id: "pdf", label: ["PDF", "PDF"] }, { id: "word", label: ["Word", "Word"] }, { id: "one", label: ["i", "i"] }] })), "width:320px;padding:20px");
+      const refLeft = document.getElementById("ref")!.getBoundingClientRect().left;
+      const options = [...document.querySelectorAll<HTMLElement>("#seg [role=radio]")];
+      return options.map(option => {
+        const box = option.getBoundingClientRect();
+        const nameEl = option.querySelector<HTMLElement>(".orbit-segmented-name")!;
+        const name = nameEl.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(nameEl.firstChild!);
+        const glyphs = range.getBoundingClientRect();
+        return {
+          text: option.textContent,
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+          padLeft: Math.round(glyphs.left - box.left),
+          padRight: Math.round(box.right - glyphs.right),
+          padTop: Math.round(glyphs.top - box.top),
+          padBottom: Math.round(box.bottom - glyphs.bottom),
+          alignDrift: Math.round(Math.abs(name.left - refLeft)),
+        };
+      });
+    });
+    assert.equal(measured[0]!.alignDrift, 0, "first option letters stay aligned with the row above");
+    assert.deepEqual(measured.filter(one => one.width < 24 || one.height < 24), []);
+    assert.deepEqual(measured.filter(one => one.padLeft < 6 || one.padRight < 6 || one.padTop < 4 || one.padBottom < 4), []);
+  } },
   { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
     await shelf(screen, "segmented", 2);
     await screen.key("Tab"); await screen.key("ArrowRight");
