@@ -25,10 +25,12 @@ export class ExportModule {
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: ExportPdfModule;
   readonly ui: Pick<Screens, "host" | "here">;
+  readonly #hold: (() => () => void) | undefined;
   readonly markdown: MarkdownRuntime | undefined;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, markdown?: MarkdownRuntime, orbit?: NoteExportWays["orbit"]) {
+  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, markdown?: MarkdownRuntime, orbit?: NoteExportWays["orbit"], hold?: () => () => void) {
+    this.#hold = hold;
     this.adapter = adapter;
     this.wordAdapter = wordAdapter;
     this.ui = ui;
@@ -65,6 +67,7 @@ export class ExportModule {
   async quick(note: ExportNoteRef): Promise<void> {
     const pdf = this.pdf;
     if (pdf.unloaded || !this.canPrint) return;
+    const done = this.#hold?.();
     const mobile = this.isMobilePdf, settings = { ...this.settings };
     if (mobile && !Object.hasOwn(MOBILE_PAPER_CHOICES, settings.pageSize)) settings.pageSize = defaultPaperForLanguage(this.adapter.paperLocale());
     const job: ReturnType<ExportPdfModule["createDocument"]> & { checkSources?(): void | Promise<void> } = pdf.createDocument([note], note.basename);
@@ -101,6 +104,7 @@ export class ExportModule {
     } finally {
       pdf.activeJobs.delete(job);
       job.destroy();
+      done?.();
     }
   }
 
@@ -114,13 +118,15 @@ export class ExportModule {
     return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { isLook: true, orbit: this.orbit });
   }
 
-  run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
-    return runExportOperation(input, {
-      orbit: this.orbit, adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
-      rememberDir: dir => this.pdf.rememberSettings(null, dir),
-      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))),
-      ...this.markdown ? { markdown: this.markdown } : {}, ...options,
-    });
+  async run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
+    const done = this.#hold?.();
+    try {
+      return await runExportOperation(input, {
+        orbit: this.orbit, adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
+        rememberDir: dir => this.pdf.rememberSettings(null, dir),
+        fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...this.markdown ? { markdown: this.markdown } : {}, ...options,
+      });
+    } finally { done?.(); }
   }
 
   inLanguage([zh, en]: Words): string { return this.ui.host.language.peek() === "zh" ? zh : en; }

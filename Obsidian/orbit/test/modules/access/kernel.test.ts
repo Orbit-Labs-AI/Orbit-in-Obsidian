@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
-import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { byMember, countKey, days, shareWriting, updateDays } from "../../../src/contracts/metrics.ts";
+import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
+import { comments, threads } from "../../../src/contracts/comment.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type By, type Change, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -85,7 +87,7 @@ for (const restarted of [false, true]) test(`a write needs no frame after ${rest
   assert.equal(row()?.title, "First");
 });
 
-test("a view opened before the first frame loads the other records its owner checks", async () => {
+test("a view opened before the first frame leaves a write-only dependency cold until a change", async () => {
   const { call, device, world, frame } = await library(() => yes, { noFrame: true });
   await frame();
   await call(create, { count: 1 });
@@ -93,6 +95,8 @@ test("a view opened before the first frame loads the other records its owner che
   const orbit = await device.open();
   const stop = orbit.me.live(books, {}, () => {});
   await world.run();
+  assert.equal(orbit.store.has(catalogs), false);
+  await world.finish(orbit.me.call(revise, { title: "Second" }));
   assert.equal(orbit.store.has(catalogs), true);
   stop();
   await device.close();
@@ -225,6 +229,26 @@ test("installing the guard alone starts neither the owners nor the file register
   await device.close();
 });
 
+test("a new comment with both lists open does not refresh rights for a write-only dependency", { tags: ["access.sight"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["access", "comment", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  orbit.me.live(comments, {}, rows => { counts.push(rows.length); });
+  orbit.me.live(threads, {}, () => {});
+  await world.finish(orbit.still());
+  let refreshes = 0;
+  orbit.me.rights(() => { refreshes++; });
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: "comment.create", do: [
+    { in: comments.id, id: "comment:replyocean1", made: true, seen: [], set: {
+      thread: "thread:report00001", after: null, about: null, said: { text: "Check the tide", names: [] },
+    } },
+  ] }, orbit.me.signal));
+  await world.finish(orbit.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(refreshes, 0);
+});
+
 test("one act of 10,000 changes asks exactly one question per record", async t => {
   const keys = new Set<string>();
   let count = 0;
@@ -235,6 +259,26 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   assert.equal(keys.size, 10_000);
   assert.equal(count, keys.size);
   await device.close();
+});
+
+test("shared Obsidian settings recheck the maintainer at the record boundary even when the command is not used", { tags: ["config.obsidian-shared", "access.check"] }, async t => {
+  const world = new World();
+  const of = contract({ id: config.id, collections: [sharedObsidian], gives: config.gives.filter(g => g.to === recordRules) });
+  const device = new Device(world, [...modules.filter(m => m.of.id === "access"), { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("config").start());
+  const can = (person: string) => orbit.part("access").living!.guard!.may({
+    operation: shareObsidianFile, by: { person }, via: "window", input: {},
+    changes: [{ in: sharedObsidian.id, id: "app.json", made: true, seen: [], set: { kind: "config", content: "{}" } }],
+  }).yes;
+  assert.equal(can("ann"), false);
+  orbit.setRole("maintainer");
+  assert.equal(can("ann"), true);
+  assert.equal(can("bob"), false);
+  orbit.setRole(null);
+  assert.equal(can("ann"), false);
 });
 
 test("team settings follow the current maintainer role, personal rows and local preferences do not", { tags: ["access.check", "metrics.ranking"] }, async t => {
@@ -323,6 +367,32 @@ test("a private forgotten memory can be undone after joining a team under a diff
   assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
 });
 
+test("only a person can write their own daily metrics counts, never an agent or another member", { tags: ["metrics.incremental", "access.check"] }, async t => {
+  const world = new World();
+  const owner = modules.find(m => m.of.id === "metrics")!.of;
+  const of = contract({ id: owner.id, collections: [days], gives: owner.gives!.filter(g => g.to === recordRules && g.id === days.id) });
+  const device = new Device(world, [...access, { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("metrics").start());
+  const guard = orbit.part("access").living!.guard!;
+  const ownKey = countKey("2026-12-29", "counted", "ann", orbit.store.device, false);
+  const bobKey = countKey("2026-12-29", "counted", "bob", orbit.store.device, false);
+  const base = { day: "2026-12-29", from: "counted", notes: {} };
+  const may = (id: string, set: Change["set"], by: By = orbit.me.by, made?: true) => guard.may({
+    operation: updateDays, by, via: "window", input: {}, changes: [{ in: days.id, id, seen: [], set, ...made && { made } }],
+  }).yes;
+  assert.equal(may(ownKey, base, orbit.me.by, true), true);
+  assert.equal(may(bobKey, base, orbit.me.by, true), false);
+  assert.equal(may(ownKey, base, { person: "ann", agent: { id: "alphaino" } }, true), false);
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: updateDays.id, do: [{ in: days.id, id: ownKey, seen: [], made: true, set: base }] }));
+  assert.equal(may(ownKey, { changes: 2 }, orbit.me.by), true);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "ann", agent: { id: "alphaino" } }), false);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "bob" }), false);
+  assert.equal(may(ownKey, { $gone: true }, { person: "bob" }), false);
+});
+
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
@@ -336,21 +406,46 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.nexts", "alphaino.readings",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
-    "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
-    "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts",
-    "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves",
-    "guard.signer-pin", "history.looks", "identity.folder-moves", "identity.groups", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
-    "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
-    "lint.aside", "logs.incidents", "logs.runs", "memory.looks",
-    "mention.links", "mention.put-away", "mention.sendings", "message.drafts",
-    "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here", "notify.told",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
-    "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
-    "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.ask-backs", "agent.parts",
+    "agent.programs", "agent.proposals", "agent.requests", "alphaino.nexts", "alphaino.readings", "anchor.passages",
+    "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "calendar.announced",
+    "calendar.read-reminders", "card.cache", "card.failures", "cite.references", "component.device", "compose.device",
+    "compose.moves", "config.appearance-state", "config.device-settings", "config.start", "decision.drafts", "decision.placements",
+    "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "flow.automations", "flow.runs",
+    "forge.attempts", "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests",
+    "git.receipts", "graph.places", "guard.held-config", "guard.private-moves", "guard.signer-pin", "history.looks",
+    "identity.earlier-names", "identity.folder-moves", "identity.groups", "identity.known", "inbox.clock", "inbox.marks",
+    "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents",
+    "logs.runs", "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts",
+    "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here",
+    "notify.told", "ops.questions", "property.runs", "review.seen", "search.recent", "search.saved",
+    "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "system.device-log",
+    "system.guide-progress", "template.runs", "tool.accesses", "tool.approvals", "tool.plans", "transfer.devices",
+    "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
+});
+
+test("every operation that can write files names its targets or explains where their rights are checked", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(g => g.to === touches && "data" in g ? [(g.data as NonNullable<typeof touches.data>).of.id] : [])));
+  const reads = "reads the text of a note and writes only records";
+  const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
+  const none: Record<string, string> = {
+    "search.copy": "reads matching notes and sends the selected text to the clipboard, without changing files",
+    "search.rebuild": "reads vault files to refresh the search index without modifying them",
+    "template.create": "managed.create checks the actual template path through docmodel.patch",
+    "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
+    "template.insert": "managed.write checks the target note through docmodel.patch",
+    "cite.list-candidates": "reads local citation files without writing to the vault",
+    "review.hand-in": "submits notes through review.submit and only writes review and message records",
+    "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
+    "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
 });

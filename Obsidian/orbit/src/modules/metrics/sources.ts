@@ -3,8 +3,13 @@ import { counted, written, type Counted, type CountedSource, type Metric, type S
 import { Refusal, type Context, type Day, type Eye, type Item } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 
-type Source = Item<{ readonly metrics: readonly Metric[] }, CountedSource>;
-export interface Told { readonly counted: readonly Counted[]; readonly now: readonly Standing[]; readonly missing: readonly { readonly source: string; readonly why: string }[] }
+export type Source = Item<{ readonly metrics: readonly Metric[] }, CountedSource>;
+export interface Told { readonly unavailable?: readonly string[]; readonly counted: readonly Counted[]; readonly now: readonly Standing[]; readonly missing: readonly { readonly source: string; readonly why: string }[] }
+
+/** The metrics that can be counted now. On the page of one person nothing speaks of members, also in a team. */
+export const metricsOf = (sources: readonly Pick<Source, "data">[], workspace: "solo" | "team", own = workspace === "solo"): readonly Metric[] =>
+  [...written, ...sources.flatMap(({ data }) => data.metrics)].filter(one => !one.when || one.when === workspace)
+    .map(one => own && one.alone ? { ...one, name: one.alone.name ?? one.name, how: one.alone.how ?? one.how } : one);
 
 /** What the modules of this workspace can count. A module that is switched off takes its metrics along. */
 export class Sources {
@@ -19,9 +24,7 @@ export class Sources {
   /** In the words of this workspace: alone nothing speaks of members. */
   async metrics(): Promise<readonly Metric[]> {
     await this.#sources.ready;
-    const { kind } = this.#context.workspace;
-    return [...written, ...this.#sources.now.flatMap(({ data }) => data.metrics)].filter(one => !one.when || one.when === kind)
-      .map(one => kind === "solo" && one.alone ? { ...one, name: one.alone.name ?? one.name, how: one.alone.how ?? one.how } : one);
+    return metricsOf(this.#sources.now, this.#context.workspace.kind);
   }
 
   async definitions() {
@@ -31,6 +34,7 @@ export class Sources {
   /** All that was done, and how things stand. A source that can't be read is named, and the others stay. */
   async read(look: Eye): Promise<Told> {
     await this.#sources.ready;
+    const unavailable: string[] = [];
     const today = localDay(this.#context.now()) as Day, missing: Told["missing"][number][] = [];
     const told = await Promise.all(this.#sources.now.map(async source => {
       try {
@@ -38,10 +42,13 @@ export class Sources {
         return { counted: await code.read(look), now: code.now?.(look, today) ?? [] };
       } catch (error) {
         look.signal.throwIfAborted();
+        unavailable.push(...source.data.metrics.map(metric => metric.id));
         missing.push({ source: source.id, why: error instanceof Refusal ? this.#context.say(error.says) : String(error) });
         return { counted: [], now: [] };
       }
     }));
-    return { counted: told.flatMap(one => one.counted), now: told.flatMap(one => one.now), missing };
+    const facts: Counted[] = [];
+    for (const source of told) for (const fact of source.counted) facts.push(fact);
+    return { counted: facts, now: told.flatMap(one => one.now), missing, unavailable };
   }
 }

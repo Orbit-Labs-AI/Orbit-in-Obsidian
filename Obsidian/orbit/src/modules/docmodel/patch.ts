@@ -252,13 +252,14 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
     if (!edit.text.isWellFormed()) throw new Refused({ edit: index, why: "broken" })
     const block = spot.blocks[0], text = spot.words ? edit.text : bare(edit.text)
     if (!(spot.words ? text : text.trim())) throw new Refused({ edit: index, why: "broken" })
-    const lead = loose && !spot.words && span.from > 0 ? `\n${prefix}` : ""
     const alone = spot.words ? null : parse(text)
+    const from = !spot.words && alone?.roots[0]?.kind === "properties" && !tree.text.slice(0, span.from).trim() ? 0 : span.from
+    const lead = loose && !spot.words && from > 0 ? `\n${prefix}` : ""
     const atEnd = !loose && alone && tree.text.endsWith("\n")
     const ending = atEnd && span.to === tree.text.length ? /\n+$/.exec(source)?.[0] ?? "" : ""
     const outside = atEnd && alone.issues.some(issue => issue.kind.startsWith("unclosed")) && /^\n+$/.test(tree.text.slice(span.to)) ? tree.text.slice(span.to) : ""
     const tail = loose && !spot.words ? `\n${prefix.trimEnd()}` : ending + outside
-    const change = { from: span.from, to: span.to + outside.length, insert: `${lead}${dress(text, prefix)}${tail}` }, own = tree.locate(block).own
+    const change = { from, to: span.to + outside.length, insert: `${lead}${dress(text, prefix)}${tail}` }, own = tree.locate(block).own
     return {
       changes: [change], named: [spot.words ? own : change], inside: spot.words ? own : null, fresh: !alone ? [] : [{ of: change, alone, path: block.kind === "row" && isRows(text) ? pathOf(tree, block) : parentPath(tree, block), ownIds: idsInSpan(tree, span) }],
       back(after, moves, landed) {
@@ -393,7 +394,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   /** Every other module's region must still be recognised as the exact same region with its bytes and context. */
   for (const { guard, before } of guarded) {
     const nowRegions = [...guard.regions(after)]
-    if (extra.isSealed && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
+    if ((extra.isSealed || guard.isSealed) && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
     for (const { span, text, path } of before) {
       const mapped = span.from === span.to ? { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, 1) } : { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, -1) }
       const kept = nowRegions.find(r => r.from === mapped.from && r.to === mapped.to)
@@ -425,7 +426,9 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
     if (built === null || built === "changed") return { refused: [{ edit: 0, why: built ?? "broken" }] }
     file = built
   }
-  const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
+  const [only, more] = extra.steps ?? []
+  const guardedBack = !only || more ? wayBackAcross(tree, after, tree, after, moves, guards, true) : []
+  const back = only && !more ? only.back(after, moves, landed) : guardedBack.length ? guardedBack : wayBack(tree, after)
   if (extra.steps && !extra.skipBackCheck && back.length) {
     const repair = tree.issues.length > after.issues.length
     const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true, repair ? tree.text : undefined)
@@ -437,13 +440,19 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
 function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
   const spans: Span[] = []
   for (const { from, to, insert } of changes) {
-    spans.push({ from, to })
     if (to > from) {
+      let start = from, end = to
       for (const block of tree.blocks(from, to)) if (isUnit(tree, block)) {
         const { own } = tree.locate(block)
-        if (own.from < to && own.to > from) spans.push(own)
+        if (own.from < to && own.to > from) {
+          spans.push(own)
+          if (own.from < start) start = own.from
+          if (own.to > end) end = own.to
+        }
       }
+      spans.push({ from: start, to: end })
     } else {
+      spans.push({ from, to })
       const unit = unitAt(tree, from > 0 ? from - 1 : from) ?? unitAt(tree, from), own = unit && tree.locate(unit).own
       /** Whole lines at the edge of a block are a block of their own. */
       if (own && (insert.includes("\n") ? from > own.from && from < own.to : from >= own.from && from <= own.to)) spans.push(own)
@@ -481,6 +490,82 @@ export const checked = (tree: MarkdownTree, changes: readonly Change[], guards: 
   verify(tree, changes, guards, { isSealed: true, ...(prepareRaw && { prepareRaw }) })
 
 const inWords = (tree: MarkdownTree) => unitsOf(tree).all.map(({ block }) => `${pathOf(tree, block)} ${tree.source(block)}`)
+function overlapsGuard(span: Span, loc: Span): boolean {
+  return span.from === span.to ? span.from >= loc.from && span.from <= loc.to : span.from < loc.to && span.to > loc.from
+}
+
+function keepsOthers(tree: MarkdownTree, outer: readonly Change[], wanted: MarkdownTree, others: readonly Guard[]): boolean {
+  if (!others.length) return true
+  const moves = Edits.of(outer)
+  for (const guard of others) {
+    const before = [...guard.regions(tree)], after = [...guard.regions(wanted)]
+    if (after.length > before.length) return false
+    for (const span of before) {
+      if (outer.some(c => c.from < span.to && c.to > span.from)) return false
+      const mapped = span.from === span.to ? { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, 1) } : { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, -1) }
+      const kept = after.find(r => r.from === mapped.from && r.to === mapped.to)
+      if (!kept || wanted.text.slice(kept.from, kept.to) !== tree.text.slice(span.from, span.to) || pathOf(wanted, wanted.blockAt(kept.from)) !== pathOf(tree, tree.blockAt(span.from))) return false
+    }
+  }
+  return true
+}
+
+function wayBackAcross(
+  wanted: MarkdownTree,
+  current: MarkdownTree,
+  before: MarkdownTree,
+  after: MarkdownTree,
+  moves: Edits,
+  guards: readonly Guard[],
+  reverse: boolean,
+): Edit[] {
+  const spans = guards.flatMap(({ regions }) => [...regions(before)])
+  if (!spans.length) return []
+  const anchors: { readonly ci: number; readonly wi: number }[] = []
+  let nextA = 0
+  for (let bi = 0; bi < before.roots.length; bi++) {
+    const root = before.roots[bi]!, loc = before.locate(root)
+    if (!spans.some(span => overlapsGuard(span, loc))) continue
+    const wantFrom = moves.mapPos(loc.from, 1), wantTo = moves.mapPos(loc.to, -1), src = before.text.slice(loc.from, loc.to)
+    let ai = -1
+    for (let j = nextA; j < after.roots.length; j++) {
+      const aRoot = after.roots[j]!, aLoc = after.locate(aRoot)
+      if (aLoc.from === wantFrom && aLoc.to === wantTo && aRoot.kind === root.kind && after.text.slice(aLoc.from, aLoc.to) === src) { ai = j; break }
+      if (aLoc.from > wantFrom) break
+    }
+    if (ai < 0) return []
+    anchors.push(reverse ? { ci: ai, wi: bi } : { ci: bi, wi: ai })
+    nextA = ai + 1
+  }
+  if (!anchors.length) return []
+  const edits: Edit[] = []
+  const pushSegment = (cStart: number, cEnd: number, wStart: number, wEnd: number) => {
+    const cSlice = current.roots.slice(cStart, cEnd), wSlice = wanted.roots.slice(wStart, wEnd)
+    let head = 0, tail = 0
+    while (head < cSlice.length && head < wSlice.length && cSlice[head] === wSlice[head]) head++
+    while (tail < cSlice.length - head && tail < wSlice.length - head && cSlice[cSlice.length - 1 - tail] === wSlice[wSlice.length - 1 - tail]) tail++
+    const cRun = cSlice.slice(head, cSlice.length - tail), wRun = wSlice.slice(head, wSlice.length - tail)
+    if (!cRun.length && !wRun.length) return
+    const text = wRun.length ? wanted.text.slice(wanted.locate(wRun[0]!).from, wanted.locate(wRun.at(-1)!).to) : ""
+    if (cRun.length) {
+      const at = placeOf(current, HERE, spotOf(cRun))
+      edits.push(text ? { do: "replace", at, text } : { do: "remove", at })
+      return
+    }
+    const atIndex = cStart + head
+    if (atIndex === 0) edits.push({ do: "insert", at: placeOf(current, HERE, spotOf([current.roots[0]!])), where: "before", text })
+    else edits.push({ do: "insert", at: placeOf(current, HERE, spotOf([current.roots[atIndex - 1]!])), where: "after", text })
+  }
+  let prevCi = -1, prevWi = -1
+  for (const { ci, wi } of anchors) {
+    pushSegment(prevCi + 1, ci, prevWi + 1, wi)
+    prevCi = ci
+    prevWi = wi
+  }
+  pushSegment(prevCi + 1, current.roots.length, prevWi + 1, wanted.roots.length)
+  return edits
+}
+
 /**
  * What the changes do outside the regions of `own`, as edits that `plan` takes to the same blocks. null: they can't be said so.
  * Inside is only what lies in one of these regions before and after. No edit may span a region of `others`.
@@ -493,6 +578,27 @@ export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own
   if (!outer.length) return []
   const wanted = reparse(tree, outer)
   if (wanted.text === tree.text) return []
-  const edits = wayBack(wanted, tree), said = edits.length ? plan(tree, edits, place => proveInSource(tree, place), others) : null
-  return said && !("refused" in said) && inWords(said.after).join("\0") === inWords(wanted).join("\0") ? edits : null
+  const wantedWords = inWords(wanted).join("\0")
+  const accept = (edits: readonly Edit[]): readonly Edit[] | null => {
+    if (!edits.length) return null
+    const said = plan(tree, edits, place => proveInSource(tree, place), others)
+    return said && !("refused" in said) && inWords(said.after).join("\0") === wantedWords ? edits : null
+  }
+  const direct = accept(wayBack(wanted, tree))
+  if (direct) return direct
+  const split = accept(wayBackAcross(wanted, tree, tree, wanted, Edits.of(outer), others, false))
+  if (split) return split
+  if (inWords(tree).join("\0") === wantedWords && keepsOthers(tree, outer, wanted, others)) {
+    const guardSpans = others.flatMap(({ regions }) => [...regions(tree)])
+    const free = tree.roots.filter(root => !guardSpans.some(span => overlapsGuard(span, tree.locate(root))))
+    if (free.length) {
+      const pivot = outer[0]!.from
+      const near = free.reduce((best, root) => Math.abs(tree.locate(root).from - pivot) < Math.abs(tree.locate(best).from - pivot) ? root : best)
+      const sameBlock = accept([{ do: "replace", at: placeOf(tree, HERE, spotOf([near])), text: tree.source(near) }])
+      if (sameBlock) return sameBlock
+    }
+    const whole = HERE as string as Place
+    return [wanted.text ? (tree.text ? { do: "replace", at: whole, text: wanted.text } : { do: "insert", at: whole, where: "end", text: wanted.text }) : { do: "remove", at: whole }]
+  }
+  return null
 }

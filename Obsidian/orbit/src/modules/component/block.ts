@@ -624,7 +624,7 @@ export function mountBlock(options: BlockMountOptions): void {
         },
         jump(line: number) {
           if (!uiScreens || !currentSnap.path || !currentSnap.raw) return;
-          void uiScreens.notes.show(currentSnap.path, lineSpan(currentSnap.raw, line));
+          void uiScreens.notes.show(currentSnap.path, { span: lineSpan(currentSnap.raw, line) });
         },
       };
 

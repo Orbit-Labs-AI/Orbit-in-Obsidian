@@ -1,7 +1,8 @@
+import { askToEdit, clearCrossings, listCrossings } from "../../contracts/access.ts";
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
@@ -37,6 +38,13 @@ export const page: Draw = (screen, stay) => {
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
     follow(stay, guardStatus, () => ({}), next => { waiting.value = next.waiting; }, () => { waiting.value = []; });
+    const checks = state<Of<typeof listCrossings.output>["rows"]>([]);
+    const review = () => {
+      if (stay.workspace.kind !== "team" || stay.role() !== "maintainer") { checks.value = []; return; }
+      void stay.call(listCrossings, {}).then(({ out }) => { if (stay.role() === "maintainer") checks.value = out.rows; }, busy);
+    };
+    stay.rights(review);
+    stay.on(syncChanged, review);
     const turn = (to: number) => { offset.value = to; again(); };
 
     const attempt = (work: (from: From) => PromiseLike<unknown>) => async (from: From) => {
@@ -66,6 +74,12 @@ export const page: Draw = (screen, stay) => {
     });
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
+    const ask = (rows: readonly HeldBack[]) => attempt(async () => {
+      const { out } = await stay.call(askToEdit, { paths: rows.map(row => row.path) });
+      told.value = fill(["已提出或仍在等待的申请：{n}", "Requests sent or already open: {n}"], { n: out.tasks.length + out.open.length });
+    });
+    const confirmed = state("");
+    const canAsk = stay.workspace.kind === "team";
     /** One batch is one question: what has happened and why it waits, two answers, and the files behind a word. */
     const question = (one: Waiting) => {
       const { count, earlier, direction, batch } = one, n = files(count);
@@ -104,6 +118,7 @@ export const page: Draw = (screen, stay) => {
       more: row => !row.actions.length ? pair(row.says) : [
         sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
         h(ActionRow, { label: asWritten(row.path) },
+          row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
           row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
       ],
     });
@@ -112,12 +127,28 @@ export const page: Draw = (screen, stay) => {
       offset.value + shown < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) }));
     /** What a person decides stands open; what waits by itself or stays here on purpose is a word each. */
     const apart = ({ total, files: all }: Held) => {
+      const restricted = all.filter(row => row.why === "rights" && row.actions.includes("take"));
+      const batch = restricted.map(({ path, version }) => ({ path, version })), key = JSON.stringify(batch);
+      const takeAll = attempt(async () => {
+        if (confirmed.peek() !== key) { confirmed.value = key; return; }
+        confirmed.value = "";
+        const { out } = await stay.call(takeHeld, { files: batch });
+        told.value = out.stopped ? fill(["已处理 {n} 个文件。“{path}”已变化，后续文件未处理。", "Changed {n} files. Stopped at “{path}” because it changed."], { n: out.done, path: out.stopped })
+          : fill(["已处理 {n} 个文件，原版保留在本机。", "Changed {n} files. The originals are kept on this device."], { n: out.done });
+        again();
+      });
       const of = (whose: "you" | "orbit" | "rule") => all.filter(row => turns[row.why] === whose && !together(row.why)), you = of("you");
       const folds = (["orbit", "rule"] as const).flatMap(whose => {
         const rows = of(whose), says: Words = fill(folded[whose], { files: total > all.length ? fill(["{n} 多个文件", "More than {n} files"], { n: rows.length }) : files(rows.length) });
         return rows.length ? [{ id: whose, says, draw: () => [rowsOf(says, whose, rows), pages(total, all.length)] }] : [];
       });
-      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you), folds.length > 0 && h(Disclosure, { label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", folds })];
+      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you),
+        restricted.length > 1 && h(ActionRow, { label: ["本页暂留的修改", "Permission holds on this page"] },
+        canAsk && h(Button, { label: fill(["申请修改 {n} 个文件", "Request access to {n} files"], { n: Math.min(50, restricted.length) }), onPress: ask(restricted.slice(0, 50)) }),
+        h(Button, { label: confirmed.value === key ? ["确认保留本机副本并采用另一版本", "Keep local copies and confirm"] : fill(["{n} 个文件采用另一版本", "Take the other versions of {n} files"], { n: restricted.length }), onPress: takeAll }),
+        confirmed.value === key && h(Button, { label: ["取消", "Cancel"], onPress: () => { confirmed.value = ""; } })),
+        !folds.length && pages(total, all.length),
+        folds.length > 0 && h(Disclosure, { label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", folds })];
     };
 
     const none = (computer: boolean) => h(EmptyState, {
@@ -196,6 +227,19 @@ export const page: Draw = (screen, stay) => {
       through && waiting.value.map(question),
       own && branch(status),
       through && held.value && held.value.total > 0 && apart(held.value),
+      through && checks.value.length > 0 && h(Disclosure, { label: pair(listCrossings.name), place: "access.crossings", folds: [{
+        id: "crossings", says: fill(["有 {n} 处修改需要核对权限", "Review permissions for {n} changes"], { n: checks.value.length }),
+        draw: () => {
+          const rows = checks.value;
+          return [list({ label: pair(listCrossings.name), place: "access.crossings.rows", rows,
+            id: row => row.crossing, name: row => row.path, more: row => asWritten([row.person, row.rule, row.commit.slice(0, 10)].join(" · ")), facts: [], empty: null }),
+            h(Button, { label: pair(clearCrossings.name), onPress: attempt(async ({ event }) => {
+              const press = screen.pressed(event);
+              await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, { expect: rows.map(row => row.revision), ...press && { press } });
+              review();
+            }) })];
+        },
+      }] }),
       summary);
     };
   });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  commentModule, createComment, deleteThread, draftOf, openNew as commentOpenNew, openThread, setSelection, threads,
+  commentModule, createComment, deleteThread, draftOf, openNew as commentOpenNew, openThread, threads,
   type CommentKey, type SelectionKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
@@ -27,6 +27,8 @@ import {
   contract, digest, files, filesChanged, implement, offer,
   type FileChange, type Item, type Key, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
+import { fakeKeep } from "../../ui/fakes.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { commentWindow } from "../../../src/modules/comment/window/index.ts";
 import { modules as registered } from "../../../src/modules/index.ts";
@@ -96,15 +98,18 @@ async function startHarness(options: {
     lines: () => [],
   };
 
+  const keep = fakeKeep();
+  const selections = () => selectionsFor(keep, device.orbit.me, () => "shared", (a, b) => a === b);
   const subjects = new Set<string>([documentModule, editorModule, taskModule, detailModule, decisionModule, commentModule, reviewModule].map(module => module.id));
-  const customModules: Module[] = registered.filter(mod => mod.of.id === "access" || subjects.has(mod.of.id)).map(mod => {
+  const customModules: Module[] = registered.filter(mod => mod.of.id === "access" || mod.of.id === "anchor" || subjects.has(mod.of.id)).map(mod => {
     if (mod.of.id === commentModule.id && options.commentWindow) {
       const win = options.commentWindow;
       return {
         of: mod.of,
         load: async () => ({
           default: createCommentModule({
-            window: win,
+            window: { ...win, toggleMargin: async () => ({ shown: "here" }), openList: () => ({ shown: "here" }), openOnBlock: () => ({ shown: "here" }) },
+            chosen: id => selections().get(id),
             privacy: options.commentPrivacy ?? (() => "shared"),
             currentPrivacy: options.commentPrivacy ?? (() => "shared"),
             nameOf: on => options.commentNames?.[on] ?? null,
@@ -205,7 +210,7 @@ async function startHarness(options: {
   const agentCall = <I, O>(op: Operation<I, O>, input: NoInfer<I>, opts: Options = {}) =>
     world.finish(agent.call(op, input, opts));
 
-  return { world, orbit, me: orbit.me, vault, reg: () => reg, calls, shownNotes, placeOf, call, agentCall };
+  return { world, orbit, me: orbit.me, vault, reg: () => reg, calls, shownNotes, placeOf, call, agentCall, selections };
 }
 
 test("detail draft place names fields and unsent new-item titles, opens via detail.open, and hides gone or foreign items", { tags: ["editor.find-drafts"] }, async () => {
@@ -263,10 +268,10 @@ test("comment draft place handles on, new, reply, edit in both languages and ref
   const made = (await h.call(createComment, { on: { item: file }, text: "First note comment" })).out;
   const thread = made.thread as ThreadKey;
   const comment = made.comment as CommentKey;
-  const sel = (await h.call(setSelection, {
+  const sel = h.selections().set({
     file,
     reads: [{ place: `${file}/p1`, version: "v1", span: { from: 0, to: 10 }, words: "Harbour", end: "", length: 7, before: "", after: "", headings: [], sum: "s1", rest: "" }],
-  })).out.selection as SelectionKey;
+  });
 
   const replyKey = draftOf(h.me.me, { reply: thread });
   const replyName = place.name?.(replyKey);
@@ -415,7 +420,8 @@ test("review draft place names and opens active review step via review.open and 
 test("commentWindow.openNew forwards selection so passage drafts open directly in draftPage", { tags: ["editor.find-drafts"] }, async () => {
   const shown: unknown[] = [];
   const win = commentWindow({
-    capture: () => null,
+    capture: async () => null,
+    list: async () => {}, choose: async () => {}, offer: () => {}, toggleMargin: () => null,
     about: () => null,
     here: async () => null,
     open: async input => { shown.push(input); },

@@ -197,3 +197,29 @@ test("companion sidebar views do not block an open Markdown note, while canvas a
   assert.equal(isBlockingView({ file: { path: "Board.canvas" }, getViewType: () => "canvas" }, "Board.canvas"), true);
   assert.equal(isBlockingView({ file: { path: "Other.md" }, getViewType: () => "kanban", save: () => {} }, path), false);
 });
+
+test("after reopening with an unmodified open note and companion sidebar views, a remote edit made while closed lands cleanly", { tags: ["sync.delivery-status"] }, async t => {
+  const path = "产品与研发/协作测试/并发编辑.md";
+  const before = "## 第一段\n\n春天的早晨，团队在讨论第一段的内容。\n\n## 第二段\n\n第二段描述了项目的进度和下一步计划。\n";
+  const after = before.replace("第二段描述了项目的进度和下一步计划。", "对方休眠期间在第二段补充了纪要。");
+  const { add, open } = await shared(t, { [path]: before });
+  const ann = await add("Ann"), ben = await add("Ben");
+  await Promise.all([ann.now(), ben.now()]);
+  await ben.stop();
+  await ann.write(path, after);
+  await ann.now();
+  const kit = new MemoryPages({ clock: clock() });
+  kit.seed(path, before);
+  const pane = kit.openPane(path);
+  const leaves = [
+    { file: { path }, getViewType: () => "markdown", save: () => {}, setViewData: () => {} },
+    ...["backlink", "outgoing-link", "outline", "file-properties", "localgraph"].map(type => ({ file: { path }, getViewType: () => type })),
+  ];
+  const reopened = await open("Ben", incomingNotes({ note: kit.engine.note.bind(kit.engine) }, file => leaves.some(view => isBlockingView(view, file))));
+  const state = await reopened.now();
+  assert.equal(state.phase, "settled");
+  assert.deepEqual([...reopened.carrier.held()], []);
+  assert.equal(await reopened.read(path), after);
+  assert.equal(pane.text, after);
+  assert.equal(reopened.carrier.place(path)?.at, "elsewhere");
+});

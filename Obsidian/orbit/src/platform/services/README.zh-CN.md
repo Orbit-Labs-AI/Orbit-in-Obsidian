@@ -11,8 +11,8 @@
 
 | 服务 | 桌面端 | 手机端 | 缺失时向用户展示的提示（English / 简体中文） |
 | --- | --- | --- | --- |
-| `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
@@ -20,6 +20,7 @@
 | `workers` | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 4） | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 2） | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
+| `propertyHost`（位于 `src/contracts/property.ts`） | 支持（已打开笔记的 Obsidian 属性区） | 支持（相同） | Properties cannot be read here. / 当前无法读取笔记属性。 |
 | `printing` | 支持（隐藏 Electron 窗口渲染 PDF） | 支持（Obsidian 1.16 及以上版本通过原生打印导出单篇笔记，不返回 PDF 字节） | PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile. / PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。 |
 | `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
@@ -47,6 +48,7 @@
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
 - `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 3 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
+- `propertyHost`：`draw` 在一项属性的行里放入一个元素；Obsidian 每次重画这一行后，都会把同一个元素放回去。其间 Obsidian 自己的输入框不显示；绘制结束、出错或不再接管这个值时，它就恢复。`drawTitle` 只在笔记没有显示这项属性、且标题栏有空间时，才出现在标题栏末尾。`follow` 在笔记保存之前就能得知修改；`values` 和 `changed` 说的是已保存的笔记。`kinds` 需要 Obsidian 1.16；更早的版本由 Obsidian 自己选择输入框。
 - 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 
 ## 统一的桌面进程运行器

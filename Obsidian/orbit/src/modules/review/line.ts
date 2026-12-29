@@ -1,21 +1,21 @@
 import { copyLink, openItem, sends, type Act, type Seen, type Step } from "../../contracts/detail.ts";
 import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { fields } from "../../contracts/editor.ts";
-import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
-import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
+import { remember } from "./seen.ts";
+import { oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
+import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name } from "../../kernel/index.ts";
 import {
   ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
-import { comparedWith } from "./diff.ts";
+import { comparedWith, shownWords } from "./diff.ts";
 import type { ReviewDraftOpener } from "./draft-place.ts";
 import { checked, follow, type News } from "./follow.ts";
 import { lookerOf, stateMarkOf } from "./page.ts";
 import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
-import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
-import { remarksOn, type Remark } from "./threads.ts";
+import type { Remark } from "./threads.ts";
 import { shortToldOf, toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
@@ -33,15 +33,16 @@ const short: Readonly<Record<string, Words>> = { revise: ["已改好", "Revised"
 interface Doing { readonly id: string; readonly icon: string; readonly label: Words; readonly note?: Words; readonly onPress: ((from: From) => unknown) | Opens }
 
 /** One line above a note under review: how it stands for the one who looks, and what he can do about it. */
-export function attachReviewLine(context: Context, ui: Screens, stay: Stay, reads: Reviews, names: Names, opener?: ReviewDraftOpener): () => void {
+export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, names: Names, opener?: ReviewDraftOpener): () => void {
   if (!ui.noteTop) return () => {};
+  const stay = ui.stay(context.signal);
   const send = sends(stay, ui.pressed), hearing = new Set<(news: News) => void>(), talk = state(0);
   const hear = (tell: (news: News) => void) => { hearing.add(tell); return () => { hearing.delete(tell); }; };
   const stops = [follow(stay, news => { for (const tell of [...hearing]) tell(news); }), ...[threads, comments].map(of => stay.live(of, {}, () => { talk.value = talk.peek() + 1; }))];
   const stop = ui.noteTop((path, ground, life) => drawLine({ path, ground, life }));
 
   function drawLine({ path, ground, life }: { readonly path: Live<string>; readonly ground: Ground; readonly life: Life }): () => Child {
-    const now = checked(stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
+    const now = checked(reads.versions, stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
@@ -81,8 +82,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     /** The one thing that everybody waits for from him, else the way into the review where there is room; the rest is behind More. Who has judged this note before looks at what has changed first. */
     const offers = (out: ReviewCheckOutput): { readonly first: Doing | null; readonly main: boolean; readonly rest: readonly Doing[] } => {
       const review = out.review!, item: Seen = { key: review, title: out.title, revision: out.revision! };
-      const { steps, next } = offeredOf({ ...out, review }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
-      const open = remarks.value.filter(one => !one.resolved), compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
+      const hasRemarks = remarks.value.some(one => one.writers.has(stay.me));
+      const { steps, next } = offeredOf({ ...out, review, hasRemarks }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
+      const by = stay.workspace.kind === "solo" ? [stay.me] : out.people.filter(one => one.is === "sent-back").map(one => one.person);
+      const open = out.state === "sent-back" ? remarks.value.filter(one => !one.resolved && by.some(who => one.writers.has(who))) : [], compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
       const said: Doing | null = open[0] ? { id: "comments", icon: "message-square", label: counted(open.length, "段讨论", "thread", "threads"), onPress: calls(openThread, { thread: open[0].thread }) } : null;
       const details: Doing = { id: "details", icon: "panel-top-open", label: words.details, onPress: calls(openItem, { item: review }) };
       const acts = steps.map((step): Doing => ({ id: step.id, icon: step.icon, label: pair(step.name), ...step.says && { note: saidOf(step)! }, onPress: pressOf(step) }));
@@ -94,11 +97,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
 
     life.effect(() => {
       talk.value;
-      const out = now.value, at = out?.state === "sent-back" ? out.file : null, by = stay.workspace.kind === "solo" ? [stay.me] : out?.people.filter(one => one.is === "sent-back").map(one => one.person) ?? [];
+      const out = now.value, visible = seen.value;
       void reads.register().then(register => {
-        if (life.ended || now.peek() !== out) return;
-        const file = at && canonicalFileKey(register, at, stay), began = file && reviewsOf(stay, register, file).flatMap(one => one.requests.filter(({ kind }) => kind !== "give-back").map(step => step.at)).toSorted().at(-1);
-        remarks.value = file ? remarksOn(stay, register, file, began || "").filter(one => !one.agent && by.includes(one.person)) : [];
+        if (life.ended || now.peek() !== out || seen.peek() !== visible) return;
+        remarks.value = visible && out?.file && out.round && (out.state === "sent-back" || out.can.includes("send-back")) ? reads.remarks(stay, register, out.file, out.round) : [];
       });
     });
 
@@ -108,8 +110,8 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       if (life.ended || now.peek() !== out) return;
       const old = text === null ? null : oldLineIn(text);
       top?.toggleAttribute("data-orbit-old-line", old !== null && out?.state !== "withdrawn" && !/^ {0,3}>/.test(text!.slice(old.from).split("\n")[1] ?? ""));
-      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible" || !stay.may(keepSeen).yes) return;
-      if (versionOf(text) === out.currentVersion) await stay.call(keepSeen, { file: out.file, version: out.currentVersion });
+      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible") return;
+      if (versionOf(text) === (out.textVersion ?? out.currentVersion)) await remember(context, out.file, out.currentVersion);
     };
     if (opener) {
       life.effect(() => {
@@ -161,6 +163,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
         sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)]))),
+        shownWords(out, true),
         asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),

@@ -57,7 +57,7 @@ export default implement(exportModule, async context => {
     const { out } = await me.call(getBlock, { file, at });
     if (!out.markdown) return null;
     return (await fromNote(parse(out.markdown))).doc.blocks;
-  });
+  }, () => context.work.hold("export"));
   context.defer(() => { module.stop(); host.runs(undefined); });
   let loaded = false, loading: Promise<void> | null = null;
   const loadOptions = () => loaded ? Promise.resolve() : loading ??= module.pdf.load()

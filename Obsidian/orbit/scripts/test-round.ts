@@ -102,6 +102,6 @@ export const kept = (file: string) => JSON.parse(readFileSync(file, "utf8")) as 
 
 export function keep(round: Kept, folder: string) {
   mkdirSync(folder, { recursive: true });
-  const unjudged = round.unjudged.map((file): Verdict => ({ file, status: "skip", durationMs: 0, cases: 0, skipped: 0 }));
+  const unjudged = round.unjudged.map((file): Verdict => ({ file, status: "skip", durationMs: 0, cases: 0, skipped: 0, tagged: [] }));
   writeFileSync(join(folder, "round.json"), JSON.stringify({ ...round, files: [...round.files, ...unjudged].sort((a, b) => a.file < b.file ? -1 : 1) }, null, 1));
 }

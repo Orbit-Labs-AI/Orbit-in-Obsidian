@@ -124,7 +124,7 @@ export function itemTitle(title: string): string {
 export function writeItemMarkdown(item: Key, title: string, form: "link" | "card" | Kind = "link", prefix = ""): string {
   const words = itemTitle(title) || "Item";
   if (typeof form !== "string") {
-    const body = write({ kind: form, title: words, values: { id: item }, inputs: {}, at: {}, written: {}, findings: [], complete: 2 }, null);
+    const body = write({ kind: form, title: words, values: { id: item }, inputs: {}, at: {} }, null);
     return dress("```orbit\n" + body + "\n```", prefix);
   }
   const label = words.replace(/[\\[\]]/g, "\\$&");

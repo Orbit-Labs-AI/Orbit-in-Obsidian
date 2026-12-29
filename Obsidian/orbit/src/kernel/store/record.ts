@@ -1,5 +1,5 @@
-import type { ActId, By, Origin } from "./act.ts";
-import type { Feature, Stamp } from "../declare.ts";
+import type { Act, ActId, By, Change, Origin } from "./act.ts";
+import type { Event, Feature, Stamp } from "../declare.ts";
 import { list, maybe, named, orNull, shape, type ByPerson, type Each, type Fields, type Json, type ListChange, type Long, type LongText, type Maybe, type Named, type Of, type Type, type Words } from "./schema.ts";
 
 export interface Collection<K extends string = string, N extends string = string, F extends Fields = Fields, P extends "space" | "device" = "space" | "device"> {
@@ -20,6 +20,8 @@ export interface Collection<K extends string = string, N extends string = string
   readonly oldStates?: readonly (keyof F & string)[];
   readonly oldRights?: { readonly [P in keyof F]?: "remove" | readonly (Of<F[P]> | null)[] };
   readonly quiet?: readonly (keyof F & string)[];
+  /** Fields whose words hold by who says them: the same value written again is said anew, by its new author. */
+  readonly signed?: readonly (keyof F & string)[];
   readonly authorOnly?: readonly ("$gone" | keyof F & string)[];
   readonly replaces?: readonly string[];
 }
@@ -97,7 +99,29 @@ export interface Look {
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }
 export type Difference<K> = { readonly all: true } | { readonly all?: never; readonly came: readonly K[]; readonly went: readonly K[]; readonly changed: readonly K[] };
-export interface Archive {
+export interface PastAsk {
+  readonly before?: string;
+  readonly until?: string;
+  readonly most: number;
+  readonly records?: readonly string[];
+  readonly acts?: readonly ActId[];
+  readonly arrived?: string;
+}
+export interface Past {
+  past(ask: PastAsk): Promise<{
+    readonly acts: readonly {
+      readonly act: Act; readonly fresh: boolean;
+      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+    }[];
+    readonly next: string | null;
+    readonly arrived: string;
+    readonly since: string | null;
+  }>;
+}
+export interface Archive extends Past {
+  said<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{
+    readonly act: ActId; readonly did: string; readonly by: By; readonly at: string; readonly device: string; readonly words: string;
+  } | null>;
   asOf<C extends AnyCollection>(of: C, key: KeyOf<C>, act: ActId): Promise<Rec<C> | undefined>;
   travel(act: ActId): Promise<{ readonly is: "only-here" | "on-its-way" | "elsewhere" | "held"; readonly says: Words }>;
   text<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{ readonly text: string; readonly revision: Revision; readonly clashes: readonly { readonly mine: string; readonly theirs: string; readonly wrote: Stamp }[] }>;

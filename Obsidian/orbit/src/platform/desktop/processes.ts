@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { rmSync } from "node:fs";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,11 +22,35 @@ interface Group {
   force: boolean;
   failed: boolean;
   finishing?: Promise<boolean>;
+  readonly descendants: Set<number>;
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
   try { process.kill(-pid, signal); return "live"; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown"; }
+}
+
+function signalPid(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try { process.kill(pid, signal); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+function descendantsOf(roots: Iterable<number>): number[] {
+  let lines: string[];
+  try { lines = execFileSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).split("\n"); }
+  catch { return []; }
+  const children = new Map<number, number[]>();
+  for (const line of lines) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    const list = children.get(ppid!);
+    if (list) list.push(pid!); else children.set(ppid!, [pid!]);
+  }
+  const found = new Set<number>(), queue = [...roots];
+  for (let root; (root = queue.pop()) !== undefined;) {
+    for (const child of children.get(root) ?? []) if (!found.has(child)) { found.add(child); queue.push(child); }
+  }
+  return [...found];
 }
 
 class ProcessGroups {
@@ -68,21 +92,23 @@ class ProcessGroups {
       if (!group.child.kill("SIGKILL")) group.failed = true;
       else group.force = true;
     } else {
-      const result = signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
-      group.force = force || result === "gone";
+      for (const child of descendantsOf([pid])) group.descendants.add(child);
+      for (const child of group.descendants) signalPid(child, force ? "SIGKILL" : "SIGTERM");
+      signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
+      group.force = force;
     }
   };
 
   async #reap(pid: number, group: Group) {
     if (process.platform === "win32") return await this.#windowsCleanup.get(group.child) === true && !group.failed;
     this.stopPid(pid, true);
+    const left = () => [...group.descendants].some(child => signalPid(child, 0));
     for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
       if (this.#groups.get(pid) !== group) return false;
-      const state = signalGroup(pid, 0);
-      if (state === "gone") return true;
+      if (signalGroup(pid, 0) === "gone" && !left()) return true;
       await delay(ms);
     }
-    return signalGroup(pid, 0) === "gone";
+    return signalGroup(pid, 0) === "gone" && !left();
   }
 
   readonly finishGroup = (pid: number, _interrupted: boolean): Promise<boolean> => {
@@ -101,7 +127,7 @@ class ProcessGroups {
   readonly trackGroup = (pid: number, child: ChildProcessWithoutNullStreams, folder?: string): void => {
     if (pid !== child.pid || pid <= 0 || this.#groups.has(pid)) throw new Error("Invalid process group owner");
     if (!this.#groups.size) process.once("exit", this.#endAllGroups);
-    this.#groups.set(pid, { child, folder, force: false, failed: false });
+    this.#groups.set(pid, { child, folder, force: false, failed: false, descendants: new Set() });
   };
 
   readonly untrackGroup = (pid: number): void => {
@@ -147,11 +173,12 @@ export function createDesktopProcesses(options: {
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
   readonly vault?: string;
+  readonly home?: string;
 }): ProcessesController {
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault, mode);
+      const start = await entry(command, options.vault, mode, options.home);
       at = start.at;
       start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));

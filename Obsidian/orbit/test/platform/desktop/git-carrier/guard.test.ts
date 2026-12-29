@@ -16,6 +16,22 @@ const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | 
   return { seen, guard: { ...simpleGuard, going: say("going"), coming: say("coming") } satisfies Guard };
 };
 
+test("a commit without a GitHub noreply address is audited without exposing its email", { tags: ["access.crossings"] }, async t => {
+  const { add } = await shared(t);
+  const seen: [string | null, string][] = [];
+  const ann = await add("Ann"), ben = await add("Ben", { guard: { ...simpleGuard, async audit({ person, files }) {
+    for (const file of files) seen.push([person, file.path]);
+  } } });
+  await ann.now();
+  await ben.now();
+  seen.length = 0;
+  await ann.write("Plan.md", "Updated\n");
+  await ann.now();
+  await ben.now();
+  assert.equal(await ben.read("Plan.md"), "Updated\n");
+  assert.deepEqual(seen, [[null, "Plan.md"]]);
+});
+
 test("more than 100 deletions wait on both sides, and everything else goes on", { tags: ["sync.skipped-files"] }, async t => {
   const { add, there } = await shared(t, pages);
   const ann = await add("Ann");
@@ -84,10 +100,10 @@ test("the guard is asked in every round, and sees what Orbit itself removed and 
   const from = seen.going.length, again = await open("Ann", { guard });
   await again.now();
   const [first] = seen.going.slice(from) as [Moving[]];
-  assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
-    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
-    [{ path: "Orbit-Ob/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true, topLevelChange: true }, 40],
-    [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
+  assert.deepEqual(first.map(({ version, previous, before, ...file }) => [file, version?.length, previous?.length, typeof before]), [
+    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40, undefined, "undefined"],
+    [{ path: "Orbit-Ob/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true, topLevelChange: true }, 40, 40, "undefined"],
+    [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40, 40, "function"],
   ]);
   assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
   assert.deepEqual(again.carrier.place("Later.tmp"), { at: "held-back", why: "unknown" });
@@ -356,6 +372,24 @@ test("a guard re-entering configure cannot restart before the previous loop has 
   await a.carrier.configure({ ...choice, interval: 60 });
   assert.notEqual(a.carrier.state.phase, "not-set-up");
   wired = false;
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});
+
+test("switching Git sync on or swapping guards does not overflow when ignoresChanged calls use again", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  a.carrier.use(false, null);
+  let calls = 0;
+  let active: Guard = simpleGuard;
+  const first: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  const second: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  active = first;
+  a.carrier.use(true, first);
+  assert.equal(calls, 1);
+  active = second;
+  a.carrier.use(true, second);
+  assert.equal(calls, 2);
   await a.now();
   assert.equal(a.carrier.state.phase, "settled");
 });

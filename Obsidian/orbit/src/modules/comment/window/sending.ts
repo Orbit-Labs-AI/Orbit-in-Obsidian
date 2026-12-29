@@ -1,4 +1,5 @@
-import { commentOf, createComment, draftOf, replyTo, selections, visibleThread, type CommentKey, type SelectionKey, type SelectionRow, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, comments, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
+import type { SelectionRow, Selections } from "../selections.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
 import { namesOf, type AskingField, type Handle } from "../../../contracts/mention.ts";
 import { Refusal, type Json, type Key, type Stay } from "../../../kernel/index.ts";
@@ -16,7 +17,7 @@ const here = (key: Key): Handle => ({
   seen: null, words: null, why: "here",
 });
 
-function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] {
+function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Said, key: string) => Promise<ThreadKey | void>, started?: (thread: ThreadKey) => void): Writes["send"] {
   const field: AskingField = {
     source: commentOf,
     about: () => on().flatMap(key => key ? [here(key)] : []),
@@ -32,10 +33,15 @@ function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undef
     } catch (error) { return { failed: stay.say(reasonOf(error)) }; }
   };
   const send = asks?.bind(field, plain) ?? plain;
-  return (text, sending) => {
+  return async (text, sending) => {
     const writing = send(text, sending);
     stay.leaving(async () => { await writing; });
-    return writing;
+    const result = await writing;
+    if (started && "done" in result) {
+      const row = stay.get(comments, commentOf(sending.key));
+      if (row?.thread) started(row.thread);
+    }
+    return result;
   };
 }
 
@@ -47,23 +53,23 @@ export function draftedOn(stay: Pick<Stay, "all" | "me">, on: Key, same: (one: K
 
 export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void, asks?: Asks): Writes => ({
   draft: draftOf(stay.me, { on }),
-  send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [on], asks, async (said, key) => (await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread, started),
 });
 
-export const startOnPassages = (stay: Stay, selection: SelectionKey, started: (thread: ThreadKey) => void, asks?: Asks): Writes => ({
+export const startOnPassages = (stay: Stay, picks: Selections, selection: SelectionKey, started: (thread: ThreadKey) => void, asks?: Asks): Writes => ({
   draft: draftOf(stay.me, { new: selection }),
-  send: carry(stay, () => [stay.get(selections, selection)?.file ?? null], asks, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [picks.get(selection)?.file ?? null], asks, async (said, key) => (await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread, started),
 });
 
 export interface Unsent { readonly selection: SelectionKey; readonly row?: SelectionRow; readonly preview: string }
 
 /** What this person has begun on passages of a note and not sent. */
-export const unsentOn = (stay: Pick<Stay, "all" | "get" | "me">, on: Key, same: (one: Key, other: Key) => boolean): readonly Unsent[] =>
+export const unsentOn = (stay: Pick<Stay, "all" | "me">, picks: Selections, on: Key, same: (one: Key, other: Key) => boolean): readonly Unsent[] =>
   [...stay.all(drafts)].flatMap(({ parts: [module, person, kind, id], preview }) => {
     if (module !== "comment" || person !== stay.me || kind !== "new" || !id?.startsWith("selection:") || !preview.trim()) return [];
-    const selection = id as SelectionKey, row = stay.get(selections, selection);
+    const selection = id as SelectionKey, row = picks.get(selection);
     if (!row) return on.startsWith("file:") ? [{ selection, preview }] : [];
-    return row.$.made.by?.person === stay.me && row.file && same(row.file, on) ? [{ selection, row, preview }] : [];
+    return same(row.file, on) ? [{ selection, row, preview }] : [];
   });
 
 export const replyIn = (stay: Stay, thread: ThreadKey, asks?: Asks): Writes => ({

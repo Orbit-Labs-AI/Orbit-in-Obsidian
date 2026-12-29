@@ -111,7 +111,7 @@ test("via note always needs a person's single-use Gesture and inNotes, whatever 
 test("a settings contribution supplies sentences at the declared place, not a drawing function", async () => {
   const name = zh("Note width", "笔记宽度"), feature = "sample.width", at = "general/window";
   const width = setting({ id: "sample.width", feature, name, what: name, for: "person", level: "main", at, order: 4, short: name, first: 1,
-    type: one("fixed", "fluid"), normal: "fluid", says: { fixed: zh("Fixed width", "固定宽度"), fluid: zh("Fit window", "适应窗口") } });
+    type: one("fixed", "fluid"), agent: "asks", normal: "fluid", says: { fixed: zh("Fixed width", "固定宽度"), fluid: zh("Fit window", "适应窗口") } });
   const part = settingsPart({ id: "sample.lines", feature, name, icon: "sliders", at, order: 5, first: 2 });
   const of = contract({ id: "sample", settings: [width], gives: [part] });
   const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ gives: {
