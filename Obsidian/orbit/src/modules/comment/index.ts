@@ -230,14 +230,14 @@ export function createCommentModule(options: CommentOptions = {}) {
           if (unsettled(row, ["on"]) || !same(row.on, about.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
           if (row.anchors.length + about.reads.length > mostPassages) throw new Refusal("too-many", commentRefusals["too-many"]);
           const anchors = point(tx, about);
-          tx.change(threads, thread, { anchors: { add: anchors } });
+          tx.change(threads, thread, { anchors: { add: anchors, order: [...row.anchors, ...anchors] } });
           return { anchors };
         },
       },
       setSelection(tx, { selection, file, reads }) {
         if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
         const row = selection ? tx.get(selections, selection) : undefined;
-        if (selection && !row) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        if (!reads.length || selection && (!row || !chosenIn(row, tx.by))) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         if (row?.file && !same(row.file, file)) throw new Refusal("other-note", commentRefusals["other-note"]);
         if (!row) return { selection: tx.create(selections, { file, reads }) };
         tx.change(selections, row.selection, { reads });

@@ -59,6 +59,25 @@ test("a selection grows and shrinks while one writes, and never takes a passage 
   assert.equal(one.device.orbit.me.get(selections, selection)!.file, NOTE);
 });
 
+test("only the person who made a selection may change it and it always has words", { tags: ["comment.drafts"] }, async () => {
+  const { one, world } = await start();
+  const wanted = { file: NOTE, reads: [read("fee")] };
+  const { selection } = (await one.call(setSelection, wanted)).out;
+  const other = one.device.orbit.as({ person: "someone-else" });
+  await assert.rejects(world.finish(other.call(setSelection, { ...wanted, selection, reads: [read("other")] })), refused("no-passage"));
+  await assert.rejects(one.call(setSelection, { file: NOTE, reads: [] }), refused("no-passage"));
+  await assert.rejects(one.call(setSelection, { selection, file: NOTE, reads: [] }), refused("no-passage"));
+  assert.equal(one.device.orbit.me.get(selections, selection)!.reads[0]!.words, "fee");
+});
+
+test("several passages added together stay in the order in which they were picked", { tags: ["comment.write"] }, async () => {
+  const { one } = await start();
+  const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "one" })).out;
+  const before = one.thread(thread).anchors;
+  const added = await one.call(addPassage, { thread, on: { passages: [place(21), place(15), place(9), place(30)] } });
+  assert.deepEqual(one.thread(thread).anchors, [...before, ...added.out.anchors]);
+});
+
 test("sent again it is one comment; with another passage, or none, the draft is refused and nothing is widened", { tags: ["comment.send-once"] }, async () => {
   const { one } = await start();
   const on = { passages: [place(1), place(9)] }, said = { text: "Check", comment: commentOf("s1") };
