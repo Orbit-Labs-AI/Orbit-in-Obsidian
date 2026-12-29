@@ -1,5 +1,5 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Words } from "../kernel/index.ts";
+import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -261,36 +261,45 @@ export interface NoteText {
   readonly headings: readonly { readonly level: number; readonly title: string; readonly from: number; readonly to: number }[];
 }
 export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
+/** For what a module writes: its own operation that is running, what it was asked for, and the caller that it got. */
+export interface ManagedWork<Input = any> {
+  readonly operation: Operation<Input, any, any>;
+  readonly input: Input;
+  readonly turn: Caller;
+}
 export interface ManagedWrite {
   /** Path of the note or its lasting key. */
   readonly file: string;
-  /** The module that writes. Of all regions that modules keep, only its own are open to it. */
-  readonly module: string;
-  /** As in docmodel.patch: with the same key it is written once. It belongs to the module and the caller. */
+  /** As in docmodel.patch: written once under one key. The same key with another operation, input or note is refused as `reused`. A call that writes several times needs a key for each. */
   readonly key?: string | undefined;
   /** `none` for upkeep that a person hasn't asked for: it is no step of his undo. */
   readonly undo: "own step" | "none";
-  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: nothing is written. What it throws ends the call. */
+  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: the note stays as it is. What it throws ends the call. */
   make(now: NoteText): readonly NoteChange[];
 }
 export interface ManagedCreate {
   /** Path in the vault, with `.md`. Missing folders are made. */
   readonly path: string;
-  readonly module: string;
   readonly key?: string | undefined;
   readonly text: string;
 }
-/** Notes for modules that work out by themselves what to write. The rights of `caller` count as in docmodel.get and docmodel.patch, and each call is refused as these are, with a Refusal. */
+/**
+ * Notes for one module, which works out by itself what to write. Each call is refused with a Refusal, as docmodel.patch is.
+ * The caller has to be alive, may read the note, and may call the operation: this is asked before a text is handed out and again when it is written.
+ * Within the module's own regions that is enough. What it changes outside them is asked for as the same edits of docmodel.patch, and refused if they can't say it.
+ * Regions of other modules can be neither changed nor made.
+ */
 export interface ManagedNotes {
-  read(request: { readonly file: string }, caller: Caller): Promise<NoteText>;
-  write(request: ManagedWrite, caller: Caller): Promise<NoteWritten>;
-  /** Refused with `exists` if a note stands there by now. `back` is empty: nothing here deletes a note. */
-  create(request: ManagedCreate, caller: Caller): Promise<NoteWritten>;
+  read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
+  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<NoteWritten>;
+  /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
+  create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
 }
-export const managedNotes = point<Record<never, never>, ManagedNotes>({
+/** A module gives a function and gets its notes through it. With `needs: [docmodelModule]` in its contract they come soon after its start. They are its own: they end with it, and only its regions are open in them. */
+export const managedNotes = point<Record<never, never>, (notes: ManagedNotes) => void>({
   id: "docmodel.managed",
   feature: "docmodel.managed-regions",
-  name: { en: "Notes for modules", zh: "供模块读写笔记" },
+  name: { en: "Modules that write into notes", zh: "可写入笔记的模块" },
   eager: true,
 });
 
@@ -318,7 +327,6 @@ export const docmodelModule = contract({
   points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
-    give(managedNotes, { id: "docmodel.managed", feature: "docmodel.managed-regions", data: {} }),
     give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
   ],
   skill: {
