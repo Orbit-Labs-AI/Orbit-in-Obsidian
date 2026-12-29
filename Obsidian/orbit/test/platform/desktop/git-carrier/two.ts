@@ -19,6 +19,26 @@ export const clock = (ahead = 0): Clock => ({
   woke() {}, async frame() {}, async idle() {},
 });
 
+export function handClock() {
+  let now = Date.now();
+  const waits = new Set<{ at: number; done: () => void }>();
+  const clock: Clock = {
+    now: () => now,
+    wait: (ms, signal) => new Promise<void>(resolve => {
+      if (signal.aborted) return resolve();
+      const one = { at: now + ms, done: () => { waits.delete(one); resolve(); } };
+      waits.add(one);
+      signal.addEventListener("abort", one.done, { once: true });
+    }),
+    woke() {}, async frame() {}, async idle() {},
+  };
+  return { clock, async pass(ms: number) {
+    now += ms;
+    for (const one of [...waits]) if (one.at <= now) one.done();
+    await new Promise(setImmediate);
+  } };
+}
+
 export interface Side {
   readonly root: string;
   readonly device: string;

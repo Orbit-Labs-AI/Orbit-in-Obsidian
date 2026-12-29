@@ -2,32 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { Clock } from "../../../../src/kernel/index.ts";
 import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { RemoteChecks } from "../../../../src/platform/desktop/git-carrier/timing.ts";
 import { simpleGuard } from "./simple-guard.ts";
-import { shared, type Side } from "./two.ts";
-
-function handClock() {
-  let now = Date.now();
-  const waits = new Set<{ at: number; done: () => void }>();
-  const clock: Clock = {
-    now: () => now,
-    wait: (ms, signal) => new Promise<void>(resolve => {
-      if (signal.aborted) return resolve();
-      const one = { at: now + ms, done: () => { waits.delete(one); resolve(); } };
-      waits.add(one);
-      signal.addEventListener("abort", one.done, { once: true });
-    }),
-    woke() {}, async frame() {}, async idle() {},
-  };
-  return { clock, async pass(ms: number) {
-    now += ms;
-    for (const one of [...waits]) if (one.at <= now) one.done();
-    await new Promise(setImmediate);
-  } };
-}
+import { handClock, shared, type Side } from "./two.ts";
 
 async function settle({ carrier }: Side) {
   if (carrier.state.phase === "working") await new Promise<void>(resolve => {

@@ -41,6 +41,19 @@ export async function ownWorktree({ root, clock }: GitCarrierOptions, repo: GitR
   return release;
 }
 
+export function accepts(choice: GitChoice, mode: "backup" | "sync") {
+  return choice[mode] === true && choice[mode === "sync" ? "backup" : "sync"] === false && choice.runner === "orbit"
+    && Number.isInteger(choice.interval) && choice.interval >= 5 && choice.interval <= 120
+    && typeof choice.branch === "string" && typeof choice.program === "string" && (choice.probe === null || typeof choice.probe === "function");
+}
+
+export interface BackupLoop {
+  touch(path: string, deleted: boolean): void;
+  held(): void;
+  round(all: boolean, signal: AbortSignal): Promise<number | null>;
+  close(): Promise<void>;
+}
+
 const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
 interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
 
@@ -71,6 +84,8 @@ export class GitCarrier implements Carrier, Transport {
   #busy = 0;
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
+  #backup: BackupLoop | undefined;
+  #recording = false;
 
   constructor(options: GitCarrierOptions) {
     this.#is = options;
@@ -121,9 +136,8 @@ export class GitCarrier implements Carrier, Transport {
 
   #apply() {
     const choice = this.#choice;
-    const permitted = choice === undefined || !!choice && choice.sync === true && choice.backup === false && choice.runner === "orbit"
-      && Number.isInteger(choice.interval) && choice.interval >= 5 && choice.interval <= 120
-      && typeof choice.branch === "string" && typeof choice.program === "string" && (choice.probe === null || typeof choice.probe === "function");
+    const permitted = choice === undefined || !!choice && accepts(choice, "sync");
+    if (this.#backup) return;
     if (!this.#requested || !permitted || this.#life?.aborted) return this.#stop();
     if (this.#run) return;
     this.#run = new AbortController();
@@ -145,27 +159,50 @@ export class GitCarrier implements Carrier, Transport {
     this.#port?.proven?.();
   }
 
+  record(backup: BackupLoop, signal: AbortSignal): Promise<void> {
+    if (this.#run || this.#backup || this.#choice !== null) throw new Trouble("second");
+    this.#backup = backup;
+    this.#all = true;
+    this.#soon = -Infinity;
+    this.#ended = this.#ended.then(() => this.#loop(this.#life ? AbortSignal.any([signal, this.#life]) : signal, backup));
+    return this.#ended;
+  }
+
+  get onHold() { return this.#holds > 0; }
+
+  async recordNow(signal: AbortSignal): Promise<void> {
+    if (!this.#backup || this.#holds) return;
+    if (this.#recording) await this.#round;
+    else await this.#request(signal);
+    signal.throwIfAborted();
+  }
+
   async now(signal: AbortSignal): Promise<void> {
-    if (!this.#run) return;
+    if (this.#run) await this.#request(signal);
+  }
+
+  async #request(signal: AbortSignal) {
+    signal.throwIfAborted();
     const done = Promise.withResolvers<void>();
     this.#waiters.push(done.resolve);
     signal.addEventListener("abort", () => done.resolve(), { once: true });
     this.#arm(0, { all: true });
     await done.promise;
+    signal.removeEventListener("abort", done.resolve);
     signal.throwIfAborted();
   }
 
   nudge(): void { this.#touch("Orbit/log/"); }
 
   #touch(path: string) {
-    if (!this.#run) return;
+    if (!this.#run && !this.#backup) return;
     this.#edits.touch(path, this.#is.clock.now());
     if (this.#edits.editing) this.#opened?.checks.edited();
     this.#bell.abort();
   }
 
-  touched(path: string, { folder = false, byOrbit = false } = {}): void {
-    if (!this.#run) return;
+  touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
+    if (!this.#run && !this.#backup) return;
     const reason = neverMoves(path);
     if (reason === "excluded") return;
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
@@ -173,6 +210,11 @@ export class GitCarrier implements Carrier, Transport {
       return this.#arm(recordDelay, { all: true });
     }
     if (reason === "hidden") return;
+    if (this.#backup) {
+      this.#all ||= folder;
+      this.#backup.touch(path, !folder && deleted);
+      return this.#touch(path);
+    }
     if (folder) {
       this.#opened?.exchange.invalidate(path);
       this.#tell();
@@ -200,6 +242,7 @@ export class GitCarrier implements Carrier, Transport {
   async hold(_why: Name, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     this.#holds++;
+    if (this.#backup) this.#bell.abort();
     void this.#is.clock.wait(pauses.hold, signal).then(() => { this.#holds--; this.#arm(0); });
     await this.#round;
   }
@@ -234,7 +277,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   #arm(ms: number, { all = false } = {}): void {
-    if (!this.#run) return;
+    if (!this.#run && !this.#backup) return;
     this.#all ||= all;
     this.#soon = Math.min(this.#soon, this.#is.clock.now() + ms);
     this.#bell.abort();
@@ -247,7 +290,7 @@ export class GitCarrier implements Carrier, Transport {
     this.#ended = this.#ended.then(() => this.#loop(signal));
   }
 
-  async #loop(signal: AbortSignal): Promise<void> {
+  async #loop(signal: AbortSignal, backup?: BackupLoop): Promise<void> {
     const { clock } = this.#is;
     try {
       while (!signal.aborted) {
@@ -261,7 +304,9 @@ export class GitCarrier implements Carrier, Transport {
             this.#look = false;
             continue;
           }
-          if (this.#holds) this.#show(this.#says(new Trouble("held")));
+          if (this.#holds) {
+            if (backup) backup.held(); else this.#show(this.#says(new Trouble("held")));
+          }
           await (ms === Infinity || this.#holds ? new Promise(resolve => either.addEventListener("abort", resolve, { once: true })) : clock.wait(ms, either));
           continue;
         }
@@ -269,11 +314,24 @@ export class GitCarrier implements Carrier, Transport {
         this.#look = this.#all = false;
         this.#soon = Infinity;
         this.#edits.take(clock.now());
-        this.#round = this.#once(all, signal);
-        await this.#round;
-        for (const tell of waiters) tell();
+        this.#recording = !!backup;
+        this.#round = backup ? backup.round(all, signal).then(delay => {
+          if (!signal.aborted && delay !== null) this.#arm(delay, { all: true });
+        }) : this.#once(all, signal);
+        try { await this.#round; }
+        finally {
+          this.#recording = false;
+          for (const tell of waiters) tell();
+        }
       }
-    } finally { await this.#close(); }
+    } finally {
+      if (backup) {
+        this.#backup = undefined;
+        this.#edits.reset();
+        for (const tell of this.#waiters.splice(0)) tell();
+        await backup.close();
+      } else await this.#close();
+    }
   }
 
   async #once(all: boolean, signal: AbortSignal): Promise<void> {
