@@ -21,6 +21,7 @@ export type Feature<Module extends string = string> = Name & {
   readonly solo?: Solo;
   readonly level?: "advanced";
   readonly platforms?: Platforms;
+  readonly platformsZh?: Readonly<Partial<Record<PlatformKey, string>>>;
 };
 
 export const kinds = [

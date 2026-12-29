@@ -41,6 +41,7 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 
 ### Changed
 
+- Board, calendar, dependency graph and statistics are set on one grid. Cards in Columns keep project and parent on one line; subtasks show as a sign with 4/8; the calendar puts its views at the left and the period at the right, with weeks of even height; the dependency graph names what is ready now and the goal; the statistics page says a Git problem once.
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.
 - **Unified data root (`Orbit-Ob/`)**: Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both `Orbit-Ob/private/` and `Orbit/private/`.
 - **Single language setting**: All features share Orbit's single global language setting (English or Simplified Chinese).

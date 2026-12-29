@@ -96,6 +96,7 @@ export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-cha
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { WindowSample, type WindowColors } from "./parts/window-sample/window-sample.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+export { WritingField } from "./parts/writing-field/writing-field.ts";
 export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-sketch/window-sketch.ts";
 export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
