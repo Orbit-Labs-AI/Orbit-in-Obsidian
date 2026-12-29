@@ -3,7 +3,6 @@ import { putAside, type NoteRepair } from "../../contracts/lint.ts";
 import { Refusal, type Context, type Draw, type Eye, type Stop } from "../../kernel/index.ts";
 import {
   asWritten,
-  Button,
   EmptyState,
   fill,
   h,
@@ -12,16 +11,14 @@ import {
   mount,
   Page,
   screens,
-  Segmented,
-  sentence,
   state,
   toast,
-  UnfoldingAction,
   type Child,
   type Fact,
   type Group,
   type Line,
   type Option,
+  type Tool,
   type ToolbarAction,
   type Words,
 } from "../../ui/index.ts";
@@ -95,7 +92,7 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
         ? "folder"
         : "note";
 
-    const mode = state<ScopeMode>(initialScope);
+    const mode = state<string>(initialScope);
     const targetPath = state<string | null>(initialInput?.path ?? null);
     const currentChecked = state<Checked | null>(null);
     const progress = state<Progress | null>(null);
@@ -329,13 +326,13 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
             ? fill(W.scanning, { looked: prog.looked, all: prog.all })
             : fill(W.doneScan, { all: prog.all, hit: prog.notes.length })
           : undefined;
-      const says = saysWords ? sentence(saysWords, {}) : undefined;
 
-      const tools: Child[] = [];
+      const tools: Tool[] = [];
       if (scanning.value) {
-        tools.push(h(Button, { label: W.stop, icon: "square", tone: "quiet", onPress: () => stopScan() }));
+        tools.push({ id: "lint.stop", label: W.stop, icon: "square", onPress: () => stopScan() });
       } else {
-        tools.push(h(UnfoldingAction, {
+        tools.push({
+          id: "lint.refresh",
           icon: "refresh-cw",
           label: W.refresh,
           onPress: () => {
@@ -347,13 +344,14 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
               startScan("");
             }
           },
-        }));
+        });
       }
-      tools.push(h(UnfoldingAction, {
+      tools.push({
+        id: "lint.rules",
         icon: "sliders-horizontal",
         label: W.rules,
         onPress: rulesPopover(context, desk, stay),
-      }));
+      });
 
       let body: Child;
       if (m === "note") {
@@ -404,19 +402,9 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
 
       return h(Page, {
         title: W.title,
-        ...(says && { says }),
+        ...(saysWords && { beside: saysWords }),
         tools,
-        controls: [
-          h(Segmented, {
-            label: W.scope,
-            options: scopeOptions,
-            value: mode,
-            onPick: (picked: string) => {
-              if (picked === "note") targetPath.value = null;
-              mode.value = picked as ScopeMode;
-            },
-          }),
-        ],
+        views: { label: W.scope, value: mode, options: scopeOptions },
       }, body);
     };
   });
