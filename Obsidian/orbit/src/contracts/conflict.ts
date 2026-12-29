@@ -1,13 +1,19 @@
 import {
-  checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
+  checked, collection, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
+import { recordRule } from "./access.ts";
+import type { Guard } from "./guard.ts";
 import { managedNotes } from "./docmodel.ts";
 import { fileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import type { CarrierPort, HeldWhy } from "./sync.ts";
 
+export async function checksum(bytes: Uint8Array) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+}
 export const conflictLimits = { page: 200, line: 400, passage: 20_480, perFile: 100 } as const;
 const path = text(4_000, { en: "Path in the vault", zh: "仓库内的路径" });
 const shared = key("conflict", { en: "Shared conflict", zh: "共享冲突编号" });
@@ -45,7 +51,7 @@ function keepIdentity<const F extends Fields>(fields: F) {
 }
 
 const choice = keepIdentity({ take, selected: sum });
-const review = text(256, { en: "Review token from sync.read-conflict, for these exact versions", zh: "由 sync.read-conflict 返回、只适用于所见版本的核对凭据" });
+const review = text(256, { en: "Review token from sync.read-conflict, for these exact versions", zh: "由 sync.read-conflict 返回、只适用于所见版本的核对令牌" });
 export type ConflictKey = Of<typeof conflict>;
 export type ConflictIssue = Of<typeof issue>;
 export type ConflictChoice = Of<typeof choice>;
@@ -56,11 +62,12 @@ export const conflicts = collection({
 });
 export const conflictReceipts = collection({
   id: "sync.conflict-receipts", feature: "sync.conflict-safe-choice", place: "device",
-  name: { en: "Choices on this device", zh: "本机的冲突选择" },
-  key: { key: key("conflict-receipt", { en: "Local receipt", zh: "本机保存进度" }) }, fields: {
+  name: { en: "Choices on this device", zh: "这台设备的冲突选择" },
+  key: { key: key("conflict-receipt", { en: "Device receipt", zh: "这台设备的保存进度" }) }, fields: {
     intent: shape({ review, choice, before: orNull(sum), after: orNull(sum), request: maybe(sum) }), stage: one("prepared", "saved"), binding: maybe(sum), actor: maybe(sum), guarded: maybe(flag()),
   },
 });
+export const conflictAuthority = { ...recordRule(conflicts, "owner"), id: "sync.conflicts" } as const;
 export const conflictCollections = [conflictReceipts, conflicts] as const;
 export const conflictEvents = [
   event({ id: "sync.conflict-chosen", feature: "sync.conflict-safe-choice", name: { en: "A version was chosen", zh: "已作出选择" }, of: conflicts, is: "changed", fields: ["choice"] }),
@@ -107,7 +114,7 @@ export const readConflict = operation({
 export const resolveFileConflict = operation({
   id: "sync.resolve-conflict", feature: "sync.conflict-safe-choice", does: "reach", agent: "asks", resumes: true,
   name: { en: "Resolve a file conflict", zh: "解决文件冲突" },
-  what: { en: "Changes only the reviewed part. Records the choice even when the file stays the same.", zh: "只改动已核对的部分。即使文件内容不变，也会记下选择。" },
+  what: { en: "Changes only the reviewed part. Records the choice even when the file stays the same.", zh: "只修改已核对的部分。即使文件内容不变，也会记下选择。" },
   input: shape({ conflict, review, take }),
   output: shape({ conflict, changed: flag(), state: one("chosen", "competing") }),
   refuses: { stale: conflictHelp.changed, denied: conflictHelp.denied, waiting: conflictHelp.waiting, busy: conflictHelp.busy, full: conflictHelp.full },
@@ -119,7 +126,7 @@ const saveName = { en: "Keep both versions or their reviewed choice", zh: "保�
 export const recordConflict = operation({
   id: "sync.record-conflict", feature: "sync.conflict-records", does: "write", agent: "may",
   name: saveName,
-  what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记本机正在核对的两版内容或已确认写入的选择。" },
+  what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记这台设备正在核对的两版内容或已确认写入的选择。" },
   input: keepIdentity({ conflict: shared, step: one("open", "choose") }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
   example: { input: { conflict: "conflict:plan", step: "open" } },
   says: (_, language) => saveName[language],
@@ -127,7 +134,7 @@ export const recordConflict = operation({
 export const keepConflictReceipt = operation({
   id: "sync.keep-conflict-receipt", feature: "sync.conflict-safe-choice", does: "write", silent: true, agent: "never",
   name: { en: "Remember where a choice stopped", zh: "记下选择进行到哪一步" },
-  what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在本机记下待完成的写入，避免重试时重复应用。" },
+  what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在这台设备上记下待完成的写入，避免重试时重复应用。" },
   input: keepIdentity({ conflict, step: one("prepared", "saved") }),
   writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage", "binding", "actor", "guarded"] })],
   example: { input: { conflict: "local-conflict:draft", step: "prepared" } },
@@ -145,10 +152,6 @@ export const oldConflictWriter = oldWriter(conflicts, "sync.conflict-records");
 export const conflictHistory = give(oldKinds, {
   id: "sync.old-conflicts", feature: oldConflictWriter.team.feature, data: { feature: oldConflictWriter.team.feature },
 });
-export const conflictOperations = {
-  importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
-  keepConflictReceipt, listConflicts, readConflict, recordConflict, resolveFileConflict, showConflicts,
-};
 export const conflictNotes = give(managedNotes, { id: "sync.conflict-notes", feature: "sync.conflict-safe-choice", data: {} });
 export const conflictDialog = dialog({
   id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
@@ -156,7 +159,6 @@ export const conflictDialog = dialog({
 export const conflictWays = [
   way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName }),
   way("menu", showConflicts, { id: "sync.conflicts-in-file", at: "file", group: "open", name: showName }),
-  command(showConflicts, { input: {} }),
 ] as const;
 export const conflictWaiting = give(waiting, {
   id: "sync.conflict-todos", feature: "sync.conflict-todo", data: {}, name: { en: "Conflicts to settle", zh: "待处理的同步冲突" },
@@ -177,19 +179,26 @@ export type Landing = { readonly path: string } & (
   | { readonly hold: HeldWhy }
   | { readonly bytes: Uint8Array | null; readonly records: readonly Key<"conflict">[] }
 );
-export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal) => Promise<readonly Landing[]>;
+export interface JoinTurn {
+  land(path: string, bytes: Uint8Array | null): Promise<boolean>;
+  copy(path: string): Promise<boolean>;
+  current(): boolean;
+}
+export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal, turn?: JoinTurn) => Promise<readonly Landing[]>;
 
 export type JoiningPort = CarrierPort & { readonly join?: JoinConflicts };
 
 export interface ConflictFiles {
-  connect(join: JoinConflicts, changed: () => void): () => void;
+  connect(join: JoinConflicts, changed: () => void, guard?: () => Guard | undefined): () => void;
+  backed?(path: string, previous: Uint8Array): () => void;
   local(signal: AbortSignal): Promise<readonly string[]>;
   syncCopy?(path: string): boolean;
   inspect(path: string, by: By, signal: AbortSignal): Promise<ConflictVersion>;
-  preserve(path: string, version: ConflictVersion, signal: AbortSignal): Promise<Of<typeof copy>>;
+  preserve(path: string, version: ConflictVersion, signal: AbortSignal, permit?: JoinTurn["copy"]): Promise<Of<typeof copy>>;
   replace(path: string, seen: ConflictVersion, next: Uint8Array | null, by: By, signal: AbortSignal,
     review?: { readonly guardKept: boolean; readonly check: () => void }): Promise<boolean>;
   dismissLocal?(id: string, binding: string, signal: AbortSignal): Promise<void>;
+  beside?(first: Of<typeof copy>, second: Of<typeof copy>, signal: AbortSignal): Promise<void>;
 }
 export const conflictFiles = service<ConflictFiles>("sync.conflict-files", {
   en: "Files are unavailable here. Both versions are kept.", zh: "当前无法访问文件。两版内容都已保留。",

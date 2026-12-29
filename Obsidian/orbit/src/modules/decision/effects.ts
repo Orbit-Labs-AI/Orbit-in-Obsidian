@@ -58,7 +58,7 @@ export function effects(stay: Stay, life: Life, people: People, current: () => D
   const lines = (task: Task): readonly Line[] => {
     const step = steps.value.get(task.key), assigned = given.value.get(task.key) ?? [], to = (id: Step | undefined, label: Words): Line => ({ id: id ?? "keep", section: "change", label, checked: step === id, onPress: () => { change(steps, task, id); } });
     return [
-      to(undefined, ["不改动", "Leave it as it is"]), to("start", ["开始", "Start it"]), to("cancel", ["取消", "Cancel it"]),
+      to(undefined, ["不修改", "Leave as is"]), to("start", ["开始", "Start it"]), to("cancel", ["取消", "Cancel it"]),
       ...team && step !== "cancel" ? people.known(stay).map((one): Line => {
         const { zh, en } = people.name(one, stay), has = (a: Assignee) => a.to === "person" && a.person === one, checked = assigned.some(has);
         return { id: `give:${one}`, section: "share", label: [`交给${zh}`, `Give it to ${en}`], checked, onPress: () => { change(given, task, checked ? assigned.filter(a => !has(a)) : [...assigned, { to: "person", person: one }]); } };

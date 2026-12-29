@@ -8,7 +8,7 @@ import {
   mergeTheme,
   zhGridTheme,
   zhReportTheme,
-} from "../../../../src/modules/export/word/index.ts";
+} from "../../../../src/workers/word/index.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./ooxml-validator.ts";
 
 function tinyPng(): Uint8Array {

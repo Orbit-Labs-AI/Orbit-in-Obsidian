@@ -88,6 +88,7 @@ export class Order {
   readonly waiting = new Map<ActId, Set<ActId>>();
   readonly blocked = new Map<ActId, [Act, boolean]>();
   readonly keys = new Map<string, Receipt>();
+  readonly reused = new Map<ActId, Receipt>();
   readonly names = new Map<ActId, ActId>();
   readonly first = new Map<ActId, Stamp>();
   name = (id: ActId): ActId => this.names.get(id) ?? id;
@@ -102,6 +103,11 @@ export class Order {
     for (const change of act.do) this.privateIds.add(change.id);
   }
 
+  remember(key: string, receipt: Receipt): void {
+    this.keys.set(key, receipt);
+    if (!receipt.sum) for (const [, root] of receipt.jobs) this.reused.set(root, receipt);
+  }
+
   #request(act: Act): boolean {
     if (!act.req) return false;
     const job = jobOf(act, this.name);
@@ -111,7 +117,7 @@ export class Order {
     if (!twin || this.compare(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
     if (had.sum !== act.sum) { had.sum = had.act = ""; had.out = null; }
     else if (had.act && this.compare(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
-    this.keys.set(act.req, had);
+    this.remember(act.req, had);
     return !!twin;
   }
 
@@ -145,6 +151,7 @@ export class Order {
 
   repair(acts: Iterable<Act>): void {
     this.keys.clear();
+    this.reused.clear();
     this.names.clear();
     this.first.clear();
     for (const act of this.replay(acts)) this.#request(act);

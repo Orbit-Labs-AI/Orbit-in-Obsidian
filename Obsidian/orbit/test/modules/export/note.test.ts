@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { isStillCellObject, stillTextToPlain, type Still, type StillDocument } from "../../../src/shared/still.ts";
-import { exportWord } from "../../../src/modules/export/word/index.ts";
+import { exportWord } from "../../../src/workers/word/index.ts";
 import { fromNote, type ExportOmission, type NoteExportWays } from "../../../src/modules/export/note.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./word/ooxml-validator.ts";
 

@@ -37,7 +37,7 @@ export const readGitHub = operation({
   name: { zh: "查看 GitHub 议题和拉取请求", en: "Read GitHub issues and pull requests" },
   what: {
     zh: "按 owner/name 查看项目的仓库，指定编号可读正文和讨论。copy 只读设备副本；请留意副本时间、是否完整和错误原因。",
-    en: "Read a project repository by owner/name. Give a number for the body and thread. Copy uses only this device. Check age, completeness and any problem.",
+    en: "Read a project repository by owner/name. Give a number for the body and thread. `copy` uses only this device. Check age, completeness and any problem.",
   },
   input: shape({ repository: text(200), number: maybe(number), mode: maybe(mode) }), output: reading,
 });
@@ -57,7 +57,7 @@ export const rotate = operation({
 });
 export const keepCopies = operation({
   id: "forge.keep-copies", feature: "forge.snapshots", does: "write", silent: true, agent: "may",
-  name: { zh: "保存 GitHub 本机副本", en: "Save GitHub device copies" },
+  name: { zh: "保存 GitHub 设备副本", en: "Save GitHub device copies" },
   what: { zh: "只在这台设备上保存当前连接读到的内容。", en: "Keep this connection’s readings on this device only." },
   input: shape({ revision: number }), writes: [writes(connection, { fields: ["copies"] })],
 });
@@ -115,22 +115,15 @@ const details = on.item({
 export const toBuild = {
   others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
   connection: { operations: { clearCopies, getAccount }, settings: [hostAddress, signInWith], signals: [copiesCleared] },
-  publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
-  window: {
-    operations: { openPublish },
-    gives: [
-      command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
-      way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
-    ],
-  },
 } as const;
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
-  what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
-  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed],
+  what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
+  needs: [projectModule, taskModule, documentModule], reads: [projects, tasks], collections: [attempts, connection, publications], signals: [changed],
   operations: {
-    rotate, copyLink, createComment, createIssue, getPull, getRepository, keepAttempt, keepCopies,
-    linkItem, mergePull, openGitHub, react, readGitHub, resolveThread, reviewPull, settleAttempt, updateItem,
+    rotate, checkNote, copyLink, createComment, createIssue, getPull, getRepository, keepAttempt, keepCopies,
+    linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react, readGitHub, recordPublication,
+    resolveThread, reviewPull, settleAttempt, updateItem,
   }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
@@ -139,6 +132,8 @@ export const forgeModule = contract({
     way("link", openGitHub, { id: "forge.link" }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
+    way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
+    command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
   ],
 });

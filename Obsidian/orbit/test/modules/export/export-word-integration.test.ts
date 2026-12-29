@@ -221,7 +221,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       await session.save();
       assert.equal(other.messages.length, 2);
       assert.match(other.messages[1]!, /badmacro/);
-      assert.match(other.messages[1]!, /Diagrams that could not be drawn were kept as code/);
+      assert.match(other.messages[1]!, /Diagrams that could not be rendered were kept as source code/);
     } finally { other.dispose(); }
   });
 
@@ -319,7 +319,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       try {
         await runExportOperation(
           { files: ["Harbour.md"], format: "docx", destination: "/exports/Harbour.docx" },
-          { adapter: { ...world.adapter, getLanguage: () => lang }, wordAdapter: world.word.adapter, pdf: world.module },
+          { language: lang === "zh" ? "zh" : "en", adapter: world.adapter, wordAdapter: world.word.adapter, pdf: world.module },
         );
         const bytes = world.word.written.get("/exports/Harbour.docx");
         assert.ok(bytes, lang);

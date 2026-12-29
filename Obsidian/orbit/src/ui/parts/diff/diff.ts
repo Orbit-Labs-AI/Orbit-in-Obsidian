@@ -33,7 +33,7 @@ function display(raw: string | undefined, other: string | undefined) {
 export const Diff = component({
   id: "diff",
   name: ["版本对比", "Diff"],
-  purpose: ["逐行对比笔记全文，标出改动的字词。", "Compare complete notes line by line and highlight the words that changed."],
+  purpose: ["逐行对比笔记全文，标出修改的字词。", "Compare complete notes line by line and highlight the words that changed."],
   props: {
     before: s.text(), after: s.text(), names: s.optional(s.own<Names>()),
     decide: s.optional(s.own<(passage: Passage, choice: Decision["choice"]) => Promise<void>>()),
@@ -41,14 +41,14 @@ export const Diff = component({
   },
   words: {
     keep: ["保留{version}", "Keep {version}"], take: ["采用{version}", "Use {version}"],
-    kept: ["已拒绝改动，保留{version}。", "Kept {version}."], taken: ["已采用{version}。", "Chose {version}."],
+    kept: ["已拒绝修改，保留{version}。", "Kept {version}."], taken: ["已采用{version}。", "Chose {version}."],
     waiting: ["正在保存选择。", "Saving your choice."], refused: ["未能保存，请重新选择。", "Could not save. Please choose again."],
     reopened: ["原先选择的段落有变，请重新核对。", "A passage you chose has changed. Please review it again."],
     region: ["版本差异", "Version differences"], same: ["文本无差异。", "No text differences."],
-    show: ["展开 {n} 行未改动的内容", "Show {n} unchanged lines"], hide: ["收起 {n} 行未改动的内容", "Hide {n} unchanged lines"],
+    show: ["展开 {n} 行未修改的内容", "Show {n} unchanged lines"], hide: ["收起 {n} 行未修改的内容", "Hide {n} unchanged lines"],
   },
   role: "region",
-  keys: [{ press: "Enter", does: ["展开或收起未改动的行", "Show or hide unchanged lines"] }],
+  keys: [{ press: "Enter", does: ["展开或收起未修改的行", "Show or hide unchanged lines"] }],
   states: { same: ["文本相同", "Equal texts"], review: ["对比全文", "Compare notes"], choose: ["逐段选择", "Choose per passage"] },
 }, ui => {
   const before = derived(() => ui.props.value.before), after = derived(() => ui.props.value.after);

@@ -9,9 +9,11 @@ export interface CoreOptions {
   readonly parent: HTMLElement;
   readonly shape: Shape;
   readonly text: string;
-  readonly hint: string;
+  readonly hint: Extension;
+  readonly language?: import("./words.ts").FieldLocale;
   readonly enterSends: boolean;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly clock?: FieldClock;
   note(): string;
   onChange(typed: boolean, update: ViewUpdate): void;

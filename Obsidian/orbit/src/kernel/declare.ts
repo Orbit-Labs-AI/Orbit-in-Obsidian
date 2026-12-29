@@ -153,7 +153,12 @@ export function give<Data, Code, K extends string = string, const M extends Meta
 
 declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
+/** One press that a person really made in a note. `by` speaks as a note: it can start nothing without this press, and only what is opened to notes. */
+export interface NotePress { readonly by: Speaker; readonly press: Gesture }
+/** Where a block stands in its note. `path` follows the note when it is moved. `around`: the whole text of the note and the lines of the block, counted from 0; null where the text drawn is no note. `pressed` gives nothing without a person's own event, so a block that is only drawn, scrolled to or updated has no voice. */
+export interface NotePlace { readonly path: string; around(): { readonly text: string; readonly from: number; readonly to: number } | null; archived(): boolean; pressed(event: unknown): NotePress | undefined }
 export interface Screen {
+  readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
 }
@@ -303,11 +308,12 @@ export type Says<T> =
 export interface Setting<T = any> extends Meta {
   readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
+  readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
   readonly agent?: "may" | "asks";
 }
-export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
+export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
   const values = of.settings ?? {};
   return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);

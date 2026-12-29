@@ -75,7 +75,9 @@ export function asStringList(value: unknown): string[] | undefined {
   return [single];
 }
 
-export function detectLanguage(text: string): StillLanguage {
+export function noteLanguage(text: string, stated?: unknown): StillLanguage {
+  const explicit = asString(stated);
+  if (explicit) return explicit;
   let cjk = 0;
   let latin = 0;
   for (let i = 0; i < text.length; i++) {

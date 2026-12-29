@@ -33,12 +33,12 @@ import { fieldLife } from "./ports.ts";
 import type { Life } from "../life.ts";
 import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { FIELD_WORDS, say } from "./words.ts";
 
 type WithView = Editor & { readonly cm?: EditorView; readonly inTableCell?: boolean };
 
 interface Place {
-  readonly at: Pick<Asking, "where" | "note" | "sends">;
+  readonly at: Pick<Asking, "where" | "note" | "sends" | "asksAgents">;
   readonly main: EditorView;
   readonly signal?: AbortSignal;
 }
@@ -328,6 +328,7 @@ export class Triggers extends EditorSuggest<Row> {
         orbitField?: true;
         shape?: Shape;
         sends?: boolean;
+        asksAgents?: boolean;
         signal?: AbortSignal;
       } | null;
     }).activeEditor;
@@ -337,7 +338,7 @@ export class Triggers extends EditorSuggest<Row> {
         main,
         ...(owner.signal ? { signal: owner.signal } : {}),
         at: owner.orbitField
-          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
+          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false, ...owner.asksAgents && { asksAgents: true } }
           : { where: "note", note: owner.file?.path ?? "", sends: false },
       };
     }
@@ -562,7 +563,7 @@ export class Triggers extends EditorSuggest<Row> {
       button(trigger.now, null, () => this.#take(row, true, "click"));
     }
     if (this.#list.suggestEl && this.#calls.run(trigger.id, "into", () => trigger.into?.(item))) {
-      const lang = detectLanguage(el.ownerDocument.defaultView);
+      const lang = this.#calls.language.peek();
       button(say(FIELD_WORDS.lookInside, lang), "chevron-right", () => {
         this.#into(row);
       });
@@ -644,12 +645,6 @@ export class Triggers extends EditorSuggest<Row> {
 
 const MAX_RECENT_SLASH = 8;
 const WORD_BREAK = /[\s:/\-([{"'（【「]/;
-const recentSlashCommands = new WeakMap<App, string[]>();
-
-function recordRecentSlash(app: App, id: string): void {
-  const prev = recentSlashCommands.get(app) ?? [];
-  recentSlashCommands.set(app, [id, ...prev.filter(entry => entry !== id)].slice(0, MAX_RECENT_SLASH));
-}
 
 function slashQueryTier(name: string, query: string): number {
   const lowerName = name.toLowerCase();
@@ -667,6 +662,7 @@ function slashQueryTier(name: string, query: string): number {
 }
 
 export function textCommands(app: App): Trigger<EditorCommand> {
+  let recent: string[] = [];
   const commands = (app as InternalApp).commands;
   const usable = (command: EditorCommand | undefined, where: Shape): command is EditorCommand =>
     isSafeSlashCommand(command, where, app) && canRunCommand(command);
@@ -679,7 +675,6 @@ export function textCommands(app: App): Trigger<EditorCommand> {
       const shape: Shape = where === "note" ? "short" : where;
       const all = commands?.editorCommands ?? {};
       const base = shape === "line" ? INLINE_TEXT_COMMANDS : FIRST_TEXT_COMMANDS;
-      const recent = recentSlashCommands.get(app) ?? [];
       if (!query) {
         const seen = new Set<string>();
         const ordered: EditorCommand[] = [];
@@ -728,7 +723,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
     },
     text: () => undefined,
     chosen: command => {
-      recordRecentSlash(app, command.id);
+      recent = [command.id, ...recent.filter(id => id !== command.id)].slice(0, MAX_RECENT_SLASH);
       commands?.executeCommandById?.(command.id);
     },
   };

@@ -36,7 +36,8 @@ export interface Handle {
   readonly why: "here" | "chosen";
 }
 
-export interface Wish { readonly model: string | null; readonly thinking: string | null }
+export const deviceAddress = shape({ device: text(64), key: text(60) });
+export interface Wish { readonly model: string | null; readonly thinking: string | null; readonly at?: Of<typeof deviceAddress> }
 export type AnswerPlace = "reply" | "below" | "instead";
 export type RequestKey = Key<"request">;
 
@@ -74,7 +75,9 @@ export interface Runs {
   readonly account: string;
   readonly destination: string;
 }
-export interface Offer extends Runs {
+export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80), mine: flag() });
+export interface Remote { readonly remote: Of<typeof remoteTerms> }
+export type Offer = (Runs | Remote) & {
   readonly device: string | null;
   readonly pays: string;
   readonly stays: "device" | "workspace";
@@ -85,7 +88,7 @@ export type Offered = { readonly offer: Offer; readonly seal: string } | { reado
 
 export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
 /** What stands in the lines above a box at one moment, by agent and wish. The press takes it along, so that nothing runs on what came later. */
-export type TermsShown = ReadonlyMap<string, Runs | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
+export type TermsShown = ReadonlyMap<string, Runs | Remote | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
 
 export type Known = "here" | "never" | "unsure";
 
@@ -172,7 +175,7 @@ export interface Picked extends Span { readonly trigger: string; readonly value:
 export type Taken = Target | { readonly to: "file"; readonly path: string };
 export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
 export const noWish: Wish = { model: null, thinking: null };
-const isWish = ({ model, thinking }: Wish): boolean => model !== null || thinking !== null;
+const isWish = ({ model, thinking, at }: Wish): boolean => !!at || model !== null || thinking !== null;
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -197,7 +200,9 @@ export function choiceOf(value: string): Choice | null {
     const { target, wish, ask } = JSON.parse(value) as Partial<Choice>;
     if (!target || typeof target.to !== "string") return null;
     if (target.to === "agent" && !(target.person && typeof target.person === "string" && target.agent && typeof target.agent === "string")) return null;
-    return { target, wish: { model: wish?.model ?? null, thinking: wish?.thinking ?? null }, ask: ask !== false };
+    const at = wish?.at === undefined ? null : deviceAddress.check(wish.at);
+    if (at && !at.ok) return null;
+    return { target, wish: { model: wish?.model ?? null, thinking: wish?.thinking ?? null, ...at && { at: at.value } }, ask: ask !== false };
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError) return null;
     throw error;
@@ -236,7 +241,9 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
     if (choice && (choice.target.to !== "agent" || !choice.ask)) continue;
     if (choice?.target.to !== "agent") { lost.push({ pick, who: null }); continue; }
     const { person, agent } = choice.target, who = addressKey(choice.target);
-    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
+    const previous = to.get(who);
+    if (previous && canonical(previous.wish?.at ?? null) !== canonical(choice.wish.at ?? null)) lost.push({ pick, who: null });
+    else if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
     else lost.push({ pick, who });
   }
   const dropped = lost.filter(({ who }) => who === null || !to.has(who)).map(({ pick }) => pick);
@@ -336,8 +343,8 @@ export const stops = {
   sent: { zh: "这段内容已经发出，没有再次请求 Agent", en: "This was already sent; no agent was asked again" },
   unsure: { zh: "还在确认之前的发送结果，请稍后再试", en: "Orbit is still checking what was sent before; try again in a moment" },
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
-  dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
-  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its discussion changed; nothing was sent to the agent" },
+  dropped: { zh: "没有发送：{names} 不会收到请求，因为名字位于代码、引用或 HTML 中，或已被修改。请重新选择，或删去这个名字", en: "Not sent: {names} won’t be asked because the name is inside code, a quotation, or HTML, or was changed. Pick it again or remove the name" },
+  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its thread changed; nothing was sent to the agent" },
   "other-person": { zh: "这属于另一个人，没有发给 Agent", en: "This belongs to another person; nothing was sent to the agent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发给它", en: "This agent may not read the passage; nothing was sent to it" },
   unusable: { zh: "无法请求这个 Agent，没有发给它", en: "This agent can’t be asked; nothing was sent to it" },
@@ -359,7 +366,7 @@ export const asked = shape({
   words,
   names: list(shape({ from: offset, to: offset, target }), 10_000),
   about: list(shape({ on: either(toFile, toPlace, toItem, toTool), seen: orNull(text(4_000)), words: orNull(words), why: one(["here", "chosen"]) }), 1_000),
-  wish: shape({ model: orNull(text(400)), thinking: orNull(text(80)) }),
+  wish: shape({ model: orNull(text(400)), thinking: orNull(text(80)), at: maybe(deviceAddress) }),
   answer: one(["reply", "below", "instead"]),
 });
 export const isWhole = (ask: Of<typeof asked>): ask is Ask => ask.about.length > 0 && digestOf(ask as Ask) === ask.digest;
@@ -579,7 +586,7 @@ export const askAgents = operation({
   does: "reach",
   agent: "asks",
   name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
-  what: { zh: "针对笔记段落、评论、任务或留言向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  what: { zh: "针对笔记段落、评论、任务或消息向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
   input: either(
     shape({
       sending: sendingKey,
@@ -607,7 +614,7 @@ export const openAskBox = operation({
   does: "read",
   agent: "may",
   name: { zh: "就此处向 Agent 提问", en: "Ask an agent here" },
-  what: { zh: "不改动笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place or as a comment." },
+  what: { zh: "不修改笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place, or as a comment." },
   input: shape({
     path: maybe(text(1_100)),
     at: maybe(text(4_000)),
@@ -683,7 +690,7 @@ export const deleteSending = operation({
   does: "write",
   agent: "never",
   name: { zh: "放弃尚未发出的请求", en: "Discard a request that wasn’t sent" },
-  what: { zh: "停止仍未开始的请求并清除本地记录；不会改动已发出的文字。", en: "Stops any missing requests so none begins later and removes the device record without changing sent words." },
+  what: { zh: "停止仍未开始的请求并清除这台设备的记录；不会修改已发出的文字。", en: "Stops any pending requests so none start later and removes this device’s record without changing sent words." },
   input: shape({ key: sendingKey }),
   writes: [writes(sendings, { delete: true })],
   refuses: { open: refusals.open, unsure: refusals.unsure, "other-person": refusals["other-person"] },
@@ -860,8 +867,8 @@ export const mentionModule = contract({
     "unclear-broken": { zh: "无法识别的 Orbit 链接", en: "Broken Orbit link" },
   },
   skill: {
-    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent；需要其他 Agent 回答时用 mention.ask（先经本人同意）。查某人在哪些笔记里被提到用 mention.list，查当前可 @ 的对象用 mention.list-targets。在团队里可用 mention.convert 把提及转为或关联到任务，用 mention.resend 重发本页提及，两者都需要本人确认。",
-    en: "Writing an @ name only names someone and never starts an agent; use mention.ask (with the person’s yes) to ask another agent. Use mention.list to find where someone is named in notes and mention.list-targets to list what @ can name. In a team, mention.convert turns or links a mention to a task and mention.resend sends a page’s mentions again; both need the person’s yes.",
+    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent。查某人在哪些笔记里被提到，用 mention.list。",
+    en: "Writing an @ name only names someone and never starts an agent. Use mention.list to find where someone is named in notes.",
   },
 });
 

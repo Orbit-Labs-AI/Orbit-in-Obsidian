@@ -1,14 +1,14 @@
 import { createDecision, decisionStates, listDecisions, turned } from "../../contracts/decision.ts";
-import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
-import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
+import { Refusal, type Draw, type Key, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, Chip, EmptyState, FootLine, dayWords, h, list, mount, Page, pair, sentence, state, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
 const tabs = [
-  { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
+  { id: "current", label: ["当前", "Current"], icon: "scale" }, { id: "archive", label: ["归档", "Archive"], icon: "archive" }, { id: "trash", label: ["回收站", "Trash"], icon: "trash-2" },
 ] as const;
 const teamGroups = [
   { id: "draft", name: pair(decisionStates.draft) }, { id: "open", name: ["投票中", "Voting"] },
@@ -23,6 +23,21 @@ export const listView: Draw = (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(title);
     const tick = state(0);
+    const commentCounts = state<ReadonlyMap<Key, number>>(new Map());
+    let stopComments: (() => void) | undefined;
+    surface.life.own(stay.items(detailParts, all => {
+      stopComments?.();
+      stopComments = undefined;
+      const comments = all.find(one => one.id === "comments");
+      if (!comments) { commentCounts.value = new Map(); return; }
+      const watch = (code: { readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => () => void } | undefined) => {
+        if (!code?.counts || surface.life.ended) return;
+        stopComments = code.counts(stay, counts => { commentCounts.value = counts; });
+      };
+      if (comments.code) watch(comments.code);
+      else void comments.load().then(watch).catch(() => {});
+    }));
+    surface.life.own(() => { stopComments?.(); });
     stay.on(turned, () => { tick.value++; });
     const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
@@ -39,24 +54,32 @@ export const listView: Draw = (screen, stay) => {
       const page = result.value.value, rows = page?.decisions ?? [];
       const error = result.error.value ? why(result.error.value) : failure.value;
       return h(Page, {
-        title, find: { label: ["查找决策", "Find decisions"], value: search },
-        tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create }), controls: [h(Segmented, { label: title, options: tabs, value: tab })],
-      }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
+        title: tab.value === "current" ? title : tabs.find(one => one.id === tab.value)!.label, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
+        find: { label: ["查找决策", "Find decisions"], value: search },
+        views: { label: ["哪些决策", "Which decisions"], value: tab, options: tabs },
+        news: error && h(AlertBar, { tone: "crit", text: error }),
+        foot: (page?.more || after.value) && h(FootLine, {}, [
+          page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
+          !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }),
+        ]),
+      }, page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
-        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
-        facts: [{ id: "when", name: ["日期", "Date"], width: 168, draw: row => {
+        after: row => {
+          const count = commentCounts.value.get(row.key) ?? 0, said = row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null;
+          return count ? [said && sentence(said, {}), h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" })] : said;
+        },
+        facts: [{ id: "when", name: ["日期", "Date"], width: 148, end: true, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
-          return day ? asWritten(formatDay(day, language.value)) : null;
+          return day ? dayWords(day, localDay(Date.now())) : null;
         } }],
         empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),
         onOpen: async ({ key }) => {
           try { await stay.call(openItem, { item: key, among: amongOf(rows.map(one => one.key), key) }); }
           catch (error) { failure.value = why(error); }
         },
-      }), page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
-      !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }));
+      }));
     };
   });
 };

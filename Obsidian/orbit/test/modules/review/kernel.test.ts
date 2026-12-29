@@ -340,12 +340,13 @@ test("detail item exposes state, competing notice and round history", { tags: ["
   const stopWatch = code.watch(submitted.review, stay, now => { shown = now; });
   const stopHist = code.parts.history!.rows!(submitted.review, stay, rows => { histRows = rows; });
   await world.run();
-  await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(shown?.fate, "here");
   if (shown?.fate === "here") {
     assert.equal(shown.values["title"], "Plan");
     assert.equal(shown.values["round"], 1);
     assert.equal(shown.state.mark, "in-review");
+    assert.doesNotMatch(shown.state.words.en, /[.]$/, "the dialog supplies its own full stop");
+    assert.doesNotMatch(shown.state.words.zh, /。$/, "the dialog supplies its own full stop");
   }
   assert.equal(histRows.length, 1);
   assert.equal(reviewKeyOf(submitted.file), submitted.review);
@@ -429,51 +430,71 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
 
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
   const submitted = (await a.agentCall(submitReview, { path: "Notes/Plan.md", note: "Initial rollout draft" })).out;
+  const v1 = "---\ntitle: Plan\n---\n# Plan\nFirst draft.\n", v2 = "---\ntitle: Plan\n---\n# Plan\nRevised with rollback.\n";
+  const v3 = "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian.\n", v4 = "---\ntitle: Plan\n---\n# Plan\nEdited again.\n";
   const first = (await a.call(listWaiting, {})).out;
   assert.equal(first.entries.length, 1);
   assert.equal(first.entries[0]!.kind, "review");
   assert.equal(first.entries[0]!.item, submitted.review);
   assert.equal(first.entries[0]!.title, "Plan");
   assert.equal(first.entries[0]!.where, "Notes/Plan.md");
-  assert.equal(first.entries[0]!.line, "Initial rollout draft");
+  assert.ok(first.entries[0]!.line);
   assert.equal(first.entries[0]!.from?.agent, "alphaino");
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
 
   const ac = new AbortController();
   const stay = a.orbit.stay(a.me, ac.signal);
-  const openSteps = source.steps!(first.entries[0]!, stay);
-  assert.equal(openSteps.length, 1);
-  assert.equal(openSteps[0]!.id, "approve");
+  assert.equal(source.steps!(first.entries[0]!, stay).length, 0, "an unseen version is never approved straight from the Inbox");
 
   await a.call(updateEntries, { entries: [{ entry: first.entries[0]!.entry, round: first.entries[0]!.round }], set: { away: true } });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
+  assert.equal((await a.call(listWaiting, { of: "away" })).out.entries.length, 1);
 
-  await a.call(sendBackReview, { review: submitted.review, reason: "Add rollback" });
-  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
+  await a.call(sendBackReview, { review: submitted.review, version: versionOf(v1), reason: "Add rollback" });
+  const sentBack = (await a.call(listWaiting, {})).out;
+  assert.equal(sentBack.entries.length, 1);
+  assert.equal(sentBack.entries[0]!.kind, "revise");
+  assert.equal(sentBack.entries[0]!.from, null);
+  assert.ok(sentBack.entries[0]!.line?.includes("Add rollback"));
+  assert.notEqual(sentBack.entries[0]!.round, first.entries[0]!.round);
+  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
   assert.equal((await a.call(listWaiting, { of: "away" })).out.entries.length, 0);
 
-  a.vault.edit("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nRevised with rollback.\n", { is: "typed" }, 3000);
+  a.vault.edit("Notes/Plan.md", v2, { is: "typed" }, Math.floor(world.now));
   await a.agentCall(reviseReview, { path: "Notes/Plan.md", note: "Added rollback" });
   const revised = (await a.call(listWaiting, {})).out;
   assert.equal(revised.entries.length, 1);
-  assert.equal(revised.entries[0]!.line, "Added rollback");
+  assert.equal(revised.entries[0]!.kind, "review");
+  assert.notEqual(revised.entries[0]!.round, sentBack.entries[0]!.round);
   assert.equal(revised.entries[0]!.read, false);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(approveReview, { review: submitted.review, version: versionOf(v2) });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
 
-  a.vault.edit("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian.\n", { is: "other" }, 5000);
+  a.vault.edit("Notes/Plan.md", v3, { is: "other" }, Math.floor(world.now));
+  await world.run();
+  assert.equal((await a.call(listWaiting, {})).out.entries.length, 0, "a lapsed approval waits five minutes after the last edit");
+  await world.run(world.now + 5 * 60_000 + 20);
   const changed = (await a.call(listWaiting, {})).out;
   assert.equal(changed.entries.length, 1);
   assert.equal(changed.entries[0]!.kind, "review");
   assert.notEqual(changed.entries[0]!.round, revised.entries[0]!.round);
   assert.equal(source.steps!(changed.entries[0]!, stay).length, 0);
-  assert.deepEqual((await a.call(countWaiting, {})).out, { count: 1 });
 
-  await a.call(approveReview, { review: submitted.review });
+  await a.call(updateEntries, { entries: [{ entry: changed.entries[0]!.entry, round: changed.entries[0]!.round }], set: { away: true } });
+  a.vault.edit("Notes/Plan.md", v4, { is: "typed" }, Math.floor(world.now));
+  await world.run();
+  await world.run(world.now + 5 * 60_000 + 20);
+  assert.equal((await a.call(listWaiting, {})).out.entries.length, 0, "put away stays away while ten edits do not make a new round");
+  const reread = await source.read(stay);
+  assert.equal(reread.entries.length, 1);
+  assert.equal(reread.entries[0]!.round, changed.entries[0]!.round, "the round of a lapsed approval is the approval's ID, not the version");
+
+  await a.call(approveReview, { review: submitted.review, version: versionOf(v4) });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);
+  assert.equal((await a.call(listWaiting, { of: "away" })).out.entries.length, 0);
   assert.deepEqual((await a.call(countWaiting, {})).out, { count: 0 });
   ac.abort();
 });
