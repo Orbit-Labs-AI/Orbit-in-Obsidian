@@ -8,13 +8,13 @@ import { commentModule, comments, createComment, deleteThread, replyTo, threads 
 import { checkSources, contextModule, privacy, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { detailModule, openItem } from "../../../src/contracts/detail.ts";
 import { docmodelModule, getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
-import { createNote, documentModule, ensureFile, nameProblems, registeredFiles, updateRegister, type FileKey } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, registeredFiles, updateRegister, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule, type FieldsService } from "../../../src/contracts/editor.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
 import { createProject, deleteProject, projectModule, projects, updateProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import {
-  contract, digest, files, give, implement, key, offer, operation, Orbit, pages, Refusal, shape, switchModule, writes,
+  contract, digest, files, give, implement, key, offer, operation, Orbit, pages, shape, switchModule, writes,
   type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Stay,
 } from "../../../src/kernel/index.ts";
 import { cite, linkFor, unmarked } from "../../../src/modules/alphaino/cite.ts";
@@ -126,7 +126,8 @@ function vaultFiles(notes: MemoryPages): Files {
   const info = (path: string): FileInfo => ({ path, bytes: notes.files.get(path)!.length, changed: 1, folder: false });
   return {
     all: () => [...notes.files.keys()].map(info),
-    get: path => notes.files.has(path) ? info(path) : undefined,
+    get: path => notes.files.has(path) ? info(path)
+      : [...notes.files.keys()].some(file => file.startsWith(path + "/")) ? { path, bytes: 0, changed: 1, folder: true } : undefined,
     read: async path => notes.files.get(path)!,
     bytes: async path => new TextEncoder().encode(notes.files.get(path)!),
     write: async (path, expected, content) => {
@@ -143,7 +144,6 @@ interface EnvOptions {
   readonly workspace?: "solo" | "team";
   readonly classify?: (target: Key, path?: string) => Visibility;
   readonly guard?: Guard;
-  readonly withCreateNote?: boolean;
   readonly openNote?: OpenNote | null;
   readonly cursor?: () => Cursor | null;
   readonly picked?: () => Picked | null;
@@ -221,27 +221,6 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
     extra.push({
       of: guardContract,
       load: async () => ({ default: implement(guardContract, () => ({ guard: options.guard! })) }),
-    });
-  }
-  if (options.withCreateNote) {
-    const creator = contract({ id: "test-creator", operations: { createNote } });
-    extra.push({
-      of: creator,
-      load: async () => ({
-        default: implement(creator, () => ({
-          operations: {
-            createNote: {
-              async run({ title, path: folder, text = "" }) {
-                if (!title.trim()) throw new Refusal("empty", nameProblems.empty);
-                const full = folder ? `${folder.replace(/\/+$/, "")}/${title}.md` : `${title}.md`;
-                if (notes.files.has(full)) throw new Refusal("taken", nameProblems.taken);
-                notes.files.set(full, text);
-                return { path: full, version: digest(text).slice(0, 10), missed: [] };
-              },
-            },
-          },
-        })),
-      }),
     });
   }
   const detailStub = contract({ id: "detail", operations: { openItem } });
@@ -594,7 +573,6 @@ test("usesOf inserts below the cursor paragraph with one undo step, posts as an 
   let currentPicked: Picked | null = null;
 
   const env = await openEnv(t, {
-    withCreateNote: true,
     openNote: { path: notePath, selected: false },
     cursor: () => currentCursor,
     picked: () => currentPicked,
@@ -672,7 +650,6 @@ test("usesOf shows drawsOnPrivate confirmation in a team workspace before writin
   const env = await openEnv(t, {
     workspace: "team",
     classify: () => "shared",
-    withCreateNote: true,
     openNote: { path: sharedPath, selected: false },
     cursor: () => currentCursor,
   });

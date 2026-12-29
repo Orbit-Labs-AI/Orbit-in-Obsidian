@@ -249,38 +249,6 @@ export const saveSnapshot = operation({
   writes: [writes(fileSnapshot, { create: true, fields: ["entries"] })],
 });
 
-export const nameProblems = {
-  empty: { zh: "请输入标题。", en: "Enter a title." },
-  character: { zh: "标题里不能有 \\ / : * ? \" < > |，它们在部分设备上无法用于文件名。", en: "A title can’t contain \\ / : * ? \" < > |, which some devices refuse in file names." },
-  ending: { zh: "标题不能以句点或空格结尾，Windows 不支持。", en: "A title can’t end in a period or a space, which Windows refuses." },
-  reserved: { zh: "Windows 保留了这个名称，请换一个标题。", en: "Windows reserves this name. Choose another title." },
-  long: { zh: "标题太长，请缩短。", en: "The title is too long. Shorten it." },
-  taken: { zh: "这个文件夹里已有同名笔记。", en: "This folder already has a note with this title." },
-  "no-folder": { zh: "没有这个文件夹。", en: "There is no such folder." },
-  "left-alone": { zh: "Orbit 不在这个文件夹里创建笔记。可以在设置中更改排除的文件夹。", en: "Orbit creates no notes in this folder. You can change the excluded folders in the settings." },
-} as const;
-const noteTitle = text(300, { zh: "标题，也是文件名，不带 .md", en: "The title, which is also the name of the file, without .md" });
-const noteWhere = text(1_000, { zh: "放在哪个文件夹；给出笔记时用它所在的文件夹，空白表示仓库根目录", en: "In which folder; a note stands for its folder, and empty means the top of the vault" });
-export const createNote = operation({
-  id: "document.create", feature: "document.agent-create-update", does: "reach", agent: "may", uses: [files], inNotes: true,
-  name: { zh: "新建笔记", en: "New note" },
-  what: { zh: "在一个文件夹里新建笔记，从不覆盖已有文件。团队中可以同时写上合著者。", en: "Makes a note in a folder and never replaces a file. In a team it can name co-authors at once." },
-  input: shape({
-    title: noteTitle, path: maybe(noteWhere),
-    text: maybe(text(1_000_000, { zh: "正文 Markdown；不写就是空笔记", en: "Its Markdown; left out, the note is empty" })),
-    authors: maybe(list(text(80), 50, { zh: "合著者，仅用于团队；本人和 Agent 由 Orbit 记下", en: "Co-authors, in a team only; Orbit records the person and the agent by itself" })),
-    key: maybe(text(200, { zh: "这次新建的名称；重复请求时只建一次", en: "A name for this piece of work: asked twice, the note is made once" })),
-  }),
-  output: shape({
-    path: filePath, version: text(80, { zh: "正文版本，供 docmodel.patch 使用", en: "Version of the text, for docmodel.patch" }),
-    missed: list(text(80), 50, { zh: "没能写入属性的合著者", en: "Co-authors who couldn’t be written into the properties" }),
-  }),
-  refuses: nameProblems,
-  says: ({ title, path }, language) => language === "zh" ? `新建笔记“${title}”${path ? `，放在“${path}”` : ""}` : `Make the note "${title}"${path ? ` in "${path}"` : ""}`,
-  example: { input: { title: "Harbour plan", path: "Projects", text: "First thoughts." } },
-  replaces: ["team/orbit-identity/operation/document.create"],
-});
-
 const folders = list(text(200), 100);
 const folderHint = { en: "Enter folder paths relative to the vault.", zh: "请输入相对于仓库根目录的文件夹路径。" };
 const folderList = checked(folders.json, (raw, path) => {
