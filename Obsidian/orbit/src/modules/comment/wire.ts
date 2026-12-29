@@ -1,6 +1,7 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
@@ -75,6 +76,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const readers = new Set<() => void>();
   const registerTick = state(0);
   const triggerTick = state(0);
+  const identity = latest(context, identityReads, () => {});
   const asker = state<Asker | null>(null);
   latest(context, askingPoint, code => { asker.value = code ?? null; });
   const mention = latest(context, triggers, () => { triggerTick.value += 1; }, data => data.opens === "@");
@@ -293,7 +295,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (reason) throw new Refusal("private", reason);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, same, anchors: anchorsNow, passages, marks, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, same, get identity() { return identity.now; }, anchors: anchorsNow, passages, marks, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

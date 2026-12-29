@@ -1,13 +1,14 @@
+import { accessModule, recordRule } from "../contracts/access.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
-import { commentModule } from "../contracts/comment.ts";
+import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
-import { decisionModule } from "../contracts/decision.ts";
+import { decisionModule, decisions } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
@@ -25,21 +26,28 @@ import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
-import { taskModule } from "../contracts/task.ts";
+import { taskModule, tasks } from "../contracts/task.ts";
 import { transferModule } from "../contracts/transfer.ts";
-import type { Module } from "../kernel/index.ts";
+import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeTask } from "./task/rights.ts";
+
+const guarded = (of: Contract, ...rules: Given[]): Contract => ({
+  ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
 
 export const modules: readonly Module[] = [
+  { of: accessModule, load: () => import("./access/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: alphainoModule, load: () => import("./alphaino/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
-  { of: commentModule, load: () => import("./comment/wire.ts") },
+  { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
-  { of: decisionModule, load: () => import("./decision/index.ts") },
+  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision)), load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
@@ -57,7 +65,7 @@ export const modules: readonly Module[] = [
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
-  { of: taskModule, load: () => import("./task/index.ts") },
+  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
 ];
 

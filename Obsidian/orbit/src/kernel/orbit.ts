@@ -46,6 +46,7 @@ export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
   readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  role(): When["role"];
   say(words: Words, values?: Readonly<Record<string, string | number>>): string;
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
   answer<I, O>(operation: Operation<I, O, any>, input: I, show: (answer: O, caller: Speaker) => void, failed?: (why: unknown) => void): Stop;
@@ -146,7 +147,7 @@ export class Orbit {
   readonly #workspace: Watch["workspace"];
   readonly #rights = new Set<(act?: Act, local?: boolean) => void>();
   readonly #states = new Set<() => void>();
-  readonly #environment: When;
+  #environment: When;
   readonly #language: keyof Words;
   readonly person: string;
   readonly problems: { where: string; error: unknown }[] = [];
@@ -160,6 +161,7 @@ export class Orbit {
   readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #voiceJobs = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
+  readonly #shown = new Map<object, Set<AbortController>>();
   readonly #watching = new Map<Point, Set<(from?: Caller) => void>>();
   readonly #holds = new Map<string, number>();
   readonly #services: ReadonlyMap<Service, unknown>;
@@ -169,7 +171,8 @@ export class Orbit {
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = language;
-    this.#environment = { workspace: workspace.kind, ...environment };
+    const { role: initialRole, ...restEnv } = environment ?? {};
+    this.#environment = { workspace: workspace.kind, ...restEnv, ...(initialRole === "maintainer" ? { role: "maintainer" as const } : {}) };
     this.host = host;
     this.#root = host.local;
     this.person = person;
@@ -514,6 +517,18 @@ export class Orbit {
     });
   }
 
+  /** Host-only: updates whether this device's person is a verified maintainer. Unknown never counts as maintainer. */
+  setRole(role: When["role"] | null | undefined): void {
+    if (this.#closing || this.#stop.signal.aborted) return;
+    const next = role === "maintainer" ? "maintainer" : undefined;
+    if (next === this.#environment.role) return;
+    const { role: _previous, ...rest } = this.#environment;
+    this.#environment = next ? { ...rest, role: next } : rest;
+    this.#apply();
+    this.#notify();
+    this.rightsChanged();
+  }
+
   rightsChanged(act?: Act, local = false): void { this.store.refresh(); for (const answer of this.#answers.values()) answer.refresh(act, local, true); for (const show of this.#rights) void this.work.watch("rights", () => show(act, local)); }
 
   press(plan?: string): Gesture { return this.#gate.press(plan); }
@@ -632,6 +647,7 @@ export class Orbit {
     return {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true)),
       me: by.person, workspace: this.#workspace, signal,
+      role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
@@ -639,7 +655,7 @@ export class Orbit {
       })),
       modules: show => watch(scope => {
         const tell = () => draw(scope, "modules", caller => show(freeze([...this.#parts.values()].map(part => ({
-          of: part.of, state: part.state, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
+          of: part.of, get state() { return part.state; }, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
         }))), caller));
         this.#states.add(tell);
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
@@ -828,6 +844,8 @@ export class Orbit {
     const all = this.#gifts.get(point);
     all?.delete(token);
     if (all?.size === 0) this.#gifts.delete(point);
+    const open = this.#shown.get(token);
+    if (open) { this.#shown.delete(token); for (const end of open) end.abort(); }
     this.#tell(point);
   }
   #tell(point: Point, from?: Caller): void { for (const tell of this.#watching.get(point) ?? []) tell(from); }
@@ -841,11 +859,22 @@ export class Orbit {
     const cause = from ? this.#callers.get(from) : this.#picture;
     if (from && (!cause || cause.signal.aborted)) throw new Refusal("over", "the callback is over");
     const caller = cause ? this.#speaker({ ...cause, via: "automatic", hops: this.#step(cause), signal: cause.run?.signal ?? this.me.signal }) : this.me;
-    const part = [...this.#parts.values()].find(one => one.of.gives?.some(gift => typeof what === "string" ? gift.to === views && gift.id === id : gift === what && this.#when(what.when)));
-    if (!part) throw new Refusal("unknown", `there is no view "${id}"`);
+    let part: Part | undefined, found: object | undefined, foundPoint: Point | undefined;
+    for (const one of this.#parts.values()) {
+      const gift = one.of.gives?.find(g => (typeof what === "string" ? g.to === views && g.id === id : g === what) && (!("kind" in g) || this.#when(g.when)));
+      if (gift) { part = one; found = gift; foundPoint = gift.to; break; }
+    }
+    if (!part || !found || !foundPoint) throw new Refusal("unknown", `there is no view "${id}"`);
     const alive = await part.start(), view = alive.handlers.views?.[id] ?? alive.handlers.gives?.[id];
     if (typeof view !== "function") throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
-    try { await view(screen, this.stay(caller, AbortSignal.any([signal, alive.signal]))); }
+    const shown = new AbortController(), live = AbortSignal.any([signal, alive.signal, shown.signal]);
+    if (!this.#gifts.get(foundPoint)?.has(found)) shown.abort();
+    else {
+      const open = slot(this.#shown, found, () => new Set());
+      open.add(shown);
+      live.addEventListener("abort", () => { open.delete(shown); if (!open.size) this.#shown.delete(found); }, { once: true });
+    }
+    try { await view(screen, this.stay(caller, live)); }
     catch (error) { this.report(id, error); throw error; }
   }
 

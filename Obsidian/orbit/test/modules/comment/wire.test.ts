@@ -58,7 +58,7 @@ import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { readThread } from "../../../src/modules/comment/rules.ts";
-import { agentNameFrom, wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { agentNameFrom } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
@@ -161,7 +161,7 @@ test("a marks reader stops immediately and follows anchor across a restart", { t
 });
 
 test("commentModule is registered in src/modules/index.ts", () => {
-  const entry = registeredModules.find(item => item.of === commentModule);
+  const entry = registeredModules.find(item => item.of.id === commentModule.id);
   assert.ok(entry, "commentModule must be registered in src/modules/index.ts");
 });
 
@@ -210,18 +210,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
-  const docMod: Module = {
-    of: documentModule,
-    load: () => import("../../../src/modules/document/index.ts"),
-  };
-  const edMod: Module = {
-    of: editorModule,
-    load: () => import("../../../src/modules/editor/index.ts"),
-  };
-  const commentMod: Module = {
-    of: commentModule,
-    load: async () => ({ default: wireCommentModule }),
-  };
+  const connected = registeredModules.filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id));
 
   let servicesKit!: TestServicesKit;
   const waitOnWorld = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -286,7 +275,7 @@ async function createHarness(options: HarnessOptions = {}) {
   });
 
   const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
-  const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
+  const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false

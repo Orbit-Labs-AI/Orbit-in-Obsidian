@@ -11,6 +11,7 @@ import { createCommentModule, default as defaultCommentModule, type CommentOptio
 import { linesOf, readable, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
 import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
+import { modules as registered } from "../../../src/modules/index.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
@@ -22,8 +23,8 @@ const UNRESOLVED_NOTE: Key<"file"> = "file:pending001";
 const TASK_A: Key<"task"> = "task:it12bhwxblp5xmmv";
 const AGENT: By = { person: "gh-ann", agent: { id: "alphaino" } };
 
-const defaultPrivacy: NonNullable<CommentOptions["privacy"]> = target =>
-  target === PRIVATE_NOTE ? "private" : target === UNRESOLVED_NOTE ? "unknown" : "shared";
+const defaultPrivacy = (target: Key) =>
+  target === PRIVATE_NOTE ? "private" as const : target === UNRESOLVED_NOTE ? "unknown" as const : "shared" as const;
 
 class CommentDevice extends BaseDevice {
   override setup() {
@@ -48,14 +49,14 @@ async function start(people: readonly string[], options: StartOptions = {}) {
     const useDefault = typeof options.useDefault === "function" ? options.useDefault(index) : Boolean(options.useDefault);
     const modOpts = typeof options.moduleOptions === "function" ? options.moduleOptions(index) : options.moduleOptions;
     const commentMod: Module = {
-      of: commentModule,
+      of: registered.find(m => m.of.id === commentModule.id)!.of,
       load: async () => ({
         default: useDefault
           ? defaultCommentModule
-          : createCommentModule({ privacy: defaultPrivacy, ...modOpts }),
+          : createCommentModule({ privacy: defaultPrivacy, ...!modOpts?.privacy && { currentPrivacy: defaultPrivacy }, ...modOpts }),
       }),
     };
-    const modules = [commentMod, ...(options.extraModules ?? [])];
+    const modules = [...registered.filter(m => m.of.id === "access"), commentMod, ...(options.extraModules ?? [])];
     const device = new CommentDevice(world, modules, person, options.carrier ? { carrier: options.carrier } : {});
     const open = async () => {
       await device.open();
@@ -581,7 +582,7 @@ test("disputed thread destinations and target changes during async privacy looku
               enteredPrivacy?.();
               return gate;
             }
-            return defaultPrivacy(target, eye);
+            return defaultPrivacy(target);
           },
         }
       : { privacy: defaultPrivacy },
@@ -810,7 +811,9 @@ test("writing @ mentions in comment text creates only the comment record and tri
 });
 
 test("agent reply key compatibility deduplicates retries across devices and surfaces divergent wording", { tags: ["comment.agent-write"] }, async () => {
-  const { one, two, meet } = await start(["gh-ann", "gh-ann"]);
+  const { one, two, meet } = await start(["gh-ann", "gh-ann"], {
+    moduleOptions: { identity: { author: stamp => stamp.by?.person ?? null } },
+  });
   const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "@AlphainO how many boxes?" });
   await meet();
 
@@ -945,7 +948,8 @@ test("undo of a guarded comment deletion reviews the deleted row", { tags: ["com
 
 test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.reply"] }, async () => {
   let shared = true;
-  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  const scope = () => shared ? "shared" as const : "private" as const;
+  const { one } = await start(["me"], { moduleOptions: { privacy: scope, currentPrivacy: scope } });
   const root = await one.call(createComment, { on: { item: NOTE_A }, text: "Question" });
   const reply = await one.call(replyTo, { thread: root.out.thread, text: "Answer" });
   const other = await one.call(createComment, { on: { item: NOTE_A }, text: "A different question" });
@@ -1395,21 +1399,88 @@ test("seen-or-refused holds for an agent allowed once and for missing or stale t
   assert.equal(committedActs(one.device).length, actsAfterReply);
 });
 
-test("authorship credit: uncredited me stays device-local, identity.author credits person+device and refuses revoked authors", { tags: ["comment.delete", "comment.authorship"] }, async () => {
-  const uncredited = await start(["me", "me"]);
-  const solo = await uncredited.one.call(createComment, { on: { item: NOTE_A }, text: "Device one only" });
-  await uncredited.meet();
-  await assert.rejects(
-    uncredited.two.call(deleteComment, { comment: solo.out.comment }, { expect: [uncredited.two.comment(solo.out.comment)!.$.revision, uncredited.two.thread(solo.out.thread)!.$.revision] }),
-    refused("not-yours"),
-  );
-  await assert.rejects(
-    uncredited.two.call(deleteThread, { thread: solo.out.thread }, { expect: uncredited.two.thread(solo.out.thread)!.$.revision }),
-    refused("not-yours"),
-  );
-  await uncredited.one.call(deleteComment, { comment: solo.out.comment }, { expect: [uncredited.one.comment(solo.out.comment)!.$.revision, uncredited.one.thread(solo.out.thread)!.$.revision] });
-  assert.equal(uncredited.one.comment(solo.out.comment), undefined);
+const wording = (who: Peer, key: CommentKey) => who.call(resolveConflict,
+  { of: comments.id, key, field: "said", take: "shown" }, { expect: who.comment(key)!.$.revision, press: who.device.orbit.press() });
 
+test("choosing even the shown words requires the author's device credit", { tags: ["comment.authorship"] }, async () => {
+  for (const people of [["gh-ann", "gh-bo"], ["me", "me"]]) {
+    const { one, two, meet } = await start(people);
+    const { out: { comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
+    await meet();
+    const count = committedActs(two.device).length;
+    await assert.rejects(wording(two, comment), refused("not-yours"));
+    assert.equal(committedActs(two.device).length, count);
+    await wording(one, comment);
+  }
+});
+
+test("choosing keep cannot restore another person's deletion or cross today's note scope", { tags: ["comment.delete"] }, async () => {
+  let scope: "private" | "shared" | "unknown" = "shared";
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"], { moduleOptions: { privacy: () => scope, currentPrivacy: () => scope } });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
+  await hide(one, thread, comment);
+  await meet();
+  const choose = (who: Peer) => who.call(resolveConflict, { of: comments.id, key: comment, take: "keep" }, {
+    expect: who.device.orbit.store.lookUp.deleted(comments, comment)!.$.revision, press: who.device.orbit.press(),
+  });
+  await assert.rejects(choose(two), refused("not-yours"));
+  scope = "unknown";
+  await assert.rejects(choose(one), refused("private"));
+  assert.equal(one.comment(comment), undefined);
+  scope = "private";
+  await assert.rejects(choose(two), refused("not-yours"));
+  const kept = await choose(one);
+  await assert.rejects(wording(one, comment), refused("private"));
+  scope = "shared";
+  await meet();
+  await assert.rejects(two.call(undo, { act: kept.act! }, { expect: two.comment(comment)!.$.revision, press: two.device.orbit.press() }), refused("not-yours"));
+  assert.equal(two.comment(comment)?.said.text, "Signed");
+
+  let soloScope: "private" | "shared" = "private";
+  const solo = await start(["me"], { moduleOptions: { privacy: () => soloScope, currentPrivacy: () => soloScope } });
+  const secret = await solo.one.call(createComment, { on: { item: NOTE_A }, text: "Private" });
+  await hide(solo.one, secret.out.thread, secret.out.comment);
+  soloScope = "shared";
+  await assert.rejects(solo.one.call(resolveConflict, { of: comments.id, key: secret.out.comment, take: "keep" }, {
+    expect: solo.one.device.orbit.store.lookUp.deleted(comments, secret.out.comment)!.$.revision, press: solo.one.device.orbit.press(),
+  }), refused("private"));
+  assert.equal(solo.one.comment(secret.out.comment), undefined);
+});
+
+test("a person alone can hide, undo and redo a discussion from another device without taking credit", { tags: ["comment.delete"] }, async () => {
+  const { one, two, meet } = await start(["me", "me"]);
+  const { act, out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Earlier" });
+  await meet();
+  const hidden = await two.call(undo, { act: act! });
+  assert.equal(two.thread(thread), undefined);
+  await two.call(undo, { act: hidden.act! });
+  assert.equal(two.comment(comment)?.said.text, "Earlier");
+  assert.equal(two.comment(comment)?.$.made.device, one.device.orbit.store.device);
+  await hideThread(two, thread);
+  await bringBackThread(two, thread);
+  await hide(two, thread, comment);
+  await bringBack(two, comment);
+  await assert.rejects(wording(two, comment), refused("not-yours"));
+});
+
+test("a person alone can hide and restore an imported comment but nobody may reword it", { tags: ["comment.delete"] }, async () => {
+  const { one, world } = await start(["me"]);
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  const key = commentOf("old"), set = { thread, after: null, said: { text: "Taken over", names: [] } };
+  const old = { from: "dev23", place: "old.md", by: { person: "me" } };
+  const store = one.device.orbit.store;
+  const sum = await store.hash([old.place, old.by, null, null, set]);
+  await world.finish(store.commit({ by: old.by, via: "window", op: createComment.id, do: [
+    { in: comments.id, id: key, made: true, seen: [], set, old: { ...old, sum } },
+  ] }));
+  assert.ok(one.comment(key)!.$.made.old);
+  await hide(one, thread, key);
+  await bringBack(one, key);
+  await assert.rejects(wording(one, key), refused("old-record"));
+  assert.equal(one.comment(key)?.said.text, "Taken over");
+});
+
+test("revoking device credit takes away the right to reword, not the solo owner's right to hide", { tags: ["comment.delete", "comment.authorship"] }, async () => {
   let revokedDevice: string | null = null;
   const credited = await start(["me", "me"], {
     moduleOptions: () => ({
@@ -1431,10 +1502,8 @@ test("authorship credit: uncredited me stays device-local, identity.author credi
   revokedDevice = credited.one.device.orbit.store.device;
   await bringBack(credited.two, shared.out.comment);
   assert.equal(credited.two.comment(shared.out.comment)?.said.text, "Credited across devices");
-  await assert.rejects(
-    credited.two.call(deleteComment, { comment: shared.out.comment }, { expect: [credited.two.comment(shared.out.comment)!.$.revision, credited.two.thread(shared.out.thread)!.$.revision] }),
-    refused("not-yours"),
-  );
+  await assert.rejects(wording(credited.two, shared.out.comment), refused("not-yours"));
+  await hide(credited.two, shared.out.thread, shared.out.comment);
 });
 
 type Peer = Awaited<ReturnType<typeof start>>["one"];
@@ -1447,40 +1516,38 @@ const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { th
 const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
 async function restart(who: Peer) { await who.device.close(); await who.open(); }
 
-test("undo observes the rights of the reverse comment action, including across solo devices", { tags: ["comment.delete", "comment.authorship"] }, async () => {
-  for (const pair of [["gh-ann", "gh-bo"], ["me", "me"]]) {
-    const { one, two, meet } = await start(pair);
-    const root = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
-    const { thread, comment } = root.out;
-    await meet();
-    const denied = async (act: string) => {
-      const before = committedActs(two.device).length;
-      await assert.rejects(two.call(undo, { act }), refused("not-yours"));
-      assert.equal(committedActs(two.device).length, before);
-    };
-    await denied(root.act!);
-    const answer = await one.call(replyTo, { thread, text: "Second" });
-    await meet();
-    await denied(answer.act!);
-    const removed = await hide(one, thread, comment);
-    await meet();
-    await denied(removed.act!);
-    const restored = await bringBack(one, comment);
-    await meet();
-    await denied(restored.act!);
-    const hidden = await hideThread(one, thread);
-    await meet();
-    const opened = await two.call(undo, { act: hidden.act! });
-    assert.ok(viewOf(two, thread).thread);
-    await denied(opened.act!);
-    await meet();
-    await hideThread(one, thread);
-    await meet();
-    const allowed = await bringBackThread(two, thread);
-    await denied(allowed.act!);
-    await meet();
-    assert.deepEqual(viewOf(one, thread).visible.map(row => row.said.text), ["First", "Second"]);
-  }
+test("undo observes the rights of the reverse comment action in a team", { tags: ["comment.delete", "comment.authorship"] }, async () => {
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
+  const root = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  const { thread, comment } = root.out;
+  await meet();
+  const denied = async (act: string) => {
+    const before = committedActs(two.device).length;
+    await assert.rejects(two.call(undo, { act }), refused("not-yours"));
+    assert.equal(committedActs(two.device).length, before);
+  };
+  await denied(root.act!);
+  const answer = await one.call(replyTo, { thread, text: "Second" });
+  await meet();
+  await denied(answer.act!);
+  const removed = await hide(one, thread, comment);
+  await meet();
+  await denied(removed.act!);
+  const restored = await bringBack(one, comment);
+  await meet();
+  await denied(restored.act!);
+  const hidden = await hideThread(one, thread);
+  await meet();
+  const opened = await two.call(undo, { act: hidden.act! });
+  assert.ok(viewOf(two, thread).thread);
+  await denied(opened.act!);
+  await meet();
+  await hideThread(one, thread);
+  await meet();
+  const allowed = await bringBackThread(two, thread);
+  await denied(allowed.act!);
+  await meet();
+  assert.deepEqual(viewOf(one, thread).visible.map(row => row.said.text), ["First", "Second"]);
 });
 
 test("a writer cannot undo a thread restore over a new reply from somebody else", { tags: ["comment.delete"] }, async () => {
