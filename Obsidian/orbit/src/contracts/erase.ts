@@ -133,7 +133,7 @@ export const unreachableWordings: Readonly<Record<UnreachableKind, Name>> = {
   },
   backups: {
     en: "Orbit cannot reach external backups or other copies of this vault folder.",
-    zh: "Orbit 无法触及外部备份或此仓库文件夹的其他副本。",
+    zh: "Orbit 无法触及外部备份或这个仓库文件夹的其他副本。",
   },
 };
 
@@ -178,8 +178,8 @@ export const eraseRefusals = {
     zh: "私密内容和共享内容需要分两次彻底抹除。",
   },
   stale: {
-    en: "Something changed after the preview. Review the list again before erasing for good.",
-    zh: "预览之后内容已有变化。请重新核对后再彻底抹除。",
+    en: "Something changed after the preview. Check the list again before erasing for good.",
+    zh: "预览之后内容已有修改，请重新核对后再彻底抹除。",
   },
   erased: {
     en: "This item was already erased for good and cannot be restored.",
@@ -198,7 +198,7 @@ export const eraseRefusals = {
     zh: "一次最多彻底抹除 500 项内容。",
   },
   "not-found": {
-    en: "That scheduled erasure was already finished or cancelled.",
+    en: "That scheduled erasure was already finished or canceled.",
     zh: "这项待执行的彻底抹除已完成或已取消。",
   },
 } as const satisfies Record<string, Words>;
@@ -260,7 +260,7 @@ export const eraseNow = operation({
   name: { en: "Erase for good", zh: "彻底抹除" },
   what: {
     en: "Permanently removes words of the reviewed records from Orbit’s own logs, local images, attachments, drafts, indexes and kept versions. Cannot be undone.",
-    zh: "从 Orbit 自身的日志、本机映像、附件、草稿、索引与保留副本中彻底清除已核对记录的文字，且无法撤销。",
+    zh: "从 Orbit 自身的日志、这台设备的映像、附件、草稿、索引与保留副本中彻底清除已核对记录的文字，且无法撤销。",
   },
   input: shape({
     scope: one(eraseScopes, { en: "Private or shared log", zh: "私密日志或共享日志" }),
@@ -298,7 +298,7 @@ export const scheduleErase = operation({
   name: { en: "Schedule erase after undo window", zh: "撤销期后彻底抹除" },
   what: {
     en: "Queues reviewed soft-deleted records on this device to be erased for good once the undo window ends, unless undone first.",
-    zh: "在本机排期，于撤销期结束后彻底抹除已核对的软删除记录；若期间撤销则自动取消。",
+    zh: "在这台设备上排期，于撤销期结束后彻底抹除已核对的软删除记录；若期间撤销则自动取消。",
   },
   input: shape({
     scope: one(eraseScopes),
@@ -368,7 +368,7 @@ export const eraseStatus = operation({
   name: { en: "Check erase status", zh: "查看彻底抹除进度" },
   what: {
     en: "Shows whether old local log files still wait for sync confirmation, which other devices have not yet rewritten their files, any restored old backups, and scheduled erasures.",
-    zh: "查看本机旧日志文件是否仍在等待同步确认、哪些其他设备尚未改写自身文件、是否发现了还原的旧备份，以及待执行的彻底抹除。",
+    zh: "查看这台设备的旧日志文件是否仍在等待同步确认、哪些其他设备尚未改写自身文件、是否发现了恢复的旧备份，以及待执行的彻底抹除。",
   },
   input: shape({}),
   output: shape({
@@ -416,7 +416,7 @@ export const eraseCopies = point<EraseCopyData, EraseCopyScrubber>({
   id: "store.erase-copies",
   feature: "store.erase-copies",
   eager: true,
-  name: { en: "Scrub local copies when records are erased", zh: "彻底抹除时清理本机副本" },
+  name: { en: "Scrub local copies when records are erased", zh: "彻底抹除时清理这台设备的副本" },
 });
 
 /** Contribution point: modules name dependent records that must be erased together (for example a chat's turns and readings, or a memory's resting summaries). */

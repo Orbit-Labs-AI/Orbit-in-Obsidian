@@ -12,7 +12,7 @@ type Choice = Item & { readonly take: State<boolean>; readonly fresh: boolean };
 const keyOf = (item: Item) => "id" in item ? `record:${item.id}` : `attachment:${item.path}`;
 
 const kinds: Readonly<Record<string, readonly [measure: string, zh: string, en: string]>> = {
-  task: ["个", "任务", "task"], comment: ["条", "讨论", "discussion"], decision: ["个", "决策", "decision"],
+  task: ["个", "任务", "task"], comment: ["段", "讨论", "thread"], decision: ["个", "决策", "decision"],
   review: ["次", "审阅", "review"], project: ["个", "项目", "project"], message: ["条", "消息", "message"],
   card: ["张", "卡片", "card"], citation: ["条", "引用", "citation"], attachments: ["个", "附件", "attachment"],
 };
@@ -48,9 +48,9 @@ const words = {
   restore: ["将 {note} 恢复到 {to}。", "Restore {note} to {to}."],
   remove: ["删除 {note}（{dest}）。", "Delete {note} ({dest})."],
   system: ["系统回收站", "the system trash"], gone: ["永久删除", "permanent deletion"], vault: ["仓库的 .trash 文件夹", "the vault’s .trash folder"],
-  trash: ["删除的记录在所有设备上隐藏，但仍保留在日志和 Git 历史中。本机会保留文件副本 30 天。", "Records disappear on all devices but stay in the log and Git history. File copies stay here for 30 days."],
+  trash: ["删除的记录会在所有设备上隐藏，但仍保留在共享记录和 Git 历史中。这台设备会保留文件副本 30 天。", "Deleted records are hidden on all devices but stay in shared records and Git history. File copies stay on this device for 30 days."],
   uncertain: ["按 Obsidian 的删除设置处理，无法确认是否可恢复", "Obsidian’s deletion setting; recovery is not guaranteed"],
-  uncopied: ["删除的记录会在所有设备上隐藏。本机无法为 {count} 个文件保留副本，撤销无法恢复这些文件。", "Deleted records are hidden on all devices. Files without a local copy: {count}. Undo cannot restore them."],
+  uncopied: ["删除的记录会在所有设备上隐藏。这台设备无法为 {count} 个文件保留副本，撤销无法恢复这些文件。", "Deleted records are hidden on all devices. Files without a local copy: {count}. Undo cannot restore them."],
   links: ["另有 {notes} 链接到这里，链接保持不变。", "Links here from {notes} will not change."],
   unknown: ["无法核实以下内容，已保留在原处：{items}。", "Unchecked items stay in place: {items}."],
   more: ["随它一起处理的内容", "What goes with it"],
@@ -59,9 +59,9 @@ const words = {
   fresh: ["新增", "New since the last preview"], alongTasks: ["随行子任务：{items}", "Included subtasks: {items}"],
   newTasks: ["新增。随行子任务：{items}", "New. Included subtasks: {items}"],
   waits: ["文件正被占用，正在重试。", "The file is in use. Trying again."],
-  renewed: ["内容有变化。预览已更新，新增条目已标出，请重新核对。", "Review the updated preview. New items are marked."],
+  renewed: ["内容已有修改。预览已更新，新增条目已标出，请重新核对。", "Content changed. Check the updated preview; new items are marked."],
   failed: ["操作失败，请重试。", "Could not complete this action. Please try again."],
-  blocked: ["无法修改文件，请检查占用情况和写入权限。", "Check whether the file is in use or write-protected."],
+  blocked: ["无法修改文件，请检查占用情况和写入权限。", "Could not change the file. Check whether it is in use or write-protected."],
   again: ["再试一次", "Try again"], back: ["恢复 {what}", "Restore {what}"], restored: ["已恢复 {what}。", "Restored {what}."],
   cancel: ["取消", "Cancel"], close: ["关闭", "Close"],
 } as const satisfies Record<string, Words>;

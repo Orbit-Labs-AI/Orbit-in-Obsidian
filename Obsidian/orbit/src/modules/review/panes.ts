@@ -29,7 +29,7 @@ const WORDS = {
   folder: ["文件夹", "Folder"],
   who: ["发起人", "Asked by"],
   moreRows: ["再显示 {count} 篇", "Show {count} more"],
-  agentOffer: ["Agent 建议你在分栏中查看待审阅的笔记", "Your agent suggests opening the review list"],
+  agentOffer: ["Agent 建议你打开待审阅的笔记列表", "Your agent suggests opening the review list"],
   show: ["查看", "Show"],
 } as const satisfies Record<string, Words>;
 

@@ -49,14 +49,14 @@ const LABELS: Readonly<Record<"archived" | "deleted", {
 }>> = {
   archived: {
     text: { en: "Archived", zh: "已归档" },
-    title: { en: "This note is archived", zh: "此笔记已归档" },
+    title: { en: "This note is archived", zh: "这篇笔记已归档" },
     aria: { en: "Linked note archived", zh: "链接的笔记已归档" },
     icon: "archive",
     tone: "muted",
   },
   deleted: {
     text: { en: "Deleted", zh: "已删除" },
-    title: { en: "This note was deleted", zh: "此笔记已删除" },
+    title: { en: "This note was deleted", zh: "这篇笔记已删除" },
     aria: { en: "Linked note deleted", zh: "链接的笔记已删除" },
     icon: "trash-2",
     tone: "warn",
