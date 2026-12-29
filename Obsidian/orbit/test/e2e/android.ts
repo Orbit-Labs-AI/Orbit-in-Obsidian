@@ -63,6 +63,8 @@ export class AndroidSession {
     const local = join(this.#dir, "OrbitSynthetic");
     cpSync(required("ORBIT_APP_BUILD"), join(local, ".obsidian/plugins/orbit"), { recursive: true });
     writeFileSync(join(local, "Forms.md"), "# Forms\n");
+    writeFileSync(join(local, ".obsidian/app.json"), "{}");
+    writeFileSync(join(local, ".obsidian/core-plugins.json"), '["file-explorer","global-search","switcher","command-palette","page-preview"]');
     writeFileSync(join(local, ".obsidian/community-plugins.json"), '["orbit"]');
     for (const port of [5039, 5564, 5565]) assert.ok(!await isPortOpen(port), "Android host port in use: " + port);
     this.#off = onInterrupt(() => {
@@ -89,7 +91,8 @@ export class AndroidSession {
     this.#device("root");
     this.#device("wait-for-device");
     assert.match(this.shell("id"), /uid=0/);
-    this.shell("input keyevent 82");
+    this.shell("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural");
+    this.shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82");
     this.#device("install", "-r", "-g", join(this.#root, "apk/Obsidian-1.16.2.apk"));
     assert.equal(this.shell("pm clear md.obsidian"), "Success");
     this.shell("appops set --uid md.obsidian MANAGE_EXTERNAL_STORAGE allow");
@@ -132,15 +135,23 @@ export class AndroidSession {
     const host = this.host;
     await host.attach(await this.target(), { native: true });
     await host.waitFor(() => document.readyState === "complete" && !!document.body.innerText && !!(window as any).Capacitor?.Plugins?.Preferences);
-    await host.eval(async path => {
-      if ((window as any).app) return;
+    const opened = await host.eval(async path => {
+      const plugins = (window as any).Capacitor.Plugins;
+      await plugins.Filesystem.stat({ directory: null, path: path + "/Forms.md" });
+      if ((window as any).app || localStorage.getItem("mobile-selected-vault") === path) return true;
       for (const [key, value] of [["mobile-external-vaults", JSON.stringify([path])], ["mobile-selected-vault", path]] as const) {
         localStorage.setItem(key, value);
-        await (window as any).Capacitor.Plugins.Preferences.set({ key, value });
+        await plugins.Preferences.set({ key, value });
       }
-      setTimeout(() => location.reload(), 50);
+      return false;
     }, vault);
-    await host.waitFor(() => (window as any).app?.workspace?.layoutReady);
+    if (!opened) {
+      await host.cdp!.send("Page.reload");
+      host.cdp!.close();
+      await delay(3000);
+      await host.attach(await this.target(), { native: true });
+    }
+    await host.waitFor(() => (window as any).app?.workspace?.layoutReady, [], { label: "synthetic vault layout" });
     if (this.#tap(this.ui(), 'text="Trust author and enable plugins"')) {
       await host.eval(() => (window as any).app.setting?.close());
       this.#tap(this.ui(), 'content-desc="Close"');
