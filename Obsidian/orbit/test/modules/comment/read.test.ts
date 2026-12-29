@@ -8,12 +8,13 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
+import { identityModule, known } from "../../../src/contracts/identity.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
-  contract, give, implement, resolveConflict,
-  type By, type Key, type Module, type Operation, type Options, type Setup,
+  agentEntry, contract, give, implement, resolveConflict,
+  type AgentEntry, type By, type Key, type Module, type Operation, type Options, type Setup,
 } from "../../../src/kernel/index.ts";
 import { createCommentModule, type CommentOptions } from "../../../src/modules/comment/index.ts";
 import { readOneThread } from "../../../src/modules/comment/read/get.ts";
@@ -129,6 +130,7 @@ async function startWired(
     readonly withTasks?: boolean;
     readonly carrier?: ReturnType<typeof carrier>;
     readonly world?: World;
+    readonly extraModules?: readonly Module[];
   } = {},
 ) {
   const world = options.world ?? new World(seed);
@@ -144,6 +146,7 @@ async function startWired(
   });
   const modules: Module[] = [
     ...services.modules,
+    ...(options.extraModules ?? []),
     { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
     ...(options.withTasks ? [
@@ -479,6 +482,45 @@ test("comment.list and comment.get examples, filters, ordering, former paths, lo
   }
 });
 
+test("Mine and person filters use the identity shown on each device, never a bare me stamp", { tags: ["comment.agent-read", "comment.find"] }, async t => {
+  for (const withIdentity of [true, false]) {
+    const { world, all, meet } = await startSimple(["me", "me"], {
+      carrier: carrier(() => true),
+      extraModules: withIdentity ? [{ of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }] : [],
+    });
+    const here = all[0]!, there = all[1]!;
+    t.after(async () => { await here.device.close(); await there.device.close(); });
+    const device = there.device.orbit.store.device;
+    assert.notEqual(here.device.orbit.store.device, device);
+    const remote = (await there.call(createComment, { on: { item: NOTE }, text: "From the tablet" })).out;
+    await meet();
+    const local = (await here.call(createComment, { on: { item: NOTE_B }, text: "From this device" })).out;
+    const read = here.as({ person: "me", agent: { id: "alphaino" } });
+    const personOf = async (thread: ThreadKey) => (await read(getThread, { thread })).out.comments[0]!.by?.person;
+    const check = async (expected: ThreadKey[]) => {
+      for (const input of [{ with: "me" }, { person: "me" }] as const) {
+        const list = (await read(listThreads, input)).out;
+        assert.deepEqual(list.threads.map(row => row.thread).sort(), [...expected].sort());
+        assert.equal(list.all, expected.length);
+      }
+    };
+    assert.equal(await personOf(local.thread), "me");
+    assert.equal(await personOf(remote.thread), null);
+    await check([local.thread]);
+    if (!withIdentity) continue;
+    const key = "unsigned:" + device;
+    await world.finish(here.device.orbit.store.commit({
+      by: { person: "me" }, via: "test", op: "identity.trust-device",
+      do: [{ in: known.id, id: key, made: true, seen: [], set: {
+        self: false, answer: "yes", whose: "me", gone: false, conflict: false,
+        card: { n: 1, key, device, person: "me", name: "Tablet", form: "tablet", called: "", agents: [], knows: [], gone: [] },
+      } }],
+    }, here.device.orbit.me.signal));
+    assert.equal(await personOf(remote.thread), "me");
+    await check([local.thread, remote.thread]);
+  }
+});
+
 test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo/team authorship without IDs, and foreign caller bylines", { tags: ["comment.agent-read", "comment.authorship", "comment.unreadable"] }, async () => {
   const { all, meet, world } = await startSimple(["gh-ann", "gh-bo"], {
     workspace: { kind: "team", name: "Harbour" },
@@ -626,7 +668,13 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
 test("protected isolation: private notes, move into Private/, private tasks, hidden items, two devices, and lazy readPrivate probe", { tags: ["comment.agent-read"] }, async () => {
   const world = new World(41);
   const hub = new Hub(world);
-  const d1 = await startWired(41, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const d1 = await startWired(41, { world, extraModules: [client], person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
   const d2 = await startWired(42, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
 
   const sharedPath = "Notes/Harbour.md";
@@ -725,7 +773,18 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
     assert.equal(ownerGetMoved.path, movedPrivPath);
     assert.equal(ownerGetMoved.is, "here");
 
-    for (const restricted of [myAgent1, bobAgent1]) {
+    await world.finish(d1.device.orbit.part("agent").start());
+    const run = (at: Key) => entry.open({ from: me1, agent: { id: "reader" }, signal: me1.signal, bounds: () => ({ yes: true }), answer: { at } });
+    const shared = run(tSharedBeforeMove.thread);
+    const personal = run(tPrivDiary.thread);
+    const visible = (await world.finish(personal.call(listThreads, { on: [sharedTask] }))).out;
+    assert.deepEqual(visible.threads.map(row => row.thread), [tSharedTask.thread]);
+    assert.equal(entry.drew(personal), false);
+    assert.equal((await world.finish(personal.call(getThread, { thread: tPrivDiary.thread }))).out.path, privOnlyPath);
+    assert.equal(entry.drew(personal), true);
+    assert.equal((await world.finish(personal.call(listThreads, { on: [movedPrivFile] }))).out.all, 2);
+
+    for (const restricted of [myAgent1, bobAgent1, shared]) {
       await assert.rejects(world.finish(restricted.call(getThread, { thread: tPrivDiary.thread })), { code: "missing" });
       await assert.rejects(world.finish(restricted.call(getThread, { thread: tPrivAfterMove.thread })), { code: "missing" });
       await assert.rejects(world.finish(restricted.call(getThread, { thread: tPrivTask.thread })), { code: "missing" });
@@ -763,6 +822,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       assert.ok(!JSON.stringify(preMove).includes(movedPrivFile));
     }
 
+    assert.equal(entry.drew(shared), false);
     const d2OwnerList = (await world.finish(d2.device.orbit.me.call(listThreads, {}))).out;
     assert.equal(d2OwnerList.all, 6);
     const d2Agent = d2.device.orbit.as({ person: "me", agent: { id: "alphaino" } }, "agent");

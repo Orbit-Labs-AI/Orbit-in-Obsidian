@@ -45,6 +45,7 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
   }
 
   const gate = forceSharedList ? createPrivateGate(eye, env.context.me, true) : baseGate;
+  const tools = authorToolsFor(eye, env, identityReads);
   const matched: Candidate[] = [];
 
   if (onKeys === null || onKeys.size > 0) {
@@ -80,7 +81,7 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
       if (!view.thread || view.visible.length === 0) continue;
 
       const state = stateOfThread(view.thread);
-      if (!matchesCheapFilter(input, view.thread, view.visible, state, eye, env, identityReads, myIds, validSince, gate)) {
+      if (!matchesCheapFilter(input, view.thread, view.visible, state, eye, tools, myIds, validSince, gate)) {
         continue;
       }
 
@@ -119,7 +120,6 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
     return { threads: [], all: matched.length, more: null };
   }
 
-  const tools = authorToolsFor(eye, env, identityReads);
   const say = env.context.say.bind(env.context);
   const remark = (row: Comment | undefined) => row
     ? {

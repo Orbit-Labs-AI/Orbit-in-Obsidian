@@ -15,7 +15,7 @@ import { tasks, type TaskKey } from "../../../contracts/task.ts";
 import type { Context, Eye, Key, Look, Open, Rec, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorIdentity } from "../../../shared/author.ts";
 import type { PrivacyCheck } from "../privacy.ts";
-import { isKnownPerson, myIdsFor, standingOf, unsettled, type CommentIdentity } from "../rules.ts";
+import { authorPerson, creditFor, myIdsFor, standingOf, unsettled, type CommentIdentity } from "../rules.ts";
 
 export interface Writer {
   readonly name: string;
@@ -47,6 +47,7 @@ export interface AuthorTools {
   readonly workspace: "solo" | "team";
   readonly device: string | null;
   readonly identity: AuthorIdentity | null;
+  readonly personOf: (stamp: Stamp) => string | null;
   readonly say: Context["say"];
   readonly nameOf: (id: string) => string;
 }
@@ -181,11 +182,16 @@ function foreignIdentity(reads: IdentityReads, caller: string): AuthorIdentity {
 
 export function authorToolsFor(eye: Eye, env: ReadEnv, reads: IdentityReads | undefined): AuthorTools {
   const sameOwner = eye.by.person === env.context.me;
+  const device = sameOwner ? env.context.device : null;
+  const fallback = env.identityOption;
+  const identity = sameOwner ? toAuthorIdentity(reads, fallback) : (reads ? foreignIdentity(reads, eye.by.person) : null);
+  const credit = creditFor(eye.by, device, reads ?? fallback);
   return {
-    me: sameOwner ? env.context.me : eye.by.person,
+    me: eye.by.person,
     workspace: env.context.workspace.kind,
-    device: sameOwner ? env.context.device : null,
-    identity: sameOwner ? toAuthorIdentity(reads, env.identityOption) : (reads ? foreignIdentity(reads, eye.by.person) : null),
+    device,
+    identity,
+    personOf: stamp => identity ? identity.byline(stamp).person : authorPerson(stamp, credit),
     say: env.context.say.bind(env.context),
     nameOf: id => eye.nameOf(id),
   };
@@ -203,12 +209,7 @@ export function writerOf(stamp: Stamp | null | undefined, tools: AuthorTools): W
   });
   const words = authorLabel(named);
   const label = sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300);
-  const line = tools.identity?.byline({
-    by: raw,
-    device: stamp.device ?? null,
-    ...(stamp.old !== undefined ? { old: stamp.old } : {}),
-  });
-  const resolvedPerson = line ? line.person : (isKnownPerson(raw.person) ? raw.person : null);
+  const resolvedPerson = tools.personOf(stamp);
   return {
     name: label,
     person: resolvedPerson ? sliceSafe(resolvedPerson, 80) : null,
@@ -226,24 +227,6 @@ export function participantIdsFor(
   return myIdsFor(eye.by, extra);
 }
 
-export function resolvedAuthorPerson(
-  row: Comment,
-  reads: IdentityReads | undefined,
-  fallback: CommentIdentity | undefined,
-): string | null {
-  const raw = authorOf(row.$.made);
-  if (!raw) return null;
-  if (reads) {
-    const resolved = reads.author(row.$.made);
-    if (isKnownPerson(resolved)) return resolved;
-    const line = reads.byline(row.$.made);
-    if (isKnownPerson(line.person)) return line.person;
-  } else if (fallback) {
-    const resolved = fallback.author(row.$.made);
-    if (isKnownPerson(resolved)) return resolved;
-  }
-  return isKnownPerson(raw.person) ? raw.person : null;
-}
 
 function pathScope(register: FileRegister | undefined, workspace: Context["workspace"], path: string, eye: Look): "private" | "shared" | "unknown" {
   return register ? register.privacy(path, eye) : pagePrivacy(workspace, path);
@@ -669,8 +652,7 @@ export function matchesCheapFilter(
   visible: readonly Comment[],
   state: "open" | "resolved" | "resolved-unseen",
   eye: Eye,
-  env: ReadEnv,
-  reads: IdentityReads | undefined,
+  tools: AuthorTools,
   myIds: ReadonlySet<string>,
   sinceMs: number | null,
   gate: PrivateGate,
@@ -699,7 +681,7 @@ export function matchesCheapFilter(
 
   if (input.with === "me") {
     if (!visible.some(row => {
-      const person = resolvedAuthorPerson(row, reads, env.identityOption);
+      const person = tools.personOf(row.$.made);
       return person !== null && myIds.has(person);
     })) return false;
   } else if (input.with === "agents") {
@@ -708,12 +690,10 @@ export function matchesCheapFilter(
 
   if (input.person !== undefined) {
     const wantedPerson = input.person;
-    if (env.context.workspace.kind === "solo" && !myIds.has(wantedPerson)) return false;
+    if (tools.workspace === "solo" && !myIds.has(wantedPerson)) return false;
     if (!visible.some(row => {
-      const raw = authorOf(row.$.made);
-      if (!raw) return false;
-      const resolved = resolvedAuthorPerson(row, reads, env.identityOption);
-      return raw.person === wantedPerson || resolved === wantedPerson || (myIds.has(wantedPerson) && resolved !== null && myIds.has(resolved));
+      const resolved = tools.personOf(row.$.made);
+      return resolved === wantedPerson || (myIds.has(wantedPerson) && resolved !== null && myIds.has(resolved));
     })) return false;
   }
 
