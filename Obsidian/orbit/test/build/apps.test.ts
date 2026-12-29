@@ -104,6 +104,16 @@ test("no checks, a build error, death by signal and silence cannot pass", t => {
   }
 });
 
+test("macOS can report EPERM for an exited process group with no live members", t => {
+  const { exit, output } = run(t, { "test/done.app.check.ts": begin }, `
+    const kill = process.kill;
+    process.kill = (pid, signal) => {
+      if (pid < 0 && signal === "SIGKILL") throw Object.assign(Error("empty group"), { code: "EPERM" });
+      return kill(pid, signal);
+    };`);
+  assert.equal(exit, 0, output);
+});
+
 test("a hung check reaches its own deadline and is cut off, not counted as a red assertion", t => {
   const { report, exit, output } = run(t, {
     "test/hang.app.check.ts": `${begin} fs.writeFileSync("tick", ""); setInterval(() => {}, 1000);`,

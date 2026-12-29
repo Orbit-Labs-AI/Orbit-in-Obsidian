@@ -56,7 +56,19 @@ function discover(dir: string): Check[] {
 
 function kill(pid: number, signal: NodeJS.Signals) {
   try { process.kill(pid, signal); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return;
+    if (code === "EPERM") {
+      const rows = execFileSync("ps", ["-axo", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 1500 });
+      const alive = rows.trim().split("\n").some(line => {
+        const [id, group, state] = line.trim().split(/\s+/);
+        return !state?.startsWith("Z") && (pid < 0 ? Number(group) === -pid : Number(id) === pid);
+      });
+      if (!alive) return;
+    }
+    throw error;
+  }
 }
 
 async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, stop: AbortSignal, log: string) {
