@@ -185,6 +185,8 @@ export function createObsidianPages(options: {
   const departing = new Set<InternalMarkdownView>();
   let ending: TFile | undefined;
   const cards = new Set<Card>();
+  /** A view of Obsidian has an `editMode` as well. */
+  const isCard = (owner: Saves): owner is Card => cards.has(owner as Card);
   let focusTick = 0;
   let active = true;
 
@@ -235,7 +237,7 @@ export function createObsidianPages(options: {
     text,
     base: () => owner.lastSavedData ?? undefined,
     holds: path => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === path && typeof owner.lastSavedData === "string"
-      && ("editMode" in owner ? (owner as Card).editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
+      && (isCard(owner) ? owner.editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
     isComposing: () => cm.composing === true,
     apply: (next, opts) => {
       if (cm.composing) return false;
@@ -332,7 +334,7 @@ export function createObsidianPages(options: {
         retire?.();
       }
     },
-    panesOf: path => collectOpen(path).map(({ owner, cm }) => "editMode" in owner ? cardPane(owner, cm) : viewPane(owner as InternalMarkdownView, cm)),
+    panesOf: path => collectOpen(path).map(({ owner, cm }) => isCard(owner) ? cardPane(owner, cm) : viewPane(owner, cm)),
     looseOf,
     departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
