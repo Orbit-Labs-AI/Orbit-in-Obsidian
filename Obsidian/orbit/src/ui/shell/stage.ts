@@ -4,6 +4,8 @@ import { h, state, type Child, type Live } from "../component.ts";
 import type { Host } from "../host.ts";
 import type { Life } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
+import { Page } from "../parts/page/page.ts";
+import type { Line } from "../parts/menu/lines.ts";
 import { EmptyState } from "../parts/empty-state/empty-state.ts";
 import { FailedState } from "../parts/failed-state/failed-state.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
@@ -29,6 +31,8 @@ export interface Kernel {
   go(way: AnyWay, event: unknown): Promise<void>;
 }
 export interface Seat {
+  readonly places?: Live<readonly Line[]>;
+  readonly inView?: boolean;
   readonly signal: AbortSignal;
   readonly input: unknown;
   /** What was open here can't be found, and the surface cannot draw without it. */
@@ -89,7 +93,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   }), front = computed(() => kernel.front(module)), ours = computed(() => kernel.belongs({ module, what }));
   let cover: Mounted | null = null;
   const clear = () => { cover?.end(); cover = null; place.replaceChildren(); };
-  const say = (draw: () => Child) => { clear(); cover = mount(host, place, draw); };
+  const say = (draw: () => Child) => { clear(); cover = mount(host, place, seat.inView ? () => h(Page, { title: ours.value ? name : [NEUTRAL.title, NEUTRAL.title] }, draw()) : draw, seat.places); };
   const loading = () => say(() => h(LoadingState, { deadline: 0, kind: density === "page" ? "skeleton" : "inline" }));
   const off = (orbit: Orbit, found: Absence | undefined) => {
     if (!found) return loading();
@@ -115,7 +119,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
     turn.on(alive.signal as EventTarget, "abort", () => { again.value += 1; });
     clear();
-    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
+    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, ...seat.places && { places: seat.places }, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
   };
   life.own(clear);
   life.on(seat.signal as EventTarget, "abort", () => life.end());

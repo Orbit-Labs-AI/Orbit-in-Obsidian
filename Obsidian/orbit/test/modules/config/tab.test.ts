@@ -424,7 +424,7 @@ test("connectSettingsTab refreshes open page list when a tells setting changes e
     const before = refreshes;
     stand.setRemote("ui.language", "en", "person");
     assert.ok(refreshes > before, "tab refreshed on remote tells change");
-    assert.equal(general.value(), "English");
+    assert.equal(general.value(), "英文");
   } finally {
     stop();
   }

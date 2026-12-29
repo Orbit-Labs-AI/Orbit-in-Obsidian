@@ -27,7 +27,7 @@ const target = {
 export type Away = Of<typeof away>;
 const outdated = { en: "Something changed since the preview. Look at it again.", zh: "预览之后内容有变化，请重新查看。" };
 
-const unsafe = { en: "Enter a folder of the vault that isn’t hidden, such as Archive.", zh: "请输入仓库中的非隐藏文件夹，例如 Archive。" };
+const unsafe = { en: "Enter a folder of the vault that isn’t hidden, such as Archive.", zh: "请输入仓库中的非隐藏文件夹，例如“归档”。" };
 /** The archive as every module reads it from the setting. A value that can't be a folder is refused in words, never replaced by another. */
 export function archiveOf(raw: string): string {
   const clean = raw.trim().replaceAll("\\", "/").replace(/\/+$/, "");

@@ -50,7 +50,7 @@ export const DateSlip = component({
   purpose: ["输入自然语言日期或从单月日历选择，可附带时间和重复规则。", "Natural-language date input and single-month calendar with optional time and repeat."],
   props: { spec: s.own<DateSlipSpec>() },
   words: {
-    placeholder: ["明天、下周五、3 天后、next fri", "tomorrow, next fri, in 3 days"],
+    placeholder: ["明天、下周五、3 天后", "tomorrow, next fri, in 3 days"],
     prevMonth: ["上个月", "Previous month"],
     nextMonth: ["下个月", "Next month"],
     rangeError: ["请选择 2000 至 2100 年间的日期。", "Choose a date between 2000 and 2100."],

@@ -2,6 +2,7 @@ import { signal } from "@preact/signals";
 import type { Json, Type } from "../kernel/index.ts";
 import type { Ground, Live, State } from "./component.ts";
 import type { Host } from "./host.ts";
+import type { Line } from "./parts/menu/lines.ts";
 import type { Life } from "./life.ts";
 import { assertWords, inLanguage, type Words } from "./words.ts";
 
@@ -22,6 +23,7 @@ export interface KernelScreen {
   readonly host?: Host;
   readonly look?: unknown;
   keep?(look: Json): void;
+  readonly places?: Live<readonly Line[]>;
 }
 
 export interface KernelStay {

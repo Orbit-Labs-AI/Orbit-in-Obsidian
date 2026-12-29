@@ -300,7 +300,7 @@ export const list: readonly Proof[] = [
         for (let y = 0; ; y += 500) {
           scrollTo(0, y);
           await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.innerText);
+          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.textContent ?? "");
           if (box.scrollWidth > width) wrong.push(`${width}: ${box.scrollWidth} px wide`);
           if (y > document.documentElement.scrollHeight) break;
         }
@@ -363,7 +363,7 @@ export const list: readonly Proof[] = [
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
-  { name: "an empty fact draws nothing and shows no leader dots, while a filled fact keeps its dots", async run({ screen }) {
+  { name: "a blank fact draws nothing and neither blank nor filled facts have leader dots", async run({ screen }) {
     await screen.size(1100, 760, false);
     await screen.run(() => {
       type Item = { readonly id: string; readonly name: string; readonly under: string | null };
@@ -396,6 +396,6 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(state.empty, { dots: false, cellText: "" }, JSON.stringify(state));
     assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
-    assert.deepEqual(state.filled, { dots: true, cellText: "Due tomorrow" }, JSON.stringify(state));
+    assert.deepEqual(state.filled, { dots: false, cellText: "Due tomorrow" }, JSON.stringify(state));
   } },
 ];

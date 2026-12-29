@@ -3,7 +3,7 @@ import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
 import { one, Refusal, shape, text, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, EmptyState, FootLine, dayWords, h, list, mount, Page, pair, state, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
@@ -40,25 +40,34 @@ export const listView: Draw = (screen, stay) => {
     return () => {
       const page = result.value.value, rows = page?.decisions ?? [];
       const error = result.error.value ? why(result.error.value) : failure.value;
+      const scope = tabs.find(one => one.id === tab.value)!.label;
+      const filter = (at: 0 | 1) => [tab.value !== "current" && scope[at], search.value].filter(Boolean).join(" · ");
+      const clear = () => { search.value = ""; tab.value = "current"; };
       return h(Page, {
-        title, find: { label: ["查找决策", "Find decisions"], value: search },
-        tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create }), controls: [h(Segmented, { label: title, options: tabs, value: tab })],
-      }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
+        title, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
+        find: { label: ["查找决策", "Find decisions"], value: search },
+        more: tabs.map(({ id, label }) => ({ id: `decision.${id}`, label, icon: tab.value === id ? "check" : undefined, onPress: () => { tab.value = id; } })),
+        ...filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: ["全部清除", "Clear all"], onPress: clear } } },
+        news: error && h(AlertBar, { tone: "crit", text: error }),
+        foot: (page?.more || after.value) && h(FootLine, {}, [
+          page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
+          !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }),
+        ]),
+      }, page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
-        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
-        facts: [{ id: "when", name: ["日期", "Date"], width: 168, draw: row => {
+        after: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
+        facts: [{ id: "when", name: ["日期", "Date"], width: 148, end: true, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
-          return day ? asWritten(formatDay(day, language.value)) : null;
+          return day ? dayWords(day, localDay(Date.now())) : null;
         } }],
         empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),
         onOpen: async ({ key }) => {
           try { await stay.call(openItem, { item: key, among: amongOf(rows.map(one => one.key), key) }); }
           catch (error) { failure.value = why(error); }
         },
-      }), page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
-      !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }));
+      }));
     };
   });
 };

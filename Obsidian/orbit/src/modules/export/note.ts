@@ -30,7 +30,7 @@ import {
   computeLinePrefixSkips,
   computeTitleBase,
   decodeUriSafe,
-  detectLanguage,
+  noteLanguage,
   flowToRuns,
   formulaBlockBody,
   formulaSpanContent,
@@ -65,6 +65,7 @@ import {
 
 export {
   describeOmission,
+  noteLanguage,
   type ExportOmission,
   type ExportOmissionKind,
   type FromNoteResult,
@@ -582,10 +583,9 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
   let bodySample = "";
   walkStill(blocks, { run: run => { if (run.is === "text") bodySample += run.text + " "; } });
 
-  const propLang = asString(propMap["language"] ?? propMap["lang"]);
   const titleFromProp = asString(propMap["title"]);
   const title = titleFromProp ?? ways.title;
-  const language: StillLanguage = ways.language ?? propLang ?? detectLanguage((title ?? "") + " " + bodySample);
+  const language: StillLanguage = ways.language ?? noteLanguage((title ?? "") + " " + bodySample, propMap["language"] ?? propMap["lang"]);
   const isZh = language.toLowerCase().startsWith("zh");
 
   const authorList = asStringList(propMap["author"] ?? propMap["authors"]);
