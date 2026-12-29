@@ -85,14 +85,22 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     if (before === null || origin.is === "orbit" || origin.is === "other" && !saved) return;
     const look = context.look(caller), file = work.register?.keyOf(path, look);
     if (!file || !linked(file, look)) return;
-    const was = new Map(boxes(before).filter(box => box.task).map(box => [box.task, box.ticked]));
-    const ticks = new Set(boxes(after).filter(box => box.task && box.ticked && !was.get(box.task)).map(box => box.task));
-    if (ticks.size) await reconcile(file, caller, look, box => ticks.has(box.task));
+    if (!work.shared(file, look)) return;
+    const was = new Map(boxes(before).map(box => [box.task, box.ticked]));
+    const ticks = new Map<TaskKey, Box | null>();
+    for (const box of boxes(after)) {
+      if (!box.task) continue;
+      ticks.set(box.task, ticks.has(box.task) || !box.ticked || was.get(box.task) !== false ? null : box);
+    }
+    if ([...ticks.values()].some(Boolean)) await reconcile(file, caller, look, box => {
+      const tick = box.task && ticks.get(box.task);
+      return !!tick && (box.ticked && box.at === tick.at || saved && sameExceptTick(box, part(tick)));
+    });
   });
   context.hear(notePatched, async ({ file, version, ranges }, caller) => {
     const look = context.look(caller), key = file as FileKey;
     if (!linked(key, look)) return;
-    await reconcile(key, caller, look, box => ranges.some(({ from, to }) => from <= box.from + box.tick && box.from + box.tick < to), version);
+    await reconcile(key, caller, look, box => box.ticked && ranges.some(({ from, to }) => from <= box.from + box.tick && box.from + box.tick < to), version);
   });
 
   async function reconcile(file: FileKey, turn: Speaker, look: Look, take: (box: Box) => boolean, version?: string) {
@@ -106,7 +114,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     for (const box of boxes(text)) {
       if (!take(box)) continue;
       const row = box.task && look.get(tasks, box.task);
-      if (!row?.home || !lineHome(row) || !work.register?.same(row.home.file, file, look) || !box.ticked || ticked(row) || box.repeats || row.archived || row.status === "canceled") continue;
+      if (!row?.home || !lineHome(row) || !work.register?.same(row.home.file, file, look) || ticked(row) || box.repeats || row.archived || row.status === "canceled") continue;
       if (!box.id || ids.get(idOf(row.key)) !== 1 || !box.title || !project(row, solo)) continue;
       if (!sameExceptTick(box, project({ ...row, title: box.title }, solo))) continue;
       try {
@@ -246,7 +254,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         throw error;
       }
     } },
-    reconcileNote: { run: ({ file }, turn) => reconcile(file, turn, turn, () => true) },
+    reconcileNote: { run: ({ file }, turn) => reconcile(file, turn, turn, box => box.ticked) },
     takeLine: { async run({ task, at, revision }, turn) {
       const row = need(turn, task);
       if (!row.home || !lineHome(row) || row.$.revision !== revision) throw different();

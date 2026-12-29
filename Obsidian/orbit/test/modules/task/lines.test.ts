@@ -148,6 +148,16 @@ test("signs inside an HTML comment are not instructions", { tags: ["task.checkbo
   assert.deepEqual([box.names, box.due, box.priority, box.repeats], [[], null, "none", false]);
 });
 
+test("a saved Reading view tick counts while a second pane still has the same line unticked", { tags: ["task.hand-edit"] }, async t => {
+  const { one, me, promote, now } = await setup();
+  t.after(() => one.close());
+  const { task } = await promote();
+  const before = now(), after = before.replace("[ ]", "[x]");
+  one.bridge.emit(pageChanged, { path, before, after, saved: true, origin: { is: "other" } });
+  await one.world.run();
+  assert.equal(me.get(tasks, task)!.status, "in-review");
+});
+
 test("an outside writer wins a race with promotion; the new words are not claimed by the task", { tags: ["task.minimal-rewrite"] }, async () => {
   const { one, promote, now } = await setup();
   const replacement = raw.replace("Proofread", "Other words");

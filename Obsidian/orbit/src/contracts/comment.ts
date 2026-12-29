@@ -10,7 +10,6 @@ import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
-import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
