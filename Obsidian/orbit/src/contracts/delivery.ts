@@ -2,12 +2,11 @@ import { collection, contract, flag, give, key, list, maybe, moment, one, operat
 import { permission, reasons, requests } from "./agent.ts";
 import { below, comments, threads } from "./comment.ts";
 import { thisDevice } from "./identity.ts";
-import { asked } from "./mention.ts";
+import { asked, deviceAddress as address, remoteTerms } from "./mention.ts";
 
 const device = text(64), publicKey = text(60), agent = text(40), person = text(80), request = key("request");
-const address = shape({ device, key: publicKey });
 const route = shape({
-  request, digest: text(80), until: moment(), comment: key("comment"),
+  request, digest: text(80), until: moment(), comment: key("comment"), picked: flag(),
   from: shape({ ...address.fields, person }), to: shape({ ...address.fields, person, agent }),
 });
 export type Route = Of<typeof route>;
@@ -42,7 +41,7 @@ export const send = operation({
   name: { zh: "请另一台设备上的 Agent 回答", en: "Ask an agent on another device" },
   what: { zh: "确认接收设备和付费人后，发送一条共享评论的请求，不附带笔记内容。", en: "Confirms the device and payer, then sends a request about a shared comment, without note text." },
   input: shape({ ask: asked, until: moment(), to: address }),
-  output: shape({ device, pays: person, on: text(40), name: text(80) }),
+  output: remoteTerms,
   writes: [writes(evidence, { create: true })],
 });
 export const stop = operation({

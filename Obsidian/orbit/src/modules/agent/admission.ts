@@ -14,7 +14,7 @@ export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }
 
 export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
-  if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && ask.to.person !== me)) throw cannot("not-trusted");
+  if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
   if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");

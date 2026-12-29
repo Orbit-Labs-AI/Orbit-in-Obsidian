@@ -2,7 +2,7 @@ import { cannot } from "../../contracts/agent.ts";
 import { comments, threads, threadOf, type CommentKey } from "../../contracts/comment.ts";
 import { choices, evidence, letter, type Letter, type Route } from "../../contracts/delivery.ts";
 import type { IdentityReads, Signed } from "../../contracts/identity.ts";
-import { aboutOf, asked, canonical, isWhole, type Ask, type Handle, type Name, type RequestKey } from "../../contracts/mention.ts";
+import { aboutOf, asked, canonical, isWhole, type Ask, type Handle, type RequestKey } from "../../contracts/mention.ts";
 import { digest, type Key, type Look, type Tx } from "../../kernel/index.ts";
 
 type Reader = Pick<Look, "get" | "all">;
@@ -32,7 +32,7 @@ const handle = (item: Key): Handle => ({
   on: item.startsWith("file:") ? { to: "file", file: item as Key<"file"> } : { to: "item", item }, seen: null, words: null, why: "here",
 });
 
-export function restore(look: Reader, { comment, request, from, to, digest }: Route): Ask | "changed" | null {
+export function restore(look: Reader, { comment, request, from, to, digest, picked }: Route): Ask | "changed" | null {
   const row = look.get(comments, comment);
   if (!row) return null;
   const { made } = row.$;
@@ -40,16 +40,15 @@ export function restore(look: Reader, { comment, request, from, to, digest }: Ro
   const thread = look.get(threads, row.thread);
   if (!thread) return null;
   if (thread.$.private || thread.$.open.length || thread.resolved) return "changed";
-  const names = row.said.names as unknown as readonly Name[];
   const here: [Handle, ...Handle[]] = [handle(comment)];
   if (row.thread !== threadOf(comment)) here.push(handle(row.thread));
   here.push(handle(thread.on));
   const checked = asked.check({
     request, digest, asker: from.person, to: { to: "agent", person: to.person, agent: to.agent },
-    words: row.said.text, names, about: here, wish: { model: null, thinking: null }, answer: "reply",
+    words: row.said.text, names: row.said.names, about: here, wish: { model: null, thinking: null, ...picked && { at: { device: to.device, key: to.key } } }, answer: "reply",
   });
   if (!checked.ok) return "changed";
-  const ask = { ...checked.value, about: aboutOf(here, names) };
+  const ask = { ...checked.value, about: aboutOf(here, checked.value.names) };
   return isWhole(ask) ? ask : "changed";
 }
 

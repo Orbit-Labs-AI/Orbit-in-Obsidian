@@ -194,15 +194,17 @@ export default implement(deliveryModule, context => {
       send(tx, { ask, until, to }) {
         if (!isWhole(ask) || ask.asker !== context.me || ask.to.agent !== BUILT_IN) throw cannot("not-trusted");
         const place = identity?.places().find(p => p.device === to.device && p.key === to.key && p.person === ask.to.person && p.agent === ask.to.agent);
-        if (!place || !place.mine && context.workspace.kind !== "team") throw cannot("no-home");
+        if (!identity || !place || !place.mine && context.workspace.kind !== "team") throw cannot("no-home");
+        if (ask.wish.at && (ask.wish.at.device !== to.device || ask.wish.at.key !== to.key)) throw cannot("not-trusted");
         if (Date.parse(until) <= context.now()) throw cannot("over");
         const route: Route = {
-          request: ask.request, digest: ask.digest, until, comment: source(ask), from: me(),
+          request: ask.request, digest: ask.digest, until, comment: source(ask), picked: !!ask.wish.at, from: me(),
           to: { ...to, person: place.person, agent: place.agent },
         };
         if (history(tx, ask.request, context.device).length) throw cannot("reused");
         keep(tx, signAs(route, "sent", tx.now));
-        return { device: place.device, pays: place.person, on: place.on, name: place.name };
+        const payer = identity.byline({ by: { person: place.person }, device: place.device }).name || place.on;
+        return { device: place.device, key: to.key, payer, on: place.on, name: place.name };
       },
       stop(tx, { request, to }) {
         const events = history(tx, request, context.device), route = events[0]?.route;

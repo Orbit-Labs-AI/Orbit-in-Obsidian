@@ -1,4 +1,4 @@
-import { addressKey, asks, canonical, type AgentRef, type Ask, type NewRequest, type Offer, type Offered, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
+import { addressKey, asks, canonical, type AgentRef, type Ask, type NewRequest, type Offer, type Offered, type Remote, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import type { Key } from "../../kernel/index.ts";
 import { state, type Live, type State } from "../../ui/index.ts";
 
@@ -6,7 +6,11 @@ const HOUR = 3_600_000, NOWHERE = { on: { to: "item", item: "comment:terms" as K
 
 export type Reading = TermsShown extends ReadonlyMap<string, infer One> ? One : never;
 export const termsKey = ({ person, agent }: AgentRef, wish: Wish): string => canonical([addressKey({ to: "agent", person, agent }), wish]);
-export const runsOf = ({ model, thinking, account, destination }: Runs): Runs => ({ model, thinking, account, destination });
+export const runsOf = (offer: Runs | Remote): Runs | Remote => {
+  if ("remote" in offer) return { remote: offer.remote };
+  const { model, thinking, account, destination } = offer;
+  return { model, thinking, account, destination };
+};
 
 export interface Ground {
   offer(request: NewRequest): Promise<Offered>;

@@ -6,6 +6,7 @@ import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, m
 import { nameOf, type AgentRow } from "./list.ts";
 import { read, type Look, type Names } from "./names.ts";
 import type { Offers } from "./offers.ts";
+import { remoteWords } from "./question.ts";
 import { words } from "./words.ts";
 
 export interface Model { readonly model: string; readonly name: string; readonly provider: string; readonly providerName: string; readonly levels: readonly string[]; readonly blocked: Words | null }
@@ -84,6 +85,7 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     const leave = change && h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) });
     if (!can && change) return h(ActionRow, { key, label }, sentence(words.stuck, who, "side"), leave);
     const reading = offers.of(agent, choice.wish).value, runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
+    if (reading && "remote" in reading) return h(ActionRow, { key, label }, sentence(remoteWords(reading), {}, "side"), leave);
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));

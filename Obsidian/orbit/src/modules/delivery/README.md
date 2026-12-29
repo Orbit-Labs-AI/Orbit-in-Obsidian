@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-[Delivery](../../contracts/delivery.ts) uses the existing vault carrier. No other device takes over if the one named in the request is asleep. Device keys belong to one vault. Each device must first recognize the other in [Identity](../../contracts/identity.ts). In a solo workspace both devices must be yours.
+[Delivery](../../contracts/delivery.ts) uses the existing vault carrier. In a comment, [the @ list](../mention/README.md) records the chosen device and key in `ask.wish.at`. The shown terms cover both. No other device takes over if the one named in the request is asleep. Device keys belong to one vault. Each device must first recognize the other in [Identity](../../contracts/identity.ts). In a solo workspace both devices must be yours.
 
 - Preview `delivery.send({ ask, until, to: { device, key } })` and pass the plan with a person's press. Only an exact shared comment can leave. The signed request names it by key and digest, without words from the comment or note. The recipient reconstructs the question from the shared records.
 - On the receiving device, `delivery.allow({ key, agent, allow })` decides whether this trusted device may ask the agent to answer shared comments. Add `request` to decide just once. Without a decision the request waits until the latest start. A refusal, a withdrawal or a lost permission prevents the run or ends it. [The local runner](../agent/README.md) writes the reply under the original comment as the owner's agent.

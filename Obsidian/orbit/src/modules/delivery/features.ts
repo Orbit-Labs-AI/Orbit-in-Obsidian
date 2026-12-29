@@ -7,5 +7,5 @@ export const features = [
   {"id":"delivery.private","zh":"只属于我的请求不离开这台设备","en":"Keep my own requests on this device","what":"Only a reference to the shared comment and the digest of the approved request travel with it, never text from a private note."},
   {"id":"delivery.proof","zh":"只接受能证明是谁写的请求","en":"Accept only requests that are proven","what":"A request counts only if a trusted device of the person it names has signed it.","solo":"changed: only my own devices"},
   {"id":"delivery.reach","zh":"看请求送到了哪里","en":"See how far a request has come","what":"Read progress under the shared comment. Until a receipt comes, a sent request has no known outcome."},
-  {"id":"delivery.send","zh":"把请求送到另一台设备","en":"Bring a request to another device","what":"Send one request about a shared comment to a named device. A verified device of the sender can withdraw it until a start is reported."},
+  {"id":"delivery.send","zh":"把请求送到另一台设备","en":"Bring a request to another device","what":"Choose an agent and device in a shared comment and confirm the request before it leaves. A verified device of the sender can withdraw it until a start is reported."},
 ] as const satisfies readonly Feature<"delivery">[];

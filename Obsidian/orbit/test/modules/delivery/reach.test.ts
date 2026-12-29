@@ -4,15 +4,18 @@ import { agentModule, BUILT_IN, drivers, requests, type Handoff, type Why } from
 import { answering, type Answering } from "../../../src/contracts/answer.ts";
 import { below, commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, send, status, stop } from "../../../src/contracts/delivery.ts";
+import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { getIdentity, identityModule, identitySeed, thisDevice, trustDevice, unlinkRecords, updateAgent, type ThisDevice } from "../../../src/contracts/identity.ts";
-import { asks, digestOf, type RequestKey } from "../../../src/contracts/mention.ts";
+import { asking, asks, digestOf, mentionModule, sendings, TRIGGER, type Asker, type RequestKey } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, offer, Orbit, type Module, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { startOn } from "../../../src/modules/comment/window/sending.ts";
+import type { Row } from "../../../src/modules/mention/list.ts";
 import { device } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
-import { inlay, state } from "../../../src/ui/index.ts";
+import { inlay, screens, state, type Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Program } from "../agent/bench.ts";
 
@@ -31,6 +34,7 @@ class Mac {
   orbit!: Orbit;
   host!: ThisDevice;
   answers!: Answering;
+  ui?: ReturnType<typeof domHost>;
   kind: "team" | "solo" = "team";
   constructor(name: string, seed: number) {
     this.person = name;
@@ -47,14 +51,19 @@ class Mac {
     this.host = await device(this.secrets, async () => { throw new Error("unexpected renewal"); });
     const of = contract({ id: "sample", gives: [give(drivers, { id: "sample.driver", feature: "agent.request", data: { agent } })] });
     const sample: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "sample.driver": this.program } })) }) };
+    const front: Screens | undefined = this.ui && {
+      host: this.ui.host, here: this.ui.ground, note: state(null), lines: () => [],
+      stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
+      open: async () => { throw new Error("unexpected window"); },
+    };
     this.orbit = await Orbit.open({
       disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
-      ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of),
+      ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: target => target === note ? "shared" : "private" }) }) }, sample,
     ], { workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
-      services: [offer(thisDevice, this.host), offer(identitySeed, { name: this.person + " Mac", called: this.person, form: "computer" })] });
+      services: [...front ? [offer(screens, front)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.person + " Mac", called: this.person, form: "computer" })] });
     await this.orbit.caughtUp();
     await this.orbit.me.call(getIdentity, {});
     this.orbit.me.items(answering, ([item]) => { if (item?.code) this.answers = item.code; });
@@ -98,8 +107,9 @@ class Mac {
   }
 }
 
-async function pair(t: TestContext) {
+async function pair(t: TestContext, ui?: ReturnType<typeof domHost>) {
   const bob = new Mac("Bob", 1), alice = new Mac("Alice", 2);
+  if (ui) bob.ui = ui;
   for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }
   await alice.press(updateAgent, { name: "AlphainO", agent, answers: true });
   await bob.copy(alice); await alice.copy(bob);
@@ -334,6 +344,54 @@ test("the owner can approve once under the shared comment, while the sender can 
   await new Promise(resolve => setImmediate(resolve)); flushFrames();
   assert.match(sender.textContent!, /已回答/);
   assert.equal(errors.length, 0);
+});
+
+test("the comment picker offers Alice’s named Mac and the press covers the displayed payer, device and scope", { tags: ["delivery.send", "mention.choose", "mention.recipients", "mention.ask"] }, async t => {
+  const ui = domHost(); t.after(ui.dispose);
+  const { alice, bob } = await pair(t, ui);
+  await alice.permit(bob);
+  const stay = bob.orbit.stay(bob.orbit.me, ui.life.signal);
+  let ready: Promise<Asker> | undefined, menu: Promise<TriggerCode<Row>> | undefined;
+  stay.items(asking, ([item]) => { if (item) ready ??= item.load(); });
+  stay.items(triggers, ([item]) => { if (item) menu ??= item.load() as Promise<TriggerCode<Row>>; });
+  await bob.rest();
+  const asker = await ready!, list = await menu!;
+  await bob.rest();
+  const query = { query: "Alice", note: "", where: "short" as const, sends: true, inside: [], signal: stay.signal };
+  const choices = await list.find(query) as readonly Row[];
+  const row = choices.find(item => item.is === "agent" && item.agent.person === alice.person);
+  assert.ok(row, "Alice is missing from Bob’s list");
+  const name = list.text(row, query)!.trim(), words = name + " please check this table";
+  const pick = { text: name, value: list.value!(row)!, id: "first", trigger: TRIGGER, from: 0, to: name.length };
+  const write = (terms = asker.terms()) => startOn(stay, note, () => {}, { asker, press: () => ({ terms, press: bob.orbit.press() }), fileOf: async () => note, now: () => bob.clock.now() })
+    .send(words, { key: "sending", picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" });
+  assert.ok("failed" in await write(), "nothing leaves before the terms were visible");
+  const line = ui.win.document.createElement("div");
+  list.strip!([pick], line, () => {}, { text: words, picks: [pick], lapsed: [] });
+  const redraw = async () => { await bob.rest(); await new Promise(resolve => setImmediate(resolve)); ui.flushFrames(); };
+  await redraw();
+  assert.match(line.textContent!, /Alice Mac/);
+  assert.match(line.textContent!, /shared discussion/);
+  assert.match(line.textContent!, /Alice.*account/);
+  const shown = asker.terms();
+  await alice.press(updateAgent, { agent, name: "Alice’s helper" });
+  await bob.copy(alice); await redraw();
+  assert.ok("failed" in await write(shown), "a changed agent name cannot be accepted with the earlier terms");
+  assert.equal([...bob.orbit.me.all(comments)].length, 0);
+  await redraw();
+  assert.match(line.textContent!, /Alice’s helper/);
+  const sent = write();
+  await redraw();
+  const press = [...ui.win.document.querySelectorAll("button")].find(item => item.textContent?.includes("Send request"));
+  assert.ok(press, ui.win.document.body.textContent + String(ui.errors));
+  press.click(); await redraw();
+  assert.ok("done" in await sent);
+  await bob.rest(); await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal(alice.program.runs[0]?.ask.words, words);
+  assert.equal([...bob.orbit.me.all(letters)].length, 1);
+  assert.equal([...bob.orbit.me.all(sendings)].length, 0);
+  assert.deepEqual(ui.errors.map(String), []);
 });
 
 test("an interrupted run is not launched again, even if its receipt has not crossed yet", { tags: ["delivery.catch-up", "delivery.once"] }, async t => {
