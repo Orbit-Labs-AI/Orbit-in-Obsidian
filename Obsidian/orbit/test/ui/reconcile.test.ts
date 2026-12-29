@@ -101,6 +101,24 @@ test("overlays close topmost on Escape and clean up when owner or window unloads
   }
 });
 
+test("Escape closes a dialog below a hint that stands on a focused control, and takes the hint with it", { tags: ["ui.owner-overlays"] }, () => {
+  const env = domHost();
+  try {
+    const order: string[] = [];
+    const dialog = openLayer(env.ground, env.life, { kind: "dialog", draw: () => "dialog text", onClose: reason => order.push(`dialog:${reason}`) })!;
+    const control = env.dom.document.createElement("button");
+    dialog.element.append(control);
+    control.focus();
+    const hint = openLayer(env.ground, env.life, { kind: "hint", anchor: control, draw: () => "hint text", onClose: reason => order.push(`hint:${reason}`) })!;
+    assert.deepEqual([dialog.open, hint.open], [true, true]);
+    assert.equal(env.pressKey("Escape"), true);
+    assert.deepEqual([dialog.open, hint.open], [false, false]);
+    assert.deepEqual(order, ["hint:owner", "dialog:escape"]);
+  } finally {
+    env.dispose();
+  }
+});
+
 test("render errors isolate locally in an inline error note while surrounding components remain intact", { tags: ["ui.render-guard"] }, async () => {
   const env = domHost();
   const prevDoc = globalThis.document;

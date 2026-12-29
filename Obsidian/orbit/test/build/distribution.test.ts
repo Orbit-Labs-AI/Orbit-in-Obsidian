@@ -73,6 +73,12 @@ test("the emitted Community script must not carry either setting or an upload UR
   }
 });
 
+test("the package itself passes the distribution brand rule", async () => {
+  const report = await checkDistribution();
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.ok, true);
+});
+
 test("the manifest must match the kernel name and even an unbundled translated sentence must reuse it", async t => {
   const report = await checkDistribution(plugin(t, {
     "manifest.json": JSON.stringify({ name: "Other", version }),
