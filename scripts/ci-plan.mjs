@@ -1,5 +1,8 @@
 import { posix } from "node:path";
 
+import { APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
+
+export { APPROVED_LICENSES };
 export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
 export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"];
 const uiPageGroups = new Map([
@@ -8,7 +11,6 @@ const uiPageGroups = new Map([
 ]);
 const uiGroups = new Set(["ui-1", "ui-2", "ui-3"]);
 const uiPageTest = /^test\/ui\/page-[^/]+\.test\.[cm]?[jt]s$/;
-const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -64,7 +66,7 @@ export function checkLicenses(manifests, lock) {
   for (const [name, entry] of Object.entries(packages)) {
     if (!name) continue;
     if (entry.link || !name.startsWith("node_modules/")) throw new Error(`Unexpected local dependency: ${name}`);
-    if (!approved.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
+    if (!APPROVED_LICENSES.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
   }
 }
 

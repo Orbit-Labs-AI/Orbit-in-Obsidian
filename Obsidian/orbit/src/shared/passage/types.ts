@@ -170,7 +170,7 @@ export interface TrailStart<TPlace extends string = string, TVersion extends str
 
 export type TrailResult<TBlock extends PassageBlock = PassageBlock, TVersion extends string = string> =
   | { readonly is: "here"; readonly at: Spot<TBlock> }
-  | { readonly is: "ended"; readonly last: TVersion; readonly lost: TVersion }
+  | { readonly is: "ended"; readonly last: TVersion; readonly lost: TVersion; readonly at?: Spot<TBlock> }
   | { readonly is: "no-source" | "not-here-yet" | "unreadable" };
 
 export interface PassageEngine<

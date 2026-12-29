@@ -171,7 +171,16 @@ function changes(base: string) {
   return files.split("\0").filter(Boolean).map(file => posix.relative("Obsidian/orbit", file));
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--apps") {
+  try {
+    const { values } = parseArgs({ args: process.argv.slice(3), options: { "at-once": { type: "string", default: "2" }, json: { type: "string" } } });
+    const { runApps } = await import("./apps.ts");
+    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), { atOnce: Number(values["at-once"]), json: values.json });
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 2;
+  }
+} else if (import.meta.main) {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
     options: { changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" } }, allowPositionals: true,

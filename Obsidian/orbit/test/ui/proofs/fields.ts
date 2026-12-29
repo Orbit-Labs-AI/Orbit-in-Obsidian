@@ -954,6 +954,42 @@ export const fields: readonly Proof[] = [
     await time.end();
     await screen.run(() => { delete (window as unknown as { behind?: unknown }).behind; });
   } },
+  { name: "when a redraw exchanges the values of two plain fields while one composes, what is typed next into the moved value is stored whole", async run({ screen }) {
+    type Bench = { swap: { value: boolean }; mount: { end(): void }; seen(): { values: string[]; writes: string[]; shown: string[] } };
+    const input = (at: number) => `#pair .orbit-plain-field:nth-of-type(${at + 1}) input`;
+    for (const from of [0, 1]) {
+      await screen.run(() => {
+        orbit.clear();
+        const values = [orbit.state("left"), orbit.state("right")], swap = orbit.state(false), writes: string[] = [];
+        const mount = orbit.stand("pair", () => [0, 1].map(slot => {
+          const value = values[swap.value ? 1 - slot : slot]!;
+          return orbit.h(orbit.PlainField, { label: ["名称", "Name"], value, onCommit: text => { writes.push(text); value.value = text; } });
+        }), "width:420px;padding:16px");
+        Object.assign(window, { pair: { swap, mount, seen: () => ({ values: values.map(one => one.value), writes: [...writes], shown: [...document.querySelectorAll<HTMLInputElement>("#pair input")].map(one => one.value) }) } });
+      });
+      const seen = () => screen.run(() => (window as unknown as { pair: Bench }).pair.seen()), start = ["left", "right"][from]!;
+      await screen.rest(40);
+      await screen.click(await screen.at(input(from)));
+      await screen.key("End");
+      await screen.type("-done");
+      await screen.compose("zhong");
+      await screen.run(() => { (window as unknown as { pair: Bench }).pair.swap.value = true; });
+      await screen.rest(40);
+      assert.equal((await seen()).shown[1 - from], `${start}-done`, "the letters stay behind");
+      await screen.click(await screen.at(input(1 - from)));
+      await screen.run((input: string) => { document.querySelector<HTMLInputElement>(input)!.select(); }, input(1 - from));
+      await screen.type("complete");
+      await screen.key("Tab");
+      await screen.rest(40);
+      const stored = await seen();
+      assert.deepEqual([stored.values[from], stored.values[1 - from]], ["complete", ["left", "right"][1 - from]], `from field ${from + 1}`);
+      await screen.run(() => { (window as unknown as { pair: Bench }).pair.mount.end(); });
+      await screen.rest(40);
+      const closed = await seen();
+      assert.deepEqual([closed.values[from], closed.writes.filter(text => text === "complete")], ["complete", ["complete"]], "closing brings nothing older back");
+    }
+    await screen.run(() => { delete (window as unknown as { pair?: unknown }).pair; });
+  } },
   { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
     type Bench = { tried: string[]; answers: (() => void)[]; value: { value: string } };
     const begin = (slow: boolean, debounceMs = 0) => screen.run((slow: boolean, debounceMs: number) => {
