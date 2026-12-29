@@ -113,6 +113,10 @@ export function resolveRoster(
       });
     }
 
+    if (record.$.open.some(item => (item.is === "other-value" || item.is === "in-question") && item.field === "administrator")) {
+      return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
+    }
+
     const logins: Record<string, string> = {};
     for (const [rawLogin, rawPerson] of Object.entries(record.logins ?? {})) {
       const login = normalizeLogin(rawLogin), person = normalizePerson(rawPerson);
@@ -136,12 +140,11 @@ export function resolveRoster(
     }
 
     if (effective.length) {
-      const disputedAdmin = record.$.open.some(item => item.is === "other-value" && item.field === "administrator");
       const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
       return {
         ...emptyRoster(record.genesis ?? gitSnapshot?.genesis ?? null),
         verified: true,
-        administrator: !disputedAdmin && candidate && effective.includes(candidate) ? candidate : null,
+        administrator: candidate && effective.includes(candidate) ? candidate : null,
         needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
         maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
       };
@@ -212,6 +215,7 @@ export interface MaintainerRecordActor {
   readonly person: string;
   readonly maintains: boolean;
   readonly solo: boolean;
+  readonly beginning?: boolean;
 }
 
 export type MaintainerRecordChange =
@@ -260,6 +264,12 @@ function importsLegacyRoster(
 
 export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, founding?: ResolvedRoster): May {
   if (by.solo) return { yes: true };
+  if (by.beginning && !by.agent && change.is === "create" && change.key === TEAM_ROSTER_KEY &&
+      founding?.source === null && !founding.diverged && !founding.verified && isValidPersonId(by.person)) {
+    const { administrator, members, written, terms, logins, genesis, source } = change.set;
+    if (source === "store" && !genesis && administrator === by.person && members?.length === 1 && members[0] === by.person &&
+      written?.length === 1 && written[0] === by.person && !Object.keys(terms ?? {}).length && !Object.keys(logins ?? {}).length) return { yes: true };
+  }
   const roster = change.is === "create" ? founding : resolveRoster(change.before);
   const initial = roster && (change.is === "create"
     ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])

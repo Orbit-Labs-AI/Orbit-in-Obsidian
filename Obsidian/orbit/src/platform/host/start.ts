@@ -5,7 +5,7 @@ import type { LastPictures } from "../../contracts/ui.ts";
 import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
+import { guardGit, installPreflightHost, teamOrigin } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { syncDevice, transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
@@ -548,7 +548,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         configured.push(offerService(gitDesk, backup));
       }
     }
-    if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
+    if (git && space.kind === "team") {
+      configured.push(offerService(teamOrigin, { mayBegin: git.team.mayBegin.bind(git.team) }));
+      if (method === "git") configured.push(offerService(guardGit, git.team));
+    }
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured

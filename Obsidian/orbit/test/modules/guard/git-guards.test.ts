@@ -11,6 +11,25 @@ import { lab, openLocalGit } from "../../platform/desktop/git/lab.ts";
 
 const signal = new AbortController().signal;
 
+test("team setup checks the working copy and remembers a maintainer list removed from Git", { tags: ["guard.hand-over-maintainers"] }, async t => {
+  const { root, write, commit, git } = await lab(t);
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  const guard = new DesktopGuard(root, { now: Date.now }, () => repo);
+  const allowed = () => guard.mayBegin(raw => raw === '{"schema":1}', t.signal);
+  assert.equal(await allowed(), true);
+  const path = "Tools/obsidian/sync.json";
+  await write(path, '{"schema":1}');
+  await commit();
+  assert.equal(await allowed(), true);
+  await write(path, '{"schema":1,"maintainers":["alice"]}');
+  assert.equal(await allowed(), false);
+  await commit();
+  await git("rm", path);
+  await commit();
+  assert.equal(await allowed(), false);
+});
+
 test("only an intact managed hook is compatible with the carrier; an edited hook belongs to the user", { tags: ["guard.git-hook"] }, async t => {
   const { root, write } = await lab(t);
   const body = "set -eu\nexit 1\n", hook = "#!/bin/sh\n# Orbit managed pre-commit v2 " + digest(body) + "\n" + body;

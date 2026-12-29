@@ -1,5 +1,6 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
 import { implement, personSettings, resolveConflict, settings, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState, type Words } from "../../kernel/index.ts";
+import { beginTeam, maintainerRoster } from "../../contracts/guard-team.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
@@ -38,15 +39,17 @@ function guard(context: Context): Guard {
   });
   stop();
 
-  function check(by: By, changes: readonly Change[], restores: boolean): May {
-    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
+  function check(by: By, changes: readonly Change[], restores: boolean, beginning: boolean): May {
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning };
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
     for (const change of changes) {
       if (change.in === settings.id && !actor.solo) {
         const at = change.id.indexOf("@");
         if (at < 0) {
-          if (!actor.maintains) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+          const firstChoice = beginning && change.id === "guard" &&
+            Object.keys(change.set).every(path => path === "values/guard.private-folder");
+          if (!actor.maintains && !firstChoice) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
           const own = personSettings(change.id.slice(0, at), false, actor.person);
           if (!own || change.id !== own && change.id !== own + "/private") return {
@@ -81,11 +84,13 @@ function guard(context: Context): Guard {
   return {
     sees: () => true,
     reads: of => rules.get(of.id)?.rule.reads ?? [],
-    may({ by, changes, past, operation }) {
+    may({ by, changes, past, operation, via }) {
       if (past || !changes?.length) return yes;
       if (checked?.changes === changes && checked.by === by) return checked.answer;
       try {
-        const answer = check(by, changes, operation === undo || operation === resolveConflict);
+        const beginning = operation === beginTeam && via === "window" && !by.agent && by.person === context.me &&
+          changes.some(change => change.in === maintainerRoster.id && change.made);
+        const answer = check(by, changes, operation === undo || operation === resolveConflict, beginning);
         const entry = { changes, by, answer };
         checked = entry;
         void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });

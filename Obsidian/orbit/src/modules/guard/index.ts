@@ -356,7 +356,8 @@ export default implement(guardModule, (context, caller) => {
       going: check("going"), coming: check("coming"),
     } },
     operations: {
-      handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
+      beginTeam: maintainersPart.begin,
+      handOverMaintainers: maintainersPart.handOver,
       ...signing.operations,
       sortPrivateNow: sorting,
       ...team.operations,

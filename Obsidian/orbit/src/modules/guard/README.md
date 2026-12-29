@@ -15,7 +15,9 @@ To confirm none with `config.update`, pass `{"for":"team","set":{"guard.private-
 
 Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
 
-Only verified maintainers can change team settings, protection rules, the signer list, approved builds and the maintainer list. Members can still change their own personal and device settings. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
+On a computer, **Start team setup** in Team settings checks for an existing roster, earlier maintainer lists and Git history. For a new team, one person confirms becoming its first super administrator and chooses the additional private folder in the same action. A blank field means none. If two devices appoint different people offline, neither gets authority from the disputed roster.
+
+Only the super administrator appoints or removes maintainers. Verified maintainers can change team settings, protection rules, the signer list and approved builds. Members can still change their own personal and device settings. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
 
 ## Older builds
 

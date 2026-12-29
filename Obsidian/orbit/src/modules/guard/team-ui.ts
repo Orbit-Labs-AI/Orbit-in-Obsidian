@@ -1,12 +1,12 @@
-import { policyChanged } from "../../contracts/guard.ts";
+import { policyChanged, privateFolder } from "../../contracts/guard.ts";
 import {
-  handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
+  beginTeam, beginTeamDialog, handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
   signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
 import { listDevices } from "../../contracts/identity.ts";
 import { Refusal, undo, type Draw, type Line, type Lines, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, confirm, h, lastPress, list, LoadingState, mount, Page, pair, Picker,
+  ActionRow, AlertBar, asWritten, Button, confirm, h, lastPress, list, LoadingState, mount, Page, pair, Picker, PlainField,
   SettingIntro, SettingListEditor, state, Switch, toast, type From, type Words,
 } from "../../ui/index.ts";
 
@@ -25,7 +25,12 @@ const teamLines: Lines = (stay, show) => {
     stop?.();
     stop = stay.answer(teamGuardStatus, {}, s => {
       const lines: Line[] = [];
-      if (!s.verified) lines.push({ kind: "todo", id: "unverified", says: handOverMaintainers.refuses.unverified });
+      if (s.canBegin && !s.verified && !s.diverged) {
+        lines.push({ kind: "item", id: "begin", name: beginTeam.name,
+          acts: [{ opens: beginTeamDialog, name: beginTeam.name, icon: beginTeamDialog.icon }] });
+      } else if (!s.verified && !s.diverged) {
+        lines.push({ kind: "todo", id: "unverified", says: beginTeam.refuses.existing });
+      }
       if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
       const people = s.maintainers.join(", ");
       lines.push({ kind: "item", id: "maintainers", name: roster, ...people && { beside: { zh: people, en: people } },
@@ -48,6 +53,25 @@ const teamLines: Lines = (stay, show) => {
   refresh();
   for (const change of [policyChanged, signersChanged, heldConfigChanged]) stay.on(change, () => { if (stop) refresh(); });
   return () => { stop?.(); stop = undefined; };
+};
+
+const begin: Draw = (screen, stay) => {
+  mount(screen, stay, () => {
+    const folder = state(""), error = state<Words | null>(null);
+    const save = async ({ event }: From) => {
+      try {
+        await stay.call(beginTeam, { folder: folder.peek() }, { press: screen.pressed(event) });
+        screen.close();
+      } catch (cause) { error.value = pair(failure(cause)); }
+    };
+    return () => h(Page, { title: pair(beginTeam.name) },
+      h(SettingIntro, { text: pair(beginTeam.what) }),
+      h(PlainField, { label: pair(privateFolder.name), value: folder, kind: "path", place: "slip",
+        placeholder: ["无", "None"], clearable: true, first: true }),
+      error.value && h(AlertBar, { tone: "crit", text: error.value }),
+      h(ActionRow, { label: pair(beginTeam.name) },
+        h(Button, { label: ["确认并开始", "Confirm and start"], tone: "main", onPress: save })));
+  });
 };
 
 const handOver: Draw = (screen, stay) => {
@@ -192,6 +216,7 @@ const signers: Draw = (screen, stay) => {
 
 export const teamUi = {
   "guard.team-protection": teamLines,
+  "guard.begin-team-dialog": begin,
   "guard.hand-over-dialog": handOver,
   "guard.paths-dialog": paths,
   "guard.signers-dialog": signers,

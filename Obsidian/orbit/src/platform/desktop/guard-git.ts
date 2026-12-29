@@ -2,6 +2,9 @@ import type { Clock } from "../../kernel/index.ts";
 import type { GitSignerStatus, GitTeamFileVerdict, GuardGit, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
 import { GitError, openGit, type GitRepository, type Settings } from "./git/index.ts";
 import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { sortIgnored } from "./git/private-sort.ts";
 import { syncHook } from "./git/hooks.ts";
 import { Folder } from "./git-carrier/folder.ts";
@@ -83,6 +86,32 @@ export class DesktopGuard implements GuardGit {
     const team = await source.inspect(ledger);
     if (source !== this.#source || revision !== source.revision || !tip && head !== await repo.head(signal)) throw new GitError("cancelled");
     return this.#last = { head, revision, team };
+  }
+
+  async mayBegin(empty: (text: string) => boolean, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted();
+    const root = await readdir(this.root, { withFileTypes: true });
+    for (const tools of root) {
+      if (tools.name.toLowerCase() !== "tools") continue;
+      if (!tools.isDirectory()) return false;
+      const parent = join(this.root, tools.name);
+      for (const folder of await readdir(parent, { withFileTypes: true })) {
+        if (folder.name.toLowerCase() !== "obsidian") continue;
+        if (!folder.isDirectory()) return false;
+        const directory = join(parent, folder.name);
+        for (const file of await readdir(directory, { withFileTypes: true })) {
+          if (file.name.toLowerCase() !== "sync.json") continue;
+          const path = join(directory, file.name);
+          if (!file.isFile() || (await lstat(path)).size > 512 * 1024) return false;
+          const bytes = await readFile(path, { signal });
+          if (!isUtf8(bytes) || !empty(bytes.toString())) return false;
+        }
+      }
+    }
+    const marker = root.find(item => item.name.toLowerCase() === ".git");
+    if (!marker) return !this.#repository();
+    if (!marker.isFile() && !marker.isDirectory()) return false;
+    return this.withGit(signal, repo => repo.shallow ? Promise.resolve(false) : repo.signing.emptyRosterHistory(empty, signal));
   }
 
   replayMaintainers(signal: AbortSignal) {

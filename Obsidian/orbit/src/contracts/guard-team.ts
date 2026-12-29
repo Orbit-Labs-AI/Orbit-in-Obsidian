@@ -1,6 +1,6 @@
 import {
   collection, dialog, each, flag, give, key, list, maybe, moment, named, one, operation, orNull, service, setting, settingsPart, shape, signal, text, whole, writes,
-  type Of, type Rec, type Words,
+  updateSettings, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import {
   guardTeamOldRights, heldConfigReasons, pinMethods, protectionLimits, signerStates,
@@ -363,6 +363,36 @@ export const installPreflightHost = service<InstallPreflightHost>("host.install-
 const teamOnly = { workspace: "team" } as const;
 const teamMaintainer = { workspace: "team", role: "maintainer" } as const;
 
+export interface TeamOrigin {
+  mayBegin(empty: (text: string) => boolean, signal: AbortSignal): Promise<boolean>;
+}
+
+export const teamOrigin = service<TeamOrigin>("host.team-origin", {
+  zh: "请在能读取仓库和 Git 历史的电脑上开始团队设置。",
+  en: "Start team setup on a computer that can read the vault and its Git history.",
+}, ["guard"]);
+
+export const beginTeam = operation({
+  id: "guard.begin-team", feature: "guard.hand-over-maintainers", does: "write", agent: "never",
+  when: teamOnly, uses: [teamOrigin], with: [updateSettings],
+  name: { zh: "开始团队设置", en: "Start team setup" },
+  what: {
+    zh: "我将成为这支团队的首位超级管理员，可以任命多位维护者，并确认下面的额外私有文件夹。",
+    en: "I will become this team's first super administrator, able to appoint maintainers, and confirm the additional private folder below.",
+  },
+  input: shape({ folder: text(201, { zh: "额外的私有文件夹，留空表示没有", en: "Additional private folder, blank for none" }) }),
+  writes: [writes(maintainerRoster, { create: true })],
+  refuses: {
+    existing: {
+      zh: "已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。",
+      en: "A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history.",
+    },
+  },
+  says: ({ folder }, language) => language === "zh"
+    ? `成为首位超级管理员；额外的私有文件夹：${folder || "无"}。`
+    : `Become the first super administrator. Additional private folder: ${folder || "none"}.`,
+});
+
 export const teamGuardStatus = operation({
   id: "guard.team-status", feature: "guard.hand-over-maintainers", does: "read", agent: "may", when: teamOnly,
   name: { zh: "查看保护规则与验证状态", en: "Check protection and verification status" },
@@ -374,6 +404,7 @@ export const teamGuardStatus = operation({
   output: shape({
     verified: orNull(flag()),
     administrator: orNull(personId),
+    canBegin: maybe(flag()),
     maintains: orNull(flag()),
     maintainers: list(personId, MOST_MAINTAINERS),
     diverged: flag(),
@@ -595,6 +626,11 @@ export const teamProtectionPart = settingsPart({
   when: teamOnly,
   name: { zh: "保护规则与签名", en: "Protection rules and signing" },
   icon: "shield-check",
+});
+
+export const beginTeamDialog = dialog({
+  id: "guard.begin-team-dialog", feature: "guard.hand-over-maintainers", when: teamOnly,
+  name: beginTeam.name, icon: "user-round-plus", size: "small", input: shape({}),
 });
 
 export const handOverDialog = dialog({

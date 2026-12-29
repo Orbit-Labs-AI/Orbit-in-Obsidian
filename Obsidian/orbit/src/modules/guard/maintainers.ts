@@ -1,11 +1,13 @@
-import { Refusal, type Context, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
+import { looking, Refusal, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import {
-  guardGit, handOverMaintainers, maintainerRoster, maintainersChanged,
+  beginTeam, guardGit, handOverMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
+import { privateFolder } from "../../contracts/guard.ts";
+import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -19,6 +21,8 @@ export interface MaintainersPart {
   readonly snapshot: () => ResolvedRoster;
   readonly handOver: (tx: Tx, input: Of<typeof handOverMaintainers.input>) => Of<typeof handOverMaintainers.output>;
   readonly refreshGit: () => Promise<void>;
+  readonly canBegin: (eye: Eye) => Promise<boolean>;
+  readonly begin: ReturnType<typeof looking<Of<typeof beginTeam.input>, void, never, boolean>>;
 }
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
@@ -264,6 +268,34 @@ export function createMaintainersPart(
 
   const api: Maintainers = Object.freeze({ maintains, maintained, people, watch, administrator: () => state.administrator });
 
+  const vacant = (look: Pick<Eye, "fate" | "by">) => !solo && !look.by.agent && look.by.person === context.me &&
+    isValidPersonId(context.me) && !state.verified && !state.diverged && !state.genesis && !currentRecord &&
+    !gitSnapshot?.maintainers.length && !gitSnapshot?.terms.length && !gitSnapshot?.diverged && !gitSnapshot?.reason &&
+    !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
+  async function canBegin(eye: Eye) {
+    if (!vacant(eye) || !context.has(teamOrigin)) return false;
+    try {
+      return await context.use(teamOrigin, caller).mayBegin(raw => {
+        const parsed = parseLegacySyncJson(raw);
+        return parsed.ok ? !parsed.value.maintainers.length : /^\s*\{\s*\}\s*$/.test(raw);
+      }, eye.signal);
+    } catch (error) {
+      if (eye.signal.aborted) throw error;
+      return false;
+    }
+  }
+  const begin = looking<Of<typeof beginTeam.input>, void, never, boolean>({
+    look: (_, eye) => canBegin(eye),
+    do(tx, { folder }, cleared) {
+      if (!cleared || !vacant(tx) || tx.via !== "window") throw new Refusal("existing", beginTeam.refuses.existing);
+      const person = tx.by.person;
+      tx.create(maintainerRoster, {
+        administrator: person, members: [person], written: [person], terms: {}, logins: {}, genesis: null, source: "store",
+      }, { key: TEAM_ROSTER_KEY });
+      tx.do(updateSettings, { for: "team", set: { [privateFolder.id]: folder } });
+    },
+  });
+
   const handOver = (tx: Tx, input: Of<typeof handOverMaintainers.input>): Of<typeof handOverMaintainers.output> => {
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
     const current = resolveRoster(existing, gitSnapshot);
@@ -324,6 +356,7 @@ export function createMaintainersPart(
   return {
     maintainers: api,
     snapshot: () => state,
+    begin, canBegin,
     handOver,
     refreshGit,
   };

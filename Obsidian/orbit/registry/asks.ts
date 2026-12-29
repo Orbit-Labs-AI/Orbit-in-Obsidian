@@ -141,6 +141,7 @@ export const stays = [
   { kind: "operation", id: "forge.review-pull", gate: "never", zone: "work", rule: "irreversible", why: "Posts a review and verdict to GitHub as the person." },
   { kind: "operation", id: "forge.update-item", gate: "asks", zone: "work", rule: "irreversible", why: "Sends a GitHub state change, assignment, label or review request to external collaborators." },
   { kind: "operation", id: "guard.approve-build", gate: "never", zone: "core", rule: "rights", why: "Approves executable plugin files for other team devices." },
+  { kind: "operation", id: "guard.begin-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can accept the first administrator role and confirm the team's private folder." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "guard.forget-held-config", gate: "never", zone: "core", rule: "internal", why: "Removes this device’s resolved holds only after verification or replacement." },
   { kind: "operation", id: "guard.hand-over-maintainers", gate: "never", zone: "core", rule: "rights", why: "Changes who can administer the team." },

@@ -7,6 +7,7 @@ export interface Actor extends By {
   readonly solo: boolean;
   readonly now: number;
   readonly restores: boolean;
+  readonly beginning?: boolean;
 }
 
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
