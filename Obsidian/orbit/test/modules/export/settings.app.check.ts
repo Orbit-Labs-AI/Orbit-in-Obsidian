@@ -63,7 +63,7 @@ const builtin = async (orbit: boolean) => {
 
 await walk(session, hand, "export-settings", ready, [
   ["uses the earlier PDF choices before any Orbit setting has been saved", async () => {
-    await hand.run(async () => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "system.module-guides": false }, for: "device" }); });
+    await hand.run(async () => { const { vault } = (window as any).app; vault.setConfig("nativeMenus", false); const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "system.module-guides": false }, for: "device" }); });
     await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
     assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],

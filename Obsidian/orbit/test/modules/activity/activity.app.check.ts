@@ -114,8 +114,16 @@ await walk(session, hand, "activity", ready, [
     assert.deepEqual(lines.map((one: { path: string; from: string; times: number }) => [one.path, one.from]), [["Harbour guide.md", "here"]]);
     assert.ok(!JSON.stringify(await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("activity").of.collections.find((one: { id: string }) => one.id === "activity.notes"))]; })).includes("High water"));
     await hand.reach("the line of the note", (selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words)), row, edited);
-    await hand.until("the note is open", () => (window as any).app.workspace.getActiveFile()?.path === "Harbour guide.md");
+    await hand.until("the note is open in the place of the list", selector => {
+      const { workspace } = (window as any).app, view = workspace.activeLeaf?.view;
+      return !document.querySelector(selector) && workspace.getActiveFile()?.path === "Harbour guide.md"
+        && view?.getViewType?.() === "markdown" && Boolean(workspace.activeEditor?.editor?.hasFocus());
+    }, view);
     await open();
+    await hand.until("the list is back in front", selector => {
+      const el = document.querySelector<HTMLElement>(selector);
+      return !!el?.closest(".workspace-leaf.mod-active") && el.getClientRects().length > 0;
+    }, view);
   }],
   ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));

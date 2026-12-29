@@ -83,7 +83,7 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
 step("edit layout, keep changes, Undo back, and rename", async () => {
   await pressAny("columns layout", "分列", "Columns")
   await hand.until("changed strip", () => /已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? ""))
-  await pressAny("keep changes", "存入", "Keep")
+  await pressAny("save changes", "保存修改", "Save changes")
   await hand.until("changes saved", () => !/已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? "") && Boolean(document.querySelector(".orbit-columns")))
   await pressAny("undo update", "撤销", "Undo")
   await hand.until("undone to list", () => Boolean(document.querySelector(".orbit-list")))
