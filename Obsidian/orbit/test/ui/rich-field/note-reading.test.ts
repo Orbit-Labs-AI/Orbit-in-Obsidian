@@ -12,7 +12,7 @@ declare const stand: typeof Stand;
 let chrome: Awaited<ReturnType<typeof openChrome>>, page: Screen;
 
 before(async () => {
-  const sheets = await Promise.all(["../host/elements.css", "../../../src/ui/rich-field/field.css"].map(name => readFile(join(import.meta.dirname, name), "utf8")));
+  const sheets = await Promise.all(["../host/elements.css", "../../../src/ui/base.css", "../../../src/ui/rich-field/field.css"].map(name => readFile(join(import.meta.dirname, name), "utf8")));
   const [{ outputFiles }, opened] = await Promise.all([build({
     entryPoints: [join(import.meta.dirname, "reading-stand.ts")], bundle: true, write: false, format: "iife", platform: "browser",
     banner: { js: 'globalThis.process = { platform: "darwin" }; globalThis[Symbol.for("orbit.obsidianStubFields")] = {};' },
@@ -27,6 +27,29 @@ before(async () => {
   await page.send("Runtime.evaluate", { expression: outputFiles[0]!.text });
 });
 after(() => chrome?.close());
+
+test("a composer has only a baseline, with accent on focus and a filled Send only when enabled", async () => {
+  const shown = await page.run(() => {
+    const composer = document.createElement("div"), field = document.createElement("div"), input = document.createElement("textarea"), send = document.createElement("button");
+    composer.className = "orbit-composer";
+    composer.style.cssText = "--orbit-here: navy; --orbit-edge: gray; --orbit-soft: slategray";
+    field.className = "orbit-field";
+    send.className = "mod-cta";
+    send.disabled = true;
+    field.append(input);
+    composer.append(field, send);
+    document.body.append(composer);
+    const rest = getComputedStyle(field), sendStyle = getComputedStyle(send);
+    const idle = [rest.backgroundColor, rest.backgroundImage, rest.borderTopWidth, rest.borderBottomWidth, rest.borderBottomColor, sendStyle.backgroundColor];
+    input.focus();
+    send.disabled = false;
+    const active = [rest.borderBottomWidth, rest.borderBottomColor, sendStyle.backgroundColor];
+    composer.remove();
+    return { idle, active };
+  });
+  const clear = "rgba(0, 0, 0, 0)", accent = "rgb(0, 0, 128)";
+  assert.deepEqual(shown, { idle: [clear, "none", "0px", "1px", "rgb(128, 128, 128)", clear], active: ["1px", accent, accent] });
+});
 
 test("a long note where nothing is marked is asked one thing at each change, and one with marks only for the blocks on the page", { tags: ["editor.live-field"] }, async () => {
   const cost = await page.run(async () => {

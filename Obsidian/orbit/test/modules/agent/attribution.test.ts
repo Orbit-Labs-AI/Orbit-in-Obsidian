@@ -143,8 +143,8 @@ test("agent.notification-attribution names person, agent and model in team updat
     assert.equal(teamComment.out.model, "claude-sonnet-4");
     assert.ok(teamComment.out.person?.includes("Bob"));
     assert.match(teamComment.out.label.en, /Bob/);
-    assert.match(teamComment.out.label.en, /claude-sonnet-4/);
-    assert.match(teamComment.out.label.zh, /claude-sonnet-4/);
+    assert.equal(teamComment.out.label.en.match(/claude-sonnet-4/g)?.length, 1);
+    assert.equal(teamComment.out.label.zh.match(/claude-sonnet-4/g)?.length, 1);
     assert.ok(teamComment.out.tags.some(t => t.kind === "model" && t.text === "@alphaino/claude-sonnet-4"));
     assert.ok(teamComment.out.tags.some(t => t.kind === "agent"));
     assert.ok(teamComment.out.tags.some(t => t.kind === "person" && t.text.includes("Bob")));

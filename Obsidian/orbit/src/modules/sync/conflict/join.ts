@@ -1,3 +1,4 @@
+import { isOrbitRoot } from "../../../shared/orbit-root.ts";
 import {
   checksum, conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
   type JoinConflicts, type JoinTurn, type Landing,
@@ -11,7 +12,7 @@ import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
   "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base").split(" "));
-const store = /^(?:Orbit|Collaboration|Agent\/collaboration)\//i;
+const inStore = (path: string) => isOrbitRoot(path.split("/", 1)[0]!) || /^(?:Collaboration|Agent\/collaboration)\//i.test(path);
 const changed = () => new Refusal("changed", { en: "Both versions are kept. Check the file again.", zh: "两版内容均已保留，请重新核对文件。" });
 const fits = (s: string) => s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -68,14 +69,14 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     signal.throwIfAborted();
     const current = hooks?.current;
     const [a, b] = order(ours, theirs) <= 0 ? [ours, theirs] : [theirs, ours];
-    const hold = { path, hold: "clash" } as const;
+    const hold = { path, hold: "clash", ...(hooks?.carrier && { retry: true as const }) } as const;
     const ready = (bytes: Uint8Array | null, records: Key<"conflict">[] = []): Landing => ({ path, bytes, records });
     const allowed = permitted([path], signal);
     if (!allowed || !generation) return hold;
     for (const side of [a, b]) if (side.bytes && await checksum(side.bytes) !== side.sum) return hold;
     if (!allowed()) return hold;
     if (a.sum === b.sum) return ready(a.bytes);
-    if (store.test(path) && path !== taskPage) return hold;
+    if (inStore(path) && path !== taskPage) return hold;
     const original = words(base), first = words(a.bytes), second = words(b.bytes);
     const binary = /\.excalidraw\.md$/i.test(path) || !!a.bytes && first === null || !!b.bytes && second === null ||
       !!base && original === null || [first, second].some(text => text && /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(text));
@@ -149,7 +150,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       }
     };
     try {
-      if (!file && !store.test(path) && context.has(vaultFiles)) {
+      if (!file && !inStore(path) && context.has(vaultFiles)) {
         const target = context.use(vaultFiles, caller).get(path);
         if (target && !target.folder) {
           if (!register || !allowed() || current && !current()) {
@@ -198,7 +199,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
         }
         catch {
           caller.signal.throwIfAborted();
-          done.push({ path: entry.path, hold: "clash" });
+          done.push({ path: entry.path, hold: "clash", ...(turn && { retry: true as const }) });
         }
       }
       return done;

@@ -15,8 +15,9 @@ import { PlainField } from "../plain-field/plain-field.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export type Find = { readonly label: Words; readonly value: State<string> };
-type Views = Find & { readonly options: readonly Option[] };
+type Selection = { readonly label: Words; readonly value: State<string> };
+export type Find = Selection & { readonly stays?: boolean };
+type Views = Selection & { readonly options: readonly Option[] };
 type Act = {
   readonly label: Words;
   readonly icon?: string;
@@ -33,20 +34,31 @@ const visibleBar = (win: Win, bar: Element) => {
   return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
 };
 
-/** What gives way when the first line gets narrow, one after the other: the words of the tools, the field of the search, the tools, the word of the main act, the search. */
-const FOLDS = { words: 1, search: 2, tools: 3, act: 4, seek: 5 } as const;
+const FOLDS = { search: 1, words: 2, tools: 3, act: 4, seek: 5 } as const;
 /** And in the second one: the signs of the views, the counts that are not chosen, the words of the views, the views. */
 const TURNS = { signs: 1, counts: 2, names: 3, views: 4 } as const;
-const searches = new WeakMap<Element, () => void>();
+class Searches {
+  readonly #byTop = new WeakMap<Element, () => void>();
+
+  keep(top: Element, seek: () => void) {
+    this.#byTop.set(top, seek);
+    return () => { this.#byTop.delete(top); };
+  }
+
+  open(within: Element): void {
+    const at = within.querySelector(".orbit-page-top");
+    if (at) this.#byTop.get(at)?.();
+  }
+}
+const searches = new Searches();
 export function find(within: Element) {
-  const at = within.querySelector(".orbit-page-top");
-  if (at) searches.get(at)?.();
+  searches.open(within);
 }
 
 export const Page = component({
   id: "page",
   name: ["页面", "Page"],
-  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起文字，再移进“更多”，从不换行。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. When it gets narrow the words go first, then the rest moves into More; nothing wraps."],
+  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起搜索框，再隐藏工具名称，最后把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. As space runs out, search folds to an icon, then tools lose their labels and finally move into More."],
   props: {
     title: s.words(),
     /** A quiet word beside the title, such as the day of today. It is the first to go where there is no room. */
@@ -200,8 +212,10 @@ export const Page = component({
     input.focus();
   };
   const close = () => {
-    const finding = top.current!.hasAttribute("data-finding"), back = from?.isConnected ? from : top.current!.querySelector<HTMLElement>(".orbit-page-seek > button");
-    top.current!.removeAttribute("data-finding");
+    const at = top.current!, finding = at.hasAttribute("data-finding");
+    at.removeAttribute("data-finding");
+    const query = step() >= FOLDS.seek && (!from?.isConnected || title.current?.contains(from)) ? at.querySelector<HTMLElement>(".orbit-page-searched > button") : null;
+    const back = query ?? (from?.isConnected ? from : at.querySelector<HTMLElement>(".orbit-page-seek > button"));
     from = null;
     if (back?.getClientRects().length || finding) back?.focus(); else (top.current!.ownerDocument.activeElement as HTMLElement | null)?.blur();
   };
@@ -211,7 +225,7 @@ export const Page = component({
     event.preventDefault();
     event.stopPropagation();
     if (find.value.peek()) find.value.value = "";
-    else close();
+    else if (!find.stays) close();
   };
   const left = (event: FocusEvent) => {
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
@@ -224,7 +238,8 @@ export const Page = component({
     if (!ui.props.peek().find) top.current?.removeAttribute("data-finding");
     if (watched || !top.current || !title.current) return;
     watched = true;
-    searches.set(top.current, seek);
+    ui.life.own(searches.keep(top.current, seek));
+    if (ui.props.peek().find?.stays) seek();
     ui.life.on(top.current.parentElement!, "keydown", event => {
       if (!ui.props.peek().find || event.key !== "/" || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       if ((event.target as Element).closest("input, textarea, [contenteditable='true']")) return;
@@ -269,7 +284,7 @@ export const Page = component({
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),
-          find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusOut: left },
+          find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left },
             createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: true })),
             createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
           find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),

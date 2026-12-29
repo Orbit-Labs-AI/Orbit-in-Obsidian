@@ -68,7 +68,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   try {
     const users = new Map<string, string[]>(), editorOutside: string[] = [];
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
-      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer)\//.test(file)) editorOutside.push(`${file}: ${name}`);
+      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer|shell\/(?:note|reveal)\.ts)/.test(file)) editorOutside.push(`${file}: ${name}`);
       if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     }
     assert.deepEqual(editorOutside, []);
@@ -162,6 +162,14 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
+test("the title field’s focus underline outranks its borderless resting style", () => {
+  const rules = rulesOf(read("src/ui/parts/text-field/text-field.css"));
+  const title = '.orbit-text-field[data-size="title"] > .orbit-text-field-input';
+  const focused = rules.find(rule => rule.selector.split(",").some(part => part.trim() === title + ":focus-visible"));
+  assert.match(focused?.body ?? "", /background:\s*linear-gradient\(var\(--orbit-here\).*1px no-repeat/);
+  assert.ok(rules.some(rule => rule.selector === title && rule.body.includes("background: none")));
+});
+
 test("only a touch corner toast clears the navbar and home bar; a foot toast stays in the page flow", () => {
   const rules = rulesOf(read("src/ui/parts/toast/toast.css"));
   const lifted = rules.filter(rule => rule.body.includes("--orbit-navbar"));
@@ -176,7 +184,7 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);
   assert.ok(Object.keys(themes).length >= 12 && used.size > 10);
-  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-digits", "--orbit-export-ratio", "--orbit-export-wide", "--orbit-gutter", "--orbit-level", "--orbit-navbar", "--orbit-port", "--orbit-share"]);
+  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-deepest", "--orbit-digits", "--orbit-export-ratio", "--orbit-export-wide", "--orbit-gutter", "--orbit-level", "--orbit-navbar", "--orbit-port", "--orbit-share"]);
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 

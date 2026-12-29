@@ -33,7 +33,7 @@ test("both ignore trees, attributes, built-in privacy and guard refusals stay ou
   const policy = await repo.build(null, [page(".gitignore", "Remote.md\n"), page(".gitattributes", "Filter.md filter=external\n")], meta);
   assert.ok(policy);
   await write(".gitignore", "Here.md\n");
-  const kept = ["Here.md", "Remote.md", "Filter.md", "Private/Words.md", "Orbit/private/log/a.jsonl", "Denied.md", "Unknown.md"];
+  const kept = ["Here.md", "Remote.md", "Filter.md", "Private/Words.md", "Orbit-Ob/private/log/a.jsonl", "Denied.md", "Unknown.md"];
   for (const path of kept) await write(path, "unique " + path);
   await write("Collaboration/legacy.json", "old release");
   await write("Plan.md", "shared");

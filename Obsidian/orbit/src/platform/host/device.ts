@@ -73,6 +73,14 @@ export interface DeviceArea {
   readonly onRoster?: (roster: Roster) => void;
 }
 
+export function canResumeDevice(value: unknown, signed = false): boolean {
+  const record = value as Partial<DeviceRecord> | undefined;
+  if (!record?.id || record.retired) return false;
+  const key = record.privateKey;
+  if (record.key === null) return !signed;
+  return !!record.key && key?.type === "private" && !key.extractable && key.algorithm?.name === "Ed25519" && key.usages?.includes("sign");
+}
+
 export function ephemeralDevice(): ThisDevice {
   const id = random(32);
   return {
@@ -100,9 +108,9 @@ export async function device(local: Local, renewed?: (id: string, why: HostRenew
 
   const stored = (await local.read(["device"])).get("device") as DeviceRecord | undefined;
   let current: DeviceRecord;
-  if (!stored || stored.retired) {
+  if (!stored || !canResumeDevice(stored)) {
     const former = stored?.key ? [{ id: stored.id, key: stored.key }] : stored?.former;
-    const fresh = await generateDevice({ former, allowUnsigned: true });
+    const fresh = await generateDevice({ former, allowUnsigned: !stored?.key });
     await local.write(new Map([["device", fresh]]));
     current = fresh;
   } else {

@@ -1,14 +1,15 @@
+import { logRoot, orbitFolder } from "../../shared/orbit-root.ts";
 import type { Name } from "../../kernel/index.ts";
 
 export type Tell = (words: Name) => void;
 
 export const unavailable = {
-  en: "Orbit cannot open device storage. Records in Orbit/ are read-only. Copy any unsaved text, allow local storage or free space and reload Orbit.",
-  zh: "Orbit 无法打开这台设备的本地存储，Orbit/ 中的记录仅供查看。请复制尚未保存的文字，允许这台设备的本地存储或腾出空间，然后重新加载 Orbit。",
+  en: `Orbit cannot open device storage. Records in ${orbitFolder} are read-only. Copy any unsaved text, allow local storage or free space and reload Orbit.`,
+  zh: `Orbit 无法打开这台设备的本地存储，${orbitFolder} 中的记录仅供查看。请复制尚未保存的文字，允许这台设备的本地存储或腾出空间，然后重新加载 Orbit。`,
 };
 export const lost = {
-  en: "Orbit lost access to device storage. Your files are still in Orbit/. Copy any unsaved text, check free space and reload Orbit.",
-  zh: "Orbit 无法继续访问这台设备的本地存储。文件仍在 Orbit/ 中，请复制尚未保存的文字，检查可用空间，然后重新加载 Orbit。",
+  en: `Orbit lost access to device storage. Your files are still in ${orbitFolder}. Copy any unsaved text, check free space and reload Orbit.`,
+  zh: `Orbit 无法继续访问这台设备的本地存储。文件仍在 ${orbitFolder} 中，请复制尚未保存的文字，检查可用空间，然后重新加载 Orbit。`,
 };
 export const rebuilt = {
   en: "No local copy was found. Orbit will read the records again. Local drafts may be missing. Verify your identity before asking another device to act.",
@@ -20,7 +21,7 @@ export const busy = {
 };
 export const occupied = {
   en: "Another window is still using this vault. Orbit opened the records read-only. Copy any unsaved text, close the other window and reload Orbit.",
-  zh: "其他窗口仍在使用此仓库。Orbit 已以只读模式打开记录。请复制尚未保存的文字，关闭另一个窗口，然后重新加载 Orbit。",
+  zh: "其他窗口仍在使用这个仓库。Orbit 已以只读模式打开记录。请复制尚未保存的文字，关闭另一个窗口，然后重新加载 Orbit。",
 };
 
 export const blocked = {
@@ -28,12 +29,12 @@ export const blocked = {
   zh: "无法打开这台设备的本地存储，请关闭正在使用这个仓库的其他窗口。",
 };
 export const changed = {
-  en: "A saved record differs from this device’s copy. Orbit kept both. Check the file in Orbit/log before restoring it.",
-  zh: "一条已保存的记录与这台设备的副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件后再恢复。",
+  en: `A saved record differs from this device’s copy. Orbit kept both. Check the file in ${logRoot} before restoring it.`,
+  zh: `一条已保存的记录与这台设备的副本不同，Orbit 已保留两份。请检查 ${logRoot} 中的文件后再恢复。`,
 };
 export const failed = {
-  en: "Orbit could not open the records. Check access to Orbit/ and reload the plugin.",
-  zh: "Orbit 无法打开记录。请检查 Orbit/ 的访问权限，重新加载插件。",
+  en: `Orbit could not open the records. Check access to ${orbitFolder} and reload the plugin.`,
+  zh: `Orbit 无法打开记录。请检查 ${orbitFolder} 的访问权限，重新加载插件。`,
 };
 export function writeError(error: unknown): Name {
   const code = (error as { code?: string; name?: string } | null)?.code;
@@ -44,7 +45,7 @@ export function writeError(error: unknown): Name {
     };
   }
   return {
-    en: "Orbit could not confirm the save. Existing records are still on disk. Check write access to Orbit/ and reload before retrying.",
-    zh: "Orbit 无法确认是否已保存，原有记录仍在磁盘上。请检查 Orbit/ 的写入权限，重新加载后再试。",
+    en: `Orbit could not confirm the save. Existing records are still on disk. Check write access to ${orbitFolder} and reload before retrying.`,
+    zh: `Orbit 无法确认是否已保存，原有记录仍在磁盘上。请检查 ${orbitFolder} 的写入权限，重新加载后再试。`,
   };
 }

@@ -5,14 +5,14 @@ const sample: readonly Card[] = [
   { id: "a", title: "Draft outline" },
   { id: "b", title: "Review draft" },
 ];
+const chosen = state<string | null>("a");
+const positions = new Map([["a", { x: 24, y: 24 }], ["b", { x: 304, y: 24 }]]);
 
 export const examples: readonly Example[] = [
   {
     name: ["自由摆放平面", "Free arrangement plane"],
     shows: ["rest"],
     draw: () => {
-      const chosen = state<string | null>("a");
-      const positions = new Map([["a", { x: 24, y: 24 }], ["b", { x: 304, y: 24 }]]);
       return plane({
         place: "plane",
         label: ["任务", "Tasks"],

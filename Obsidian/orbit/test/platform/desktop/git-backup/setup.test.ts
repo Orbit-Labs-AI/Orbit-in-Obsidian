@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { setup } from "../../../../src/platform/desktop/git-backup/setup.ts";
+import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
+import { bindBackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
 import { importGitTimers } from "../../../../src/platform/desktop/git-backup/automation.ts";
 import type { GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { lab, openLocalGit } from "../git/lab.ts";
@@ -236,4 +238,59 @@ test("a guarded ignore update preserves surrounding rules, refuses a race, and n
   await symlink(file, join(root, ".obsidian", "plugins"));
   await assert.rejects(desk.review(signal, true));
   assert.equal(await readFile(file, "utf8"), "private");
+});
+
+async function approvedHistory(t: TestContext) {
+  const { root, home, desk, repo, git, write, commit, head } = await fixture(t);
+  const review = await desk.review(t.signal);
+  assert.ok(review.backup);
+  assert.ok(await desk.confirm("backup", review.backup.version, t.signal));
+  const binding = await desk.approved(repo, t.signal);
+  assert.ok(binding);
+  await git("switch", "-qc", "snapshot");
+  await write("note.md", "saved");
+  const saved = await commit("backup");
+  await git("update-ref", "refs/orbit/backup/" + binding + "/history/confirmed", saved);
+  await git("switch", "-q", "main");
+  t.after(bindBackupHistory(root, desk.approved));
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const list = () => source.list("note.md", { most: 10, after: null, since: null }, t.signal);
+  return { root, home, desk, repo, binding, list, head, saved, source };
+}
+
+test("history resolves approved URL rewrites without a writer repository or deviceDir", { tags: ["git.live-backup", "history.git-source"] }, async t => {
+  const { home, desk, repo, binding, list, head, saved, source } = await approvedHistory(t);
+  const prior = process.env["HOME"];
+  process.env["HOME"] = home;
+  t.after(() => { if (prior === undefined) delete process.env["HOME"]; else process.env["HOME"] = prior; });
+  await writeFile(join(home, ".gitconfig"), '[url "https://mirror.invalid/"]\n  insteadOf = https://other.invalid/\n');
+  const before = await readdir(home);
+  const page = await list();
+  assert.equal(page.state, "ready");
+  assert.deepEqual(page.versions.map(item => item.id), ["git:" + saved, "git:" + head]);
+  assert.deepEqual((await source.read(page.versions, t.signal)).get("git:" + saved), { is: "text", text: "saved" });
+  assert.equal(await desk.approved(repo, t.signal), binding);
+  assert.deepEqual(await readdir(home), before);
+  await writeFile(join(home, ".gitconfig"), '[url "https://mirror.invalid/"]\n  insteadOf = https://example.invalid/\n');
+  assert.deepEqual((await list()).versions.map(item => item.id), ["git:" + head]);
+});
+
+test("a transient index lock reports partial Git history until approval can be checked", { tags: ["git.live-backup", "history.git-source"] }, async t => {
+  const { root, list, head, saved, source } = await approvedHistory(t);
+  const file = join(root, ".git/index.lock");
+  await writeFile(file, "busy", { flag: "wx" });
+  const backupId = "git:" + saved;
+  const batch = await source.read([{ id: backupId, path: "note.md" }, { id: "git:" + head, path: "note.md" }], t.signal);
+  assert.deepEqual(batch.get("git:" + head), { is: "text", text: "mine" });
+  assert.deepEqual(batch.get(backupId), { is: "unreadable" });
+  const page = await list();
+  assert.equal(page.state, "partial");
+  assert.equal(page.mark, null);
+  assert.deepEqual(page.versions.map(item => item.id), ["git:" + head]);
+  assert.equal(await readFile(file, "utf8"), "busy");
+  await unlink(file);
+  const ready = await list();
+  assert.equal(ready.state, "ready");
+  assert.deepEqual(ready.versions.map(item => item.id), ["git:" + saved, "git:" + head]);
 });

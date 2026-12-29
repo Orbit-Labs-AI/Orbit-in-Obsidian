@@ -8,7 +8,7 @@ const wording = {
   yes: { zh: "看到了", en: "I saw it" },
   no: { zh: "没看到", en: "I didn’t see it" },
   try: { zh: "发送测试横幅", en: "Send a test banner" },
-  example: { zh: "这是一条测试横幅。点一下，就知道横幅能显示了。", en: "This is a test banner. Press it to confirm that you saw it." },
+  example: { zh: "这是一条测试横幅，点按它即可确认横幅能正常显示。", en: "This is a test banner. Press it to confirm that banners are visible." },
 };
 
 function status(look: Pick<Watch, "get">, system?: Banners): State {

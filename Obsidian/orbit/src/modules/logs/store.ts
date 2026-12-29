@@ -1,5 +1,5 @@
 import {
-  clearIncidents, clearRuns, incidentDays, logLimits, recordIncident, recordRun, runs,
+  clearIncidents, clearRuns, incidentDays, logLimits, recordIncident, recordRun, runs, scrubIncidents, scrubRuns,
   type IncidentDayKey, type IncidentEntry, type RunChangedRef, type RunReadRef,
 } from "../../contracts/logs.ts";
 import { digest, Refusal, type Context, type Day, type Of, type Tx } from "../../kernel/index.ts";
@@ -64,6 +64,39 @@ export function createStoreHandlers(context: Pick<Context, "me">) {
         tx.delete(incidentDays, row.day);
       }
       return { clearedDays, clearedEntries };
+    },
+
+    scrubIncidents(tx: Tx, input: Of<typeof scrubIncidents.input>): Of<typeof scrubIncidents.output> {
+      assertProgramOwner(tx, context.me);
+      let removed = 0;
+      for (const patch of input.incidents) {
+        const dayRow = tx.get(incidentDays, patch.day);
+        if (!dayRow) continue;
+        const removeSet = new Set(patch.entries.filter(id => Object.hasOwn(dayRow.entries, id)));
+        if (!removeSet.size) continue;
+        removed += removeSet.size;
+        const remaining = Object.keys(dayRow.entries).filter(id => !removeSet.has(id));
+        if (!remaining.length) {
+          tx.delete(incidentDays, patch.day);
+        } else {
+          const entriesPatch: Record<string, IncidentEntry | null> = {};
+          for (const id of removeSet) entriesPatch[id] = null;
+          tx.change(incidentDays, patch.day, { entries: entriesPatch });
+        }
+      }
+      return { removed };
+    },
+
+    scrubRuns(tx: Tx, input: Of<typeof scrubRuns.input>): Of<typeof scrubRuns.output> {
+      assertProgramOwner(tx, context.me);
+      let removed = 0;
+      for (const runKey of input.runs) {
+        if (tx.get(runs, runKey)) {
+          tx.delete(runs, runKey);
+          removed++;
+        }
+      }
+      return { removed };
     },
 
     clearRuns(tx: Tx): Of<typeof clearRuns.output> {

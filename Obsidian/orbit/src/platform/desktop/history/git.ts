@@ -1,6 +1,9 @@
 import { isUtf8 } from "node:buffer";
 import { GitError, openGit, type Commit, type GitRepository } from "../git/index.ts";
 import { oid, pathOf } from "../git/format.ts";
+import { historyPath } from "../../history/path.ts";
+import { backupHeads } from "../git-backup/catalogue.ts";
+import { backupBinding } from "./backup.ts";
 import type { LineAuthor, NoteSource, SourceList, SourceState, VersionInfo, VersionText } from "../../../contracts/history.ts";
 import type { Moment } from "../../../kernel/index.ts";
 
@@ -78,13 +81,13 @@ function parseVersionId(raw: string, format: "sha1" | "sha256"): string | null {
   try { return oid(raw.slice(4), format); } catch { return null; }
 }
 
-function parseCursor(after: string, format: "sha1" | "sha256"): { readonly head: string; readonly skip: number } | null {
-  const cut = after.indexOf(":");
-  if (cut < 0) return null;
-  const head = parseOid(after.slice(0, cut), format);
-  const skip = Number(after.slice(cut + 1));
-  if (!head || !Number.isSafeInteger(skip) || skip < 0) return null;
-  return { head, skip };
+interface Position {
+  readonly heads: readonly string[];
+  readonly tip: string | null;
+  readonly binding: string | null;
+  readonly path: string;
+  readonly skip: number;
+  readonly partial: boolean;
 }
 
 function noteChange(commit: Commit) {
@@ -181,6 +184,9 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
   const life = new AbortController();
   const histories = new Map<string, CachedHistory>();
   const arrivals = new Map<string, ReadonlySet<string>>();
+  const pages = new Map<string, Position>();
+  const listed = new Map<string, string | null>();
+  let sequence = 0;
   let opening: Promise<GitRepository> | null = null;
   let opened: GitRepository | null = null;
   let disposed = false;
@@ -192,6 +198,8 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
       opening = null;
       histories.clear();
       arrivals.clear();
+      pages.clear();
+      listed.clear();
       if (stale) void stale.dispose().catch(() => {});
     }
   }
@@ -228,7 +236,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
     let complete = true;
     for await (const commit of repo.history(head, { paths: [path], signal })) {
       const change = noteChange(commit);
-      if (!change) continue;
+      if (!change || !historyPath(change.path)) continue;
       entries.push({
         id: "git:" + commit.oid,
         at: toMoment(commit.author.at),
@@ -266,11 +274,64 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
     return arrived;
   }
 
+  async function bindingFor(repo: GitRepository, signal: AbortSignal) {
+    try {
+      return { binding: await backupBinding(root, repo, signal), failed: false };
+    } catch (error) {
+      if (isAbort(error, signal)) throw abortError(signal);
+      return { binding: null, failed: true };
+    }
+  }
+
+  async function tips(repo: GitRepository, binding: string | null, signal: AbortSignal) {
+    const [head, backups] = await Promise.allSettled([repo.head(signal), backupHeads(repo, binding, signal)]);
+    if (signal.aborted) throw abortError(signal);
+    for (const result of [head, backups]) {
+      if (result.status === "rejected" && isAbort(result.reason, signal)) throw abortError(signal);
+    }
+    const tip = head.status === "fulfilled" ? head.value : null;
+    const saved = backups.status === "fulfilled" ? backups.value : [];
+    const heads = [...new Set(tip ? [tip, ...saved] : saved)];
+    if (!heads.length && head.status === "rejected") throw head.reason;
+    return { heads, tip, partial: head.status === "rejected" || backups.status === "rejected" };
+  }
+
+  async function arrivedSince(repo: GitRepository, head: string, since: string | null, path: string, signal: AbortSignal) {
+    if (!since || since.length > 300) return null;
+    const previous = since.split(",");
+    if (previous.includes(head) || previous.includes("git:" + head)) return null;
+    let arrived: Set<string> | undefined;
+    for (const before of previous) {
+      const added = await loadArrived(repo, head, before, path, signal);
+      if (!added) return null;
+      if (!arrived) arrived = new Set(added);
+      else for (const id of arrived) if (!added.has(id)) arrived.delete(id);
+      if (!arrived.size) break;
+    }
+    return arrived;
+  }
+
+  async function reachable(repo: GitRepository, commit: string, heads: readonly string[], signal: AbortSignal) {
+    try {
+      for (const head of heads) {
+        if (head === commit || await repo.mergeBase(commit, head, signal) === commit) return true;
+      }
+      return false;
+    } catch (error) {
+      if (isAbort(error, signal)) throw abortError(signal);
+      for await (const row of repo.objects([{ oid: commit }], { signal, check: true, allowMissing: true })) {
+        if (!row) return false;
+      }
+      throw error;
+    }
+  }
+
   return {
     id: "git",
 
     async list(path, ask, signal) {
       if (signal.aborted) throw abortError(signal);
+      if (!historyPath(path)) return emptyList("empty");
       let repo: GitRepository;
       try {
         repo = await open(signal);
@@ -286,35 +347,64 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
       }
       const limit = Number.isFinite(ask.most) && ask.most >= 1 ? Math.floor(ask.most) : 50;
       try {
-        let head: string;
-        let skip = 0;
+        const { binding, failed } = await bindingFor(repo, signal);
+        let position: Position;
         if (ask.after !== null) {
-          const cursor = parseCursor(ask.after, repo.objectFormat);
-          if (!cursor) {
-            const tip = await repo.head(signal);
-            return emptyList("empty", tip ? "git:" + tip : null);
-          }
-          head = cursor.head;
-          skip = cursor.skip;
+          const saved = lruGet(pages, ask.after);
+          if (!saved || saved.path !== safePath || saved.binding !== binding) return emptyList("partial");
+          position = saved;
         } else {
-          const [tip, ignored] = await Promise.all([repo.head(signal), isIgnored(repo, safePath, signal)]);
-          if (!tip || ignored) return emptyList("empty");
-          head = tip;
+          const [current, ignored] = await Promise.all([tips(repo, binding, signal), isIgnored(repo, safePath, signal)]);
+          if (ignored) return emptyList("empty");
+          position = { ...current, binding, path: safePath, skip: 0 };
         }
+        const { heads, tip, skip } = position;
+        let partial = failed || position.partial || repo.shallow;
+        const versions = new Map<string, Omit<VersionInfo, "source">>();
         const need = skip + limit + 1;
-        const [history, arrived] = await Promise.all([
-          loadHistory(repo, head, safePath, need, signal),
-          loadArrived(repo, head, ask.since, safePath, signal),
-        ]);
-        const slice = history.entries.slice(skip, skip + limit);
-        const hasMore = history.entries.length > skip + limit || !history.complete;
-        const mark = "git:" + head;
-        if (!slice.length && skip === 0) return emptyList("empty", mark);
+        let more = false;
+        const readable: string[] = [];
+        for (const head of heads) {
+          try {
+            const [history, arrived] = await Promise.all([
+              loadHistory(repo, head, safePath, need, signal),
+              arrivedSince(repo, head, ask.since, safePath, signal),
+            ]);
+            readable.push(head);
+            more ||= !history.complete;
+            for (const item of history.entries) {
+              const prior = versions.get(item.id);
+              if (prior) versions.delete(item.id);
+              versions.set(item.id, prior ?? { ...item, isNew: arrived?.has(item.id) ?? false });
+            }
+          } catch (error) {
+            if (isAbort(error, signal)) throw abortError(signal);
+            if (heads.length === 1) throw error;
+            partial = true;
+          }
+        }
+        if (signal.aborted) throw abortError(signal);
+        if (!readable.length) return emptyList(partial ? "unreadable" : "empty");
+        const ordered = [...versions.values()];
+        ordered.sort((a, b) => b.at.localeCompare(a.at));
+        const slice = ordered.slice(skip, skip + limit);
+        let next: string | null = null;
+        if (slice.length && (more || skip + slice.length < ordered.length)) {
+          next = String(++sequence);
+          lruSet(pages, next, {
+            ...position, heads: readable, tip: tip && readable.includes(tip) ? tip : null, partial, skip: skip + slice.length,
+          });
+        }
+        const mark = "git:" + readable.join(",");
+        for (const item of slice) {
+          const key = item.id + "\0" + item.path;
+          if (listed.size >= 2000) listed.delete(listed.keys().next().value!);
+          listed.set(key, readable.length === 1 && readable[0] === tip ? null : binding);
+        }
         return {
-          state: repo.shallow ? "partial" : "ready",
-          versions: slice.map(item => ({ ...item, isNew: arrived ? arrived.has(item.id) : false })),
-          next: hasMore ? head + ":" + (skip + slice.length) : null,
-          mark: repo.shallow ? null : mark,
+          state: partial ? "partial" : slice.length ? "ready" : "empty",
+          versions: slice, next,
+          mark: !partial && mark.length <= 300 ? mark : null,
         };
       } catch (error) {
         if (isAbort(error, signal)) throw abortError(signal);
@@ -335,15 +425,29 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
         for (const item of versions) out.set(item.id, { is: "unreadable" });
         return out;
       }
+      const { binding, failed } = await bindingFor(repo, signal);
+      let current: Awaited<ReturnType<typeof tips>> | undefined;
       const valid: { readonly id: string; readonly oid: string; readonly path: string }[] = [];
-      for (const item of versions) {
-        const commitOid = parseVersionId(item.id, repo.objectFormat);
-        let safePath: string | null = null;
-        if (commitOid) {
-          try { safePath = pathOf(item.path); } catch { safePath = null; }
+      for (const { id, path } of versions) {
+        const commit = parseVersionId(id, repo.objectFormat);
+        if (!commit || !historyPath(path)) {
+          out.set(id, { is: "gone" });
+          continue;
         }
-        if (!commitOid || !safePath) out.set(item.id, { is: "gone" });
-        else valid.push({ id: item.id, oid: commitOid, path: safePath });
+        try {
+          const seen = listed.get(id + "\0" + path);
+          if (seen !== null && seen !== binding) {
+            current ??= await tips(repo, binding, signal);
+            if (!await reachable(repo, commit, current.heads, signal)) {
+              out.set(id, { is: failed || current.partial ? "unreadable" : "gone" });
+              continue;
+            }
+          }
+          valid.push({ id, oid: commit, path });
+        } catch (error) {
+          if (isAbort(error, signal)) throw abortError(signal);
+          out.set(id, { is: "unreadable" });
+        }
       }
       await readBatch(repo, valid, out, signal);
       return out;
@@ -367,7 +471,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
         for (const [path, numbers] of lines) {
           const unique = [...new Set(numbers)];
           requested.set(path, unique);
-          if (unique.length) wanted.set(path, unique);
+          if (unique.length && historyPath(path)) wanted.set(path, unique);
         }
         const out = new Map<string, LineAuthor[]>();
         if (!head || !wanted.size) {
@@ -409,6 +513,8 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
       life.abort();
       histories.clear();
       arrivals.clear();
+      pages.clear();
+      listed.clear();
       const repo = opened ?? (opening ? await opening.catch(() => null) : null);
       opened = null;
       opening = null;

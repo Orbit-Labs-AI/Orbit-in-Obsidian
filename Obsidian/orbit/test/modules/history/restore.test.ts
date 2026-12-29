@@ -5,7 +5,7 @@ import { StateEffect } from "@codemirror/state";
 import { docmodelModule, getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import {
-  historyModule, noteVersions, restoreVersion,
+  getVersion, historyModule, listVersions, noteVersions, restoreVersion,
   type NoteSource, type NoteVersions, type SourceId, type VersionText,
 } from "../../../src/contracts/history.ts";
 import {
@@ -179,6 +179,35 @@ async function startRestore(options: {
     close: () => device.close(),
   };
 }
+
+test("restore uses this note’s historical path when another note shares its Git commit", { tags: ["history.restore", "history.note-timeline"] }, async t => {
+  const id = "git:both";
+  const path = "Now.md";
+  const old = "Former.md";
+  const other = "Other.md";
+  const files = { [path]: "current", [other]: "other current", "Unlisted.md": "unlisted current" };
+  const git = makeSource("git", [
+    { id, path: old, result: { is: "text", text: "correct" } },
+    { id, path: other, result: { is: "text", text: "unrelated" } },
+    { id, path: "Unlisted.md", result: { is: "text", text: "not in this note’s history" } },
+  ]);
+  const source: NoteSource = {
+    ...git,
+    async list(asked, ask, signal) {
+      const page = await git.list(asked, ask, signal);
+      return { ...page, versions: page.versions.filter(row => row.path === (asked === path ? old : asked === other ? other : null)) };
+    },
+  };
+  const h = await startRestore({ files, sources: [source] });
+  t.after(() => h.close());
+  const me = h.device.orbit.me;
+  for (const note of [path, other]) await h.world.finish(me.call(listVersions, { path: note }));
+  await h.world.finish(me.call(restoreVersion, { path, version: id, since: textVersionOf("current") }));
+  assert.equal(h.engine.files.get(path), "correct");
+  assert.equal(h.engine.files.get(other), "other current");
+  await assert.rejects(h.world.finish(me.call(getVersion, { path: "Unlisted.md", version: id })),
+    (error: unknown) => error instanceof Refusal && error.code === "gone");
+});
 
 test("whole-note restore, duplicate-passage restore, and two open panes undo in one step", { tags: ["history.restore"] }, async t => {
   const path = "Projects/Delta.md";

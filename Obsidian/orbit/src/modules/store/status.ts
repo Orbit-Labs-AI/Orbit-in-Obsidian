@@ -1,3 +1,4 @@
+import { logFolder, orbitFolder } from "../../shared/orbit-root.ts";
 import type { Health, Host, Module, Name, Orbit } from "../../kernel/index.ts";
 import type {
   StoreCatalogReport,
@@ -86,8 +87,8 @@ export function describeAside(
           en: `Unrecognized log file (${path}) was ignored.`,
         },
         action: {
-          zh: "如果这是误放的文件，可以移出 Orbit/log/；无需手动修改其他记录。",
-          en: "Move the stray file out of Orbit/log/ if it does not belong there; leave other logs untouched.",
+          zh: `如果这是误放的文件，可以移出 ${logFolder}；无需手动修改其他记录。`,
+          en: `Move the stray file out of ${logFolder} if it does not belong there; leave other logs untouched.`,
         },
       };
     case "cut":
@@ -137,7 +138,7 @@ export function describeMissing(
     waiting,
     since: entry.since,
     summary: {
-      zh: `有 ${waiting} 条变更正在等待前序记录到达（自 ${entry.since} 起）。`,
+      zh: `有 ${waiting} 条修改正在等待前序记录到达（自 ${entry.since} 起）。`,
       en: `${waiting} ${waiting === 1 ? "change is" : "changes are"} waiting for an earlier record to arrive (since ${entry.since}).`,
     },
     action: {
@@ -260,7 +261,7 @@ export function buildStoreLayout(
   const ready = collections.filter(item => item.ownerState === "running" || item.ownerState === "idle").length;
   const unopened = collections.length - ready;
   return {
-    folder: "Orbit/",
+    folder: orbitFolder,
     layout: "unified-v1",
     workspace,
     legacyFolders: [...legacyFolders],

@@ -19,6 +19,7 @@ registerHooks({
           export class FileView { file = null; containerEl = null; contentEl = null; }
           export class MarkdownView extends FileView { editor = null; getMode() { return "source"; } getViewData() { return ""; } setEphemeralState() {} }
           export class TFile { constructor(path) { this.path = path; } }
+          export const Platform = { isMobile: true };
         `,
       };
     }
@@ -133,9 +134,24 @@ function makeApp() {
   };
   const clock = fakeClock();
   const life = new Life({ win: signal({} as never), clock, report: err => { throw err; } });
-  const { notes } = openNote({ workspace, vault } as never, life, new Sections());
+  const { notes } = openNote({ workspace, vault } as never, { life, clock: { now: () => 0, after: () => () => undefined }, tab: () => "known" }, new Sections());
   return { workspace, vault, life, notes };
 }
+
+test("a mobile window request opens the PDF in a new tab at the requested page", { tags: ["search.open-place"] }, async () => {
+  const { workspace, vault, life, notes } = makeApp();
+  const file = new (TFile as unknown as new (path: string) => InstanceType<typeof TFile>)("Harbour/Tides.pdf");
+  const opened: unknown[] = [];
+  Object.assign(vault, { getAbstractFileByPath: (path: string) => path === file.path ? file : null });
+  Object.assign(workspace, {
+    getLeaf: (where: string) => ({ view: {}, openFile: (at: { path: string }, options: unknown) => opened.push([where, at.path, options]) }),
+    revealLeaf() {}, setActiveLeaf() {},
+  });
+  try {
+    await notes.show(file.path, undefined, undefined, { beside: "window", page: 12 });
+    assert.deepEqual(opened, [["tab", "Harbour/Tides.pdf", { eState: { subpath: "#page=12" } }]]);
+  } finally { life.end(); }
+});
 
 test("caret is null before anyone sets a cursor and never guesses 0", () => {
   const fileA = new (TFile as unknown as new (p: string) => InstanceType<typeof TFile>)("Notes/A.md");

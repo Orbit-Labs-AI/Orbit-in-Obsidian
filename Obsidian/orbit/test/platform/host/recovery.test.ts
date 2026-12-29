@@ -263,7 +263,7 @@ test("a write that fails before touching disk under chmod 000 clears its recover
   }
   const s1 = await openOnce();
   await s1.orbit.store.commit({ by: { person: "alice" }, via: "window", op: "rec.create", do: [s1.orbit.store.table(items).change("t-1", { title: "Original" }, true)] });
-  devDir = join(root, "Orbit", "log", s1.dev.id);
+  devDir = join(root, "Orbit-Ob", "log", s1.dev.id);
   const before = await readdir(devDir);
   await chmod(devDir, 0o000);
   await assert.rejects(
