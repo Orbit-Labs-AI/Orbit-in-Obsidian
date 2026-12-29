@@ -25,7 +25,7 @@ function threadWay<I, O extends { readonly comment: CommentKey } | { readonly un
       if (!("comment" in out)) return { is: "written", answer: null };
       return { is: "written", answer: out.comment, ...act && { undo: async (caller: Speaker) => {
         const { plan, would } = await caller.call(undo, { act }, { key: key + "/undo", dry: true });
-        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销", en: "The comment changed and cannot be taken back" });
+        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销。", en: "The comment changed and cannot be taken back." });
         return { act, plan: plan.seal };
       } } };
     },

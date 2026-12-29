@@ -165,11 +165,13 @@ export interface Draft {
   say(whole: string): void;
   finish(): Promise<Why | null>;
 }
+const temporary = new Set(["busy", "no-note", "off", "not-saved", "not-allowed", "stale", "failed", "cancelled", "being-undone"]);
+export const canRetryUndo = (code: string): boolean => temporary.has(code);
 export type TakeBack = (press: Gesture | undefined) => Promise<void>;
 export interface Answering {
   begin(handoff: Handoff, packet?: ContextPacket): Draft;
   follow(request: RequestKey, show: (whole: string | null) => void): Stop;
-  undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null>;
+  undoing(request: RequestKey, caller: Speaker, when?: "press"): Promise<TakeBack | null>;
 }
 export const answering = point<Record<never, never>, Answering>({
   id: "agent.answering", feature: "agent.answer-in-note", name: { zh: "写下 Agent 的回答", en: "Writes the answer of an agent" }, eager: true,

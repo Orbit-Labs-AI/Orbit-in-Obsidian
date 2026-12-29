@@ -1,6 +1,6 @@
 import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
-  answerRefusals, answers, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
+  answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
 import { comments, threadOf, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
@@ -110,10 +110,13 @@ export class Answers implements Answering {
     this.#show(show, this.#drafts.get(request)?.text ?? null);
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
   }
-  async undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null> {
+  async undoing(request: RequestKey, caller: Speaker, when?: "press"): Promise<TakeBack | null> {
     const row = await this.#ready(request), undo = this.#undos.get(request);
     if (!undo || row?.state !== "placed") return null;
-    try { await undo.prepare(caller); } catch (error) { if (error instanceof Refusal) return null; throw error; }
+    if (!when) try { await undo.prepare(caller); } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      if (!canRetryUndo(error.code)) return null;
+    }
     return async press => {
       const live = this.#undos.get(request), current = this.#context.get(answers, request);
       if (!live || current?.state !== "placed" || current.$.revision !== row.$.revision) throw refusal("no-answer");

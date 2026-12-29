@@ -208,7 +208,8 @@ const note: Steps = [
     await hand.until("undo is offered", shows, "Undo the answer");
     await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Four", { line: 2, ch: 0 }, { line: 2, ch: "Two".length }); });
     await hand.press("undo", "Undo the answer");
-    await hand.until("refusal", shows, "Everything stays as it is");
+    await hand.until("refusal", shows, "The note was not changed.");
+    await hand.until("the refused Undo is gone", () => !document.body.innerText.includes("Undo the answer"));
     await reads(before.replace("Two", "Four") + "\n\nNine pay.");
     await hand.picture("6-untracked");
   }],

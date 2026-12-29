@@ -1,5 +1,5 @@
 import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
-import { answerRefusals, answers, answerStates, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
+import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
@@ -37,7 +37,10 @@ const words = {
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
   drop: ["丢弃", "Throw it away"],
   part: ["已写出的部分", "What was written so far"],
-  late: ["这个回答已不能撤销：它或前后的文字后来有过修改，或者请求已经太早。现有内容保持不变", "This answer can’t be taken back any more: it or the text around it was changed since, or the request is too old. Everything stays as it is"],
+  late: ["此回答的撤销记录已过期。", "The Undo record for this answer has expired."],
+  busy: ["笔记正忙，请稍后重试。", "The note is busy. Try again."],
+  reopen: ["暂时无法访问笔记。请重新打开笔记后重试。", "The note is unavailable. Reopen it and try again."],
+  retry: ["暂时无法撤销这份回答。请稍后重试。", "Undo is unavailable right now. Try again."],
   over: ["位置在“{over}”下方；这部分不会改动", "The place is below “{over}”, which stays as it is"],
   beside: ["回答会放在这段文字下方；这段文字不会改动", "The answer goes below this passage, which stays as it is"],
   goes: ["将删去的文字", "This will be removed"],
@@ -83,10 +86,20 @@ export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptA
   : answer?.state === "dropped" || answer?.state === "undone" ? { mark: "canceled", says: words[answer.state] }
   : { mark: MARKS[is], says: answer?.state === "placed" && is === "stopped" ? words.partial : both(states[is]) };
 /** Undo keeps nothing of the answer: what can be taken back is asked for at the press. */
-const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay: Stay): TakeBack => async press => {
-  const undo = await answering.undoing(request, stay);
-  if (!undo) throw new Refusal("no-undo", { zh: words.late[0], en: words.late[1] });
-  await undo(press);
+const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay: Stay, retire: () => void): TakeBack => async press => {
+  try {
+    const undo = await answering.undoing(request, stay, "press");
+    if (!undo) throw new Refusal("no-undo", { zh: words.late[0], en: words.late[1] });
+    await undo(press);
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    if (canRetryUndo(error.code)) {
+      const [zh, en] = error.code === "busy" ? words.busy : error.code === "no-note" ? words.reopen : words.retry;
+      throw new Refusal(error.code, { zh, en });
+    }
+    retire();
+    throw error;
+  }
 };
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
@@ -207,7 +220,11 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
         is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
-        undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay)) }),
+        undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
+          const remaining = new Set(undos.peek());
+          remaining.delete(request);
+          undos.value = remaining;
+        })) }),
         end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer) : [],
@@ -222,7 +239,7 @@ export const undoBeside = (answering: Pick<Answering, "undoing">): NonNullable<B
   let placed: readonly KeptAnswer[] = [], over = false;
   const tell = (): void => {
     if (!over) show(new Map(placed.flatMap(({ request, answer }) => undos.has(request)
-      ? [[answer!, [{ id: "undo-answer", icon: "undo-2", name: { zh: words.undo[0], en: words.undo[1] }, run: undoAt(answering, request, stay) }]] as const] : [])));
+      ? [[answer!, [{ id: "undo-answer", icon: "undo-2", name: { zh: words.undo[0], en: words.undo[1] }, run: undoAt(answering, request, stay, () => { if (undos.delete(request)) tell(); }) }]] as const] : [])));
   };
   const stop = stay.live(answers, { where: ({ state: is, answer }) => is === "placed" && !!answer && here.has(answer) }, rows => {
     placed = rows;

@@ -10,6 +10,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
 import { NOTE, NoteDesk } from "./note-desk.ts";
 
+const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
 
@@ -70,7 +71,6 @@ test("the person reads the current note before confirming; copying never places 
   const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
   let copied = "";
   Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
-  const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
   try {
     await drawRequests(desk.answering, () => ({ host, fields }))({
       el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
@@ -96,6 +96,39 @@ test("the person reads the current note before confirming; copying never places 
     await desk.pass();
     flushFrames();
     assert.equal(desk.became(sent)?.state, "placed");
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
+});
+
+for (const busy of [true, false]) test(`a ${busy ? "temporary" : "permanent"} Undo refusal leaves the right action and one reason`, { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote();
+  await desk.go();
+  const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  const undo = () => [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === "Undo the answer");
+  const turn = desk.notes.turn.bind(desk.notes);
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.ok(undo());
+    if (busy) desk.notes.turn = async () => null;
+    else desk.notes.outside(NOTE, desk.text.replace(TEXT, "Someone else's text."));
+    const before = desk.text;
+    undo()!.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(desk.text, before);
+    assert.match(el.textContent!, busy ? /Try again\./ : /The note was not changed\./);
+    assert.equal(!!undo(), busy);
+    if (busy) {
+      desk.notes.turn = turn;
+      undo()!.click();
+      await desk.pass();
+      flushFrames();
+      assert.equal(desk.count(), 0);
+    }
     assert.equal(errors.length, 0, String(errors[0]));
   } finally { dispose(); }
 });
