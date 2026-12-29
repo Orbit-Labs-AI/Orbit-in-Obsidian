@@ -25,7 +25,9 @@ export const leads = ({ at, say }: Here, to: string, words: Words, press: () => 
   createElement("span", { ...at("leads", { tone }), key: to, role: "button", tabIndex: 0, "data-leads": to, "aria-expanded": expanded, onClick: press, onKeyDown: byKeys(press) },
     before && [createElement(Icon, { key: "sign", name: "chevron-left" }), createElement("span", { class: "orbit", key: "before", "data-unseen": "" }, say(before), " ")], say(words), !before && createElement(Icon, { name: "chevron-right" }));
 
-export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "life" | "at" | "say">, of: Live<Pick<DependencyGraphProps<Row>, "goals" | "loose" | "map" | "onGoal">>, nameOf: (id: string) => string): Opens {
+export interface Wrongs { readonly narrow: Live<boolean>; readonly many: Live<number>; next(): void }
+
+export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "life" | "at" | "say">, of: Live<Pick<DependencyGraphProps<Row>, "goals" | "loose" | "map" | "onGoal">>, nameOf: (id: string) => string, wrongs: Wrongs): Opens {
   const query = state(""), now = minute(host, life);
   const slip = popover({ title: WORDS.goals, head: "heard", draw: close => {
     const { goals, loose, map, onGoal } = of.value, here = map?.goal.task ?? "", options = goals.map(({ task, due, steps, late }): PickerOption => {
@@ -34,12 +36,13 @@ export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "li
     });
     return createElement("div", at("goals"),
       createElement(PickerList, { spec: { label: WORDS.goals, options, kind: "tasks", workspace: "team", wakeableOnly: false, multiple: false, selectedIds: () => [here], query, showSearch: goals.length > SEARCH_ABOVE, inline: false, onSelect: ({ id }) => { if (id !== here) onGoal(id); }, onClose: close } }),
+      wrongs.narrow.value && wrongs.many.value > 0 && leads({ at, say }, "wrong", fill(WORDS.contradict, { count: wrongs.many.value }), () => { close(); wrongs.next(); }, { tone: "warn" }),
       loose && loose.count > 0 && leads({ at, say }, "loose", loose.count === 1 ? WORDS.looseOne : fill(WORDS.loose, { count: loose.count }), () => { close(); loose.onOpen(); }));
   } });
   return Object.assign((from: Parameters<Opens>[0]) => { query.value = ""; return slip(from); }, { opens: "dialog" } as const);
 }
 
-export interface Heading { readonly at: Here["at"]; readonly goals: Opens; back(): void; now(): void; ask(): void; wrong(): void; faults(): void }
+export interface Heading { readonly at: Here["at"]; readonly goals: Opens; back(): void; now(): void; ask(): void; wrong(): void; faults(): void; ended(): void }
 
 export const Head = component({
   id: "dependency-graph-head", name: ["依赖图的标题", "Title of the dependency graph"], role: "none", keys: [], words: {}, states: {},
@@ -47,12 +50,14 @@ export const Head = component({
   props: {
     goal: s.own<MapGoal>(), name: s.text(), label: s.text(), back: s.optional(s.text()), ask: s.optional(s.text()),
     others: s.flag(), marked: s.flag(), wrong: s.number(), faults: s.own<Words | null>(), told: s.flag(), doing: s.own<Heading>(),
+    narrow: s.flag(),
+    ended: s.optional(s.words()), endedOpen: s.flag(),
   },
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
-  return ({ goal, name, label, back, ask, others, marked, wrong, faults, told }) => {
+  return ({ goal, name, label, back, ask, others, marked, wrong, faults, told, narrow, ended, endedOpen }) => {
     const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
-    const hasMeta = goal.steps > 0 || wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0;
+    const hasMeta = goal.steps > 0 || wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0 || ended !== undefined;
     return createElement("header", at("head"),
       back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),
       createElement("div", at("bar"),
@@ -63,8 +68,9 @@ export const Head = component({
             : ask !== undefined
               ? leads(here, "ask", fill(WORDS.decideFirst, { name: ask }), doing.ask)
               : (goal.asks ?? 0) > 0 && createElement("span", { ...at("together"), key: "asks" }, ui.say(WORDS.decisionFirst)),
-          wrong > 0 && leads(here, "wrong", fill(WORDS.contradict, { count: wrong }), doing.wrong, { tone: "warn" }),
-          goal.steps > 0 && createElement("span", { ...at("quiet"), key: "steps" }, ui.say(counted(goal.steps, "步", "step", "steps"))))),
+          wrong > 0 && !narrow && leads(here, "wrong", fill(WORDS.contradict, { count: wrong }), doing.wrong, { tone: "warn" }),
+          goal.steps > 0 && createElement("span", { ...at("quiet"), key: "steps" }, ui.say(counted(goal.steps, "步", "step", "steps"))),
+          ended !== undefined && leads(here, "ended", ended, doing.ended, { expanded: endedOpen }))),
       faults !== null && createElement("div", at("fault-says"), createElement(Icon, { name: "circle-alert" }), leads(here, "faults", faults, doing.faults, { expanded: told })));
   };
 });
