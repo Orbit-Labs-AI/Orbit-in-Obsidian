@@ -131,7 +131,7 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
         if (row.outcome && outcome !== row.outcome) lines.push(current && outcome
           ? { tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" }, with: { words: said(answer(row, row.outcome)) } }
           : { words: { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." }, with: { words: said(answer(row, row.outcome)) } });
-        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", ...state === "open" ? [] : ["closes"], "reason"] : [];
+        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", "options", ...state === "open" ? [] : ["closes"], "reason"] : [...outcome || row.reason.length ? [] : ["reason"], ...row.options.length ? [] : ["options"]];
         const next = actions.find(one => one.id === "start")?.id;
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot, ...next && { next } };
         show(now);

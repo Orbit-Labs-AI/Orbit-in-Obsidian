@@ -1,14 +1,18 @@
 import { createElement, createRef } from "preact";
-import { component, state } from "../../component.ts";
+import { component, type Child, state } from "../../component.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 
-export type Answer = {
+/** While the answers are being written: the field that stands in place of the words, and what takes them away. */
+type Writing = { readonly field?: Child; readonly end?: Child };
+export type Answer = Writing & {
   readonly id: string;
   readonly words: Words;
   /** What speaks for and against it, below the words. */
   readonly note?: Words | undefined;
+  /** What speaks for and against it, each in a line of its own. */
+  readonly points?: readonly ({ readonly side: "for" | "against"; readonly words: Words } & Writing)[] | undefined;
   /** How many gave it, with the unit, their part of all who answered from 0 to 1, and who they are. As long as nobody may know, it is left out: then nothing takes room or tells it. */
   readonly tally?: { readonly count: Words; readonly share: number; readonly names: readonly Words[] } | undefined;
   /** It can't be given any more, such as one that isn't among the tied. */
@@ -30,7 +34,7 @@ export const Answers = component({
     /** Without it the answers are only shown. */
     onPick: s.optional(s.act<[id: string, event: Event]>()),
   },
-  words: { more: ["另有 {n} 人", "and {n} more"], people: ["{n} 人", "{n} people"], won: ["（结果）", "(the outcome)"] },
+  words: { more: ["另有 {n} 人", "and {n} more"], people: ["{n} 人", "{n} people"], won: ["（结果）", "(the outcome)"], for: ["优点：", "For: "], against: ["缺点：", "Against: "] },
   role: "radiogroup",
   keys: [
     { press: "ArrowDown", does: ["只能选一个时：到下一个，不改变选择", "Where one can be chosen: goes to the next, without choosing it"] }, { press: "ArrowUp", does: ["到上一个", "Goes to the one before"] },
@@ -83,7 +87,10 @@ export const Answers = component({
     const live = onPick !== undefined, signs = live || answers.some(one => one.won), first = answers.findIndex(one => chosen.includes(one.id)), stop = first < 0 ? answers.findIndex(one => !one.out) : first;
     return createElement("div", { ...ui.at(undefined, { signs }), ref: root, role: !live ? "list" : several ? "group" : "radiogroup", "aria-labelledby": ui.id("label"), onKeyDown: live && !several ? byKey : undefined },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
-      answers.map(({ id, words, note, tally, out, won }, index) => {
+      answers.map(({ id, words, note, points = [], tally, out, won, field, end }, index) => {
+        if (field) return createElement("div", { ...ui.at("answer", { writing: true }), key: id, role: "listitem" },
+          createElement("div", ui.at("row"), field, end && createElement("span", ui.at("end"), end)),
+          points.map(({ side, field, end }, at) => createElement("div", { ...ui.at("row"), key: at }, createElement(Icon, { name: side === "for" ? "plus" : "minus" }), field, end && createElement("span", ui.at("end"), end))));
         const mine = chosen.includes(id), of = (part: string) => ui.id(`${part}-${index}`), all = (tally?.names ?? []).map(one => ui.say(one)), comma = ui.say(["、", ", "]);
         const unfolded = open.value.has(id), fit = fits.value.get(id) ?? all.length, rest = all.length - fit, says = all.length > 0, unfolds = unfolded || rest > 0;
         const told = (word: "more" | "people", n: number) => ui.say(fill(ui.words(word), { n }));
@@ -92,12 +99,14 @@ export const Answers = component({
           createElement("span", { ...ui.at("words"), key: "words", id: of("words") }, ui.say(words), won && createElement("span", { class: "orbit", "data-unseen": "" }, " ", ui.say(ui.words("won")))),
           tally && createElement("span", { ...ui.at("count"), key: "count", id: of("count") }, ui.say(tally.count)),
           note && createElement("span", { ...ui.at("note"), key: "note", id: of("note") }, ui.say(note)),
+          points.length > 0 && createElement("span", { ...ui.at("points"), key: "points", id: of("points") }, points.map(({ side, words }, at) => createElement("span", { ...ui.at("point"), key: at },
+            createElement(Icon, { name: side === "for" ? "plus" : "minus" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say(ui.words(side))), createElement("span", ui.at("said"), ui.say(words))))),
           tally && createElement("i", { ...ui.at("share"), key: "share", "aria-hidden": "true", style: { "--orbit-share": tally.share } }),
         ];
         return createElement("div", { ...ui.at("answer", { mine, won: Boolean(won), out: Boolean(out) }), key: id, role: live ? "none" : "listitem" },
           !live ? createElement("div", ui.at("press"), inside) : createElement("button", {
             ...ui.at("press"), type: "button", role: several ? "checkbox" : "radio", "aria-checked": mine, "aria-disabled": out ? true : undefined, tabIndex: several || index === stop ? 0 : -1,
-            "aria-labelledby": of("words"), "aria-describedby": [tally && of("count"), note && of("note"), says && of("names")].filter(Boolean).join(" ") || undefined, onClick: (event: Event) => { pick(id, event); },
+            "aria-labelledby": of("words"), "aria-describedby": [tally && of("count"), note && of("note"), points.length > 0 && of("points"), says && of("names")].filter(Boolean).join(" ") || undefined, onClick: (event: Event) => { pick(id, event); },
           }, inside),
           tally && live && !says && createElement("span", { ...ui.at("names"), "aria-hidden": "true" }),
           says && createElement(unfolds ? "button" : "span", {
