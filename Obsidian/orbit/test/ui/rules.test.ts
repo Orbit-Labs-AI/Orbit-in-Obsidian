@@ -85,7 +85,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   } finally { api.close(); }
 });
 
-test("modules get components, not tags and not the library", async () => {
+test("modules get components, not tags and not the library", { tags: ["ui.components"] }, async () => {
   const names = Object.keys(await import("../../src/ui/index.ts"));
   for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer", "EditorView", "EditorState"]) assert.equal(names.includes(name), false, name);
 });
@@ -177,7 +177,7 @@ test("the stylesheet keeps its budget in bytes and in rules", () => {
   assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
-test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {
+test("every component is in the stock, speaks both languages, and shows each of its states in an example", { tags: ["ui.components"] }, () => {
   assert.deepEqual(stock.map(({ declaration }) => declaration.id).sort(), readdirSync(join(orbit, "src/ui/parts")).sort());
   for (const { declaration, examples } of stock) {
     const shown = new Set(examples.flatMap(example => example.shows)), states = Object.keys(declaration.states);

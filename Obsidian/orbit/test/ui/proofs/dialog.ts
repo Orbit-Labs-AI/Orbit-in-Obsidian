@@ -599,4 +599,46 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual(await focusState(), { text: "定稿第三章", ring: true, anyButtonRing: false }, "maker-named non-field first focus stays visibly ringed even on pointer open");
     await screen.key("Escape");
   } },
+  { name: "sibling parts mounted in .orbit-root inside a dialog keep 14 px vertical space without stretching buttons", async run({ screen }) {
+    await screen.run(() => {
+      const e = orbit.createElement;
+      const { ActionRow, AlertBar, Button, Disclosure, Native } = orbit;
+      orbit.stand("mounted-host", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => {
+        orbit.openDialog(ground, life, {
+          key: "mounted:parts", title: ["讨论", "Discussion"], width: "medium", start: {},
+          draw: () => e(Native, { mount: (el, own) => {
+            const mounted = orbit.mount(orbit.host, el, () => [
+              e(ActionRow, { key: "bar", label: ["操作", "Actions"] }, e(Button, { label: ["返回", "Back"], onPress: () => {} })),
+              e(AlertBar, { key: "resolved", text: ["这段讨论已解决。", "This thread is resolved."] }),
+              e(Button, { key: "btn", label: ["新评论", "New comment"], onPress: () => {} }),
+              e("div", { key: "gone", hidden: true }, "hidden"),
+              e(Disclosure, { key: "open", label: ["进行中", "Open threads"], place: "dialog.root.gap", folds: [{ id: "open", says: ["进行中 1", "Open threads 1"], draw: () => e("p", { class: "orbit" }, "item") }] }),
+            ]);
+            own.own(() => mounted.end());
+          } }),
+        });
+      } }), "padding:20px");
+    });
+    await screen.click(await screen.at("#mounted-host .orbit-button"));
+    await screen.rest(60);
+    const gaps = await screen.run(() => {
+      const root = document.querySelector<HTMLElement>(".orbit-dialog .orbit-root")!;
+      const bar = root.querySelector<HTMLElement>(".orbit-action-row")!.getBoundingClientRect();
+      const alert = root.querySelector<HTMLElement>(".orbit-alert-bar")!.getBoundingClientRect();
+      const btn = root.querySelector<HTMLElement>(":scope > .orbit-button")!.getBoundingClientRect();
+      const disc = root.querySelector<HTMLElement>(".orbit-disclosure")!.getBoundingClientRect();
+      return {
+        barToAlert: Math.round(alert.top - bar.bottom),
+        alertToBtn: Math.round(btn.top - alert.bottom),
+        btnToDisc: Math.round(disc.top - btn.bottom),
+        btnWidth: Math.round(btn.width),
+        rootWidth: Math.round(root.getBoundingClientRect().width),
+      };
+    });
+    assert.ok(gaps.barToAlert >= 12, `ActionRow to AlertBar gap should be >= 12px, got ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.alertToBtn >= 12, `AlertBar to Button gap should be >= 12px, got ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.btnToDisc >= 12, `Button to Disclosure across hidden sibling gap should be >= 12px, got ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.btnWidth < gaps.rootWidth * 0.6, `Standalone Button in .orbit-root must not stretch to full width: ${JSON.stringify(gaps)}`);
+    await screen.key("Escape");
+  } },
 ];

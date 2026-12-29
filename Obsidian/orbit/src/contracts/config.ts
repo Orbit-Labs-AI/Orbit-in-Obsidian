@@ -307,6 +307,7 @@ export interface ModuleState {
   readonly name: Name;
   readonly what: Name;
   readonly fixed?: true;
+  readonly reachable?: boolean;
   readonly state: "off" | "idle" | "starting" | "running" | "failed";
   readonly says?: Name;
   readonly takes: readonly string[];
@@ -550,7 +551,7 @@ export const config = declare({
     switchOff,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，先用 config.list 或 config.explain，再用 config.update。",
-    en: "When somebody says that a setting is wrong or something doesn't work, ask config.list or config.explain first, then use config.update.",
+    zh: "用户说设置不对或某个功能不工作时，用 config.open 打开对应设置，或用 config.update 修改设置。",
+    en: "When somebody says that a setting is wrong or something doesn't work, open the setting with config.open or change it with config.update.",
   },
 });

@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "../../kernel/brand.ts";
-import type { Stay, Tx } from "../../kernel/index.ts";
+import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
@@ -92,12 +92,19 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
-  openDialog(ui.host.home, ui.host.life, {
+  const own = ui.host.life.child();
+  own.on(stay.signal as EventTarget, "abort", () => own.end());
+  openDialog(ui.host.home, own, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
     draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
-      if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
+      own.end();
+      if (!stay.signal.aborted && ["done", "closed", "escape", "outside"].includes(reason)) {
+        void Promise.resolve(me.call(finishStart, { settings })).catch((error: unknown) => {
+          if (!stay.signal.aborted && !(error instanceof Refusal && error.reason === "over")) ui.host.report(error);
+        });
+      }
     },
   });
 }
