@@ -74,7 +74,18 @@ try {
     if (form === "phone") await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf("tab").openFile(app.vault.getFileByPath("Quiet.md")); app.commands.executeCommandById("orbit:board.open-about-note") })
     else {
       await hand.run(() => { const { app } = window as any; app.workspace.leftSplit.expand(); app.commands.executeCommandById("file-explorer:open") })
-      await hand.press("the note in the list of files", "Quiet", "right")
+      const spot = () => {
+        const one = [...document.querySelectorAll<HTMLElement>('.nav-file-title[data-path="Quiet.md"]')].find(one => one.getClientRects().length)
+        if (!one) return null
+        one.scrollIntoView({ block: "nearest" })
+        const { left, top, width, height } = one.getBoundingClientRect()
+        return { x: left + width / 2, y: top + height / 2 }
+      }
+      await hand.until("the note Quiet.md in the Files list", spot)
+      await stand.rest()
+      const at = (await hand.run(spot))!
+      await hand.click(at.x, at.y, "right")
+      await hand.until("the native menu of the note", () => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(one => one.getClientRects().length))
       await hand.press("the entry in its menu", say("这篇笔记的任务", "Tasks about this note"))
     }
     await title(say("关于 Quiet", "About Quiet"))

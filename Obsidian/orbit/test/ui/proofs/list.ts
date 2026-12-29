@@ -308,11 +308,11 @@ export const list: readonly Proof[] = [
   } },
   { name: "checkboxes of notes keep the edge of a list whose rows can be chosen", async run({ screen }) {
     await screen.run(() => {
-      const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set());
+      const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set()), checked = state(false);
       const one = (sign: (row: string) => unknown, chosenRows?: typeof chosen) => orbit.list<string>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows, id: row => row, name: row => row, facts: [], sign: sign as never, ...chosenRows ? { chosen: chosenRows } : {} });
       orbit.stand("list", () => createElement("div", { class: "orbit", style: "display:grid;gap:24px" },
         one(row => createElement("svg", { width: 16, height: 16 }, createElement("circle", { cx: 8, cy: 8, r: 6 })), chosen),
-        one(() => createElement(Checkbox, { label: ["框", "Box"], words: "hidden", checked: false })),
+        one(() => createElement(Checkbox, { label: ["框", "Box"], words: "hidden", checked })),
       ), "height:200px;width:500px;overflow:auto");
     });
     await screen.rest(60);
