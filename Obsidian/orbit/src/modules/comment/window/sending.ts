@@ -1,7 +1,7 @@
 import { whyNot } from "../../../contracts/agent.ts";
-import { commentOf, createComment, draftOf, replyTo, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, createComment, draftOf, replyTo, selections, threads, type CommentKey, type SelectionKey, type SelectionRow, type ThreadKey } from "../../../contracts/comment.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
-import { aboutOf, namesOf, recipients, type Asker, type Handle } from "../../../contracts/mention.ts";
+import { aboutOf, namesOf, recipients, type Asker, type Handle, type TermsShown } from "../../../contracts/mention.ts";
 import type { Gesture, Json, Key, Name as Words, Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { reasonOf } from "./words.ts";
@@ -9,13 +9,14 @@ import { reasonOf } from "./words.ts";
 type Said = { readonly text: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[]; readonly comment: CommentKey };
 export type Writes = Pick<ComposerOptions, "draft" | "send">;
 
+export interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown }
 export interface Asks {
-  readonly asker: Asker | null;
+  readonly asker: Pick<Asker, "send"> | null;
   fileOf(path: string): Promise<Key<"file">>;
-  press(): Gesture | undefined;
+  press(): Pressed;
   now(): number;
 }
-const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => undefined, now: () => 0 };
+const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => ({ press: undefined, terms: new Map() }), now: () => 0 };
 
 const thingOf = (key: Key): Handle["on"] => key.startsWith("file:") ? { to: "file", file: key as Key<"file"> } : { to: "item", item: key };
 const handle = (on: Handle["on"]): Handle => ({ on, seen: null, words: null, why: "here" });
@@ -23,13 +24,13 @@ const hereOf = (comment: CommentKey, on: readonly (Key | null)[]): readonly [Han
   [handle({ to: "item", item: comment }), ...on.flatMap(key => key === null ? [] : [handle(thingOf(key))])];
 
 const carry = (stay: Stay, on: () => readonly (Key | null)[], asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
-  const { asker, fileOf } = asks, comment = commentOf(key), press = asks.press(), at = new Date(asks.now()).toISOString();
+  const { asker, fileOf } = asks, comment = commentOf(key), { press, terms } = asks.press(), at = new Date(asks.now()).toISOString();
   let left = false;
   const go = async (): Promise<Words | null> => {
     const names = await namesOf(picks, fileOf), leave = async (): Promise<void> => { left = true; await write({ text, names: names as unknown as Said["names"], comment }, key); };
     if (asker) {
       const { to, dropped } = recipients(picks, parse(text), null, lapsed);
-      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
+      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, terms, leave });
       if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out);
     }
     if (!left) await leave();
@@ -51,6 +52,22 @@ export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => voi
   draft: draftOf(stay.me, { on }),
   send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
 });
+
+export const startOnPassages = (stay: Stay, selection: SelectionKey, started: (thread: ThreadKey) => void, asks: Asks = NOBODY): Writes => ({
+  draft: draftOf(stay.me, { new: selection }),
+  send: carry(stay, () => [stay.get(selections, selection)?.file ?? null], asks, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
+});
+
+export interface Unsent { readonly selection: SelectionKey; readonly row?: SelectionRow; readonly preview: string }
+
+/** What this person has begun on passages of a note and not sent. */
+export const unsentOn = (stay: Pick<Stay, "all" | "get" | "me">, on: Key, same: (one: Key, other: Key) => boolean): readonly Unsent[] =>
+  [...stay.all(drafts)].flatMap(({ parts: [module, person, kind, id], preview }) => {
+    if (module !== "comment" || person !== stay.me || kind !== "new" || !id?.startsWith("selection:") || !preview.trim()) return [];
+    const selection = id as SelectionKey, row = stay.get(selections, selection);
+    if (!row) return on.startsWith("file:") ? [{ selection, preview }] : [];
+    return row.$.made.by?.person === stay.me && row.file && same(row.file, on) ? [{ selection, row, preview }] : [];
+  });
 
 export const replyIn = (stay: Stay, thread: ThreadKey, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),

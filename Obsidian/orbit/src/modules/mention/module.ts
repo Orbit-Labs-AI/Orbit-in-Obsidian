@@ -1,4 +1,4 @@
-import { canonical, isWhole, mentionModule, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, putAway, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
@@ -9,25 +9,32 @@ const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code,
 const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => undefined };
 const noPanels: NotePanelsCode = { watch: () => () => undefined };
 
-export interface Window {
+export interface Front {
   readonly list: TriggerCode<any>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
+  readonly line: Asker["line"];
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
-export const createMentionModule = (around: Around, window?: Window) => implement(mentionModule, context => {
-  const only: Asker = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
-  const asker: Asker = window ? {
-    send: from => window.paying(from.key, from.press, () => only.send(from)),
-    again: (key, signal, press) => window.paying(key, press, () => only.again(key, signal)),
+export const createMentionModule = (around: Around, front?: Front) => implement(mentionModule, context => {
+  const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
+  const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
+  const asker: Asker = {
+    terms: () => only.terms(),
+    line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
+    send: from => paying(from.key, from.press, () => only.send(from)),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
     discard: key => only.discard(key),
     unfinished: () => only.unfinished(),
-  } : only;
-  window?.by(asker);
+  };
+  front?.by(asker);
   return {
-    gives: { "mention.asker": asker, "mention.at": window?.list ?? shut, "mention.waiting": window?.panels ?? noPanels },
+    gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },
     operations: {
+      putAwayRequest(tx, { request, at }) {
+        if (!tx.get(putAway, request)) tx.create(putAway, { at }, { key: request });
+      },
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;
         if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");

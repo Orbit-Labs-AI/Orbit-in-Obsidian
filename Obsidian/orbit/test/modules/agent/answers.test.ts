@@ -41,7 +41,8 @@ test("without the right to write, the answer is kept with the reason, and one cl
   await assert.rejects(desk.place(sent, view.seen!), refused("unplaced"));
   assert.equal(desk.kept(sent)?.says?.en, "No right");
   desk.gate.may = () => ({ yes: true });
-  await desk.place(sent, view.seen!);
+  await assert.rejects(desk.place(sent, view.seen!), refused("moved"));
+  await desk.place(sent, (await desk.look(sent)).seen!);
   assert.deepEqual([desk.by(TEXT).length, desk.by(TEXT)[0]!.$.made.by?.agent?.id, desk.kept(sent)], [1, "alphaino", undefined]);
   await assert.rejects(desk.place(sent, view.seen!), refused("no-answer"));
 });

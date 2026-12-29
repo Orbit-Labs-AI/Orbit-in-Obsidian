@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
+import type { FieldsService } from "../../../src/contracts/editor.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
-import { lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { comparedOf, drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
+import { NOTE, NoteDesk } from "./note-desk.ts";
 
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
@@ -21,22 +24,70 @@ test("a passage that has changed is replaced only by a press on just the text th
 });
 
 test("the button names what will happen, also for an answer that is not finished", { tags: ["agent.answer-in-note"] }, () => {
-  const says = (more: object) => pressOf({ ...kept, ...more })?.label;
+  const says = (more: object, reviewed?: string) => pressOf({ ...kept, ...more }, reviewed)?.label;
   assert.deepEqual(says({ how: "reply", whole: false, was: null, now: null }), ["发送未完成的回复", "Post partial reply"]);
   assert.deepEqual(says({ how: "below" }), ["插入段落下方", "Insert below the paragraph"]);
   assert.deepEqual(says({ how: "below", was: null, now: "" }), ["加到笔记末尾", "Add at the end of the note"]);
   assert.deepEqual(says({ how: "below", was: null, now: "Nine pay." }), ["插入段落下方", "Insert below the paragraph"]);
+  assert.deepEqual(says({ whole: false }), ["用未完成的回答替换原文", "Replace the passage with partial answer"]);
+  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }), ["核对后用未完成的回答替换", "Review partial replacement"]);
+  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }, "2"), ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]);
+  assert.deepEqual(pressOf({ ...kept, was: "", now: "" }), { does: "place", seen: "1", label: ["替换原文", "Replace the passage"] });
+  assert.equal(pressOf({ ...kept, was: "Nine pay.", now: "" })?.does, "review");
+});
+
+test("only null means the place is unknown; an empty place still shows all of what will be written", { tags: ["agent.answer-in-note"] }, () => {
+  const proposal = "**reviewed** %% Ask Jo first. %%";
+  assert.equal(comparedOf({ how: "instead", now: null, text: proposal }), undefined);
+  assert.equal(comparedOf({ how: "below", now: "", text: proposal }), undefined);
+  assert.deepEqual(comparedOf({ how: "instead", now: "", text: proposal }), {
+    alike: "empty",
+    goes: null,
+    comes: [{ text: proposal, differs: false }],
+  });
+  assert.equal(comparedOf({ how: "instead", now: "Nine pay.", text: "Ten pay." })?.alike, "partly");
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
   for (const state of ["writing", "undoing"] as const) {
     const pending = lineOf("answered", { state });
-    assert.equal(pending.mark, "waiting");
-    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+    assert.equal(pending.mark, "running");
+    assert.deepEqual(pending.says, state === "writing" ? ["正在写入", "Being written"] : ["正在撤销", "Being taken back"]);
+    const doubtful = lineOf("failed", { state, why: "unclear" });
+    assert.equal(doubtful.mark, "failed");
+    assert.match(doubtful.says[0], /复制回答/);
+    assert.match(doubtful.says[1], /copy the answer/);
   }
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
+});
+
+test("an unconfirmed answer can be read and copied, but no press can alter it", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
+  await desk.go();
+  const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  let copied = "";
+  Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
+  const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.ok(el.textContent?.includes(TEXT), el.textContent ?? "empty");
+    assert.match(el.textContent!, /Check the original place/);
+    const buttons = [...el.querySelectorAll("button")];
+    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Copy the answer"]);
+    buttons[0]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(copied, TEXT);
+    assert.equal(desk.became(sent)?.state, "writing");
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
 });
 
 test("the line of an answer says in both languages how many newer replies it doesn't know", { tags: ["agent.progress"] }, () => {

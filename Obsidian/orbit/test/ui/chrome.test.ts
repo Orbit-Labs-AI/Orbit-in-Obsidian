@@ -42,6 +42,19 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
     } finally { await chrome.close(); }
   });
 
+  test("desktop pages report a hovering fine pointer while touch emulation switches to coarse hover: none", async () => {
+    const chrome = await openChrome();
+    try {
+      const screen = await chrome.page("about:blank");
+      await screen.size(1280, 900, false);
+      assert.deepEqual(await screen.run(() => ({ hover: matchMedia("(hover: hover)").matches, none: matchMedia("(hover: none)").matches, fine: matchMedia("(pointer: fine)").matches })), { hover: true, none: false, fine: true });
+      await screen.size(360, 740, true);
+      assert.deepEqual(await screen.run(() => ({ hover: matchMedia("(hover: hover)").matches, none: matchMedia("(hover: none)").matches, coarse: matchMedia("(pointer: coarse)").matches })), { hover: false, none: true, coarse: true });
+      await screen.size(1280, 900, false);
+      assert.deepEqual(await screen.run(() => ({ hover: matchMedia("(hover: hover)").matches, none: matchMedia("(hover: none)").matches, fine: matchMedia("(pointer: fine)").matches })), { hover: true, none: false, fine: true });
+    } finally { await chrome.close(); }
+  });
+
   test("every page gets the window that it opened itself", async () => {
     const chrome = await openChrome();
     try {
@@ -51,6 +64,21 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
     } finally { await chrome.close(); }
   });
 
+  test("a page that opens or closes leaves the focus of the others and what they compose alone", async () => {
+    const chrome = await openChrome();
+    try {
+      const page = await chrome.page("data:text/html,<input autofocus>");
+      await page.run(() => { const seen: string[] = []; Object.assign(window, { seen }); for (const kind of ["compositionend", "blur"]) addEventListener(kind, () => { seen.push(kind); }, true); document.querySelector("input")!.focus(); });
+      await page.compose("zhong");
+      const other = await chrome.page("about:blank");
+      await page.rest(100);
+      await other.close();
+      await page.rest(100);
+      assert.deepEqual(await page.run(() => (window as unknown as { seen: string[] }).seen), []);
+      await page.type("中");
+      assert.deepEqual(await page.run(() => [document.querySelector("input")!.value, ...(window as unknown as { seen: string[] }).seen]), ["中", "compositionend"]);
+    } finally { await chrome.close(); }
+  });
   test("a window that closes ends what waits for it", async () => {
     const chrome = await openChrome();
     try {

@@ -82,7 +82,9 @@ export class MemoryPages implements Pages {
   #join(path: string): boolean {
     const raw = this.files.get(path), panes = this.panes(path), base = this.#base.get(path)
     if (raw === undefined || !panes.length || raw === base) return true
-    const was = new FileText(base!).text, theirs = diffChanges(was, new FileText(raw).text), ours = diffChanges(was, panes[0]!.text)
+    const saved = new FileText(raw).text
+    if (saved === panes[0]!.text) { this.#base.set(path, raw); return true }
+    const was = new FileText(base!).text, theirs = diffChanges(was, saved), ours = diffChanges(was, panes[0]!.text)
     if (theirs.some(a => ours.some(b => !(a.to <= b.from || b.to <= a.from) || (a.from === a.to && b.from === b.to && a.from === b.from)))) return false
     const mine = ChangeSet.of(ours, was.length), joined = ChangeSet.of(theirs, was.length).map(mine).apply(panes[0]!.state.doc).toString()
     for (const pane of panes) this.#show(pane, joined)
@@ -135,7 +137,7 @@ export class MemoryPages implements Pages {
 
 export function notesOn(pages: MemoryPages, { guards = [], stop = new AbortController() }: { guards?: readonly Guard[]; stop?: AbortController } = {}) {
   return new Notes({
-    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), keyOf: () => null,
+    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!, keyOf: () => null,
     lost: "It has no home.", soon: (_, run) => queueMicrotask(run), mount: () => { throw new Error("There is no window here.") },
     intents: { get: key => pages.intents.get(key), async set(key, intent) { pages.meanwhile("kept", intent.path); await null; pages.intents.set(key, intent) } },
   })
