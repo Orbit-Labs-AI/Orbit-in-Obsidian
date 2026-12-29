@@ -147,6 +147,32 @@ test("a lost log piece is judged against the exact surviving records of its devi
   assert.equal(await b!.read(lost), null);
 });
 
+test("status subscribers see holds, and only a current choice can take or send the displayed bytes", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "note.txt": "base" }), kept: string[] = [], updates: number[] = [];
+  const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path, bytes) { kept.push(path + ":" + Buffer.from(bytes)); } } });
+  const b = await s.add("B");
+  const unsubscribe = a.carrier.watch(() => updates.push([...a.carrier.held()].length));
+  await Promise.all([a.now(), b.now()]);
+  await a.write("note.txt", "local");
+  await b.write("note.txt", "remote");
+  await b.now(); await a.now();
+  const pick = () => a.carrier.choices("note.txt")!;
+  const old = pick().version;
+  assert.deepEqual(pick().actions, ["send", "take"]);
+  assert.ok(updates.includes(1));
+  await a.write("note.txt", "newer");
+  assert.equal(await a.carrier.choose("note.txt", old, "take", t.signal), false);
+  await a.now();
+  assert.equal(await a.carrier.choose("note.txt", pick().version, "take", t.signal), true);
+  assert.deepEqual(kept, ["note.txt:newer"]);
+  assert.equal(await a.read("note.txt"), "remote");
+  await a.write("note.txt", "");
+  await a.now();
+  assert.equal(await a.carrier.choose("note.txt", pick().version, "send", t.signal), true);
+  assert.equal(await s.there("note.txt"), "");
+  unsubscribe();
+});
+
 test("a private folder stays here even if the guard says nothing about it", async t => {
   const { add, there } = await shared(t);
   const ann = await add("Ann", { guard: asked(() => undefined).guard });

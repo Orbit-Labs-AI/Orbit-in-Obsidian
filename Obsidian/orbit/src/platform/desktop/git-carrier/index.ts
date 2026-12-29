@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Guard } from "../../../contracts/guard.ts";
-import { heldReasons, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
+import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { Exchange, type Step } from "./exchange.ts";
@@ -32,6 +32,7 @@ export class GitCarrier implements Carrier, Transport {
   readonly most = most;
   readonly #is: GitCarrierOptions;
   #port: CarrierPort | undefined;
+  readonly #watchers = new Set<() => void>();
   #life: AbortSignal | undefined;
   #run: AbortController | undefined;
   #ended: Promise<void> = Promise.resolve();
@@ -95,7 +96,7 @@ export class GitCarrier implements Carrier, Transport {
       for (const tell of this.#waiters.splice(0)) tell();
       this.#run = undefined;
       this.#show(this.#says(new Trouble("off")));
-      this.#port?.proven();
+      this.#port?.proven?.();
       return;
     }
     this.#run = new AbortController();
@@ -124,11 +125,11 @@ export class GitCarrier implements Carrier, Transport {
     if (neverMoves(path)) return;
     if (folder) {
       this.#opened?.exchange.invalidate(path);
-      this.#port?.state(this.state);
+      this.#tell();
       return this.#arm(pauses.page, { all: true });
     }
     if (this.#opened) this.#opened.exchange.touch(path, byOrbit); else this.#touched.add(path);
-    this.#port?.state(this.state);
+    this.#tell();
     if (path.startsWith("Orbit/")) return this.nudge();
     const now = this.#is.clock.now();
     this.#first = Math.min(this.#first, now + pauses.pages);
@@ -159,6 +160,22 @@ export class GitCarrier implements Carrier, Transport {
   arrived(piece: Piece) { return this.#run && this.#opened?.exchange.arrived(piece) ? "yes" as const : "not-yet" as const; }
 
   place(path: string): FilePlace | null { return this.#run && this.#opened ? this.#opened.exchange.place(path) : { at: "here", why: null }; }
+
+  watch(told: () => void) { this.#watchers.add(told); return () => this.#watchers.delete(told); }
+
+  #tell() {
+    this.#port?.state?.(this.state);
+    for (const tell of this.#watchers) tell();
+  }
+
+  choices(path: string) { return this.#opened?.exchange.choices(path) ?? null; }
+
+  async choose(path: string, version: string, action: HeldAction, signal: AbortSignal) {
+    await this.#round;
+    signal.throwIfAborted();
+    const exchange = this.#opened?.exchange;
+    return !!this.#run && !!exchange && exchange.choose(path, version, action, () => this.now(signal));
+  }
 
   *held(): Generator<readonly [string, HeldWhy]> {
     if (this.#run && this.#opened) yield* this.#opened.exchange.held;
@@ -204,7 +221,7 @@ export class GitCarrier implements Carrier, Transport {
   async #once(ask: boolean, all: boolean, signal: AbortSignal): Promise<void> {
     const { clock } = this.#is;
     let unlock: (() => Promise<void>) | null = null, before: string | null = null;
-    this.#show({ ...this.#state, phase: "working", says: null });
+    this.#show({ ...this.#state, phase: "working", says: null, cause: null });
     try {
       await this.#alone();
       const { repo, exchange } = this.#opened ??= await this.#open(signal);
@@ -279,7 +296,8 @@ export class GitCarrier implements Carrier, Transport {
     const waiting = this.#opened?.exchange.waiting ?? 0;
     const at = (phase: CarrierState["phase"], says: Name | null): CarrierState => {
       const since = this.#state?.phase === phase && this.#state.since ? this.#state.since : new Date(this.#is.clock.now()).toISOString();
-      return { phase, waiting, since, says };
+      const kind = error instanceof Trouble || error instanceof GitError ? error.kind : null;
+      return { phase, waiting, since, says, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
@@ -288,8 +306,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   #show(now: CarrierState): void {
-    const old = this.#state;
     this.#state = now;
-    if (old.phase !== now.phase || old.waiting !== now.waiting || old.says?.en !== now.says?.en) this.#port?.state(now);
+    this.#tell();
   }
 }
