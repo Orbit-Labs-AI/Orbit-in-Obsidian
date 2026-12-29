@@ -143,7 +143,8 @@
   }
 
   .orbit-export-number:hover { background: var(--orbit-near); color: var(--orbit-ink); }
-  [data-close] .orbit-export-number { display: none; }
+  [data-close] .orbit-export-number,
+  .orbit-export-look[data-markdown]:empty::before { display: none; }
 
   /* A ring that is filled while the page goes into the file: seen once one has begun to choose. */
   .orbit-export-number::before {
@@ -201,8 +202,6 @@
   .orbit-export-sheet :is(th, td) { padding: 4px 8px; border: 1px solid color-mix(in srgb, currentcolor 25%, transparent); vertical-align: top; text-align: start; }
   .orbit-export-sheet img { max-inline-size: 100%; block-size: auto; }
   .orbit-export-sheet hr { block-size: 1px; margin-block: 1.4em; background: color-mix(in srgb, currentcolor 30%, transparent); }
-
-  .orbit-export-look[data-markdown]:empty::before { display: none; }
 
   .orbit-export-md {
     display: grid;
