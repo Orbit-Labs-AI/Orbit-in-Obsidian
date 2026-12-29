@@ -35,7 +35,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`decision`](decision.md) | Decisions | Keeps questions to decide with their options, outcome and reason, so that they can be looked up later. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 not stated |
 | [`delivery`](delivery.md) | Remote requests | Ask an agent on one device to answer a shared comment and see its receipts. | [`identity`](identity.md), [`store`](store.md), [`sync`](sync.md) | Optional | 7 all |
 | [`detail`](detail.md) | Details | Opens any item in one dialog, the same from everywhere. | [`editor`](editor.md) | Optional | 11 all, 2 different |
-| [`diagram`](diagram.md) | Diagrams | Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax. | [`component`](component.md) | Optional | 15 all, 4 different |
+| [`diagram`](diagram.md) | Diagrams | Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax. | [`component`](component.md) | Optional | 13 all, 4 different |
 | [`docmodel`](docmodel.md) | Document model | Reads notes as blocks and is the only one that writes into them, exactly where it was meant. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 13 all |
 | [`document`](document.md) | Notes and files | Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key. | [`docmodel`](docmodel.md), [`store`](store.md) | Always on | 10 not stated |
 | [`editor`](editor.md) | Editor | Provides one rich text field and device-local drafts for notes, dialogs, comments, tasks, and chats. | [`component`](component.md), [`docmodel`](docmodel.md) | Always on | 8 all, 2 different |
@@ -43,7 +43,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | `events` | Event stream | Tells every reader what has been committed, in the order of each device, and lets a reader go on from its last position. | [`runtime`](runtime.md) | — | 2 all |
 | [`export`](export.md) | Export | Turns a note into good-looking PDF, Word and Markdown, with live parts frozen. | [`component`](component.md), [`docmodel`](docmodel.md) | Always on | 3 all, 14 different |
 | `flow` | Flows and automation | Runs work through fixed steps and approvals, and rules of the kind: when this happens, do that. | [`decision`](decision.md), [`task`](task.md) | — | — |
-| [`forge`](forge.md) | GitHub | Read project issues and pull requests, link them to tasks, and publish notes to GitHub. | [`document`](document.md), [`project`](project.md), [`task`](task.md) | Optional | 34 all, 4 different |
+| [`forge`](forge.md) | GitHub | Read project issues and pull requests, link them to tasks, and publish notes to GitHub. | [`auth`](auth.md), [`document`](document.md), [`identity`](identity.md), [`project`](project.md), [`task`](task.md) | Optional | 34 all, 4 different |
 | [`genui`](genui.md) | Interactive blocks | Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them. | [`component`](component.md), [`ops`](ops.md), [`ui`](ui.md) | Optional | 9 all |
 | [`git`](git.md) | Git | Uses Git to sync or to keep a separate backup and shows saved states and worktrees. | [`guard`](guard.md), `host`, [`sync`](sync.md) | Optional | 27 different |
 | [`graph`](graph.md) | Relations | Knows what belongs to what and what waits for what, and draws it from beginning to end. | [`board`](board.md), [`detail`](detail.md), [`task`](task.md) | Optional | 13 all, 2 different |
@@ -60,11 +60,11 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`logs`](logs.md) | Logs and state | Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents. | `events`, [`store`](store.md) | Optional | 5 all, 1 different |
 | [`memory`](memory.md) | Memory | Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask. | [`detail`](detail.md) | Optional | 15 all |
 | [`mention`](mention.md) | Mention | Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents. | [`docmodel`](docmodel.md), [`identity`](identity.md) | Optional | 16 all, 1 different |
-| [`message`](message.md) | Message board | Holds topics and messages between people and agents, each seen by whom it concerns. | [`identity`](identity.md), [`store`](store.md) | — | 20 not stated |
+| [`message`](message.md) | Message board | What you and your agents write to each other. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md), [`inbox`](inbox.md) | Optional | 21 all |
 | [`metrics`](metrics.md) | Statistics | Counts writing, tasks, comments, decisions and reviews, each number with its definition. | `events`, [`store`](store.md), [`ui`](ui.md) | Optional | 37 all, 3 different |
 | [`model`](model.md) | Models | Says which model is used, through which account and within which limits. | [`auth`](auth.md), `host` | Optional | 8 all, 2 different |
 | [`notify`](notify.md) | Notifications | Tells you with a banner of the system what waits for you while you aren’t looking at Obsidian, and each thing only once. | `events`, [`inbox`](inbox.md) | Optional | 14 all, 6 different |
-| [`obsidian-sync`](obsidian-sync.md) | Obsidian Sync | Shows Obsidian Sync status and limits on this device. | `host`, [`sync`](sync.md) | Optional | 4 not stated |
+| [`obsidian-sync`](obsidian-sync.md) | Obsidian Sync | Shows Obsidian Sync status and limits on this device. | `host`, [`sync`](sync.md) | Optional; Personal space | 4 not stated |
 | [`ops`](ops.md) | Operations | Declares every operation once and checks, runs and records each call, whoever makes it. | [`runtime`](runtime.md) | — | 9 not stated |
 | [`project`](project.md) | Projects | Tasks and notes of one goal. | [`identity`](identity.md), [`store`](store.md) | Optional | 11 all, 1 different |
 | [`property`](property.md) | Properties | Reads, writes and tidies the properties at the head of a note after the workspace's own scheme. | [`document`](document.md), [`identity`](identity.md) | Optional | 12 not stated |
