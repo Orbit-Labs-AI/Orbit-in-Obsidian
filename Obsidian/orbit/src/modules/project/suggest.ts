@@ -16,7 +16,7 @@ function repositories(text: string) {
   try { data = JSON.parse(text); }
   catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    throw new Refusal("invalid", { zh: "无法读取 Tools/workspace.json，请检查文件格式。", en: "Check the JSON in Tools/workspace.json." });
+    throw new Refusal("invalid", { zh: `无法读取 ${workspace}，请检查文件格式。`, en: `Check the JSON in ${workspace}.` });
   }
   const index = new Map<string, Set<string>>();
   if (!plain(data) || typeof data.organization !== "string") return index;

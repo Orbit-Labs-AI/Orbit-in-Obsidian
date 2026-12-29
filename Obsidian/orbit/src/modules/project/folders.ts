@@ -48,7 +48,7 @@ export function bindings(context: Context) {
   const register = watchPoint(context, fileRegister);
   let cache: { scope: string; homes: Homes } | undefined;
   const forget = () => { cache = undefined; };
-  context.rights(forget);
+  context.defer(context.rights(forget));
   const exists = (path: string) => path === "" || vault?.get(path)?.folder === true;
   const forbidden = (path: string, look: Look) => whyNoProject(path, context.workspace.kind)
     ?? (path && register.now?.privacy(path + "/index.md", look) === "private" && context.workspace.kind === "team" ? "private" : null);
@@ -141,7 +141,7 @@ export function bindings(context: Context) {
     await register.ready;
     if (!context.signal.aborted) reconcile(register.now?.startupMoves?.(context) ?? []);
   });
-  context.live(projects, {}, rows => {
+  context.defer(context.live(projects, {}, rows => {
     forget();
     if (!vault || !localRights(context, context.by).maintains) return;
     const moved = new Map<string, string>();
@@ -161,6 +161,6 @@ export function bindings(context: Context) {
         at = path.lastIndexOf("/", at - 1);
       }
     }
-  });
+  }));
   return { home, additions, connect, move, exists, forbidden, register };
 }

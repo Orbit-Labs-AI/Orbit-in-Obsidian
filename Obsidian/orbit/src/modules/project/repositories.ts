@@ -12,7 +12,8 @@ const words = {
   invalid: ["请填写 owner/name 或 GitHub 仓库地址。", "Enter owner/name or a GitHub repository URL."],
   duplicate: ["项目已有这个仓库。", "This repository is already in the project."],
   options: ["发布分支和文件夹", "Branch and publishing folder"], defaultBranch: ["留空使用默认分支", "Leave blank for the default branch"],
-  defaultFolder: ["留空时按页面语言自动使用 docs/human/zh-CN/ 或 docs/human/en-US/。", "Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."],
+  defaultFolder: fill(["留空时按页面语言自动使用 {chinese} 或 {english}。", "Leave blank to use {chinese} or {english} automatically by page language."],
+    { chinese: "docs/human/zh-CN/", english: "docs/human/en-US/" }),
   branch: ["{repo} 的发布分支", "Branch for {repo}"], target: ["{repo} 的发布文件夹", "Publishing folder for {repo}"],
 } satisfies Record<string, Words>;
 
