@@ -59,15 +59,17 @@ test("the run stops with its signal or module, even after an operation began loo
     let looked = false;
     hang.look = () => { looked = true; return pending.promise; };
     try {
-      const write = run.call(fetchTitle, { id }, { expect: me.get(notes, id)!.$.revision });
+      const write = run.call(fetchTitle, { id }, { key: "fetch", expect: me.get(notes, id)!.$.revision });
       const denied = assert.rejects(Promise.resolve(write), over);
       await world.run(world.now + 30);
       assert.ok(looked);
+      assert.equal((await run.became(fetchTitle, "fetch")).is, "uncertain");
       if (closing === "signal") stop.abort();
       else await world.finish(me.call(switchModule, { module: "agent", on: false, for: "person" }, { press: orbit.press() }));
       pending.resolve("too late");
       await world.finish(denied);
       assert.ok(run.signal.aborted);
+      assert.equal(entry.drew(run), true);
       assert.equal(run.may(add).yes, false);
       await assert.rejects(world.finish(run.call(add, { title: "late" })), over);
       await assert.rejects(world.finish(run.became(add, "key")), over);
@@ -211,7 +213,12 @@ test("private reads restrict the whole run, including children, receipts, direct
   const row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
   assert.equal(me.get(notes, id)?.$.private, true);
+  assert.equal(entry.drew(me), true);
+  assert.equal(entry.drew({ ...run }), true);
+  assert.equal(entry.drew(run), false);
   assert.equal((await world.finish(open(run).call(inspect, { id }))).out, "private");
+  assert.equal(entry.drew(run), true);
+  assert.equal(entry.drew(open(me)), false);
   const denied = { code: "private" };
   const write = (who: kernel.Caller) => world.finish(who.call(add, { title: "copy" }));
   await assert.rejects(write(run), denied);

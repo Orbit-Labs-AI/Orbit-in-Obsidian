@@ -138,7 +138,7 @@ export class Gate {
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
-  readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
+  readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
   constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller) => Promise<void>) {
@@ -441,6 +441,7 @@ export class Gate {
     await this.#store.indexAnswers();
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (caller.run?.signal.aborted) throw new Refusal("over", "the run is over");
+    if (this.#running.get(key)?.operation === operation) return { is: "uncertain" };
     if (device && await this.#access(caller, operation, device)) return { is: "done", out: device.out as O, act: null };
     const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, key) : undefined;
     if (local && local.op === operation.id && (!local.answer || !had?.act)) return { is: "uncertain" };
@@ -515,7 +516,7 @@ export class Gate {
     if (had) return replay({ out: had.out as O, act: had.act });
     const done = this.#run<O>(found.home, operation, input, caller, options, call, key, sum, pressed);
     if (options.dry) return done;
-    this.#running.set(key, { sum, done, run: caller.run });
+    this.#running.set(key, { operation, sum, done, run: caller.run });
     try { return await done; } finally { this.#running.delete(key); }
   }
 

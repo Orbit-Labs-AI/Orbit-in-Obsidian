@@ -22,6 +22,7 @@ export interface Speaker {
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
 export interface AgentEntry {
+  drew(run: Speaker): boolean;
   open(run: {
     readonly agent: NonNullable<By["agent"]>;
     readonly from: Speaker;
@@ -667,6 +668,10 @@ export class Orbit {
         living();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
+          drew: speaker => {
+            const caller = this.#callers.get(speaker);
+            return !caller?.run || caller.signal.aborted || caller.run.signal.aborted || caller.run.reads.signal.aborted;
+          },
           open: ({ agent, from, signal: until, bounds }) => {
             if (!from || signal.aborted || until.aborted) throw new Refusal("over", "the run is over");
             const parent = source(from);
