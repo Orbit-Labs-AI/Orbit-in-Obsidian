@@ -222,6 +222,46 @@ No output.
 }
 ```
 
+### Drop a passage (`anchor.remove`)
+
+Called by core when undo takes back a passage created in the same act; the record stays in the log.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `anchor.find` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `anchor` | `key(anchor)` | Yes | Which passage |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `anchor` | `key(anchor)` | Yes | Which passage |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `private` | The passage was not saved because the note’s sharing scope could not be verified. |
+| `stale` | The note has changed; read it again |
+| `unproven` | This place is no longer certain; choose again |
+
+#### Example
+
+```json
+{
+  "input": {
+    "anchor": "anchor:k7m2q9xd4p"
+  }
+}
+```
+
 ### Remember places found on this device (`anchor.set-seen`)
 
 Called automatically by Orbit; stays on this device.
