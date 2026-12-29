@@ -37,6 +37,7 @@
 @import "./parts/confirm/confirm.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/list/list.css";
+@import "./parts/step-rows/step-rows.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
 @import "./parts/property-list/property-list.css";
