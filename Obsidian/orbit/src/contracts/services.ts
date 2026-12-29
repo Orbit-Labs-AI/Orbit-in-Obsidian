@@ -103,6 +103,7 @@ export interface ProcessHandle {
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }
