@@ -36,12 +36,11 @@ export function formatLine(line: Line | undefined, language: "zh" | "en"): strin
 }
 
 export function sharedEye<T extends Look>(eye: T): T {
+  const may = "may" in eye && typeof eye.may === "function" ? eye.may : undefined;
   return Object.create(eye, {
     readPrivate: { value: () => false },
     nameOf: { value: (key: string) => eye.nameOf(key) },
-    ...("may" in eye && typeof (eye as { may?: unknown }).may === "function"
-      ? { may: { value: (...args: unknown[]) => (eye as unknown as { may(...a: unknown[]): unknown }).may(...args) } }
-      : {}),
+    ...(may ? { may: { value: (...args: unknown[]) => Reflect.apply(may, eye, args) } } : {}),
     get: {
       value: (of: Parameters<Look["get"]>[0], key: Parameters<Look["get"]>[1]) => {
         const rec = eye.get(of, key);
