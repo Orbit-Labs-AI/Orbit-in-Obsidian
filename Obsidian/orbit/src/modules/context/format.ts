@@ -56,7 +56,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
       if (last) current.push(digest(last.$.revision));
     }
     return {
-      current, key: thread.thread, on: thread.on, anchored: !!thread.anchor, resolved: !!thread.resolved,
+      current, key: thread.thread, on: thread.on, anchored: thread.anchors.length > 0, resolved: !!thread.resolved,
       private: thread.$.private, lines: rows.map(line),
       revision: revised(thread, rows),
     };

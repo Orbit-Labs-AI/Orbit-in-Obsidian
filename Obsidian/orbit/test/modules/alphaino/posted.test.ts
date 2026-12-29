@@ -1,7 +1,7 @@
 import { deepStrictEqual, doesNotMatch, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN } from "../../../src/contracts/agent.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
 import { TRIGGER, noWish, type Sending } from "../../../src/contracts/mention.ts";
 import { contract, implement, type Key } from "../../../src/kernel/index.ts";
@@ -33,7 +33,7 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
     if (++looks === 2) switch (meanwhile) {
       case "a reply in the same thread": await me.call(replyTo, { thread: thread!, text: "LATE" }); break;
       case "a reply in another thread": await me.call(replyTo, { thread: other, text: "LATE" }); break;
-      case "the question deleted": await me.call(deleteComment, { comment: SOURCE }, { expect: me.get(comments, SOURCE)!.$.revision }); break;
+      case "the question deleted": await me.call(deleteComment, { comment: SOURCE }, { expect: [me.get(comments, SOURCE)!.$.revision, me.get(threads, me.get(comments, SOURCE)!.thread!)!.$.revision] }); break;
       case "the right to read withdrawn": denies = true;
     }
     return terms(...input);

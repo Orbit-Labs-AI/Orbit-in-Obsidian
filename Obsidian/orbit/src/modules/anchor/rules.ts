@@ -102,7 +102,7 @@ export function pick(source: MarkdownTree, { at, since, span }: Selection): Stor
     : null;
 }
 
-const readEvidence = (one: StoredEvidence): EngineEvidence => ({ ...one, around: one.around ?? null, span: one.span ?? null });
+export const readEvidence = (one: StoredEvidence): EngineEvidence => ({ ...one, around: one.around ?? null, span: one.span ?? null });
 export const toEngineStep = (one: StoredStep | null | undefined): EngineStep | null =>
   one ? { ...one, around: one.around ?? null, span: one.span ?? null } : null;
 const readOld = (one: OldPassage): engine.Old => ({ ...one, to: one.from + one.length });

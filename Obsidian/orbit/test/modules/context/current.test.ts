@@ -1,6 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { createComment, deleteComment, comments, replyTo } from "../../../src/contracts/comment.ts";
+import { createComment, deleteComment, comments, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier } from "../../../src/contracts/context.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
@@ -37,7 +37,7 @@ type Packed = Awaited<ReturnType<typeof packed>>;
 const textOf = ({ sources }: ContextPacket): string => sources.map(({ text }) => text).join("\n");
 
 const changes: Record<string, (at: Packed) => unknown> = {
-  "a line is deleted": ({ lab, me, comment }) => lab.soon(me.call(deleteComment, { comment }, { expect: me.get(comments, comment)!.$.revision })),
+  "a line is deleted": ({ lab, me, comment }) => lab.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, me.get(comments, comment)!.thread!)!.$.revision] })),
   "the note is typed into": ({ pane }) => pane.type({ from: 0, to: 0, insert: "Now. " }),
   "the note is closed and changed by another device": ({ lab, pane }) => { lab.notes.close(pane); lab.notes.files.set(NOTE, "# Harbour, rewritten elsewhere\n"); },
   "the task gets another name": ({ lab, me, task }) => lab.soon(me.call(updateTask, { tasks: [task], set: { title: "Paint the pier" } }, { expect: me.get(tasks, task)!.$.revision })),
@@ -71,7 +71,7 @@ test("what changes while a packet is composed is read again, so that all of it s
   const work = at.code.pack(me, at.ask, 60_000);
   try {
     await lab.until("the note is read", () => lab.notes.origins.length > turns);
-    await lab.soon(me.call(deleteComment, { comment }, { expect: me.get(comments, comment)!.$.revision }), 50);
+    await lab.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, me.get(comments, comment)!.thread!)!.$.revision] }), 50);
     pane.type({ from: pane.text.indexOf(REST), to: pane.text.indexOf(REST) + REST.length, insert: "Now it is typed." });
   } finally { pane.composing = false; }
   let packet!: ContextPacket;
