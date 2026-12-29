@@ -324,6 +324,7 @@ const IdentityPage = component(
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
             h(Button, { label: W.remove, onPress: removing(row) }),
           )),
+          h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
             SettingItemRow,
             { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },

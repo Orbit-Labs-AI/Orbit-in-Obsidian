@@ -128,6 +128,10 @@ export const W = {
   statusNew: ["这台设备算作新设备，请看一下", "This device counts as new: take a look"],
   statusWaitingOne: ["“{device}”是你的吗？", "Is {device} yours?"],
   statusWaitingMany: ["{n} 台设备等待确认", "{n} devices waiting"],
+  diagnosticsName: ["本机诊断", "Local diagnostics"],
+  diagnosticsReady: ["核对码 {code}，{devices}，{agents}", "Code {code}, {devices}, {agents}"],
+  diagnosticsPaused: ["已暂停接受其他设备，{devices}，{agents}", "Paused for other devices, {devices}, {agents}"],
+  diagnosticsUnsigned: ["暂不能核对其他设备，{devices}，{agents}", "Verification unavailable here, {devices}, {agents}"],
   personalWorkspace: [
     "这个仓库是个人空间，供你和你的 Agent 使用，Orbit 只显示一个人用得到的功能。空间类型根据仓库中的文件自动识别，无需设置。",
     "This vault is a personal workspace for you and your agents, so Orbit shows only features for one person. It recognizes the kind of workspace from the files in the vault; there is nothing to set.",
