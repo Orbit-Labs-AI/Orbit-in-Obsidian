@@ -37,21 +37,10 @@ const visibleBar = (win: Win, bar: Element) => {
 const FOLDS = { words: 1, search: 2, tools: 3, act: 4, seek: 5 } as const;
 /** And in the second one: the signs of the views, the counts that are not chosen, the words of the views, the views. */
 const TURNS = { signs: 1, counts: 2, names: 3, views: 4 } as const;
-class Searches {
-  readonly #byTop = new WeakMap<Element, () => void>();
-
-  keep(top: Element, seek: () => void): void {
-    this.#byTop.set(top, seek);
-  }
-
-  open(within: Element): void {
-    const at = within.querySelector(".orbit-page-top");
-    if (at) this.#byTop.get(at)?.();
-  }
-}
-const searches = new Searches();
+const searches = new WeakMap<Element, () => void>();
 export function find(within: Element) {
-  searches.open(within);
+  const at = within.querySelector(".orbit-page-top");
+  if (at) searches.get(at)?.();
 }
 
 export const Page = component({
@@ -235,7 +224,7 @@ export const Page = component({
     if (!ui.props.peek().find) top.current?.removeAttribute("data-finding");
     if (watched || !top.current || !title.current) return;
     watched = true;
-    searches.keep(top.current, seek);
+    searches.set(top.current, seek);
     ui.life.on(top.current.parentElement!, "keydown", event => {
       if (!ui.props.peek().find || event.key !== "/" || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       if ((event.target as Element).closest("input, textarea, [contenteditable='true']")) return;
