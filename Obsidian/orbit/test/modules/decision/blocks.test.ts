@@ -92,7 +92,8 @@ async function settle(world: Clock, flushFrames: () => void, rounds = 6): Promis
 async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", notes: Record<string, string> = {}) {
   const world = new Clock(88);
   const ui = domHost(lang);
-  const pages = new MemoryPages(notes);
+  const pages = new MemoryPages();
+  for (const [k, v] of Object.entries(notes)) pages.files.set(k, v);
   const agent = hands();
   let runningOrbit: Awaited<ReturnType<Desk["open"]>> | null = null;
 
@@ -101,6 +102,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
     note: preactSignal(null),
     notes: {
       text: async path => pages.files.get(path) ?? null,
+      picked: () => null,
       show: async () => {},
     },
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,
@@ -179,7 +181,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
       input: undefined,
       host: ui.host,
       signal: ending.signal,
-      density: "inline",
       stands,
       pressed: () => undefined,
       title() {},

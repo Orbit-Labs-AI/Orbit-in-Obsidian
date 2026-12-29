@@ -121,22 +121,22 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
     const votePress = (optionId: string): Act | undefined => {
       if (inlineVote && poll) {
         if (!poll.several) {
-          if (mine.includes(optionId)) return { does: withdraw.id, with: { decision: id, wording }, expect: [revision] };
-          return { does: vote.id, with: { decision: id, wording, options: [optionId] }, expect: [revision] };
+          if (mine.includes(optionId)) return { does: withdraw.id, with: { decision: id, wording }, expect: revision };
+          return { does: vote.id, with: { decision: id, wording, options: [optionId] }, expect: revision };
         }
         if (mine.includes(optionId)) {
           const rest = mine.filter(one => one !== optionId);
           return rest.length
-            ? { does: vote.id, with: { decision: id, wording, options: rest }, expect: [revision] }
-            : { does: withdraw.id, with: { decision: id, wording }, expect: [revision] };
+            ? { does: vote.id, with: { decision: id, wording, options: rest }, expect: revision }
+            : { does: withdraw.id, with: { decision: id, wording }, expect: revision };
         }
-        return { does: vote.id, with: { decision: id, wording, options: [...mine, optionId] }, expect: [revision] };
+        return { does: vote.id, with: { decision: id, wording, options: [...mine, optionId] }, expect: revision };
       }
       if (inlineTie && tiedSet?.has(optionId)) {
-        return { does: conclude.id, with: { decision: id, wording, review: revision, outcome: [optionId] }, expect: [revision] };
+        return { does: conclude.id, with: { decision: id, wording, review: revision, outcome: [optionId] }, expect: revision };
       }
       if (inlineSolo) {
-        return { does: conclude.id, with: { decision: id, wording, outcome: [optionId] }, expect: [revision] };
+        return { does: conclude.id, with: { decision: id, wording, outcome: [optionId] }, expect: revision };
       }
       return undefined;
     };
@@ -165,8 +165,8 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
     ownTexts.forEach((ownText, index) => {
       const voters = poll ? ballots.filter(b => b.words === ownText).map(b => voterName(b.voter)) : [];
       const out = tiedSet ? !(tiedSet.has("other") && poll?.other === ownText) : false;
-      const act = inlineTie && !out
-        ? { does: conclude.id, with: { decision: id, wording, review: revision, words: ownText }, expect: [revision] }
+      const act: Act | undefined = inlineTie && !out
+        ? { does: conclude.id, with: { decision: id, wording, review: revision, words: ownText }, expect: revision }
         : undefined;
       options.push({
         id: `own:${index}`,
@@ -229,7 +229,7 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
       options,
       state,
       facts,
-      ...(inlineVote && myBallot ? { withdraw: { does: withdraw.id, with: { decision: id, wording }, expect: [revision] }, ...(restoreBallot ? { withdrawUndo: restoreBallot } : {}) } : {}),
+      ...(inlineVote && myBallot ? { withdraw: { does: withdraw.id, with: { decision: id, wording }, expect: revision }, ...(restoreBallot ? { withdrawUndo: restoreBallot } : {}) } : {}),
       open: { act: { does: openItem.id, with: { item: id } }, label: openLabel, first: openFirst },
     };
     return { title: "", says: `${question} ${state.text}`, parts: [part], alive: true };
@@ -246,7 +246,7 @@ const TEAM_STATUS_OPTIONS = [
 const ALONE_STATUS_OPTIONS = TEAM_STATUS_OPTIONS.filter(opt => opt.id !== "draft");
 
 function expandedStates(filter: Filter | undefined, team: boolean): readonly DecisionState[] | undefined {
-  if (!filter || !("in" in filter)) return undefined;
+  if (!filter || !("in" in filter) || !Array.isArray(filter.in)) return undefined;
   const out = new Set<DecisionState>();
   for (const id of filter.in) {
     if (id === "draft" && team) out.add("draft");

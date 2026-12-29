@@ -1,6 +1,6 @@
 import type { Act, BlockFrame, VotePart } from "../../../contracts/component.ts";
 import { now, say, sentence as joinSentences } from "../../../shared/block/say.ts";
-import { ActionRow, Answers, Button, counted, h, Native, state, type Answer, type Child, type From, type Words } from "../../../ui/index.ts";
+import { ActionRow, Answers, Button, counted, h, Native, state, type Answer, type Child, type From, type Life, type Words } from "../../../ui/index.ts";
 import type { OutcomeHandler } from "./button.ts";
 
 const pair = (text: string): Words => [text, text];
@@ -77,7 +77,7 @@ export function drawVote(
         ? (undoAct
           ? (undoEvent: unknown) => {
             const current = slot.frame;
-            const nextAct = slot.revision ? { ...undoAct, expect: [slot.revision] } : undoAct;
+            const nextAct: Act = slot.revision ? { ...undoAct, expect: slot.revision } : undoAct;
             return current.run(current.ready(nextAct), undoEvent as Event);
           }
           : outcome.undo)
@@ -114,8 +114,17 @@ export function drawVote(
   const chosen = part.options.filter(opt => opt.mine).map(opt => opt.id);
   const headNode = h(Native, {
     key: `vote-head:${placeKey}:${part.question}:${part.state.id}:${stateText}`,
-    mount(root: HTMLElement) {
+    mount(root: HTMLElement, life: Life) {
       const doc = root.ownerDocument;
+      const container = root.closest<HTMLElement>(".orbit-root");
+      if (container) {
+        container.classList.add("orbit-block-vote");
+        container.dataset["state"] = part.state.id;
+        life.own(() => {
+          container.classList.remove("orbit-block-vote");
+          delete container.dataset["state"];
+        });
+      }
       const head = doc.createElement("div");
       head.className = "orbit orbit-block-vote-head";
       const q = doc.createElement("p");
@@ -185,9 +194,5 @@ export function drawVote(
     ? h(ActionRow, { key: `vote-actions:${placeKey}`, label: pair(say(here, "Decision actions", "决策操作")) }, actions)
     : null;
 
-  return h("div", {
-    key: `vote:${placeKey}`,
-    class: "orbit orbit-block-vote",
-    "data-state": part.state.id,
-  }, headNode, answersNode, factsNode, actionsNode);
+  return [headNode, answersNode, factsNode, actionsNode];
 }
