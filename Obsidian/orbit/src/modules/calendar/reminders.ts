@@ -1,0 +1,47 @@
+import { readReminders, sorts, type ReaderKey, type Reminding } from "../../contracts/calendar.ts";
+import { digest, Refusal, type Day, type Eye, type Tx } from "../../kernel/index.ts";
+import { addDays } from "../../shared/day.ts";
+import { SOON, stageOf } from "../../shared/due.ts";
+import type { Dates } from "./dates.ts";
+
+const reader = (person: string): ReaderKey => `reader:${digest(person)}`;
+const kind = (one: Reminding) => one.sort === "again" ? "again" : one.stage;
+
+export function totals(rows: readonly Reminding[]) {
+  const counts = { overdue: 0, today: 0, soon: 0, again: 0 };
+  for (const one of rows) counts[kind(one)]++;
+  return counts;
+}
+
+export async function reminders(dates: Dates, look: Eye, day = dates.today) {
+  const seen = look.get(readReminders, reader(look.by.person))?.read;
+  const { entries, missing } = await dates.read(look, { from: day, to: addDays(day, SOON) as Day, mine: true }, day);
+  const reminders: Reminding[] = [];
+  let unread = 0;
+  for (const one of entries) {
+    if (!one.day || !sorts[one.sort].reminds) continue;
+    const stage = stageOf(one.day, day);
+    if (!stage) continue;
+    const reminder = digest(JSON.stringify([day, one.item, one.sort, one.day, stage]));
+    const read = seen?.[reminder] === day;
+    if (!read) unread++;
+    reminders.push({ ...one, reminder, stage, read });
+  }
+  return { day, reminders, counts: totals(reminders), unread, missing };
+}
+
+export function acknowledge(tx: Tx, day: Day, reminders: readonly string[]) {
+  const person = tx.by.person, key = reader(person), kept = tx.get(readReminders, key);
+  if (!reminders.length) return;
+  const read: Record<string, Day> = {};
+  for (const name of reminders) {
+    if (!/^[a-z0-9]{20}$/.test(name)) throw new Refusal("invalid", { zh: "请使用提醒的编号。", en: "Use a reminder key." });
+    if (kept?.read[name] !== day) read[name] = day;
+  }
+  if (!kept) tx.create(readReminders, { person, read }, { key });
+  else {
+    const patch: Record<string, Day | null> = read;
+    for (const [name, when] of Object.entries(kept.read)) if (when < day && !read[name]) patch[name] = null;
+    if (Object.keys(patch).length) tx.change(readReminders, key, { read: patch });
+  }
+}

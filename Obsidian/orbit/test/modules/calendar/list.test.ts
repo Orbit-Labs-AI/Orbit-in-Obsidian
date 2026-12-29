@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dated, listDated, type Listed } from "../../../src/contracts/calendar.ts";
+import { dated, listDated, listReminders, markRead, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import type { Act } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
@@ -94,4 +94,33 @@ test("in a team a task is up to whoever has it, and to who accepts it as long as
   await task("Given to me", { due: on(1), assignees: [{ to: "person", person: "gh-alice" }] });
   assert.deepEqual((await week()).entries.map(one => [one.title, one.mine]), [["Given to Bob", false], ["Given to me", true], ["Mine alone", true]]);
   assert.deepEqual((await week({ mine: true })).entries.length, 2);
+});
+
+test("my reminder list starts three days before the due date, keeps overdue dates first, and skips starts and other people's tasks", { tags: ["calendar.due"] }, async () => {
+  const { call, task, on } = await desk(new Member(new World(13), [...taskModules, calendar], "gh-alice"));
+  await task("Later", { start: on(0), due: on(4) });
+  await task("Soon", { due: on(3) });
+  await task("Today", { due: on(0) });
+  await task("Late", { due: on(-9) });
+  await task("Bob", { due: on(0), assignees: [{ to: "person", person: "gh-bob" }] });
+  const { reminders, counts, unread } = await call(listReminders, {});
+  assert.deepEqual(reminders.map(r => [r.title, r.stage]), [["Late", "overdue"], ["Today", "today"], ["Soon", "soon"]]);
+  assert.deepEqual(counts, { overdue: 1, today: 1, soon: 1, again: 0 });
+  assert.equal(unread, 3);
+});
+
+test("reading survives a restart but does not hide a changed date today or an overdue item tomorrow", { tags: ["calendar.acknowledge", "calendar.returns"] }, async () => {
+  const device = new Device(new World(14), [...taskModules, calendar]);
+  const { task, call, on } = await desk(device);
+  const key = await task("Deliver", { due: on(-9) });
+  const first = (await call(listReminders, {})).reminders[0]!;
+  await call(markRead, { reminders: [first.reminder] });
+  await device.close();
+  const again = await desk(device);
+  assert.equal((await again.call(listReminders, {})).unread, 0);
+  assert.equal((await again.call(listReminders, { day: on(1) })).unread, 1);
+  await again.call(updateTask, { tasks: [key], set: { due: on(-1) } });
+  const moved = (await again.call(listReminders, {})).reminders[0]!;
+  assert.notEqual(moved.reminder, first.reminder);
+  assert.equal(moved.read, false);
 });

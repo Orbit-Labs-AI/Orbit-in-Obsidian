@@ -4,7 +4,7 @@ import {
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Mark } from "./detail.ts";
 
-export const limits = { entries: 10_000, undated: 200, days: 400, title: 300, read: 1_000 } as const;
+export const limits = { entries: 10_000, undated: 200, days: 400, title: 300, read: 10_000 } as const;
 
 /** What a date means for the thing that has it. `reminds`: a person is told of it from three days before. */
 export const sorts = {
@@ -181,7 +181,7 @@ export const toBuild = {
 
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
-  operations: { listDated }, points: [dated],
+  operations: { listDated, listReminders, markRead }, collections: [readReminders], points: [dated],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",
