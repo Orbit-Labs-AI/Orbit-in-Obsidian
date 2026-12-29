@@ -99,7 +99,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const provided = context.has(thisDevice) ? context.use(thisDevice) : null;
     const host: IdentityHost = provided ?? unsignedHost(context.device);
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
-    const language: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
+    const language = () => context.has(screens) ? context.use(screens).host.language.peek()
+      : context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en";
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
     const team = context.workspace.kind === "team";
     const supplied = options.first?.called ?? provided?.called ?? seed?.called ?? "";
@@ -107,7 +108,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const suppliedName = options.first?.name || provided?.name || seed?.name || "";
     const generatedName = !suppliedName;
     const first: FirstCard = {
-      name: suppliedName || defaultDeviceName(form, language),
+      name: suppliedName || defaultDeviceName(form, language()),
       form,
       called: suggested ? "" : supplied,
     };
@@ -185,7 +186,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           next = { ...next, self: true };
         }
         if (next.autoName === true && next.card) {
-          const localized = defaultDeviceName(next.card.form, language);
+          const localized = defaultDeviceName(next.card.form, language());
           if (next.card.name !== localized) next = { ...next, card: { ...next.card, name: localized } };
         }
         if (next !== own) list.set(me.key, next);
@@ -230,7 +231,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
     const myself = () => roster.list().find(member => member.me);
     const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
-    const claiming = (name: string) => fill(memberWords.claiming, { name })[language === "zh" ? 0 : 1];
+    const claiming = (name: string) => fill(memberWords.claiming, { name })[language() === "zh" ? 0 : 1];
     const refresh = () => context.work.once("hear", "soon", async turn => {
         const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
@@ -290,7 +291,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           code: host.key ? rules.codeOf(host.key) : null,
           person: me.person,
           called: own.card!.called,
-          name: own.autoName === true ? defaultDeviceName(own.card!.form, language) : own.card!.name,
+          name: own.autoName === true ? defaultDeviceName(own.card!.form, language()) : own.card!.name,
           agents: rules.agentsOf(own),
           stoppedBy: stoppedKeys.map(one => {
             const name = (list.get(one) ?? claims.get(one))?.card?.name ?? "";
@@ -304,7 +305,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key),
       byline: wrote => {
-        const line = rules.byline(now(), me, first, wrote, claimOf, language);
+        const line = rules.byline(now(), me, first, wrote, claimOf, language());
         return team ? inTeam(line, wrote, me, roster.of, claiming) : line;
       },
       who: (id, written) => rules.who(now(), me, id, written),
@@ -451,7 +452,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.members": roster,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
-        "identity.status": drawStatus(reads, unanswered, language, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
+        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,
         "identity.waiting": waitingForDevices(context, async eye => {
           await read(undefined, eye);

@@ -267,9 +267,9 @@ export function createCommentEnv(
       asksAgents: true,
       send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } },
       shape: "short",
-      label: say(hint),
-      hint: say(hint),
-      sendLabel: say(send),
+      get label() { return say(hint); },
+      get hint() { return say(hint); },
+      get sendLabel() { return say(send); },
       note: path,
       ...(around.onEscape ? { onEscape: around.onEscape } : {}),
     });

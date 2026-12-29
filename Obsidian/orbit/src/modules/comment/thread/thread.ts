@@ -214,7 +214,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
           ? {}
           : {
               composer: {
-                key: `${thread} ${reopens} ${host.language.value}`,
+                key: `${thread} ${reopens}`,
                 mount: env.writer(
                   asks => replyIn(stay, thread, asks),
                   words.answer,

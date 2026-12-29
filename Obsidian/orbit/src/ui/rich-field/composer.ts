@@ -25,7 +25,7 @@ export class OrbitComposer extends Writer implements Composer {
 
   constructor(host: FieldHost, parent: HTMLElement, options: ComposerOptions, shared: Shared) {
     super(host, options, shared);
-    this.syncLanguage(parent);
+
     this.attachFrame(parent);
     this.el = parent.createDiv("orbit-composer");
     this.field = this.open(this.el, {
@@ -54,10 +54,11 @@ export class OrbitComposer extends Writer implements Composer {
       }
     }
     if (options.onCancel) {
-      this.#button(foot, {
+      const cancel = this.#button(foot, {
         label: say(FIELD_WORDS.cancel, this.language),
         onClick: () => options.onCancel?.(),
       });
+      if (host.language) this.register(host.language.subscribe(now => cancel.setText(say(FIELD_WORDS.cancel, now))));
     }
     this.#send = this.#button(foot, {
       label: options.sendLabel ?? say(FIELD_WORDS.send, this.language),
@@ -66,7 +67,8 @@ export class OrbitComposer extends Writer implements Composer {
         void this.send();
       },
     });
-    this.refresh();
+    if (host.language) this.register(host.language.subscribe(() => this.refresh()));
+    else this.refresh();
   }
 
   #button(parent: HTMLElement, action: ActionButton): HTMLButtonElement {

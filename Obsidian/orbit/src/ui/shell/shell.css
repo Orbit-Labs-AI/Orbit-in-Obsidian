@@ -3,8 +3,8 @@
     outline: none;
   }
 
-  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
-    visibility: hidden;
+  .orbit-view {
+    position: relative;
   }
 
   .orbit-note-frame {
@@ -64,5 +64,9 @@
   .orbit-picture-live {
     block-size: 100%;
     inline-size: 100%;
+  }
+
+  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
+    visibility: hidden;
   }
 }

@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { act, amongOf, cameOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen, type Values } from "../../../src/contracts/detail.ts";
+import { decisionItem } from "../../../src/contracts/decision.ts";
 import { taskItem } from "../../../src/contracts/task.ts";
 import { repeat } from "../../../src/contracts/repeat.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
@@ -38,7 +39,7 @@ test("a page that could not be drawn is refused where it is declared", () => {
   throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{state}", en: "{state}, {due}" } }] }), /other places in Chinese/);
   throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{color}", en: "{color}" } }] }), /no word of a sentence/);
   throws(() => lamp.item({ ...spec, sentences: [{ has: ["due"], words: { zh: "{due}", en: "{due}" } }] }), /no sentence without values/);
-  throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], missing: name("Shade"), made: () => "lamp:a", act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
+  throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], asks: { zh: "叫什么？", en: "What is it called?" }, missing: name("Shade"), made: () => "lamp:a", act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
 });
 
 test("every field stands in exactly one place or is offered, whatever has a value, and only what he may change is offered", () => {
@@ -138,6 +139,13 @@ test("a fact that is set and has its own words is one more clause of the sentenc
   const has = (values: Values, placed = false) => arrange(taskItem, taskItem.parts, values, new Set(), () => true, "solo", placed).words;
   deepStrictEqual(has({ due: "2027-01-01" }), { zh: "{state}，{due}截止。", en: "{state}, due {due}." });
   deepStrictEqual(has({ due: "2027-01-01", priority: "high" }, true), { zh: "{state}，{due}截止，{priority}优先级，属于{where}。", en: "{state}, due {due}, {priority} priority, in {where}." });
+});
+
+test("a text that stands there only with words waits under Add until then, and what stands open and can be changed is offered there as well", () => {
+  const of = (filled: readonly string[], may = (_name: string) => true) => { const { centre, folded, add } = arrange(decisionItem, decisionItem.parts, {}, new Set(filled), may, "solo"); return { centre, folded, add: add.filter(name => ["background", "options"].includes(name)) }; };
+  deepStrictEqual(of([]), { centre: ["options"], folded: [], add: ["background", "options"] });
+  deepStrictEqual(of(["background", "options"]), { centre: ["background", "options"], folded: [], add: ["options"] });
+  deepStrictEqual(of(["options"], name => name !== "options" && name !== "background"), { centre: ["options"], folded: [], add: [] });
 });
 
 test("the line that says a step is done names what went along and what stayed", () => {

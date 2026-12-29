@@ -53,7 +53,7 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
       };
     case "block-id":
       return {
-        zh: `已移除块引用标记 ^id（${count} 处）`,
+        zh: `已移除块引用标记（${count} 处）`,
         en: `Block IDs (^id) omitted (${count})`,
       };
     case "orbit-mark":
