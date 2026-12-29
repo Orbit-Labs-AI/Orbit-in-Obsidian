@@ -124,14 +124,69 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(d.files.get(path), '{"autoPullInterval":10,"autoSaveInterval":10}');
     assert.equal(d.puts.includes(path), false);
   });
+  const notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
+  async function openSettings(ids: readonly string[]) {
+    const modules = [groupMinutes, settingLayout].map(setting => {
+      const id = setting.id.split(".")[0]!;
+      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
+      return { of, load: async () => ({ default: implement(of, () => ({})) }) };
+    });
+    const person = ids === team ? "linwei" : "me";
+    const world = new World(24), device = new TestDevice(world, modules, person);
+    const orbit = await world.finish(Orbit.open(device.host(), modules, {
+      workspace: { kind: ids === team ? "team" : "solo", name: "Test" }, person, language: "en",
+    }));
+    const d = setup(ids);
+    await d.start().take();
+    return {
+      ...d, world, me: orbit.me, close: () => world.finish(orbit.close()),
+      awake: (pendingIdentity = false) => world.finish(d.start().awake(orbit.me, pendingIdentity)),
+    };
+  }
+
+  it("first awake defers completion until the identity has durable settings", async () => {
+    const d = await openSettings(personal);
+    try {
+      d.files.set(split, '{"splitActive":false}');
+      await d.awake(true);
+      assert.equal((await d.machine.saved())?.sources, undefined);
+      assert.equal(d.me.explain(settingLayout).from, "normal");
+      await d.awake();
+      assert.equal(d.me.setting(settingLayout), "single");
+      assert.ok((await d.machine.saved())?.sources?.includes(split));
+    } finally { await d.close(); }
+  });
+
+  for (const [why, file, bad] of [
+    ["damaged split data ahead of the local off flag", split, "{damaged private data"],
+    ["a non-object", notify, "[]"],
+    ["a non-finite interval", notify, '{"foldMinutes":1e309}'],
+    ["an unknown layout", split, '{"layout":null}'],
+    ["a non-boolean split choice", split, '{"splitActive":"false"}'],
+  ] as const) {
+    it("first awake retries " + why + " without committing a partial choice", async () => {
+      const d = await openSettings(team);
+      try {
+        d.storage["split-explorer-off"] = '"1"';
+        d.files.set(notify, '{"foldMinutes":75}');
+        d.files.set(split, '{"layout":"lists"}');
+        const original = d.files.get(file)!;
+        d.files.set(file, bad);
+        await assert.rejects(d.awake(), { code: "unreadable" });
+        assert.equal((await d.machine.saved())?.sources, undefined);
+        assert.equal(d.me.explain(settingLayout).from, "normal");
+        assert.equal(d.me.explain(groupMinutes).from, "normal");
+        assert.equal(d.files.get(file), bad);
+        d.files.set(file, original);
+        await d.awake();
+        assert.equal(d.me.setting(settingLayout), "lists");
+        assert.equal(d.me.setting(groupMinutes), 75);
+      } finally { await d.close(); }
+    });
+  }
+
   for (const [name, ids] of [["team-dev23", team], ["personal-0.0.12", personal]] as const) {
     it(name + " keeps the notification interval and split choice on first awake without replacing newer choices", async () => {
-      const modules = [groupMinutes, settingLayout].map(setting => {
-        const id = setting.id.split(".")[0]!;
-        const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
-        return { of, load: async () => ({ default: implement(of, () => ({})) }) };
-      });
-      const person = ids === team ? "linwei" : "me";
       for (const [saved, storage, expected, newer] of [
         [{ splitActive: false, layout: "lists" }, {}, "single"],
         [{ splitActive: true, layout: "lists" }, {}, "lists"],
@@ -139,33 +194,27 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
         [{ splitActive: false }, { "split-explorer-off": '"0"', "split-explorer-split-off": "1" }, "panes"],
         [{ splitActive: false }, {}, "lists", true],
       ] as const) {
-        const d = setup(ids), notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
-        d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
-        d.files.set(split, JSON.stringify(saved));
-        Object.assign(d.storage, storage);
-        await d.start().take();
-        const world = new World(24), device = new TestDevice(world, modules, person);
-        const orbit = await world.finish(Orbit.open(device.host(), modules, {
-          workspace: { kind: ids === team ? "team" : "solo", name: "Test" }, person, language: "en",
-        }));
+        const d = await openSettings(ids);
         try {
+          d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
+          d.files.set(split, JSON.stringify(saved));
+          Object.assign(d.storage, storage);
           if (newer) {
-            await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [groupMinutes.id]: 30 } }));
-            await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [settingLayout.id]: "lists" } }));
+            await d.world.finish(d.me.call(updateSettings, { for: "person", set: { [groupMinutes.id]: 30 } }));
+            await d.world.finish(d.me.call(updateSettings, { for: "device", set: { [settingLayout.id]: "lists" } }));
             d.files.set(notify, "{damaged private data");
-            await assert.rejects(world.finish(d.start().awake(orbit.me)), { code: "unreadable" });
+            await assert.rejects(d.awake(), { code: "unreadable" });
             assert.equal((await d.machine.saved())?.sources, undefined);
             d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
           }
-          await world.finish(d.start().awake(orbit.me));
-          assert.deepEqual(
-            { minutes: orbit.me.setting(groupMinutes), layout: orbit.me.setting(settingLayout) },
-            { minutes: newer ? 30 : 75, layout: expected },
-          );
+          await d.awake();
+          assert.equal(d.me.setting(groupMinutes), newer ? 30 : 75);
+          assert.equal(d.me.setting(settingLayout), expected);
+          assert.equal(d.me.explain(settingLayout).from, "device");
           assert.equal(d.files.get(notify), JSON.stringify({ foldMinutes: 75 }));
           assert.equal(d.files.get(split), JSON.stringify(saved));
           assert.deepEqual(d.storage, storage);
-        } finally { await world.finish(orbit.close()); }
+        } finally { await d.close(); }
       }
     });
     it(name + " reads legacy settings and drafts on the first awake start only; old bytes stay", async () => {

@@ -120,7 +120,8 @@ export class Switch {
     return { raw, map };
   }
 
-  async awake(stay?: Stay) {
+  async awake(stay?: Stay, pendingIdentity = false) {
+    if (pendingIdentity) return;
     const d = this.device, ids = this.installed();
     if (!ids.length || !d.desktop || !d.current()) return;
     const kept = await d.saved() ?? {};

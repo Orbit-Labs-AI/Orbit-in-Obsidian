@@ -135,7 +135,7 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
     "key": "layout",
     "to": "split.layout",
     "for": "device",
-    "fromOld": "Keep 'lists' when stored; otherwise use 'panes'."
+    "fromOld": "Keep 'lists' and 'panes'; the former 'switch' layout means 'panes'."
   },
   {
     "edition": "both",

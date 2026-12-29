@@ -237,7 +237,7 @@ export const groupMinutes = setting({
   words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "别人改一次弹十条通知", en: "getting too many notifications for rapid edits" }],
   replaces: ["team", "personal"].map(edition => ({
     key: `${edition}/orbit-notify/setting/foldMinutes`,
-    read: (old: Json) => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined,
+    read: (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.min(240, Math.max(5, Math.round(old))) : undefined,
   })),
 });
 

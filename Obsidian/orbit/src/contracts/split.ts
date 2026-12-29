@@ -772,7 +772,7 @@ export const settingLayout = setting({
     { zh: "文件列表变成了三栏 怎么恢复原来的文件列表", en: "file explorer split in three how to get the normal file list back" },
   ],
   replaces: [
-    ...fromBoth("layout", old => old === "lists" ? "lists" : "panes"),
+    ...fromBoth("layout", old => old === "lists" ? "lists" : old === "panes" || old === "switch" ? "panes" : undefined),
     ...fromBoth("splitActive", old => typeof old === "boolean" ? old ? "panes" : "single" : undefined),
   ],
 });
