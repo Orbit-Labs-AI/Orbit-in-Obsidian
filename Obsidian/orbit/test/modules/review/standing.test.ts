@@ -69,6 +69,11 @@ test("a legacy answer with no version remains in history and needs a new decisio
   assert.equal(old.state, "changed");
   assert.equal(old.approvedVersion, null);
   assert.equal(old.waiting, true);
+  const unknown = says("bob", "approve", { version: "" }), current = says("carol", "approve", { version: v2 });
+  const both = evaluateReview({ requests: [asks("alice")], decisions: [unknown, current] }, v2, { team: team({ enough: "every" }) });
+  assert.equal(both.state, "changed");
+  assert.deepEqual(both.turn, ["bob"]);
+  assert.equal(both.people.find(one => one.person === "bob")?.is, "changed");
 });
 
 test("the version is the words and properties, not line ends, byte order mark or the coloured line of an old Orbit", { tags: ["review.what-counts"] }, () => {

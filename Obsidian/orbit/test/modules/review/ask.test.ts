@@ -117,6 +117,29 @@ test("two devices asking concurrently keep both reviewers, the earlier due day a
   }
 });
 
+test("each author of a simultaneous cross-request can answer the other request on its own record", {
+  tags: ["review.two-devices", "review.approve", "review.withdraw"],
+}, async t => {
+  const { dev, world, hub, openDevice, orbit, check } = await desk(t);
+  const other = await openDevice("bob", notes);
+  const meet = async () => {
+    for (const side of [dev, other.dev, dev, other.dev]) await world.finish(hub.meet(side, "sync"));
+    await world.run();
+  };
+  await meet();
+  const { version } = (await world.finish(orbit.me.call(submitReview, { path, people: ["bob"], enough: "every" as const }))).out;
+  await world.finish(other.orbit.me.call(submitReview, { path, people: ["alice"], enough: "every" as const }));
+  await meet();
+  for (const one of [orbit, other.orbit]) {
+    const before = (await world.finish(one.me.call(checkReview, { path }))).out;
+    assert.ok(before.can.includes("withdraw"));
+    await world.finish(one.me.call(approveReview, { path, version }, { press: one.press() }));
+    for (const row of one.me.all(reviews)) for (const decision of row.decisions) assert.ok(row.asked.includes(decision.by));
+  }
+  await meet();
+  assert.equal((await check()).approved, true);
+});
+
 test("a departed member cannot answer or silently approve; if the asker has left, a maintainer acts", {
   tags: ["review.new-reviewer", "review.several", "review.approve"],
 }, async t => {
