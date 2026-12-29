@@ -1,6 +1,19 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
+import { list, moment, operation, service, shape, signal, text, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
 
-export const hostId = "host", pagesId = "pages", bothVersionsId = "pages.both-versions";
+export const hostId = "host", pagesId = "pages";
+
+const passage = text(5_000_000);
+const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
+const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
+export const bothVersions = operation({
+  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "never",
+  name: showName,
+  what: {
+    en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
+    zh: "对于在这里和别处同时改过的每个段落，显示你写的内容和另一个版本。",
+  },
+  input: shape({ path: text(1000) }), output: shape({ versions: list(version, 10_000) }),
+});
 
 export interface NetRequest {
   readonly url: string;

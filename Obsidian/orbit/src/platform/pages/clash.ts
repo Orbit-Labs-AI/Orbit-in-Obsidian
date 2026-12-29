@@ -1,5 +1,5 @@
-import { bothVersionsId, pagesId } from "../../contracts/services.ts";
-import { contract, implement, list, moment, operation, shape, text, type Module, type Of } from "../../kernel/index.ts";
+import { bothVersions, pagesId } from "../../contracts/services.ts";
+import { contract, implement, type Module, type Of } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
@@ -84,18 +84,7 @@ export function clashRecord(id: string, path: string, clash: Clash, whole: strin
   });
 }
 
-const passage = text(5_000_000);
-const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
-const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
-export const bothVersions = operation({
-  id: bothVersionsId, feature: "conflict.card", does: "read", agent: "never",
-  name: showName,
-  what: {
-    en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
-    zh: "对于在这里和别处同时改过的每个段落，显示你写的内容和另一个版本。",
-  },
-  input: shape({ path: text(1000) }), output: shape({ versions: list(version, 10_000) }),
-});
+export { bothVersions };
 
 export const pagesPart = contract({
   id: pagesId, fixed: true,
@@ -104,7 +93,7 @@ export const pagesPart = contract({
   operations: { bothVersions },
 });
 
-export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof version>[]> {
+export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof bothVersions.output>["versions"]> {
   const clean = normalizeVaultPath(path);
   return (await store.all())
     .map(record => JSON.parse(record) as Clash & { id: string; path: string; at: number })
