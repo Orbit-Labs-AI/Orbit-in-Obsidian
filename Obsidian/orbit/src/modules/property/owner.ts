@@ -43,11 +43,7 @@ export function handoverHistory() {
 
   return {
     save,
-    async begin(caller: Caller, intent: Intent) {
-      const key = fresh();
-      await keep(caller, key, intent);
-      return key;
-    },
+    begin: (caller: Caller, key: Handover, intent: Intent) => keep(caller, key, intent),
     complete: (caller: Caller, key: Handover) => keep(caller, key),
   };
 }

@@ -1,9 +1,11 @@
+import { localRights } from "../../contracts/access.ts";
+import { startsWithOrbit } from "../../contracts/config.ts";
 import { patchNote, type ManagedWork, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import {
-  about, agentAuthor, handOver, refusals, updatePeople, updateProperties, type About,
+  about, agentAuthor, handOver, handovers, refusals, updatePeople, updateProperties, type About,
 } from "../../contracts/property.ts";
-import { Refusal, type Caller, type Day, type Of } from "../../kernel/index.ts";
+import { digest, Refusal, type Caller, type Day, type Key, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import { agentLabel, login, person } from "./names.ts";
@@ -103,9 +105,32 @@ async function write(desk: Desk, file: string, key: string, work: ManagedWork, u
 }
 
 export const people: PeoplePart = desk => {
-  const history = handoverHistory();
+  const { context } = desk, history = handoverHistory();
+  const { reads, getProperties, shared } = readProperties(desk);
+  async function resume(caller: Caller) {
+    const eye = context.look(caller);
+    for (const row of eye.all(handovers)) {
+      await context.work.breathe(caller);
+      if (!row.file || row.done || row.$.made.device !== context.device || row.$.made.by?.person !== context.me) continue;
+      try {
+        const now = await (await desk.notes).read({ file: row.file }, caller);
+        if (!shared(now.path, eye) || desk.isLeftAlone(now.path)) continue;
+        const current = read(desk, { ...now, scheme: desk.schemeOf(now.path) });
+        if (current.people?.owner === row.to && !unclear(current, ...ownerNames)) await history.complete(caller, row.key);
+      } catch (error) {
+        if (!(error instanceof Refusal && ["no-note", "gone", "on-its-way", "unclear", "not-allowed", "private"].includes(error.code))) throw error;
+      }
+    }
+  }
+  if (context.workspace.kind === "team") {
+    let started = false;
+    context.defer(context.items(startsWithOrbit, (_, from) => {
+      if (!started) context.work.once("handovers", "idle", resume, from);
+      started = true;
+    }));
+  }
   return {
-    ...readProperties(desk),
+    reads, getProperties,
     saveHandover: history.save,
     updatePeople: { run(input, turn) {
       return write(desk, input.path, turn.key, { operation: updatePeople, input, turn }, peopleEdit(desk, input));
@@ -115,20 +140,29 @@ export const people: PeoplePart = desk => {
     } },
     handOver: { async run(input, turn) {
       const { path, from, to } = input;
-      const update: Update = now => {
-        if (!now.people) return refuse("no-properties");
-        if (unclear(now, ...ownerNames)) refuse("unclear");
-        if (now.people.owner !== from) refuse("changed");
-        if (from !== turn.by.person && (from || !now.people.authors?.includes(turn.by.person))) refuse("not-yours");
+      const key: Key<"handover"> = `handover:${digest(turn.key)}`;
+      const previous = turn.get(handovers, key);
+      const now = await (await desk.notes).read({ file: previous?.file ?? path }, turn);
+      const update: Update = current => {
+        if (!current.people) return refuse("no-properties");
+        if (!shared(current.path, turn)) refuse("left");
+        if (unclear(current, ...ownerNames)) refuse("unclear");
+        if (previous && previous.to === current.people.owner) return {};
+        if (previous?.done || current.people.owner !== from) refuse("changed");
+        const by = turn.by.person;
+        if (by !== from && (from || !current.people.authors?.includes(by)) && !localRights(context, turn.by).maintains)
+          refuse("not-yours");
         const Owner = member(desk, to);
-        return Owner === from ? {} : { Owner, updated: localDay(desk.context.now()) as Day };
+        return Owner === from ? {} : { Owner, updated: localDay(context.now()) as Day };
       };
-      const now = await (await desk.notes).read({ file: path }, turn);
       const plan = prepare(desk, now, turn, update);
-      if (!plan.changes.length) return plan.result;
-      const { out: { file } } = await turn.call(ensureFile, { path: now.path });
+      if (!plan.changes.length) {
+        if (previous && !previous.done) await history.complete(turn, key);
+        return plan.result;
+      }
       const destination = plan.result.people!.owner!;
-      const key = await history.begin(turn, { file, ...from && { from }, to: destination });
+      const file = previous?.file ?? (await turn.call(ensureFile, { path: now.path })).out.file;
+      if (!previous) await history.begin(turn, key, { file, ...from && { from }, to: destination });
       const result = await write(desk, file, turn.key, { operation: handOver, input, turn }, update);
       if (result.people?.owner !== destination) return refuse("changed");
       await history.complete(turn, key);

@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, service, setting, shape, signal, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Language, Of, Solid } from "../kernel/index.ts";
+import { accessModule, recordRule } from "./access.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
 
@@ -130,7 +131,7 @@ export const updatePeople = operation({
   replaces: ["team/orbit-identity/operation/document.author", "team/orbit-identity/operation/document.authors", "team/orbit-identity/operation/document.reviewers"],
 });
 export const handOver = operation({
-  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, ...inTeam, agent: "asks", properties: [owner, updated],
+  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, ...inTeam, agent: "asks", resumes: true, properties: [owner, updated],
   name: { zh: "转交笔记", en: "Hand over a note" },
   what: { zh: "把笔记交给另一位成员。只有所有者或维护者可以转交；没有所有者时，作者也可以。Agent 不能成为所有者。", en: "Gives the note to another member. Only its owner or a maintainer can; without an owner an author can too. An agent never becomes the owner." },
   input: shape({ path: notePath, to: person, from: orNull(person, { zh: "读到的所有者；null 表示没有。读不懂时不要写 null，会被拒绝并说明 unclear", en: "The owner as it was read; null for nobody. One who can't be read isn't nobody: refused as `unclear`" }) }),
@@ -360,7 +361,7 @@ export const tidyDialog = dialog({ id: "property.tidy-window", feature: "propert
 export const propertyModule = contract({
   id: "property", name: { zh: "属性", en: "Properties" },
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
-  needs: [docmodelModule], collections: [handovers, runs],
+  needs: [docmodelModule, accessModule], collections: [handovers, runs],
   operations: {
     continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },
@@ -369,6 +370,14 @@ export const propertyModule = contract({
   properties: seven,
   points: [propertyReads],
   gives: [
+    recordRule(handovers, (change, by) => {
+      if (!by.restores && !by.solo) {
+        if (change.is === "create" && change.set.file && change.set.to && change.set.done === false) return { yes: true };
+        if (change.is === "change" && change.field === "done" && !change.old && change.new &&
+          change.before.$.made.device === by.device && change.before.$.made.by?.person === by.person) return { yes: true };
+      }
+      return { yes: false, code: "not-allowed", says: { zh: "转交记录只能随笔记的转交更新。", en: "Only handing over the note can change its history." } };
+    }),
     give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),

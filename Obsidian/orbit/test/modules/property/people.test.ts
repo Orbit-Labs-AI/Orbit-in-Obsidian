@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { changed, getProperties, handOver, handovers, saveHandover, updatePeople, updateProperties, type PropertyHost } from "../../../src/contracts/property.ts";
-import { Refusal } from "../../../src/kernel/index.ts";
+import { Refusal, undo } from "../../../src/kernel/index.ts";
 import { handoverHistory } from "../../../src/modules/property/owner.ts";
 import { people } from "../../../src/modules/property/people.ts";
 import { rules } from "../../../src/modules/property/rules.ts";
 import { editYaml } from "../../../src/shared/markdown/yaml.ts";
+import { Crash } from "../docmodel/pages.ts";
 import { PropertyDesk } from "./desk.ts";
 
 async function refuses(desk: PropertyDesk, call: PromiseLike<unknown>, code: string) {
@@ -117,5 +118,81 @@ test("property.transfer-owner: only a readable, current owner and an active huma
     const text = note("Author: [ada]\nOwner: " + owner), { desk } = await open(text);
     await refuses(desk, desk.orbit.me.call(handOver, { path, from, to }), code);
     assert.equal(desk.text(path), text);
+  }
+});
+
+const transfer = { tags: ["property.transfer-owner"] };
+const request = { path, from: "ada", to: "bo" };
+const history = (desk: PropertyDesk) => [...desk.orbit.me.all(handovers)];
+
+test("an author can hand over an unowned note, a verified maintainer can hand over another person's note", transfer, async () => {
+  const first = await open(note("Author: [ada]"));
+  await first.desk.finish(first.desk.orbit.me.call(handOver, { ...request, from: null }));
+  assert.equal(history(first.desk)[0]?.from, null);
+  const { desk } = await open(note("Owner: cy"));
+  desk.orbit.setRole("maintainer");
+  await desk.finish(desk.orbit.me.call(handOver, { ...request, from: "cy" }));
+  assert.equal(history(desk)[0]?.done, true);
+});
+
+test("a handover cannot be undone by erasing or reopening only the history", transfer, async () => {
+  const { desk } = await open();
+  await desk.finish(desk.orbit.me.call(handOver, request));
+  const entry = history(desk)[0]!;
+  await refuses(desk, desk.orbit.me.call(undo, { act: entry.$.last.act }, { press: desk.orbit.press() }), "not-allowed");
+  assert.equal(history(desk)[0]?.done, true);
+});
+
+test("an owner changed after the intent was saved keeps the note; a retry cannot claim a different transfer", transfer, async () => {
+  const { desk } = await open();
+  const changed = original.replace("Owner: ada", "Owner: cy");
+  let checked = false;
+  desk.pages.meanwhile = moment => {
+    if (moment === "decided" && !checked) {
+      checked = true;
+      assert.equal(history(desk)[0]?.done, false);
+      desk.pages.outside(path, changed);
+    }
+  };
+  await refuses(desk, desk.orbit.me.call(handOver, request), "changed");
+  assert.equal(desk.text(path), changed);
+  assert.deepEqual(history(desk).map(row => row.done), [false]);
+});
+
+for (const stop of ["decided", "replaced"]) test("restart after the app stopped at " + stop + " completes only a handover that reached the note", transfer, async () => {
+  const { desk } = await open();
+  desk.pages.meanwhile = moment => { if (moment === stop) { desk.cut("killed"); throw new Crash(); } };
+  await assert.rejects(desk.finish(desk.orbit.me.call(handOver, request, { key: "one" })));
+  desk.pages.meanwhile = () => {};
+  await desk.start();
+  assert.deepEqual(desk.orbit.problems.map(({ where, error }) => [where, String(error)]), []);
+  assert.deepEqual(history(desk).map(row => row.done), [stop === "replaced"]);
+  assert.equal(desk.text(path).includes("Owner: bo"), stop === "replaced");
+  if (stop === "decided") {
+    await desk.finish(desk.orbit.me.call(handOver, request, { key: "one" }));
+    assert.deepEqual(history(desk).map(row => row.done), [true]);
+  }
+});
+
+test("property.change-reviewers: a second edit at the file joins a delta but stops a stale replacement", { tags: ["property.change-reviewers"] }, async () => {
+  for (const replace of [false, true]) {
+    const { desk } = await open();
+    const theirs = original.replace("Reviewer: [old, cy]", "Reviewer: [old, cy, ada]");
+    let changed = false;
+    desk.pages.meanwhile = when => {
+      if (when === "decided" && !changed) {
+        changed = true;
+        desk.pages.outside(path, theirs);
+      }
+    };
+    const reviewers = replace ? { set: ["bo"], was: ["old", "cy"] } : { add: ["bo"] };
+    const call = desk.orbit.me.call(updatePeople, { path, reviewers });
+    if (replace) {
+      await refuses(desk, call, "changed");
+      assert.equal(desk.text(path), theirs);
+    } else {
+      const result = await desk.finish(call);
+      assert.deepEqual(result?.people?.reviewers, ["old", "cy", "ada", "bo"]);
+    }
   }
 });

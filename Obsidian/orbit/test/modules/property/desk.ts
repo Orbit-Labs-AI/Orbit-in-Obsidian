@@ -1,3 +1,4 @@
+import { accessModule } from "../../../src/contracts/access.ts";
 import { docmodelModule, type ManagedNotes } from "../../../src/contracts/docmodel.ts";
 import { propertyModule } from "../../../src/contracts/property.ts";
 import { implement } from "../../../src/kernel/index.ts";
@@ -29,7 +30,7 @@ export function property(bring: Bring = () => ({})): Module {
 /** The real kernel, docmodel and contract of property, alone or in a team. */
 export class PropertyDesk extends Desk {
   readonly kind: "solo" | "team";
-  constructor(bring?: Bring, kind: "solo" | "team" = "solo", world = new World(), more: readonly Module[] = []) { super(world, undefined, true, [property(bring), ...(kind === "team" ? [sharedRegister] : []), ...more]); this.kind = kind; }
+  constructor(bring?: Bring, kind: "solo" | "team" = "solo", world = new World(), more: readonly Module[] = []) { super(world, undefined, true, [{ of: accessModule, load: () => import("../../../src/modules/access/index.ts") }, property(bring), ...(kind === "team" ? [sharedRegister] : []), ...more]); this.kind = kind; }
   override setup(): Setup { return { ...super.setup(), workspace: { kind: this.kind, name: "Lab" } }; }
   /** Opens it, and starts what a person would have started by then. */
   async start(texts: Readonly<Record<string, string>> = {}): Promise<this> {
