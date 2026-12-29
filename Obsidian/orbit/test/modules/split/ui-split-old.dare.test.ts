@@ -161,7 +161,7 @@ describe("read Split View as dev.23 left it", { tags: ["split.section-history", 
     const original = lines(...older.reverse());
     disk.set(archive, original);
     const { orbit, importOld } = await open();
-    const current = [];
+    const current: `split-snapshot:${string}`[] = [];
     for (const name of ["This morning", "This afternoon"]) {
       current.push((await world.finish(orbit.me.call(createSnapshot, { name }))).out.snapshot);
     }
