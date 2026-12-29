@@ -53,6 +53,10 @@ export interface Row {
 
 export type List = ReadonlyMap<Source, Row>;
 export type Found = ReadonlyMap<KeyText, Proven>;
+export type AdminCheck = PersonId | ((person: PersonId) => boolean) | null;
+
+const matchesAdmin = (admin: AdminCheck, person: PersonId | null): boolean =>
+  admin !== null && person !== null && (typeof admin === "function" ? admin(person) : person === admin);
 
 export const DEFAULT_AGENTS: readonly LocalAgent[] = [{ id: "alphaino", name: "AlphainO", answers: false }];
 
@@ -172,34 +176,52 @@ const heardOf = (list: List, me: Me, key: KeyText): readonly KeyText[] => {
   return Object.hasOwn(heard, key) ? heard[key]! : [];
 };
 
-export const isGone = (list: List, me: Me, key: KeyText): boolean =>
-  !!list.get(key)?.gone || heardOf(list, me, key).some(by => list.get(by)?.self);
-
 export function stops(list: List, me: Me, key: KeyText): readonly KeyText[] {
   const kept = list.get(key)?.kept ?? [];
   return heardOf(list, me, key).filter(by => !kept.includes(by));
 }
 
+const adminStopped = (list: List, me: Me, key: KeyText, admin: AdminCheck = null, person: PersonId | null = null): boolean => {
+  if (key === me.key) return false;
+  const target = list.get(key);
+  const owner = target?.whose ?? person ?? target?.card?.person ?? null;
+  return stops(list, me, key).some(by => {
+    const speaker = list.get(by);
+    if (!speaker || speaker.self) return false;
+    if (target?.whose != null && speaker.whose !== null && speaker.whose !== target.whose) return true;
+    if (target?.until && owner !== null && speaker.whose !== null && speaker.whose !== owner) return true;
+    return matchesAdmin(admin, speaker.whose) && !speaker.gone && speaker.answer === "yes" && !stops(list, me, by).length;
+  });
+};
+
+export const isGone = (list: List, me: Me, key: KeyText, admin: AdminCheck = null): boolean =>
+  !!list.get(key)?.gone || heardOf(list, me, key).some(by => list.get(by)?.self) || adminStopped(list, me, key, admin);
+
 /**
  * What each removal of a device that counts here had seen: those said by the devices of its person, unless a later yes overruled them, and the one made here.
  * About somebody else's device the word of her own devices comes first, so that everybody who trusts them reads the same.
  */
-function removals(list: List, me: Me, key: KeyText, person: PersonId | null, unnamed: SeenActs | null = null): readonly (SeenActs | null)[] {
+function removals(list: List, me: Me, key: KeyText, person: PersonId | null, unnamed: SeenActs | null = null, admin: AdminCheck = null): readonly (SeenActs | null)[] {
   const row = list.get(key), found: (SeenActs | null)[] = [], kept = row?.kept ?? [];
-  for (const { source, answer, card } of list.values()) {
-    if (source === key || answer !== "yes" || !card || card.person !== person || !card.gone.includes(key)) continue;
+  for (const { source, answer, whose, card } of list.values()) {
+    if (source === key || answer !== "yes" || !card || !card.gone.includes(key)) continue;
+    const isOwner = card.person === person;
+    const isAdminCard = !isOwner && matchesAdmin(admin, whose) && standing(list, me, source) === "alive" && !(card.heard && Object.hasOwn(card.heard, key));
+    if (!isOwner && !isAdminCard) continue;
     const by = card.heard && Object.hasOwn(card.heard, key) ? card.heard[key]! : [source];
     if (kept.includes(source) || by.every(one => kept.includes(one))) continue;
     const seen = card.until?.[key];
     if (!seen && by.every(one => one !== source && list.get(one)?.answer === "yes" && !!list.get(one)?.card?.until?.[key])) continue;
     found.push(seen ?? unnamed);
   }
-  if (row?.gone && (person === me.person || !found.some(one => one !== null))) found.push(row.until ?? null);
+  const byAdmin = adminStopped(list, me, key, admin, person);
+  if (byAdmin) found.push(row?.until ?? { acts: {}, sums: [] });
+  else if (row?.gone && (person === me.person || matchesAdmin(admin, me.person) || !found.some(one => one !== null))) found.push(row.until ?? null);
   return found;
 }
 
-const seenOf = (list: List, me: Me, key: KeyText): SeenActs | null =>
-  common(removals(list, me, key, me.person).filter(one => one !== null));
+const seenOf = (list: List, me: Me, key: KeyText, person: PersonId | null = me.person, admin: AdminCheck = null): SeenActs | null =>
+  common(removals(list, me, key, person, null, admin).filter(one => one !== null));
 
 /** What is here from a device and through its word, for the removal that is about to be written. */
 export function arrived(list: List, me: Me, found: Found, key: KeyText, acts: Readonly<Record<string, number>>, signed: readonly { readonly key: KeyText; readonly device: DeviceId; readonly person: PersonId; readonly sum: string }[]): SeenActs {
@@ -215,19 +237,19 @@ export const hasLeft = (own: Row): boolean => own.gone || own.answer === "no";
 
 export const agentsOf = (own: Row): readonly LocalAgent[] => own.agents ?? own.card?.agents ?? DEFAULT_AGENTS;
 
-export function standing(list: List, me: Me, key: KeyText): "alive" | "waiting" | "stopped" | "gone" {
+export function standing(list: List, me: Me, key: KeyText, admin: AdminCheck = null): "alive" | "waiting" | "stopped" | "gone" {
   const row = list.get(key);
-  if (isGone(list, me, key)) return "gone";
+  if (isGone(list, me, key, admin)) return "gone";
   if (row?.answer !== "yes" || row.self) return "waiting";
   return stops(list, me, key).length ? "stopped" : "alive";
 }
 
 /** What arrives can only stop, and it stays. Whose word counts is read from the list as it was before, so the order of arrival changes nothing. */
-export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys()): Map<Source, Row> {
-  const own = list.get(me.key)!;
+export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys(), admin: AdminCheck = null): Map<Source, Row> {
+  const own = list.get(me.key)!, speakerList = [...speakers];
   const next = new Map(list), heard = new Map(Object.entries(own.heard));
   let { conflict } = own, agents = agentsOf(own);
-  for (const speaker of speakers) {
+  for (const speaker of speakerList) {
     const heads = found.get(speaker), row = list.get(speaker);
     if (!heads || !row) continue;
     if (!row.self && row.answer === "words" && !row.card && !isGone(list, me, speaker)) {
@@ -253,6 +275,35 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
       if (hasRoom) heard.set(key, join(before, [isKnown ? by : speaker]));
     }
   }
+  if (admin !== null) {
+    const afterPass1 = new Map(next).set(me.key, { ...own, agents, conflict, heard: Object.fromEntries([...heard].sort(([a], [b]) => (a < b ? -1 : 1))) });
+    for (const speaker of speakerList) {
+      const heads = found.get(speaker), row = afterPass1.get(speaker);
+      if (!heads || !row || row.self || !matchesAdmin(admin, row.whose) || standing(afterPass1, me, speaker) !== "alive") continue;
+      for (const { key, by } of heads.versions.flatMap(removalsIn)) {
+        if (by !== null) continue;
+        const about = next.get(key);
+        if (!about && !found.has(key)) continue;
+        const before = heard.get(key) ?? [];
+        const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
+        if (hasRoom) heard.set(key, join(before, [speaker]));
+        if (key === me.key) continue;
+        const adminUntil: SeenActs = heads.versions.some(v => v.gone.includes(key) && !v.until?.[key])
+          ? { acts: {}, sums: [] }
+          : heads.card.until?.[key] ?? { acts: {}, sums: [] };
+        if (!about) {
+          next.set(key, { ...blank(key, found.get(key)?.card ?? null), until: adminUntil });
+        } else {
+          const nextUntil = about.until
+            ? common([about.until, adminUntil])!
+            : about.gone
+              ? { acts: {}, sums: [] }
+              : adminUntil;
+          next.set(key, { ...about, until: nextUntil });
+        }
+      }
+    }
+  }
   return next.set(me.key, { ...own, agents, conflict, heard: Object.fromEntries([...heard].sort(([a], [b]) => (a < b ? -1 : 1))) });
 }
 
@@ -274,9 +325,10 @@ export function trust(
   found: Proven | undefined,
   whose: PersonId,
   seen: readonly KeyText[],
+  admin: AdminCheck = null,
 ): Row | No {
   if (key === me.key) return "self";
-  if (isGone(list, me, key)) return "gone";
+  if (isGone(list, me, key, admin)) return "gone";
   if (!found) return "unknown";
   if (deviceIdTaken(list, me, key, found.card, whose)) return "taken";
   const open = stops(list, me, key), row = list.get(key) ?? blank(key, null);
@@ -368,12 +420,21 @@ export function begin(
   return seeded;
 }
 
-export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): Card {
+export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null, admin: AdminCheck = null): Card {
   const own = list.get(me.key)!, { key, device, person, name, form, called } = own.card!;
   const others = [...new Set([...list.keys(), ...Object.keys(own.heard)])].filter(one => one !== me.key && !isOld(one) && !isUnsigned(one));
   const out = others.filter(one => isGone(list, me, one) || stops(list, me, one).length > 0).slice(0, 500).sort();
   const heard = out.filter(one => !isGone(list, me, one)).slice(0, 50).map(one => [one, stops(list, me, one).slice(0, 5)] as const);
-  const until = out.flatMap(one => { const seen = (list.get(one)?.card?.person ?? person) === person && seenOf(list, me, one); return seen ? [[one, seen] as const] : []; });
+  const until = out.flatMap(one => {
+    const row = list.get(one);
+    const isOwn = (row?.card?.person ?? person) === person;
+    const seen = isOwn
+      ? seenOf(list, me, one)
+      : matchesAdmin(admin, me.person) && isGone(list, me, one)
+        ? (row?.answer === "yes" ? seenOf(list, me, one, row.card?.person ?? null, admin) : { acts: {}, sums: [] })
+        : null;
+    return seen ? [[one, seen] as const] : [];
+  });
   const says = {
     key, device, person, name, form, called,
     agents: agentsOf(own).map(one => ({ ...one, answers: answers(list, me, one.id) })),
@@ -626,13 +687,13 @@ export function wasVouched(list: List, me: Me, key: KeyText, device: DeviceId, p
     && (key === me.key || row.answer === "yes");
 }
 
-export function waitingCount(list: List, me: Me, claimKeys: Iterable<KeyText>): number {
+export function waitingCount(list: List, me: Me, claimKeys: Iterable<KeyText>, admin: AdminCheck = null): number {
   const all = new Set<KeyText>();
   for (const key of claimKeys) if (!isOld(key) && !isUnsigned(key)) all.add(key);
   for (const row of list.values()) if (!isOld(row.source) && !isUnsigned(row.source)) all.add(row.source);
   let count = 0;
   for (const key of all) {
-    if (key === me.key || isGone(list, me, key)) continue;
+    if (key === me.key || isGone(list, me, key, admin)) continue;
     if ((list.get(key)?.answer ?? null) === null) count += 1;
   }
   return Math.min(1000, count);
@@ -692,6 +753,7 @@ export function rows(
   found: Iterable<Proven>,
   seenAt?: (key: KeyText) => string | null,
   former?: readonly FormerDevice[],
+  admin: AdminCheck = null,
 ): readonly DeviceRow[] {
   const cards = new Map<KeyText, Card>();
   for (const one of found) cards.set(one.card.key, one.card);
@@ -716,7 +778,7 @@ export function rows(
     const isSelf = source === me.key;
     const row = list.get(source);
     const card = isSelf ? (row ?? begin(me, first).get(me.key)!).card! : row?.card ?? cards.get(source);
-    const is = standing(list, me, source);
+    const is = standing(list, me, source, admin);
     const status: DeviceRow["is"] = isSelf
       ? "this"
       : is === "gone" || is === "stopped"

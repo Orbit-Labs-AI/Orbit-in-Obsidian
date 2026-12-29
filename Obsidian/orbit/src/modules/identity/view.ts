@@ -99,7 +99,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
-  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly isAdmin?: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -226,18 +226,26 @@ const IdentityPage = component(
         ),
       });
 
+    const colleagueRemove = (row: DeviceRow): "admin" | "local" | null =>
+      team && row.is === "other" ? (team.isAdmin?.() ? "admin" : "local") : null;
+
     const removing = (row: DeviceRow) => {
       const label = deviceLabel(row.name);
+      const kind = colleagueRemove(row);
+      const title = kind === "admin" ? W.revokeTeamTitle : kind === "local" ? W.stopTrustingTitle : W.removeTitle;
+      const says = kind === "admin" ? W.revokeTeamSays : kind === "local" ? W.stopTrustingSays : W.removeSays;
+      const actLabel = kind === "admin" ? W.revokeTeamConfirm : kind === "local" ? W.stopTrustingConfirm : W.removeConfirm;
+      const doneToast = kind === "admin" ? W.revokedTeamToast : kind === "local" ? W.stoppedTrustingToast : W.removedToast;
       return Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: label }),
-          says: W.removeSays,
+          title: fill(title, { name: label }),
+          says,
           tone: "danger",
           act: {
-            label: W.removeConfirm,
+            label: actLabel,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: label }) });
+              toast(ground, { text: fill(doneToast, { name: label }) });
             },
           },
         })(from),
@@ -305,7 +313,11 @@ const IdentityPage = component(
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
-    const removal = (row: DeviceRow) => h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: removing(row) });
+    const removal = (row: DeviceRow) => {
+      const kind = colleagueRemove(row);
+      const label = kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
+      return h(UnfoldingAction, { icon: "x", label, toward: "start", onPress: removing(row) });
+    };
     const linking = (source: Source, linked: boolean) =>
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
@@ -448,11 +460,15 @@ const IdentityPage = component(
             linking(OLD_ME, oldMe.value === "mine"),
           ),
           page.earlier.map(({ row, beside, linked, trusted }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, trusted ? removal(row) : linking(row.source, linked))),
-          silent.map(row => h(
-            SettingItemRow,
-            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
-            h(Button, { label: W.remove, onPress: removing(row) }),
-          )),
+          silent.map(row => {
+            const kind = colleagueRemove(row);
+            const label = kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
+            return h(
+              SettingItemRow,
+              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
+              h(Button, { label, onPress: removing(row) }),
+            );
+          }),
           h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
             SettingItemRow,

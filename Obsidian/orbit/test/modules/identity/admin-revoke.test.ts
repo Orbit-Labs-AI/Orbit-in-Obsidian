@@ -1,15 +1,22 @@
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { accessModule } from "../../../src/contracts/access.ts";
 import {
   guardGit,
   handOverMaintainers,
+  keepErases,
+  maintainerRoster,
   maintainers,
+  protectedRules,
+  updateProtectedPaths,
   type GitMaintainerSnapshot,
   type GuardGit,
   type Maintainers,
 } from "../../../src/contracts/guard-team.ts";
 import { guardModule } from "../../../src/contracts/guard.ts";
 import {
+  devices,
   identityModule,
   identityReads,
   listDevices,
@@ -20,6 +27,7 @@ import {
   type IdentityReads,
   type Signed,
 } from "../../../src/contracts/identity.ts";
+import { storeModule } from "../../../src/contracts/store.ts";
 import {
   offer,
   Orbit,
@@ -29,8 +37,11 @@ import {
   type Screen,
   type Stamp,
 } from "../../../src/kernel/index.ts";
+import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
+import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import {
   device as thisDeviceOf,
+  logKeys,
   person as personOf,
   type ThisDevice,
 } from "../../../src/platform/host/device.ts";
@@ -49,6 +60,7 @@ interface TeamSeatOptions {
   readonly form?: Card["form"];
   readonly language?: "zh" | "en";
   readonly founding?: readonly string[];
+  readonly signedLog?: boolean;
 }
 
 function fakeGuardGit(founding: readonly string[]): ReturnType<typeof offer> {
@@ -90,6 +102,7 @@ class TeamSeat {
   readonly language: "zh" | "en";
   readonly fixedPerson?: string;
   readonly founding?: readonly string[];
+  readonly signedLog: boolean;
   readonly #random = random(++seatSeq * 7919);
   readonly disk = new Disk();
   readonly local = new Disk();
@@ -110,6 +123,7 @@ class TeamSeat {
     this.language = options.language ?? "en";
     if (options.person !== undefined) this.fixedPerson = options.person;
     if (options.founding !== undefined) this.founding = options.founding;
+    this.signedLog = options.signedLog ?? false;
   }
 
   static async at(name: string, options: TeamSeatOptions = {}): Promise<TeamSeat> {
@@ -123,6 +137,10 @@ class TeamSeat {
     this.person = this.fixedPerson ?? (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
     const mods = [
+      ...(this.signedLog ? [
+        { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
+        { of: storeModule, load: () => import("../../../src/modules/store/index.ts") },
+      ] : []),
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
     ];
@@ -130,12 +148,14 @@ class TeamSeat {
       ...deviceServices(host, { name: this.name, form: this.form, called: this.called }),
       ...(this.founding ? [fakeGuardGit(this.founding)] : []),
     ];
+    const keys = this.signedLog ? logKeys(host, this.person) : undefined;
     this.orbit = await Orbit.open(
       {
         disk: this.disk,
         local: this.local,
         clock: this.clock,
         device: { id: host.id },
+        ...(keys ? { keys, privacy: { tell: () => {} } } : {}),
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },
@@ -150,6 +170,10 @@ class TeamSeat {
     this.#roleStop = new AbortController();
     attachRole(this.orbit, this.#roleStop.signal);
     await this.orbit.caughtUp();
+    if (this.signedLog) {
+      await this.orbit.part("access").start();
+      await this.orbit.part("store").start();
+    }
     await this.orbit.part("guard").start();
     await this.orbit.part("identity").start();
     this.identity = await new Promise<IdentityReads>((resolve, reject) => {
@@ -691,5 +715,207 @@ test(
     await meet(alice, carol);
     assert.equal(await alice.is(bobLost), "gone");
     assert.equal(await carol.is(bobLost), "gone");
+  },
+);
+
+test(
+  "Q28 verified act set & guard/maintainers non-bypass: administrator withdrawal names exact verified effective acts, keeps pre-revocation acts, and blocks post-revocation protectedRules, handOverMaintainers and keepErases even if another device later removes late",
+  { tags: ["identity.remove-device", "guard.hand-over-maintainers", "guard.protected-paths"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"], signedLog: true });
+    const bobLost = await TeamSeat.at("Bob Lost", { person: "p-bob", called: "Bob", founding: ["p-alice"], signedLog: true });
+    const bobOther = await TeamSeat.at("Bob Phone", { person: "p-bob", called: "Bob", form: "phone", founding: ["p-alice"], signedLog: true });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol", founding: ["p-alice"], signedLog: true });
+    const all = [alice, bobLost, bobOther, carol];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await trustAll(all);
+    await alice.press(handOverMaintainers, { add: [bobLost.person] });
+    await meet(...all);
+
+    await bobLost.press(updateProtectedPaths, { paths: ["Tools/", "Team/"] });
+    await meet(...all);
+
+    const preRecord = carol.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY);
+    assert.ok(preRecord, "pre-revocation updateProtectedPaths landed on Carol");
+    assert.deepEqual([...preRecord.paths].sort(), ["Team/", "Tools/"]);
+    const preStamp = preRecord.$.last;
+    const preTeamActs = await alice.orbit.store.teamActs();
+    const bobPreSums = preTeamActs.filter(a => a.key === bobLost.host.key!).map(a => a.sum);
+    assert.ok(bobPreSums.length >= 1, "Alice holds verified signed team acts from Bob Lost before revocation");
+
+    await alice.press(removeDevice, { key: bobLost.host.key! });
+    const alicePublished = alice.orbit.me.get(devices, alice.host.key!);
+    assert.ok(alicePublished, "Alice published her signed device card");
+    const aliceCard = JSON.parse(alicePublished.line) as Card;
+    assert.ok(aliceCard.gone.includes(bobLost.host.key!), "Alice card marks Bob Lost gone");
+    const publishedUntil = aliceCard.until?.[bobLost.host.key!];
+    assert.ok(publishedUntil, "Alice card publishes exact verified until act set for withdrawn colleague device");
+    for (const sum of bobPreSums) {
+      assert.ok(publishedUntil.sums.includes(sum), "published until set contains pre-revocation verified act digest");
+    }
+
+    await meet(alice, carol, bobOther);
+
+    for (const seat of [alice, carol, bobOther]) {
+      assert.equal(await seat.is(bobLost), "gone", seat.name);
+      assert.equal(seat.guard.maintained(preStamp), true, `${seat.name} keeps pre-revocation verified act maintained`);
+      for (const sum of bobPreSums) {
+        assert.equal(
+          seat.identity.vouches(bobLost.host.key!, bobLost.host.id, bobLost.person, { sum }),
+          true,
+          `${seat.name} still vouches pre-revocation act digest`,
+        );
+      }
+      assert.deepEqual(
+        [...(seat.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+        ["Team/", "Tools/"],
+        `${seat.name} preserves pre-revocation protected paths`,
+      );
+    }
+
+    await bobLost.press(updateProtectedPaths, { paths: ["Evil/"] });
+    const evilProtRecord = bobLost.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)!;
+    const postStamp = evilProtRecord.$.last;
+    const bobPostActs = await bobLost.orbit.store.teamActs();
+    const evilProtSums = bobPostActs
+      .filter(a => a.key === bobLost.host.key! && !bobPreSums.includes(a.sum))
+      .map(a => a.sum);
+    assert.ok(evilProtSums.length >= 1, "Bob Lost produced a new signed team act after revocation");
+
+    const seenRoster = [...bobLost.orbit.store.table(maintainerRoster).lastChanges(TEAM_ROSTER_KEY)];
+    const evilSlot = `erased:${bobLost.host.id}`.slice(0, 120);
+    const evilKeepAct = {
+      v: 1,
+      act: "zzzzzzzzzzzz.1",
+      n: 999,
+      at: new Date(bobLost.clock.now() + 120_000).toISOString(),
+      device: bobLost.host.id,
+      by: { person: bobLost.person },
+      via: "window",
+      op: keepErases.id,
+      do: [{
+        in: maintainerRoster.id,
+        id: TEAM_ROSTER_KEY,
+        seen: seenRoster,
+        set: {
+          [`terms/${evilSlot}`]: {
+            at: new Date(bobLost.clock.now() + 120_000).toISOString(),
+            before: [alice.person, bobLost.person],
+            after: [alice.person, bobLost.person],
+            erased: [{ act: "forged.1", sum: createHash("sha256").update("forged").digest("hex") }],
+          },
+        },
+      }],
+    };
+    const evilHandoverAct = {
+      v: 1,
+      act: "zzzzzzzzzzzz.2",
+      n: 1000,
+      at: new Date(bobLost.clock.now() + 121_000).toISOString(),
+      device: bobLost.host.id,
+      by: { person: bobLost.person },
+      via: "window",
+      op: handOverMaintainers.id,
+      do: [{
+        in: maintainerRoster.id,
+        id: TEAM_ROSTER_KEY,
+        seen: seenRoster,
+        set: {
+          administrator: "p-mallory",
+          written: ["p-mallory"],
+          "members/p-mallory": true,
+        },
+      }],
+    };
+    const evilKeys = logKeys(bobLost.host, bobLost.person)!;
+    const rawEvilBody = `${JSON.stringify(evilKeepAct)}\n${JSON.stringify(evilHandoverAct)}\n`;
+    const evilSig = await evilKeys.sign(`orbit/log/1\n${rawEvilBody}`);
+    const evilLogContent = `${rawEvilBody}${JSON.stringify({ seal: evilKeys.id, of: 2, sum: hash(rawEvilBody).slice(0, 20), sig: evilSig })}\n`;
+    const evilLogPath = `log/${bobLost.host.id}/zzzzzzzzzzzz-1-2.${hash(evilLogContent).slice(0, 20)}.jsonl`;
+    bobLost.disk.data.set(evilLogPath, evilLogContent);
+
+    await meet(bobLost, bobOther);
+    await bobOther.press(removeDevice, { key: bobLost.host.key! });
+    await meet(bobLost, bobOther, alice, carol);
+
+    for (const seat of [alice, carol, bobOther]) {
+      assert.deepEqual(
+        [...(seat.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+        ["Team/", "Tools/"],
+        `${seat.name} rejects post-revocation updateProtectedPaths`,
+      );
+      assert.equal(seat.guard.administrator(), alice.person, `${seat.name} rejects post-revocation handover`);
+      assert.equal(seat.guard.maintains("p-mallory"), false, `${seat.name} never grants mallory maintainer`);
+      const rosterRec = seat.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY);
+      assert.equal(rosterRec?.terms?.[evilSlot], undefined, `${seat.name} rejects post-revocation keepErases`);
+      assert.equal(seat.identity.author(postStamp), null, `${seat.name} rejects post-revocation author`);
+      assert.equal(seat.guard.maintained(postStamp), null, `${seat.name} rejects post-revocation maintained`);
+      for (const sum of evilProtSums) {
+        assert.equal(
+          seat.identity.vouches(bobLost.host.key!, bobLost.host.id, bobLost.person, { sum }),
+          false,
+          `${seat.name} rejects post-revocation act digest`,
+        );
+      }
+    }
+  },
+);
+
+test(
+  "Q28 endorsed unconfirmed device: super administrator revoking a colleague's device that Carol never confirmed directly still blocks its post-revocation writes via endorsed-device path",
+  { tags: ["identity.remove-device", "guard.protected-paths"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"], signedLog: true });
+    const bobOther = await TeamSeat.at("Bob Phone", { person: "p-bob", called: "Bob", form: "phone", founding: ["p-alice"], signedLog: true });
+    const bobHidden = await TeamSeat.at("Bob Hidden", { person: "p-bob", called: "Bob", founding: ["p-alice"], signedLog: true });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol", founding: ["p-alice"], signedLog: true });
+    const all = [alice, bobOther, bobHidden, carol];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await meet(...all);
+    await alice.press(trustDevice, { key: bobOther.host.key!, person: bobOther.person });
+    await alice.press(trustDevice, { key: bobHidden.host.key!, person: bobHidden.person });
+    await alice.press(trustDevice, { key: carol.host.key!, person: carol.person });
+    await bobOther.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await bobOther.press(trustDevice, { key: bobHidden.host.key! });
+    await bobHidden.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await bobHidden.press(trustDevice, { key: bobOther.host.key! });
+    await carol.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await carol.press(trustDevice, { key: bobOther.host.key!, person: bobOther.person });
+    await meet(...all);
+    await alice.press(handOverMaintainers, { add: [bobOther.person] });
+    await meet(...all);
+
+    await bobHidden.press(updateProtectedPaths, { paths: ["Tools/", "Allowed/"] });
+    await meet(...all);
+    assert.deepEqual(
+      [...(carol.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+      ["Allowed/", "Tools/"],
+      "Carol accepts endorsed Bob Hidden pre-revocation act",
+    );
+
+    await alice.press(removeDevice, { key: bobHidden.host.key! });
+    await meet(alice, carol);
+    assert.equal(await carol.is(bobHidden), "gone", "Carol marks unconfirmed endorsed Bob Hidden gone");
+    await assert.rejects(carol.press(trustDevice, { key: bobHidden.host.key!, person: bobHidden.person }), refused("gone"));
+
+    await bobHidden.press(updateProtectedPaths, { paths: ["Compromised/"] });
+    await meet(bobHidden, alice, carol);
+    assert.deepEqual(
+      [...(carol.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+      ["Allowed/", "Tools/"],
+      "Carol rejects post-revocation write from endorsed Bob Hidden while keeping pre-revocation Allowed/",
+    );
   },
 );
