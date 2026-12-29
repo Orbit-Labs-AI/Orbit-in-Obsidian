@@ -9,7 +9,7 @@ import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
-  addDays, addMonths, CN_HOLIDAYS, daysInMonth, formatDay, formatIso, formatMonthTitle, formatRelativeOffset,
+  addDays, addMonths, CN_HOLIDAYS, CN_WORK_CALENDAR, daysInMonth, formatDay, formatIso, formatMonthTitle, formatRelativeOffset,
   formatRepeat, formatRepeatValue, formatSpokenDay, inRange, isDay, MAX_DAY, MIN_DAY, mondayIndex, monthStart, parseIsoParts,
   parseNaturalDate, parseRepeat, quickDateChoices, todayDay, type DateCue, type Day, type DayMark,
 } from "./calendar.ts";
@@ -18,7 +18,7 @@ const LAST_MONTH: Day = "2100-12-01";
 const REPEAT_PRESETS: readonly { readonly id: string; readonly label: Words }[] = [
   { id: "", label: ["不重复", "None"] },
   { id: "daily", label: ["每天", "Daily"] },
-  { id: "weekdays", label: ["工作日", "Weekdays"] },
+  { id: "weekdays", label: ["工作日", "Working days"] },
   { id: "weekly", label: ["每周", "Weekly"] },
   { id: "biweekly", label: ["每两周", "Every 2 wks"] },
   { id: "monthly", label: ["每月", "Monthly"] },
@@ -63,6 +63,7 @@ export const DateSlip = component({
     clear: ["清除日期", "Clear date"],
     holiday: ["休", "Off"],
     workday: ["班", "Work"],
+    missingHolidays: ["暂无节假日安排", "Holiday dates unavailable"],
     holidaySpoken: ["节假日", "Holiday"],
     workdaySpoken: ["调休上班", "Adjusted workday"],
     days: ["天", "days"],
@@ -310,7 +311,10 @@ export const DateSlip = component({
       createElement("div", ui.at("cal"),
         createElement("div", ui.at("cal-head"),
           createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prevMonth"), words: "icon", toward: "end", onPress: () => shiftMonth(-1) }),
-          createElement("span", { ...ui.at("month"), id: ui.id("month") }, formatMonthTitle(shownMonth, lang)),
+          createElement("span", { ...ui.at("month"), id: ui.id("month") },
+            formatMonthTitle(shownMonth, lang),
+            chineseHolidays && !CN_WORK_CALENDAR.hasHolidayTable(monthP.year)
+              && createElement("span", ui.at("missing-holidays"), ui.say("missingHolidays"))),
           createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("nextMonth"), words: "icon", toward: "start", onPress: () => shiftMonth(1) })),
         createElement("div", { ...ui.at("grid"), ref: gridRef, role: "grid", "aria-labelledby": ui.id("month"), onKeyDown: onGridKey },
           createElement("div", { ...ui.at("row"), role: "row" },
