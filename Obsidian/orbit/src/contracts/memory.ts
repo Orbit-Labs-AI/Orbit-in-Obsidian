@@ -1,6 +1,9 @@
 import { act, detailModule, itemKind, items, openNew as openBlank } from "./detail.ts";
+import { beside } from "./context.ts";
 import { chats, turns } from "./alphaino.ts";
 import { comments, threads } from "./comment.ts";
+import { decisions } from "./decision.ts";
+import { tasks } from "./task.ts";
 import { registeredFiles } from "./document.ts";
 import { projects } from "./project.ts";
 import {
@@ -74,6 +77,7 @@ export const entries = collection({
     replaces: each(key("memory"), limits.sources, { zh: "之前的情况是哪几条", en: "The entries that held before it" }), merged: each(key("memory"), limits.atOnce, { zh: "并进来的是哪几条", en: "The entries that became one with it" }),
     always, lent: flag({ zh: "也可以用在别人能看到的回答里", en: "May also be used where others read the answer" }),
   },
+  lends: "lent", fromShared: { perRun: limits.each, perDay: limits.day },
   quiet: ["always"], furthest: { lent: [true, false] },
 });
 export type Memory = Rec<typeof entries>;
@@ -112,6 +116,8 @@ export const memoryRefusals = {
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
   "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 2026-12 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
+  "not-author": { zh: "只有作者、记忆所指的人或维护者可以移走这条记忆。收回只能由作者操作。", en: "Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back." },
+  "private-source": { zh: "共享的记忆只能引用大家都能看到的来源。", en: "A shared memory can only cite sources that everybody can read." },
   "own-act": { zh: "共享由本人来做", en: "Sharing is up to the person himself" },
   alone: { zh: "这个工作空间里只有你一个人，没有人可以共享", en: "You are alone in this workspace, so there is nobody to share it with" },
   "own-page": { zh: "成员和项目请在各自的页面改名", en: "Members and projects are renamed on their own pages" },
@@ -159,7 +165,7 @@ export const createEntry = operation({
   input: shape({ text: sentence, ...given, always: maybe(always), shared: maybe(flag({ zh: "让这个工作空间里的每个人都能看到；不写就只有本人", en: "Lets everybody in this workspace read it; without it only the person himself" })) }),
   output: shape({ entry: key("memory"), already: flag({ zh: "之前已经记下，这次什么都没改", en: "It was there before, and nothing was changed" }) }),
   writes: [writes(entries, { create: true }), writes(forgotten, { fields: ["lifted"] })],
-  refuses: refuses("empty", "backwards", "secret", "alone", "own-act", ...namesOf, ...agentRules),
+  refuses: refuses("empty", "backwards", "secret", "alone", "own-act", "private-source", ...namesOf, ...agentRules),
   says: ({ text }, language) => language === "zh" ? `记住${quoted(text, language)}` : `Remember ${quoted(text, language)}`,
   example: { input: { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04", sources: [{ at: "comment:72a294ccff2e740bb22a", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] } },
 });
@@ -173,7 +179,7 @@ export const updateEntry = operation({
   },
   input: shape({ entry: it, set: patch(entries, ["text", "details", "about", "since", "until", "sources", "always"]), detailsDigest: maybe(readDetails) }),
   writes: [writes(entries, { fields: ["text", "details", "about", "since", "until", "sources", "always"] })],
-  refuses: refuses("empty", "backwards", "two-versions", "unread", "details-changed", "secret", "forgotten", ...namesOf),
+  refuses: refuses("empty", "backwards", "two-versions", "unread", "details-changed", "secret", "forgotten", "private-source", ...namesOf),
   says: saysOf({ zh: "更正记忆", en: "Correct" }),
   example: { input: { entry: example, set: { until: "2027-01-04" } } },
 });
@@ -187,7 +193,7 @@ export const replaceEntry = operation({
   },
   input: shape({ entry: it, text: sentence, ...given }), output: made,
   writes: [writes(entries, { create: true, fields: ["until", "replaces", "about", "sources"] }), writes(forgotten, { fields: ["lifted"] })],
-  refuses: refuses("empty", "backwards", "not-before", "two-versions", "secret", ...namesOf, ...agentRules),
+  refuses: refuses("empty", "backwards", "not-before", "two-versions", "secret", "private-source", ...namesOf, ...agentRules),
   says: ({ entry, text }, language, nameOf) => language === "zh" ? `把${quoted(nameOf(entry), language)}改为现在的情况${quoted(text, language)}` : `Instead of ${quoted(nameOf(entry), language)} it now holds that ${quoted(text, language)}`,
   example: { input: { entry: example, text: "Ann leads Atlas.", since: "2027-01-01" } },
 });
@@ -211,7 +217,7 @@ export const confirmEntries = operation({
   name: { zh: "确认仍然成立", en: "Say that it still holds" },
   what: { zh: "来源改过或不在了，但内容仍然对时使用：记下那里现在的原话，标记随之消失。", en: "For an entry that is still true although its source was changed or is gone: keeps the words that stand there now, and the mark goes away." },
   input: shape({ entries: which }), writes: [writes(entries, { fields: ["sources"] })],
-  refuses: refuses("two-versions", "secret", "forgotten"),
+  refuses: refuses("two-versions", "secret", "forgotten", "private-source"),
   says: says({ zh: "确认仍然成立", en: "Still true" }),
   example: { input: { entries: [example] } },
 });
@@ -228,15 +234,17 @@ export const renameSubject = operation({
 });
 
 /** What goes along. The person forgets exactly this, with the revisions that were read here. */
+const tooMany = { zh: "派生的记忆太多。请先选中其中一部分总结，分次忘掉。", en: "Too many memories depend on this one. Forget some of the summaries first." };
 export const checkForget = operation({
   id: "memory.check-forget", feature: "memory.forget", does: "read", agent: "may",
   name: { zh: "查看会一起忘掉什么", en: "See what would be forgotten" },
   what: { zh: "列出这些记忆和由它们总结出来的全部记忆；什么都不改。", en: "Lists these memories with all that was made from them. It changes nothing." },
   input: shape({ entries: which }),
+  refuses: { "too-many": tooMany },
   output: shape({
     goes: list(shape({
       entry: key("memory"), revision: text<Revision>(20_000), text: sentence, more: flag({ zh: "还有更多说明，也会一起忘掉", en: "There is more about it, which goes too" }),
-      chosen: flag({ zh: "是选中的，不是由它总结出来的", en: "Chosen, not made from one that was" }),
+      shared: flag({ zh: "共享的记忆", en: "A shared memory" }), chosen: flag({ zh: "是选中的，不是由它总结出来的", en: "Chosen, not made from one that was" }),
     }), limits.atOnce),
     stays: list(shape({ entry: key("memory"), text: sentence, by: orNull(text(80)) }), limits.atOnce, { zh: "由它总结、但属于别人的：留下并加上标记", en: "Made from it but somebody else's: they stay and are marked" }),
   }),
@@ -251,25 +259,25 @@ export const forgetEntries = operation({
   },
   input: shape({ entries: which }),
   writes: [writes(entries, { delete: true }), writes(forgotten, { create: true })],
-  refuses: { more: { zh: "又有记忆是由它总结出来的，请重新看过再忘掉", en: "Something more was made from it meanwhile. Look at it again before you forget it" } },
+  refuses: { ...refuses("not-author", "not-several"), "too-many": tooMany, more: { zh: "又有记忆是由它总结出来的，请重新看过再忘掉", en: "Something more was made from it meanwhile. Look at it again before you forget it" } },
   says: says({ zh: "忘掉", en: "Forget" }),
   example: { input: { entries: [example] } },
 });
 
 export const shareEntry = operation({
-  id: "memory.share", feature: "memory.share", does: "reach", agent: "never", when: { workspace: "team" },
+  id: "memory.share", feature: "memory.share", does: "reach", resumes: true, agent: "never", when: { workspace: "team" },
   name: { zh: "共享给团队空间", en: "Share with the team workspace" },
   what: { zh: "按本人看过的文字写一条大家都能看到的记忆，再移走只给自己的那条。私密的来源不会写进去。", en: "Writes an entry that everybody can read, in the words the person has seen, and then takes his private one away. Private sources are left out." },
   input: shape({ entry: it, text: sentence, details: maybe(details), about }), output: made,
-  refuses: refuses("empty", "two-versions", "alone"),
+  refuses: refuses("empty", "two-versions", "alone", "not-moved", "own-act"),
   says: ({ text }, language) => language === "zh" ? `与大家共享${quoted(text, language)}` : `Share ${quoted(text, language)} with everybody`,
   example: { input: { entry: example, text: "Lin reviews on Mondays.", about: ["person:gh-lin"] } },
 });
 export const unshareEntry = operation({
-  id: "memory.unshare", feature: "memory.share", does: "reach", agent: "never", when: { workspace: "team" },
+  id: "memory.unshare", feature: "memory.share", does: "reach", resumes: true, agent: "never", when: { workspace: "team" },
   name: { zh: "收回，只留给自己", en: "Keep to myself again" },
   what: { zh: "写一条只有本人能看到的记忆，再移走共享的那条。别人已经读过的收不回。", en: "Writes an entry that only the person can read and then takes the shared one away. What others have read can't be taken back." },
-  input: shape({ entry: it }), output: made, refuses: refuses("two-versions"),
+  input: shape({ entry: it }), output: made, refuses: refuses("two-versions", "not-moved", "not-author", "own-act"),
   says: saysOf({ zh: "收回，只留给自己", en: "Keep to myself again" }),
   example: { input: { entry: example } },
 });
@@ -450,13 +458,15 @@ export const memoryPage = view({
 export const memoryModule = contract({
   id: "memory", name: { zh: "记忆", en: "Memory" },
   what: { zh: "记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。", en: "Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask." },
-  when: { workspace: "solo" }, needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns],
+  needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns, tasks, decisions],
   collections: [entries, forgotten, looks],
-  operations: { confirmEntries, createEntry, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, updateEntry },
+  operations: { checkForget, confirmEntries, createEntry, endCopy, forgetEntries, getEntry, lendEntries, listEntries, listFitting, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, shareEntry, unshareEntry, updateEntry },
+  settings: [goesAlong, remembersItself, mostAlong],
+  gives: [give(beside, { id: "memory.along", feature: "memory.along", data: {} })],
   labels: dimensions,
   skill: {
-    zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。",
-    en: "When an answer touches a person, a project or an earlier arrangement, first see with memory.list-subjects what is remembered and look it up with memory.list, so that the person needn't say things twice. An entry that has ended only tells the past; where look is true, check its source first; where more is true, read it whole with memory.get before you change its details.",
+    zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.create 记下，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话，再在回答里接着说正事。事情变了用 memory.replace，原来记错了用 memory.update。不要记猜测、一时的状态、健康和家庭等私事，也不要记密码；本人撤销过的不再记。",
+    en: "When an answer touches a person, a project or an earlier arrangement, first see with memory.list-subjects what is remembered and look it up with memory.list, so that the person needn't say things twice. An entry that has ended only tells the past; where look is true, check its source first; where more is true, read it whole with memory.get before you change its details. When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
   },
 });
 
@@ -474,14 +484,4 @@ export const toBuild = {
       way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
     ],
   },
-  forget: { operations: { checkForget, forgetEntries } },
-  team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
-  byItself: {
-    settings: [remembersItself],
-    skill: {
-      zh: "本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.create 记下，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话，再在回答里接着说正事。事情变了用 memory.replace，原来记错了用 memory.update。不要记猜测、一时的状态、健康和家庭等私事，也不要记密码；本人撤销过的不再记。",
-      en: "When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
-    },
-  },
-  along: { operations: { listFitting }, settings: [goesAlong, mostAlong] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;

@@ -38,6 +38,23 @@ export interface AgentEntry {
     readonly bounds: (asked: { readonly operation: Operation; readonly input?: unknown; readonly changes?: readonly Change[] }) => May;
   }): Speaker;
 }
+export interface ProblemEvent {
+  readonly at: Moment;
+  readonly kind: "error" | "refused";
+  readonly where: string;
+  readonly code: string;
+  readonly private: true;
+}
+
+export interface RuntimeDiagnostics {
+  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
+}
+
+export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
+  en: "Runtime diagnostics are not connected on this device.",
+  zh: "这台设备尚未接入运行诊断服务。",
+}, ["logs"]);
+
 export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动智能体。" }, ["agent", "tool"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
@@ -162,6 +179,7 @@ export class Orbit {
   readonly #language: () => keyof Words;
   readonly person: string;
   readonly problems: { where: string; error: unknown }[] = [];
+  readonly #diagnostics = new Set<(event: ProblemEvent) => void>();
   readonly #gate: Gate;
   readonly #stop = new AbortController();
   readonly #privateSettings = new Set<string>();
@@ -188,7 +206,15 @@ export class Orbit {
     this.host = host;
     this.#root = host.local;
     this.person = person;
-    this.#services = new Map(services);
+    const diagnostics: RuntimeDiagnostics = {
+      watch: (hear, signal) => {
+        if (signal.aborted) return;
+        this.#diagnostics.clear();
+        this.#diagnostics.add(hear);
+        signal.addEventListener("abort", () => this.#diagnostics.delete(hear), { once: true });
+      },
+    };
+    this.#services = new Map<Service, unknown>([[runtimeDiagnostics, diagnostics], ...services]);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
@@ -483,6 +509,13 @@ export class Orbit {
     if (error instanceof Unopened && this.problems.some(problem => problem.error instanceof Unopened && problem.error.collection === error.collection)) return;
     this.problems.push({ where, error });
     if (this.problems.length > 100) this.problems.shift();
+    if (!this.#diagnostics.size || where.startsWith("logs.")) return;
+    const code = error instanceof Refusal && /^[a-z0-9-]{1,80}$/.test(error.code) ? error.code : "failed";
+    const event: ProblemEvent = {
+      at: new Date(this.host.clock.now()).toISOString() as Moment, kind: error instanceof Refusal ? "refused" : "error",
+      where: /^[a-z][a-z0-9.-]{0,159}$/.test(where) ? where : "orbit", code, private: true,
+    };
+    for (const hear of this.#diagnostics) hear(event);
   }
 
   async #begin(id: string): Promise<void> { if (!this.#sound.has(id)) await writeWhole(this.host.local, `kernel/starting.${id}`, String((this.#ended.get(id) ?? 0) + 1)); }

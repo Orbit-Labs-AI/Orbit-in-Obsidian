@@ -6,6 +6,8 @@ Hands one request that a person has confirmed to the built-in agent, or to an ag
 
 ## What holds
 
+- `agent.desk` lets Memory check that the person asked the currently active agent run. `agent.run-journal` gives only the local journal a run’s question and start and end times; this does not send a second request.
+
 - A dry run of `agent.create-request` shows the terms: model, level, account and destination. The seal of that plan covers all of them, the words, the place and the expiry. What is read for the question is judged when it leaves, as described [there](../alphaino/README.md#what-holds). If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
 - A local request requires the person's click on this device. A remote one goes through `agent.receive-request` only with a current permission for the same request, digest and time limit. The person who owns the agent pays and may stop it. Both paths share admission, run, publication and recovery.
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.

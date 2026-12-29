@@ -1,7 +1,18 @@
+import { requests, runJournal } from "./agent.ts";
+import { answers } from "./answer.ts";
+import { readings } from "./alphaino.ts";
+import { comments } from "./comment.ts";
+import { decisions } from "./decision.ts";
+import { registeredFiles } from "./document.ts";
+import { entries } from "./memory.ts";
+import { exchanges } from "./model.ts";
+import { projects } from "./project.ts";
+import { tasks } from "./task.ts";
+import { syncChanged } from "./sync.ts";
 import {
-  collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
+  collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
 import { clipboard } from "./services.ts";
 
 export type IncidentDayKey = Key<"day">;
@@ -171,7 +182,7 @@ export interface Past {
     readonly acts: readonly {
       readonly act: Act;
       readonly fresh: boolean;
-      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+      readonly happened: readonly { readonly event: Event; readonly change: Change }[];
     }[];
     readonly next: string | null;
     readonly arrived: string;
@@ -206,7 +217,7 @@ export interface StateSource {
 }
 
 /** `changes`: the signals after which its entries are read again. Records that `read` looks at need none. */
-export const stateSources = point<{ readonly changes?: readonly Signal<any>[] }, StateSource>({
+export const stateSources = point<{ readonly changes?: readonly Signal[] }, StateSource>({
   id: "logs.state-sources",
   feature: "logs.state",
   name: { zh: "当前状态来源", en: "Live state sources" },
@@ -246,27 +257,7 @@ export const runSources = point<{ readonly order?: number }, RunSource>({
   name: { zh: "Agent 运行补充来源", en: "Agent run enrichment sources" },
 });
 
-export interface ProblemEvent {
-  readonly at: Moment;
-  readonly kind: IncidentKind;
-  readonly where: string;
-  readonly code: string;
-  readonly op?: string;
-  readonly person?: string;
-  readonly agent?: string;
-  readonly item?: Key;
-  readonly message: string;
-  readonly private?: boolean;
-}
-
-export interface RuntimeDiagnostics {
-  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
-}
-
-export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
-  en: "Runtime diagnostics are not connected on this device.",
-  zh: "这台设备尚未接入运行诊断服务。",
-}, "named");
+export { runtimeDiagnostics, type RuntimeDiagnostics, type ProblemEvent } from "../kernel/index.ts";
 
 const onlyOrbit: Words = {
   zh: "只有 Orbit 程序本身可以写入日志记录。",
@@ -545,15 +536,18 @@ export const logsModule = contract({
   id: "logs",
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
-  collections: [incidentDays, runs],
-  uses: [clipboard],
+  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
+  uses: [clipboard, runtimeDiagnostics],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, openLogs, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, exportReport, getRun, getState, listEntries, openLogs, recordIncident, recordRun },
   points: [stateSources, runSources],
   gives: [
+    give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
     command(openLogs, { icon: "scroll-text" }),
     command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
     logsPage,
+    give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
+    give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
   ],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
@@ -561,12 +555,3 @@ export const logsModule = contract({
     en: "Orbit maintains logs and state on this device. Do not edit the records or send their contents to others.",
   },
 });
-
-/**
- * Pieces to land after piece 1 (library/agent/design/journal.md).
- * Each piece moves its slice into logsModule and adds its handlers in src/modules/logs/index.ts; the last removes this.
- */
-export const toBuild = {
-  read: { operations: { getRun, listEntries } },
-  report: { operations: { exportReport } },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

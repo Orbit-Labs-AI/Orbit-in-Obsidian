@@ -4257,13 +4257,16 @@
           "zh": "发出请求，看清由谁付费",
           "for": "team",
           "from": [
+            "memory",
             "agent",
             "delivery"
           ],
           "owns": [
             "agent.request",
             "agent.offer",
-            "mention.question"
+            "mention.question",
+            "memory.lend",
+            "memory.share"
           ],
           "says": "What is sent along, who can read it."
         },
