@@ -94,9 +94,9 @@ export interface ExplorerItem { readonly path: string; readonly children?: reado
 export interface NativeLists {
   readonly root: ExplorerItem;
   find(path: string): ExplorerItem | null;
-  attach(ids: readonly PaneId[], includes: (id: PaneId, item: ExplorerItem) => boolean): {
+  attach(ids: readonly PaneId[], primary: PaneId, includes: (id: PaneId, item: ExplorerItem) => boolean): {
     readonly panes: readonly { readonly head: HTMLElement; readonly body: HTMLElement; collapse(): void }[];
-    refresh(folders?: ReadonlySet<string>): void;
+    refresh(folders: ReadonlySet<string>): void;
     close(): void;
   };
 }

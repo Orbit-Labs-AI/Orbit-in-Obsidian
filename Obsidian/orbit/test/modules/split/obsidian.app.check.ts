@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
 assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile"].includes(scenario), scenario);
@@ -73,14 +73,18 @@ if (scenario === "mobile") {
     await new Promise(done => setTimeout(done, 2500));
     await hand.until("mobile Files is ready", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    await pastFirstPage(hand);
+    if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
     for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
       await size(width, height);
+      await settle();
       await hand.run(async () => {
         const { workspace } = (window as any).app;
         await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
         workspace.leftSplit.expand();
       });
       await sidebar();
+      await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
       await settle();
       const fit = await hand.run(() => {
         const list = document.querySelector<HTMLElement>(".orbit-split")!;
@@ -220,6 +224,15 @@ if (scenario === "mobile") {
       return row.dataset.path!;
     });
     await hand.until("scrolled folder opens", p => document.querySelector(`[data-path="${p}/note-0.md"]`), focus);
+    await hand.run(() => {
+      const w = window as any, view = w.app.workspace.getLeavesOfType("file-explorer")[0].view;
+      const seen: string[] = [], sort = view.getSortedFolderItems;
+      view.getSortedFolderItems = function(folder: any) {
+        seen.push(folder.path);
+        return sort.call(this, folder);
+      };
+      w.takeSorts = () => { view.getSortedFolderItems = sort; return seen; };
+    });
     const path = focus + "/aaa.md";
     await writeFile(join(session.vault, path), "# Changed");
     await hand.until("new row remains in the scrolled folder", p => {
@@ -227,6 +240,9 @@ if (scenario === "mobile") {
       return el.scrollTop > 100 && el.querySelector(`[data-path="${p}"]`);
     }, path);
     await hand.picture("outside");
+    await settle();
+    const sorts = await hand.run(() => (window as any).takeSorts()) as string[];
+    console.log("Folders listed for one file", sorts.length, [...new Set(sorts)].slice(0, 10));
     await turn(false);
     await settle();
     const off = await native();
@@ -267,6 +283,7 @@ if (scenario === "mobile") {
     assert.equal(loads.length, 2);
     for (const [name, , , count] of loads) assert.ok(count < 120, name + " copied unrelated native items");
     await hand.run(() => { delete (window as any).app.viewRegistry.getViewCreatorByType; });
+    assert.deepEqual([...new Set(sorts)], [focus]);
   });
 } else if (scenario === "native") {
   step("the Files sidebar opens directly in panes with native folder and note rows", async () => {

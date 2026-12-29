@@ -20,9 +20,11 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
       const info = await adapter.stat(".split-explorer");
       return info?.type === "file" ? adapter.read(".split-explorer") : null;
     },
-    watchMeta(changed) {
-      const event = app.metadataCache.on("changed", file => changed(file.path));
-      return () => app.metadataCache.offref(event);
+    ...app.metadataCache && {
+      watchMeta(changed: (path: string) => void) {
+        const event = app.metadataCache.on("changed", file => changed(file.path));
+        return () => app.metadataCache.offref(event);
+      },
     },
     noteMeta(path: string): NoteMeta | null {
       const file = app.vault.getAbstractFileByPath(path);

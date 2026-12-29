@@ -79,6 +79,7 @@ interface Explorer extends View {
   navFileContainerEl: HTMLElement;
   fileItems: Record<string, Row>;
   sortOrder: string;
+  requestSort(): void;
   onCreate(file: TAbstractFile): void;
   sort(): void;
   getSortedFolderItems(folder: TFolder): Row[];
@@ -97,7 +98,7 @@ interface Explorer extends View {
 function supported(v: Explorer) {
   const sc = v?.tree?.infinityScroll;
   return v?.navFileContainerEl?.parentElement && v.fileItems &&
-    [v.load, v.unload, v.onCreate, v.sort, v.getSortedFolderItems, v.tree?.setCollapseAll, sc?.rootEl?.vChildren?.setChildren,
+    [v.load, v.unload, v.onCreate, v.requestSort, v.sort, v.getSortedFolderItems, v.tree?.setCollapseAll, sc?.rootEl?.vChildren?.setChildren,
       sc?.invalidate, sc?.queueCompute].every(fn => typeof fn === "function");
 }
 
@@ -106,21 +107,43 @@ type Factory = (leaf: WorkspaceLeaf) => Explorer;
 function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
   const root = app.vault.getRoot(), area = main.navFileContainerEl.parentElement!;
   const find = (path: string) => path ? app.vault.getAbstractFileByPath(path) : root;
-  return { root, find, attach(ids, includes) {
+  function relist(view: Explorer, folders: ReadonlySet<string>) {
+    const scroll = view.tree.infinityScroll;
+    for (const path of folders) {
+      if (!path) {
+        scroll.rootEl.vChildren.setChildren(view.getSortedFolderItems(root));
+        scroll.invalidate(scroll.rootEl, true);
+      } else {
+        const item = view.fileItems[path];
+        if (typeof item?.sort !== "function") continue;
+        item.sort();
+        scroll.invalidate(item, true);
+      }
+    }
+    scroll.queueCompute();
+  }
+  return { root, find, attach(ids, primary, includes) {
     const doc = area.ownerDocument, stack = doc.createElement("div"), original = main.navFileContainerEl;
     stack.className = "orbit-split";
     original.before(stack);
     const undo: (() => void)[] = [];
-    let closed = false;
+    let closed = false, changing = false;
+    const filtered = new Set<string>();
     const close = () => {
       if (closed) return;
       closed = true;
       for (const end of undo.splice(0).reverse()) end();
       stack.replaceWith(original);
-      main.sort();
+      if (filtered.size) relist(main, filtered);
     };
     try {
-      const primary = ids.includes("middle") ? "middle" : ids[0];
+      const trigger = app.vault.trigger;
+      undo.push(replace(app.vault, "trigger", function(this: App["vault"], name: string, ...args: unknown[]) {
+        const previous = changing;
+        changing = !closed && ["create", "rename", "modify", "delete"].includes(name);
+        try { return trigger.call(this, name, ...args); }
+        finally { changing = previous; }
+      }));
       const views = new Map<PaneId, Explorer>();
       const panes = ids.map(id => {
         const v = id === primary ? main : create(main.leaf);
@@ -142,13 +165,20 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
           v.sortOrder = main.sortOrder;
           undo.push(() => v.unload());
         }
+        undo.push(replace(v, "requestSort", new Proxy(v.requestSort, {
+          apply(sort, receiver, args) {
+            if (!changing || closed) return Reflect.apply(sort, receiver, args);
+          },
+        })));
         const sorted = v.getSortedFolderItems;
         const list = (folder: TFolder) => {
           if (closed) return sorted.call(v, folder);
           if (v !== main) {
             for (const file of folder.children) if (!v.fileItems[file.path] && includes(id, file)) v.onCreate(file);
           }
-          const rows = sorted.call(v, folder).filter(row => includes(id, row.file));
+          const all = sorted.call(v, folder);
+          const rows = all.filter(row => includes(id, row.file));
+          if (v === main && rows.length !== all.length) filtered.add(folder === root ? "" : folder.path);
           if (folder === root) body.toggleAttribute("data-empty", !rows.length);
           return rows;
         };
@@ -174,22 +204,7 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
         undo.push(replace(main, "revealInFolder", route));
       }
       return { panes, close, refresh(folders) {
-        for (const v of views.values()) {
-          if (!folders) { if (v === main) v.sort(); continue; }
-          const scroll = v.tree.infinityScroll;
-          for (const path of folders) {
-            if (!path) {
-              scroll.rootEl.vChildren.setChildren(v.getSortedFolderItems(root));
-              scroll.invalidate(scroll.rootEl, true);
-            } else {
-              const item = v.fileItems[path];
-              if (typeof item?.sort !== "function") continue;
-              item.sort();
-              scroll.invalidate(item, true);
-            }
-          }
-          scroll.queueCompute();
-        }
+        for (const view of views.values()) relist(view, folders);
       } };
     } catch (error) { close(); throw error; }
   } };
@@ -214,30 +229,32 @@ function explorer(app: App): NonNullable<SplitHostAdapter["explorer"]> {
   return (mount, unavailable) => {
     const { workspace } = app;
     let watching: View | undefined, end: (() => void) | undefined, closed = false;
-    const observer = new IntersectionObserver(entries => {
+    let observer: IntersectionObserver | undefined;
+    const visible: IntersectionObserverCallback = (entries, observer) => {
       for (const entry of entries) {
         if (!entry.isIntersecting || entry.target !== watching?.containerEl || closed) continue;
         observer.unobserve(entry.target);
         const registry = (app as App & { viewRegistry?: { getViewCreatorByType?(type: string): Factory } }).viewRegistry;
         const create = registry?.getViewCreatorByType?.("file-explorer");
-        if (typeof create !== "function" || !supported(watching as Explorer)) { unavailable(); return; }
+        if (typeof create !== "function" || typeof app.vault.trigger !== "function" || !supported(watching as Explorer)) { unavailable(); return; }
         end = mount(listsOf(app, watching as Explorer, create));
       }
-    });
+    };
     const observe = () => {
       if (closed || !workspace.layoutReady) return;
       const leaf = workspace.getLeavesOfType("file-explorer")[0];
       if (leaf?.view === watching && watching) return;
-      observer.disconnect();
+      observer?.disconnect();
       end?.();
       end = undefined;
       watching = leaf?.view;
       if (!watching) unavailable(true);
-      else if (!leaf?.isDeferred) observer.observe(watching.containerEl);
-      else watching = undefined;
+      else if (leaf?.isDeferred) watching = undefined;
+      else if (typeof IntersectionObserver === "undefined") unavailable();
+      else (observer ??= new IntersectionObserver(visible)).observe(watching.containerEl);
     };
     const ref = workspace.on("layout-change", observe), active = workspace.on("active-leaf-change", observe);
     workspace.onLayoutReady(observe);
-    return () => { closed = true; workspace.offref(ref); workspace.offref(active); observer.disconnect(); end?.(); };
+    return () => { closed = true; workspace.offref(ref); workspace.offref(active); observer?.disconnect(); end?.(); };
   };
 }

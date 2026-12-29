@@ -36,6 +36,29 @@ test("mixed folders remain reachable in both lists; changes visit only their own
   await index.scan(drafts, async () => true);
   assert.equal(index.includes("agent", drafts), true, "a folder change also revisits its descendants");
 });
+test("a burst of sibling changes relists one folder and crosses its parent only when a new pane needs it", { tags: ["split.incremental-refresh"] }, async () => {
+  const notes = Array.from({ length: 200 }, (_, i) => ({ path: "Reports/Day/" + i + ".md" }));
+  const day = { path: "Reports/Day", children: notes };
+  const reports = { path: "Reports", children: [day] };
+  const items = new Map<string, { path: string }>([...notes, day, reports].map(item => [item.path, item]));
+  const find = (path: string) => items.get(path) ?? null;
+  const touched: string[] = [];
+  let agent = false;
+  const index = membership(["middle", "agent"], item => {
+    if (item.children) touched.push(item.path);
+    return agent && !item.children ? "agent" : "middle";
+  });
+  const breathe = async () => true;
+  await index.scan(reports, breathe);
+  touched.length = 0;
+  const paths = notes.map(f => f.path);
+  assert.deepEqual(await index.changed(paths, find, breathe), new Set(["Reports/Day"]));
+  assert.deepEqual(touched, ["Reports/Day"]);
+  agent = true;
+  assert.deepEqual(await index.changed(paths, find, breathe), new Set(["", "Reports", "Reports/Day"]));
+  assert.ok(index.includes("agent", reports));
+});
+
 test("20,000 files route to a visible pane and invalidating one leaves unrelated paths cached", { tags: ["split.sections"] }, () => {
   const files: FileInfo[] = [];
   const folderCount = 500;

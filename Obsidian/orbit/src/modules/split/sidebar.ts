@@ -135,37 +135,28 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         const resolved = engine.resolve(context), vis = engine.visibility(context, resolved);
         const panes = resolved.visible;
         const ids = panes.map(p => p.id);
+        let first: Set<string> | undefined = new Set([""]);
         const next = membership(ids, ({ path, children }) => {
           const folder = !!children, section = classifier.sectionOf(path, folder), kind = folder ? null : classifier.kindOf(path);
           if (!folder) classifier.forgetPath(path);
           const id = resolved.paneFor(path, section, folder);
-          return visibilityOf(path, folder, section, kind, id, vis).visible ? id : null;
+          const owner = visibilityOf(path, folder, section, kind, id, vis).visible ? id : null;
+          if (owner !== resolved.catchAllId) first?.add(parentOf(path));
+          return owner;
         });
         if (!await next.scan(source.root, breathe) || ended) return;
         active?.close();
         masks = next;
-        lists = source.attach(ids, next.includes);
+        lists = source.attach(ids, resolved.catchAllId, next.includes);
         active = controls(ui, person, panes, lists);
-        lists.refresh();
+        lists.refresh(first);
+        first = undefined;
       }
       if (changes.size) {
-        const dirty = new Set<string>();
         const pending = [...changes];
         changes.clear();
-        for (const path of pending) {
-          const item = source.find(path);
-          if (item?.children) {
-            if (!await masks.scan(item, breathe, dirty) || ended) return;
-          } else if (item) masks.refresh(item);
-          let parent = parentOf(path);
-          dirty.add(parent);
-          while (parent) {
-            const folder = source.find(parent);
-            if (folder && !masks.refresh(folder)) break;
-            parent = parentOf(parent);
-            dirty.add(parent);
-          }
-        }
+        const dirty = await masks.changed(pending, source.find, breathe);
+        if (!dirty || ended) return;
         lists.refresh(dirty);
       }
       active.update(engine.readDeviceState(context));

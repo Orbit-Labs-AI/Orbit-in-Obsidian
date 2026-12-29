@@ -1,4 +1,5 @@
 import type { ExplorerItem, PaneId } from "../../contracts/split.ts";
+import { parentOf } from "../../shared/paths.ts";
 
 export function membership(ids: readonly PaneId[], owner: (item: ExplorerItem) => PaneId | null) {
   const bits = new Map(ids.map((id, i) => [id, 1 << i]));
@@ -28,6 +29,30 @@ export function membership(ids: readonly PaneId[], owner: (item: ExplorerItem) =
     refresh(item: ExplorerItem) {
       const before = masks.get(item);
       return collect(item) !== before;
+    },
+    async changed(paths: readonly string[], find: (path: string) => ExplorerItem | null, breathe: () => Promise<boolean>) {
+      const dirty = new Set<string>();
+      let level = new Set<string>(), n = 0;
+      for (const path of paths) {
+        const item = find(path);
+        if (item?.children) {
+          if (!await this.scan(item, breathe, dirty)) return null;
+        } else if (item) this.refresh(item);
+        level.add(parentOf(path));
+        if (!(++n % 64) && !await breathe()) return null;
+      }
+      while (level.size) {
+        const parents = new Set<string>();
+        for (const path of level) {
+          dirty.add(path);
+          if (!path) continue;
+          const folder = find(path);
+          if (!folder || this.refresh(folder)) parents.add(parentOf(path));
+          if (!(++n % 64) && !await breathe()) return null;
+        }
+        level = parents;
+      }
+      return new Set([...dirty].sort((a, b) => a.length - b.length));
     },
     includes(id: PaneId, item: ExplorerItem) { return Boolean(read(item) & bits.get(id)!); },
   };
