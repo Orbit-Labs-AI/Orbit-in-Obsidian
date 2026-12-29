@@ -1,11 +1,9 @@
 import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
 import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
-import { createModelCapabilityAdapter } from "./adapter.ts";
-import { minEnforcedOutputTokens } from "./capabilities.ts";
-import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
+import { isChatModel, type CatalogueSnapshot, type PiChatModel, type PiModelCost, type PiThinkingLevel } from "../../shared/model/catalogue.ts";
 import type { SupportedWorkerRoute } from "../../shared/model/exchange.ts";
-import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
+import { minEnforcedOutputTokens } from "./capabilities.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
@@ -20,10 +18,11 @@ export interface Facts {
   readonly longest: number;
 }
 export interface Plan {
-  readonly handle: ResolvedModelHandle;
+  readonly model: PiChatModel;
+  readonly level: PiThinkingLevel;
+  /** The most tokens of one answer with its thinking, or null where the model decides. */
+  readonly answer: number | null;
   readonly payer: AccountFacts;
-  readonly model: string;
-  readonly name: string;
   readonly providerName: string;
   readonly destination: string;
   readonly pictures: number;
@@ -69,6 +68,26 @@ const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: s
   refused: label => ({ zh: `服务商不接受“${label}”的密钥，它可能已被删除或过期。`, en: `The provider refuses the key of “${label}”. It may have been deleted or have expired.` }),
 };
 
+const beyond = {
+  "unsupported-thinking-level": { zh: "所选模型不支持该思考档位。", en: "The selected model does not support that thinking level." },
+  "image-attachment-unsupported": { zh: "所选模型只支持文字输入，不能发送图片附件。", en: "The selected model accepts text only and cannot receive image attachments." },
+  "too-many-images-per-message": { zh: "单条消息中的图片数量超过该模型限额。", en: "The number of images in a single message exceeds this model's limit." },
+  "too-many-images-per-request": { zh: "本次请求的图片总数超过该模型限额。", en: "The total number of images in this request exceeds this model's limit." },
+  "request-bytes-exceeded": { zh: "请求体积超过该模型限额。", en: "The request size exceeds this model's byte limit." },
+} as const satisfies Readonly<Record<string, Words>>;
+
+const lacks = (why: keyof typeof beyond): Blocked => ({ why, says: beyond[why] });
+
+/** What a model can't take of one message with so many pictures and bytes. */
+function tooMuch({ input, inputLimits: { images, maxRequestBytes = Infinity } = {} }: PiChatModel, pictures: number, bytes: number): Blocked | null {
+  if (pictures > 0 && !input.includes("image")) return lacks("image-attachment-unsupported");
+  if (pictures > (images?.maxPerMessage ?? Infinity)) return lacks("too-many-images-per-message");
+  if (pictures > (images?.maxPerRequest ?? Infinity)) return lacks("too-many-images-per-request");
+  return bytes > maxRequestBytes ? lacks("request-bytes-exceeded") : null;
+}
+
+export const idOf = ({ provider, id }: Pick<PiChatModel, "provider" | "id">) => `${provider}/${id}`;
+
 const stateOf = ({ state, label }: AccountFacts): Blocked | null => {
   if (state === "ready") return null;
   const describe = Object.hasOwn(states, state) ? states[state] : undefined;
@@ -93,16 +112,8 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
 
 export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
   const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
-  const usable = "why" in verified ? [] : verified;
-  const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
-    accountId: account, providerId: provider, label, method, revision, status: state === "ready" ? "ready" : "unavailable",
-  }));
-  const adapter = createModelCapabilityAdapter({
-    form: form === "tablet" ? "phone" : form, secretStorage: "keychain", catalogue,
-    accounts: { listAccounts: provider => inputs.filter(one => provider === undefined || one.providerId === provider), getAccount: id => inputs.find(one => one.accountId === id) },
-  });
-  const offered = adapter.listModels({ type: "chat" }), names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
-  const idOf = ({ providerId, id }: ModelCapability) => `${providerId}/${id}`;
+  const offered = catalogue.providers.flatMap(({ models }) => models.filter(isChatModel)).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
+  const names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
   const payerOf = (provider: string): AccountFacts | Blocked => {
@@ -118,31 +129,27 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
   };
 
-  const planFor = (model: ModelCapability, wanted: Wanted, level: string | undefined): Plan | Blocked => {
-    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
-    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.providerId && one.api === model.api && one.methods.includes("api-key"))) {
+  const planFor = (model: PiChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
+    const address = addresses[`${model.provider}/${model.api}`], providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
+    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.provider && one.api === model.api && one.methods.includes("api-key"))) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
     }
-    const payer = payerOf(model.providerId);
+    const payer = payerOf(model.provider);
     if ("why" in payer) return payer;
-    const found = adapter.resolveSelection({
-      providerId: model.providerId, modelId: model.id, accountId: payer.account, expectedModelType: "chat", expectedAccountRevision: payer.revision,
-      thinkingLevel: level as PiThinkingLevel | undefined, attachments: Array.from({ length: pictures }, () => ({ kind: "image", messageIndex: 0 })), requestBytes: bytes,
-      ...(longest > 0 && { answerLimit: { maxOutputTokens: Math.min(longest, model.maxTokens ?? longest) } }),
-    });
-    if (!found.ok) {
-      if (found.code === "hard-output-limit-unsupported") {
-        const least = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
-        const thinks = least > minEnforcedOutputTokens(model);
-        return longest < least
-          ? blockedBy(found.code,
-            `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
-            `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
-          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
-      }
-      return { why: found.code, says: found.text };
+    const level = wanted === undefined ? levels.includes("off") ? "off" : levels[0] : levels.find(one => one === wanted);
+    if (!level) return lacks("unsupported-thinking-level");
+    const over = tooMuch(model, pictures, bytes);
+    if (over) return over;
+    const answer = longest > 0 ? Math.min(longest, model.maxTokens) : null, least = minEnforcedOutputTokens(model, level);
+    if (answer !== null && answer < least) {
+      const thinks = least > minEnforcedOutputTokens(model);
+      return longest < least
+        ? blockedBy("hard-output-limit-unsupported",
+          `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
+          `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
+        : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }
-    return { handle: found.handle, payer, model: idOf(model), name: model.name, providerName, destination: address(model.id), pictures, bytes };
+    return { model, level, answer, payer, providerName, destination: address(model.id), pictures, bytes };
   };
 
   return {
@@ -161,8 +168,8 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       return offered.filter(one => parts.every(part => `${one.name} ${idOf(one)}`.toLowerCase().includes(part))).map(model => {
         const plan = planFor(model, {}, undefined);
         return {
-          model: idOf(model), name: model.name, provider: model.providerId, providerName: nameOf(model.providerId), levels: model.supportedThinkingLevels,
-          seesPictures: model.input.includes("image"), window: model.contextWindow ?? 0, longest: model.maxTokens ?? 0,
+          model: idOf(model), name: model.name, provider: model.provider, providerName: nameOf(model.provider), levels: model.supportedThinkingLevels,
+          seesPictures: model.input.includes("image"), window: model.contextWindow, longest: model.maxTokens,
           price: { read: model.cost.input, written: model.cost.output }, dearest: dearestOf(model.cost),
           chosen: choice?.model === idOf(model), blocked: "why" in plan ? plan : null,
         };

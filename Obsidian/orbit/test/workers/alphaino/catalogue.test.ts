@@ -7,9 +7,10 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
-import type { AccountInput } from "../../../src/modules/model/types.ts";
-import type { CatalogueSnapshot } from "../../../src/shared/model/catalogue.ts";
+import type { AccountFacts } from "../../../src/contracts/model.ts";
+import { selection, type Wanted } from "../../../src/modules/model/selection.ts";
+import { isChatModel, projectCatalogue } from "../../../src/shared/model/catalogue.ts";
+import { SUPPORTED_WORKER_ROUTES } from "../../../src/shared/model/exchange.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
 
@@ -44,17 +45,6 @@ async function ask(command: Command): Promise<Catalogue> {
   return data as Catalogue;
 }
 
-function adapterFor(catalogue: CatalogueSnapshot) {
-  const account = (providerId: string): AccountInput => ({
-    accountId: "own-" + providerId, providerId, label: "Own key", method: "api-key", status: "ready", revision: 1,
-  });
-  const accounts = ["anthropic", "google", "openai"].map(account);
-  return createModelCapabilityAdapter({
-    form: "phone", secretStorage: "keychain", catalogue,
-    accounts: { listAccounts: () => accounts, getAccount: id => accounts.find(one => one.accountId === id) },
-  });
-}
-
 test("the bundled worker lists what Pi's own providers offer without storage, network or environment", async () => {
   const { snapshot, missing } = await ask({ kind: "list" });
   assert.deepEqual(missing, []);
@@ -71,20 +61,18 @@ test("the bundled worker lists what Pi's own providers offer without storage, ne
       } } : {}),
     },
   })));
-  const adapter = adapterFor(snapshot);
   for (const provider of providers) {
     const expected = (provider.getAllModels?.() ?? provider.getModels()).map(model => {
       const chat = isModelType(model, "chat") ? model : undefined;
       return {
-        id: model.id, name: model.name, providerId: provider.id, api: model.api, type: model.type ?? "chat",
+        id: model.id, name: model.name, provider: provider.id, api: model.api, type: model.type ?? "chat",
         input: model.input, ...(model.inputLimits ? { inputLimits: model.inputLimits } : {}),
-        reasoning: !!chat?.reasoning, supportedThinkingLevels: chat ? getSupportedThinkingLevels(chat) : [],
-        ...("contextWindow" in model ? { contextWindow: model.contextWindow } : {}),
-        ...(chat ? { maxTokens: chat.maxTokens } : {}), cost: model.cost,
+        ...(chat ? { reasoning: chat.reasoning, supportedThinkingLevels: getSupportedThinkingLevels(chat), maxTokens: chat.maxTokens } : {}),
+        ...("contextWindow" in model ? { contextWindow: model.contextWindow } : {}), cost: model.cost,
       };
     });
     assert.ok(expected.length > 0);
-    assert.deepEqual(adapter.listModels({ providerId: provider.id }), expected);
+    assert.deepEqual(snapshot.providers.find(({ id }) => id === provider.id)!.models, expected);
   }
 });
 
@@ -116,33 +104,47 @@ test("a requested subset comes alone and a provider outside the catalogue is nam
     revision: all.snapshot.revision, providers: all.snapshot.providers.filter(({ id }) => id !== "google"),
   });
   assert.deepEqual(some.missing, ["openrouter"]);
-  assert.equal(adapterFor(some.snapshot).inspectProvider("openrouter"), undefined);
   const none = await ask({ kind: "list", providers: ["constructor"] });
   assert.deepEqual(none.snapshot.providers, []);
   assert.deepEqual(none.missing, ["constructor"]);
 });
 
-test("the existing adapter enforces the listed levels, pictures and answer limit of a real model on a phone", async () => {
+test("the worker's list carries the levels, pictures and answer limit of a real model to the selection on a phone", async () => {
   const { snapshot } = await ask({ kind: "list" });
-  const adapter = adapterFor(snapshot);
-  const model = adapter.listModels({ providerId: "anthropic" }).find(({ supportedThinkingLevels, inputLimits }) =>
+  const accounts = ["anthropic", "google", "openai"].map((provider): AccountFacts =>
+    ({ account: `account:${provider}`, provider, label: "Own key", method: "api-key", state: "ready", revision: 1 }));
+  const model = snapshot.providers.find(({ id }) => id === "anthropic")!.models.filter(isChatModel).find(({ supportedThinkingLevels, inputLimits }) =>
     !supportedThinkingLevels.includes("off") && inputLimits?.images?.maxPerRequest);
   assert.ok(model);
-  const wanted = { providerId: "anthropic", accountId: "own-anthropic", modelId: model.id } as const;
-  for (const thinkingLevel of model.supportedThinkingLevels) {
-    assert.equal(adapter.resolveSelection({ ...wanted, thinkingLevel }).ok, true);
-  }
-  const refused = (change: Partial<Parameters<typeof adapter.resolveSelection>[0]>) => {
-    const result = adapter.resolveSelection({ ...wanted, thinkingLevel: "high", ...change });
-    return result.ok ? undefined : result.code;
+  const plan = (wanted: Wanted, longest = 0) =>
+    selection({ form: "phone", catalogue: snapshot, routes: SUPPORTED_WORKER_ROUTES, accounts, choice: undefined, payers: accounts, longest })
+      .plan({ model: `anthropic/${model.id}`, level: "high", ...wanted });
+  const refused = (wanted: Wanted) => { const found = plan(wanted); return "why" in found ? found.why : undefined; };
+  const answer = (longest: number) => { const found = plan({}, longest); return "why" in found ? found.why : found.answer; };
+  for (const level of model.supportedThinkingLevels) assert.equal(refused({ level }), undefined);
+  assert.equal(refused({ level: "off" }), "unsupported-thinking-level");
+  const pictures = model.inputLimits!.images!.maxPerRequest!;
+  assert.equal(refused({ pictures }), undefined);
+  assert.equal(refused({ pictures: pictures + 1 }), "too-many-images-per-request");
+  assert.equal(refused({ bytes: model.inputLimits!.maxRequestBytes! + 1 }), "request-bytes-exceeded");
+  assert.equal(answer(model.maxTokens), model.maxTokens);
+  assert.equal(answer(model.maxTokens + 1), model.maxTokens);
+});
+
+test("levels cross to the host as plain data and an address with its secrets stays in the worker", () => {
+  const workerModel = {
+    id: "worker-chat", name: "Worker Chat", api: "openai-responses", provider: "openai",
+    baseUrl: "https://user:pass@proxy.example.invalid/v1?api_key=SYNTHETIC-URL-SECRET#frag",
+    reasoning: true, supportedThinkingLevels: ["low", "high"] as const, input: ["text"] as const,
+    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 16_384,
   };
-  assert.equal(refused({ thinkingLevel: "off" }), "unsupported-thinking-level");
-  const pictures = Array.from({ length: model.inputLimits!.images!.maxPerRequest! }, () => ({ kind: "image" as const, bytes: 1 }));
-  assert.equal(refused({ attachments: pictures }), undefined);
-  assert.equal(refused({ attachments: [...pictures, { kind: "image" }] }), "too-many-images-per-request");
-  assert.equal(refused({ requestBytes: model.inputLimits!.maxRequestBytes! + 1 }), "request-bytes-exceeded");
-  assert.equal(refused({ answerLimit: { maxOutputTokens: model.maxTokens! } }), undefined);
-  assert.equal(refused({ answerLimit: { maxOutputTokens: model.maxTokens! + 1 } }), "output-token-limit-exceeded");
+  const snapshot = projectCatalogue({ revision: 3, providers: [
+    { id: "openai", name: "OpenAI", auth: { apiKey: { name: "OpenAI API key", interactiveLogin: true } }, models: [workerModel], defaultModelId: "withdrawn" },
+  ] });
+  const [openai] = snapshot.providers, [model] = openai!.models;
+  assert.equal(openai!.defaultModelId, undefined);
+  assert.deepEqual(model && isChatModel(model) && model.supportedThinkingLevels, ["low", "high"]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /SYNTHETIC-URL-SECRET|proxy\.example\.invalid|user:pass|baseUrl/);
 });
 
 test("the worker carries all three supported provider APIs via shims and none of the vendor SDKs or sign-in clients", () => {

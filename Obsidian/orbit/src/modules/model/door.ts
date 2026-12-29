@@ -118,10 +118,10 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
   };
   /** The most that this request may write and cost, as things stand in `look`. */
   const permit = (look: Look, all: Known, { request, bytes, asked, ...wanted }: Omit<Of<typeof reserveRequest.input>, "exchange">) => {
-    const { refuses } = reserveRequest, { terms, plan: { handle } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
-    const longest = Math.min(asked, leftOf(look, request, terms, session), handle.maxTokens!);
+    const { refuses } = reserveRequest, { terms, plan: { model: { maxTokens, contextWindow } } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
+    const longest = Math.min(asked, leftOf(look, request, terms, session), maxTokens);
     if (longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
-    const read = Math.min(bytes, handle.contextWindow ?? Infinity), cost = Math.ceil(read * dearest.read + longest * dearest.written);
+    const read = Math.min(bytes, contextWindow), cost = Math.ceil(read * dearest.read + longest * dearest.written);
     if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
     return { terms, read, longest, cost };
   };
@@ -136,11 +136,11 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
     async open({ request, seal, model, level, signal, reply }): Promise<ModelAnswer> {
       if (draining > 0) throw ended("stopped");
       const until = AbortSignal.any([signal, context.signal]);
-      const { all, terms, plan } = await find({ model, level, seal }, until), { handle, payer } = plan;
+      const { all, terms, plan } = await find({ model, level, seal }, until), { payer, model: { id, api, maxTokens, inputLimits } } = plan;
       if (draining > 0) throw ended("stopped");
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
-      const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[handle.api as keyof typeof formats]!;
-      const longest = Math.min(terms.answer ?? Infinity, handle.maxTokens!);
+      const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[api as keyof typeof formats]!;
+      const longest = Math.min(terms.answer ?? Infinity, maxTokens);
       const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method };
       const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts = new Set<Promise<void>>();
       let closed = false, closing: Promise<void> | undefined;
@@ -157,9 +157,9 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         const say = (message: WorkerStreamReply) => { if (!flow.silent) reply(message); };
         let asksKey = false, reserved = false, left = false, cut = () => {};
         try {
-          const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body, handle.modelId) : null;
+          const body = event.handle === route.handle && event.model === route.model && event.api === api ? outgoing(format, event.body, id) : null;
           if (!last || !body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
-          if (bytes > (handle.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
+          if (bytes > (inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
           if (!keys) throw ended("no-keychain");
           asksKey = true;
           await keys.use({ account: payer.account, revision: payer.revision, address: terms.destination }, async (signIn, live) => {
@@ -186,7 +186,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
               const decide = (words: Awaited<ReturnType<LastBody>>): string => {
                 const { longest: most } = permit(others, all, { ...wanted, request, bytes, asked: longest }), text = words();
                 if (text === null) throw again;
-                const final = utf8.encode(text).byteLength <= bytes && outgoing(format, text, handle.modelId);
+                const final = utf8.encode(text).byteLength <= bytes && outgoing(format, text, id);
                 if (!final) throw ended("changed");
                 left = true;
                 return final.within(most);

@@ -85,12 +85,12 @@ test("changing destination, route api, cached read price or tier step invalidate
   notStrictEqual(otherHost.notice, base.notice);
   strictEqual(withheld(otherHost, yes(base))?.why, "consent");
 
-  const otherApi = termsOf({ ...basePlan, handle: { ...basePlan.handle, api: "openai-responses" } }, month);
+  const otherApi = termsOf({ ...basePlan, model: { ...basePlan.model, api: "openai-responses" } }, month);
   strictEqual(otherApi.disclosure.en, base.disclosure.en);
   notStrictEqual(otherApi.notice, base.notice);
   strictEqual(withheld(otherApi, yes(base))?.why, "consent");
 
-  const otherCacheRead = termsOf({ ...basePlan, handle: { ...basePlan.handle, cost: { ...basePlan.handle.cost, cacheRead: basePlan.handle.cost.cacheRead + 0.5 } } }, month);
+  const otherCacheRead = termsOf({ ...basePlan, model: { ...basePlan.model, cost: { ...basePlan.model.cost, cacheRead: basePlan.model.cost.cacheRead + 0.5 } } }, month);
   strictEqual(otherCacheRead.disclosure.en, base.disclosure.en);
   notStrictEqual(otherCacheRead.notice, base.notice);
   strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
@@ -102,11 +102,11 @@ test("changing destination, route api, cached read price or tier step invalidate
   const tieredBase = termsOf(tieredPlan, month);
   const movedStep = termsOf({
     ...tieredPlan,
-    handle: {
-      ...tieredPlan.handle,
+    model: {
+      ...tieredPlan.model,
       cost: {
-        ...tieredPlan.handle.cost,
-        tiers: tieredPlan.handle.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
+        ...tieredPlan.model.cost,
+        tiers: tieredPlan.model.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
       },
     },
   }, month);
