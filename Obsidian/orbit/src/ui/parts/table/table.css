@@ -263,7 +263,7 @@
       -webkit-user-select: none;
       user-select: none;
       -webkit-touch-callout: none;
-      --orbit-stem: calc((var(--orbit-target) - 1.6em) / 2);
+      --orbit-stem: calc((var(--orbit-target) - var(--orbit-lead)) / 2);
       block-size: var(--orbit-target);
     }
 

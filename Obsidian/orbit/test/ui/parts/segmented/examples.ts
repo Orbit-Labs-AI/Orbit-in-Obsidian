@@ -4,7 +4,7 @@ import { samples } from "../../../../src/modules/ui/theme.ts";
 import { Segmented } from "../../../../src/ui/parts/segmented/segmented.ts";
 import { WindowSample } from "../../../../src/ui/parts/window-sample/window-sample.ts";
 
-const layout = state("contents"), sync = state("both"), search = state("words"), look = state("own");
+const layout = state("contents"), week = state("mon"), sync = state("both"), search = state("words"), look = state("own");
 
 export const examples: readonly Example[] = [
   { name: ["看板的布局", "The layout of the board"], shows: ["rest"], draw: () => createElement(Segmented, { label: ["布局", "Layout"], value: layout, options: [
@@ -14,6 +14,9 @@ export const examples: readonly Example[] = [
     { id: "both", label: ["Obsidian Sync 和 Git", "Obsidian Sync and Git"], note: ["设备之间由 Obsidian Sync 同步；Git 在后台把每次修改备份到 GitHub，并留下历史。", "Obsidian Sync keeps the devices in step; Git backs up every change to GitHub in the background and keeps the history."] },
     { id: "sync", label: ["只用 Obsidian Sync", "Obsidian Sync only"], note: ["旧版本也只在那里。", "Old versions are only there."] },
     { id: "git", label: ["只用 Git", "Git only"], note: ["设备之间经 GitHub 同步。", "The devices are kept in step through GitHub."] },
+  ] }) },
+  { name: ["设置里的两项选一", "One of two in the settings"], shows: ["well"], draw: () => createElement(Segmented, { label: ["一周的第一天", "First day of the week"], value: week, along: "well", options: [
+    { id: "mon", label: ["周一", "Monday"] }, { id: "sun", label: ["周日", "Sunday"] },
   ] }) },
   { name: ["窗口用哪种外观", "Which look the window has"], shows: ["pictures"], draw: () => createElement(Segmented, { label: ["窗口的外观", "Look of the window"], value: look, along: "pictures", options: [
     { id: "own", label: ["我的主题“Minimal”", "My theme “Minimal”"], picture: createElement(WindowSample, {}) },
