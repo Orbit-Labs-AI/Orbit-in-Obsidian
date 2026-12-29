@@ -844,7 +844,7 @@ export const splitModule = contract({
   properties: [workspaceProperty],
   gives: [
     command(createSnapshot, { replaces: replaces("save-split") }),
-    dialogHistory, legacyTab("agent"), legacyTab("middle"),
+    dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
@@ -867,6 +867,7 @@ export const splitModule = contract({
     command(openFolderPicker, { needs: "note", replaces: replaces("move-to-folder") }),
     command(openHistory, { replaces: replaces("show-history") }),
     dialogPaneManager,
+    legacyTab("agent"), legacyTab("middle"),
     splitStatusPart,
     command(togglePane, {
       id: "split.toggle-agent", name: { zh: "收起或展开 Agent 栏", en: "Collapse or expand the Agent pane" },
