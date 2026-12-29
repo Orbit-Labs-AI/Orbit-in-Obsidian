@@ -5,13 +5,18 @@ import { hash, random } from "../host/device.ts";
 
 type Contents = Readonly<Record<BuildFile, string>>;
 export interface Snapshot { readonly receipt: Release; readonly contents: Contents }
+export interface Restoring { readonly failed: Release; readonly good: Snapshot }
 type Mark = { version: string; tries: number; id: string };
 
 export interface BuildStorage {
   load(): Promise<Snapshot | undefined>;
   save(snapshot: Snapshot): Promise<void>;
   read(name: BuildFile): Promise<string>;
-  change(name: BuildFile, before: string, after: string): Promise<void>;
+  stage(name: BuildFile, content: string): Promise<void>;
+  commit(name: BuildFile, before: string, after: string): Promise<void>;
+  discard(name: BuildFile): Promise<void>;
+  loadRestoring(): Promise<Restoring | undefined>;
+  saveRestoring(value: Restoring | undefined): Promise<void>;
   supports(minimum: string): boolean;
   wait(ms: number): Promise<void>;
 }
@@ -26,9 +31,19 @@ export function requireBuild(ok: unknown): asserts ok {
   if (!ok) throw new Refusal("stale", { zh: "程序文件不完整或已更改，未启动更新。", en: "The plugin files are incomplete or changed. The update was not started." });
 }
 
+const swapOrder: readonly BuildFile[] = ["main.js", "manifest.json", "styles.css"];
+const undoOrder: readonly BuildFile[] = ["styles.css", "manifest.json", "main.js"];
+const busy = ["EBUSY", "EPERM", "EACCES"];
+
 async function describe(data: string) {
   requireBuild(typeof data === "string" && data.length);
   return { size: new TextEncoder().encode(data).length, sha256: await hash(data) };
+}
+
+async function matches(data: string, expected: { readonly size: number; readonly sha256: string }) {
+  if (typeof data !== "string" || !data.length) return false;
+  const file = await describe(data);
+  return file.size === expected.size && file.sha256 === expected.sha256;
 }
 
 function checkManifest(contents: Contents, version: string, supports: BuildStorage["supports"]) {
@@ -42,6 +57,51 @@ export class BuildMemory {
   readonly #disk: BuildStorage;
 
   constructor(disk: BuildStorage) { this.#disk = disk; }
+
+  async #retry<T>(work: () => Promise<T>): Promise<T> {
+    for (let retry = 0; ; retry++) {
+      try { return await work(); }
+      catch (error) {
+        if (retry === 3 || !busy.includes((error as { code?: string })?.code ?? "")) throw error;
+        await this.#disk.wait(50 * 2 ** retry);
+      }
+    }
+  }
+
+  async #clear() {
+    for (const name of buildFiles) await this.#disk.discard(name);
+    await this.#disk.saveRestoring(undefined);
+  }
+
+  async #commit(name: BuildFile, before: string, after: string) {
+    await this.#retry(async () => {
+      requireBuild(await this.#disk.read(name) === before);
+      await this.#disk.commit(name, before, after);
+    });
+  }
+
+  async #put(name: BuildFile, before: string, after: string) {
+    await this.#retry(() => this.#disk.stage(name, after));
+    await this.#commit(name, before, after);
+  }
+
+  async #undo(failed: Contents, good: Contents, pending: readonly BuildFile[]) {
+    for (const name of pending) await this.#disk.discard(name);
+    for (const name of undoOrder) {
+      if (!pending.includes(name)) continue;
+      const now = await this.#disk.read(name);
+      if (now !== good[name]) continue;
+      await this.#put(name, good[name]!, failed[name]!);
+    }
+    let failedCount = 0, goodCount = 0, other = false;
+    for (const name of buildFiles) {
+      const now = await this.#disk.read(name);
+      if (now === failed[name]) failedCount++;
+      else if (now === good[name]) goodCount++;
+      else other = true;
+    }
+    if (other || failedCount === buildFiles.length || goodCount === buildFiles.length) await this.#clear();
+  }
 
   async capture(version: string): Promise<Snapshot> {
     const contents = {} as Record<BuildFile, string>, files = {} as Record<BuildFile, Release["files"][BuildFile]>;
@@ -77,36 +137,72 @@ export class BuildMemory {
     return good;
   }
 
+  async recover(): Promise<Snapshot | undefined> {
+    const pending = await this.#disk.loadRestoring();
+    if (!pending) return;
+    await this.check(pending.good.receipt, pending.good.contents);
+    const contents = {} as Record<BuildFile, string>;
+    const state = {} as Record<BuildFile, "good" | "failed">;
+    for (const name of buildFiles) {
+      const data = await this.#disk.read(name);
+      contents[name] = data;
+      if (await matches(data, pending.good.receipt.files[name])) state[name] = "good";
+      else if (await matches(data, pending.failed.files[name])) state[name] = "failed";
+      else { await this.#clear(); return; }
+    }
+    if (buildFiles.every(name => state[name] === "good")) {
+      await this.check(pending.good.receipt);
+      await this.#clear();
+      return pending.good;
+    }
+    if (buildFiles.every(name => state[name] === "failed")) {
+      await this.#clear();
+      return;
+    }
+    for (const name of swapOrder) {
+      if (state[name] === "good") continue;
+      await this.#put(name, contents[name]!, pending.good.contents[name]!);
+    }
+    await this.check(pending.good.receipt);
+    await this.#clear();
+    return pending.good;
+  }
+
   async restore(failed: Snapshot, failures: number) {
     const good = await this.previous(failed, failures);
     requireBuild(good);
     await this.check(failed.receipt, failed.contents);
+    const current = {} as Record<BuildFile, string>;
     for (const name of buildFiles) {
       const now = await this.#disk.read(name);
       requireBuild(now === failed.contents[name] || now === good.contents[name]);
+      current[name] = now;
     }
-    for (const name of buildFiles) {
-      const before = failed.contents[name], after = good.contents[name];
-      if (await this.#disk.read(name) === after) continue;
-      for (let retry = 0; ; retry++) {
-        try {
-          requireBuild(await this.#disk.read(name) === before);
-          await this.#disk.change(name, before, after);
-          break;
-        } catch (error) {
-          if (retry === 3 || !["EBUSY", "EPERM", "EACCES"].includes((error as { code?: string })?.code ?? "")) throw error;
-          await this.#disk.wait(50 * 2 ** retry);
-        }
-      }
+    const pending = swapOrder.filter(name => current[name] !== good.contents[name]);
+    if (!pending.length) { await this.check(good.receipt); return; }
+    await this.#disk.saveRestoring({ failed: failed.receipt, good });
+    try {
+      for (const name of pending) await this.#retry(() => this.#disk.stage(name, good.contents[name]!));
+      for (const name of pending) await this.#commit(name, failed.contents[name]!, good.contents[name]!);
+      await this.check(good.receipt);
+    } catch (error) {
+      await this.#undo(failed.contents, good.contents, pending);
+      throw error;
     }
-    await this.check(good.receipt);
+    await this.#clear();
   }
 }
 
 type After = (ms: number, done: () => void) => Stop;
 type Result = "stable" | "failed" | "closed" | "restoring";
-export function observeLaunch(memory: BuildMemory, version: string, starts: Starts, offer: (restore: () => Promise<void>) => void, report: (error: unknown) => void) {
-  const captured = memory.capture(version).then(value => ({ value }), error => ({ error }));
+export function observeLaunch(memory: BuildMemory, version: string, starts: Starts, offer: (restore: () => Promise<void>) => void, report: (error: unknown) => void, adopted?: (version: string) => void) {
+  const state = memory.recover().then(async restored => {
+    if (restored) {
+      if (restored.receipt.version !== version) adopted?.(restored.receipt.version);
+      return { snapshot: restored, version: restored.receipt.version };
+    }
+    return { snapshot: await memory.capture(version), version };
+  }).then(value => ({ value }), error => ({ error }));
   const end = Promise.withResolvers<Result>();
   let cancel: Stop | undefined, ended = false;
   const finish = (result: Result) => {
@@ -115,15 +211,17 @@ export function observeLaunch(memory: BuildMemory, version: string, starts: Star
     cancel?.();
     end.resolve(result);
   };
-  const snapshot = async () => {
-    const start = await captured;
+  const ready = async () => {
+    const start = await state;
     if ("error" in start) throw start.error;
     return start.value;
   };
+  const snapshot = async () => (await ready()).snapshot;
   const done = starts.serial(async () => {
+    const { version: current } = await ready();
     const prior = starts.read();
-    const tries = prior?.version === version && Number.isSafeInteger(prior.tries) && prior.tries > 0 ? Math.min(2, prior.tries) : 0;
-    const mark = { version, tries: tries + 1, id: random(20) };
+    const tries = prior?.version === current && Number.isSafeInteger(prior.tries) && prior.tries > 0 ? Math.min(2, prior.tries) : 0;
+    const mark = { version: current, tries: tries + 1, id: random(20) };
     starts.write(mark);
     const canOffer = async (count: number) => {
       if (count < 2) return;
