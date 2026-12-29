@@ -99,6 +99,24 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
   assert.equal(await s.there("Plan.md"), "pending");
 });
 
+test("a script can remove a file first published by this copy; log losses still need approval", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t), record = "Orbit/log/a/later.jsonl";
+  const { seen, guard } = asked(({ path, gone }) => path === record && gone ? "unexpected" : undefined);
+  const a = await s.add("A", { guard });
+  await a.now();
+  await a.write("later.txt", "later");
+  await a.write(record, "act");
+  await a.now();
+  await a.remove("later.txt");
+  await a.remove(record);
+  a.carrier.touched(record, { byOrbit: true });
+  await a.now();
+  assert.equal(await s.there("later.txt"), null);
+  assert.equal(await s.there(record), "act");
+  assert.ok(seen.going.some(batch => batch.some(file => file.path === record && file.gone)));
+  assert.equal(a.carrier.place(record)?.why, "unexpected");
+});
+
 test("a lost log piece is judged against the exact surviving records of its device", { tags: ["sync.skipped-files"] }, async t => {
   const lost = "Orbit/log/d/loose.jsonl", kept = "Orbit/log/d/joined.jsonl";
   const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit/log/other/joined.jsonl": "three\n" });

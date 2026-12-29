@@ -185,6 +185,7 @@ export class Exchange {
     if (!accepted && (first || this.#tip !== copy.head)) for (const path of this.#open) {
       const here = folder.files.get(path)?.oid;
       if (first && copy.fresh && !here && this.#there.has(path)) { this.#apart.set(path, null); this.#dirty = true; }
+      if (!here && (!first || path.startsWith("Orbit/log/"))) continue;
       if (here === this.#checkout.get(path) && here !== this.#there.get(path) && !this.#apart.has(path)) this.held.set(path, "restored");
     }
     if (first && !accepted && copy.head !== this.#tip) {
