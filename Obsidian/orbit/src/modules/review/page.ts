@@ -2,8 +2,7 @@ import {
   checkReview, reviewStates, reviews, type ReviewCheckOutput, type ReviewKey,
 } from "../../contracts/review.ts";
 import type { ItemCode, Line, Mark, Seen } from "../../contracts/detail.ts";
-import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
+import type { Context, Name } from "../../kernel/index.ts";
 import { fill } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
 import type { Names } from "./names.ts";
@@ -12,9 +11,9 @@ import type { Reviews } from "./read.ts";
 import { noteTitle } from "./state.ts";
 import { offeredOf } from "./steps.ts";
 import { timelinePart } from "./timeline-view.ts";
-import { toldOf, type Looker } from "./told.ts";
+import { lookerOf, toldOf } from "./told.ts";
 
-export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
+export { lookerOf };
 
 export const stateMarkOf = (state: keyof typeof reviewStates): Mark =>
   state === "approved" ? "done" : state === "withdrawn" ? "canceled" : state === "sent-back" ? "waiting" : "in-review";

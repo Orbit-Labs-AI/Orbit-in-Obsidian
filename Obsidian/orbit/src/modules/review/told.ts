@@ -1,8 +1,12 @@
 import type { ReviewCheckOutput } from "../../contracts/review.ts";
-import type { Day, Name } from "../../kernel/index.ts";
+import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
+import type { Names } from "./names.ts";
 import { formatDay } from "../../ui/index.ts";
 
 /** Who looks: the same review says something else to whoever asked, to whoever is asked and to everybody else. */
+export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
+
 export interface Looker { readonly me: string; readonly solo: boolean; readonly today: Day; nameOf(person: string): Name; agentOf(person: string, agent: string): Name }
 export type Standing = Pick<ReviewCheckOutput, "state" | "people" | "turn" | "askedBy" | "due" | "approvedVersion" | "reason">;
 export interface Told { readonly words: Name; readonly with: Readonly<Record<string, string | Name>> }

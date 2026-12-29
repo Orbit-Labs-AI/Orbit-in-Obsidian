@@ -9,11 +9,10 @@ import { localDay } from "../../shared/day.ts";
 import { h, mount, state, Timeline, type TimelineMark, type TimelineMissing, type TimelineStep, type Words } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
 import type { Names } from "./names.ts";
-import { lookerOf } from "./page.ts";
 import type { Reviews } from "./read.ts";
 import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { remarksOn } from "./threads.ts";
-import { peopleOf } from "./told.ts";
+import { lookerOf, peopleOf } from "./told.ts";
 
 const WORDS = {
   timeline: ["审阅时间线", "Review timeline"],
