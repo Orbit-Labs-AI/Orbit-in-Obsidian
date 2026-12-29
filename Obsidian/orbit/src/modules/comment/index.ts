@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -33,6 +33,7 @@ export interface CommentWindow {
   openNew(input: OpenNewInput, eye: Eye): OpenNewOutput | Promise<OpenNewOutput>;
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
   openList(input: Of<typeof openList.input>, eye: Eye): Of<typeof openList.output> | Promise<Of<typeof openList.output>>;
+  openOnBlock(input: Of<typeof openOnBlock.input>, eye: Eye): Of<typeof openOnBlock.output> | Promise<Of<typeof openOnBlock.output>>;
 }
 
 export type { PrivacyCheck };
@@ -250,6 +251,11 @@ export function createCommentModule(options: CommentOptions = {}) {
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openList(input, eye);
+      },
+      openOnBlock(input, eye) {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.openOnBlock(input, eye);
       },
       async openNew(input, eye) {
         if (input.on !== undefined && input.on !== null && !isDurableKey(input.on)) {

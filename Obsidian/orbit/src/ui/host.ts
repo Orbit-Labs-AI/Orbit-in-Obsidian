@@ -72,6 +72,26 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+/**
+ * A note in which somebody points at a place without selecting it: a selection would open the source of tables and formulas,
+ * and the text would move. All offsets are counted as in `Picked`.
+ */
+export interface NotePointing {
+  readonly ground: Ground;
+  /** Ends with its owner, and when the note, its pane or its mode goes. */
+  readonly life: Life;
+  readonly text: Live<string>;
+  /** Where somebody begins: at the cursor, in the reading view at the first line in sight. */
+  readonly begin: number;
+  /** Above the text of this pane, for what can be done meanwhile. It can take the keyboard, so that nobody writes into the note. */
+  readonly strip: HTMLElement;
+  /** What scrolls: here the presses are heard. */
+  readonly place: HTMLElement;
+  /** Frames this place, and with `reveal` brings it into sight; null takes the frame away. */
+  frame(span: { readonly from: number; readonly to: number } | null, reveal: boolean): void;
+  /** The character under the pointer; null beside the text. */
+  at(event: MouseEvent): number | null;
+}
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
@@ -84,6 +104,8 @@ export interface Notes {
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. `quiet`: the keyboard stays where it is. */
   show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean, quiet?: boolean): Promise<void>;
+  /** Lets the person point at a place of this note where it is open; null where it isn't. */
+  point?(path: string, owner: Life): NotePointing | null;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */

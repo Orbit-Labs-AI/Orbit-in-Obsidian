@@ -36,7 +36,7 @@ export interface Around {
   /** Escape in a box of this place, where nothing else hears it. */
   onEscape?(): void;
   release(selection: SelectionKey): void;
-  snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
+  snapshot(file: FileKey): Promise<{ readonly version: string; readonly text: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;

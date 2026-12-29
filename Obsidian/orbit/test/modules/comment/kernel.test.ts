@@ -965,6 +965,7 @@ test("window integration hook validates inputs, refuses when unbound, and delega
   const second = await wired.one.call(createComment, { on: { item: NOTE_B }, text: "Other thread root" });
   boundWindow = {
     openList: () => ({ shown: "here" }),
+    openOnBlock: () => ({ shown: "here" }),
     openNew: input => {
       seenCalls.push(`new:${input.on ?? "active"}`);
       return { shown: "here" };

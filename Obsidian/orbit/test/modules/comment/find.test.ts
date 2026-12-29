@@ -75,7 +75,8 @@ test("whoever works alone is asked for no member, and a team can choose one", { 
 
   const h = await side(t, TEAM);
   await h.share("");
-  const page = await h.keyOf(A), mine = await h.say(page, "Is 40 right?"), hers = await h.fromLin(page, "Who keeps this page?");
+  const page = await h.keyOf(A), mine = await h.say(page, "Is 40 right?"), lin = await h.lin(), { thread: hers } = await lin.call(createComment, { on: { item: page }, text: "Who keeps this page?" });
+  await lin.meet();
   await h.go(A);
   const together = await h.open();
   assert.deepEqual(new Set(together.rows()), new Set([mine, hers]));

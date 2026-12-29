@@ -24,24 +24,32 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 
 export interface Shell {
   readonly about: Around["about"];
-  here(eye: Look): Promise<WindowInput | null>;
+  /** What the box shall be about: what is selected in the open note, or in the one at this path. */
+  here(eye: Look, path?: string | null): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
   /** Shows the list beside the notes: of the open note, of the one at this path or of everything. */
   list(input: { readonly all?: boolean | null; readonly path?: string | null }): Promise<unknown>;
-  /** What an agent wants to show, for the person to open. */
-  offer(open: () => Promise<unknown>): void;
+  /** Lets the person choose a block of the open note, or of the one at this path, and opens the box on it. */
+  choose(path?: string | null): Promise<unknown>;
+  /** What an agent wants to show or to be told, for the person to open. */
+  offer(what: "list" | "block", open: () => Promise<unknown>): void;
 }
 
-export const commentWindow = ({ here, open, list, offer, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-    const target = on ? { on: writeKey(locate, on, eye) } : await here(eye);
+export const commentWindow = ({ here, open, list, choose, offer, about: locate }: Shell) => ({
+  async openNew({ on, path }: { readonly on?: Key | null; readonly path?: string | null }, eye: Look) {
+    const target = on ? { on: writeKey(locate, on, eye) } : await here(eye, path);
     if (!target) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(target);
     return { shown: "here" } as const;
   },
   async openList(input: Parameters<Shell["list"]>[0], { by }: Pick<Look, "by">) {
-    if (by.agent) { offer(() => list(input)); return { shown: "offered" } as const; }
+    if (by.agent) { offer("list", () => list(input)); return { shown: "offered" } as const; }
     await list(input);
+    return { shown: "here" } as const;
+  },
+  async openOnBlock({ path }: { readonly path?: string | null }, { by }: Pick<Look, "by">) {
+    if (by.agent) { offer("block", () => choose(path)); return { shown: "offered" } as const; }
+    await choose(path);
     return { shown: "here" } as const;
   },
   async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }) {

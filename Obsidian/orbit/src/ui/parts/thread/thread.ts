@@ -97,6 +97,8 @@ export type ThreadPassage = {
   readonly onJump?: (() => unknown) | undefined;
   readonly onChoose?: (() => unknown) | undefined;
   readonly onRemove?: (() => unknown) | undefined;
+  /** What can be read about that; a press on what is said opens it below. */
+  readonly unfold?: { readonly open: boolean; readonly onToggle: () => unknown; readonly draw: () => Child } | undefined;
 };
 
 export type ThreadEmpty = {
@@ -503,7 +505,7 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
     const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
     return createElement("li", { ...ui.at("passage", { lost }), key },
       createElement("div", ui.at("passage-line"),
@@ -513,8 +515,11 @@ export const Thread = component({
         !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
         onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
       note && createElement("div", ui.at("passage-note"),
-        lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
-        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
+        unfold ? createElement("button", { ...ui.at("passage-unfold"), type: "button", "aria-expanded": unfold.open, onClick: () => unfold.onToggle() },
+          lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)), createElement(Icon, { name: unfold.open ? "chevron-down" : "chevron-right" }))
+          : lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
+        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })),
+      note && unfold?.open && createElement("div", ui.at("passage-more"), unfold.draw()));
   };
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
@@ -575,7 +580,7 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", ui.at("head"),
+    hasHeader && createElement("header", ui.at("head", { wide: passages.some(({ unfold }) => unfold?.open) }),
       createElement("div", ui.at("about"), passages.length > 0 && shownPassages(), says),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),

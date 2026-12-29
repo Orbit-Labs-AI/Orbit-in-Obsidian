@@ -5,10 +5,11 @@ import { ensureFile, type FileKey } from "../../../src/contracts/document.ts";
 import type { ComposerOptions, FieldsService } from "../../../src/contracts/editor.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
-import { contract, give, implement, updateSettings, views, type Draw, type Json, type Module, type Screen, type Stay } from "../../../src/kernel/index.ts";
+import { contract, give, implement, updateSettings, views, type Draw, type Json, type Module, type Operation, type Screen, type Stay } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { anchorStand } from "./anchor-stand.ts";
 import { createHarness, WiredDevice, type HarnessOptions } from "./wired.ts";
 
 export const A = "Notes/Harbour.md", B = "Notes/Tide.md", C = "Notes/Quay.md";
@@ -106,17 +107,20 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
   };
   /** The team says which folder is private; before that nothing of it is shared. */
   const share = async (folder: string) => { await h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } })); await settle(); };
-  const fromLin = async (on: FileKey, text: string): Promise<ThreadKey> => {
-    const hers: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
-    const hub = new Hub(h.world), lin = new WiredDevice(h.world, [hers], "lin", () => ({ workspace: harbour }));
-    await lin.open();
-    await h.world.finish(lin.orbit.part(commentModule.id).start());
-    const { thread } = (await h.world.finish(lin.orbit.me.call(createComment, { on: { item: on }, text }))).out;
-    await h.world.finish(hub.meet(lin, "git"));
-    await h.world.finish(hub.meet(h.device, "git"));
-    await lin.close();
-    await settle();
-    return thread;
+  /** Lin's device. What either of them does is with the other after they have met. */
+  const lin = async () => {
+    const hers: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }, modules = [hers, anchorStand];
+    const hub = new Hub(h.world), device = new WiredDevice(h.world, modules, "lin", () => ({ workspace: harbour }));
+    await device.open();
+    for (const { of } of modules) await h.world.finish(device.orbit.part(of.id).start());
+    t.after(() => device.close());
+    return {
+      call: async <I, O>(operation: Operation<I, O, any>, input: I) => (await h.world.finish(device.orbit.me.call(operation, input))).out,
+      async meet() {
+        for (const one of [device, h.device, device, h.device]) await h.world.finish(hub.meet(one, "git"));
+        await settle();
+      },
+    };
   };
-  return { ...h, me, dom, write, settle, keyOf, open, say, share, fromLin, go: async (path: string | null) => { h.activeNote.value = path === null ? null : { path, selected: false }; await settle(); } };
+  return { ...h, me, dom, write, settle, keyOf, open, say, share, lin, go: async (path: string | null) => { h.activeNote.value = path === null ? null : { path, selected: false }; await settle(); } };
 }

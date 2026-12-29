@@ -128,12 +128,12 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
   });
 });
 
-it("a shortcut of dev.23 leads to the command that takes its place", { tags: ["comment.side-view"] }, () => {
+it("a shortcut of dev.23 leads to the command that takes its place", { tags: ["comment.side-view", "comment.write"] }, () => {
   const given = modules.flatMap(({ of }) => (of.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? [one] : []));
-  const led = given.filter(({ id }) => id === "comment.open-list").flatMap(({ id, data }) => ((data as Way).replaces ?? []).map(old => {
+  const led = given.filter(({ id }) => id.startsWith("comment.")).flatMap(({ id, data }) => ((data as Way).replaces ?? []).map(old => {
     const [, plugin, , command] = old.split("/");
     return [old, LEGACY_COMMAND_MAP.get(plugin + ":" + command)?.newFullId, "orbit:" + id] as const;
   }));
-  assert.equal(led.length, 2);
+  assert.ok(led.length > 5);
   assert.deepEqual(led.filter(([, now, wanted]) => now !== wanted), []);
 });

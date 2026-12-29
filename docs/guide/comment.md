@@ -12,6 +12,8 @@ Use a comment when you want to record a question or thought alongside a note whi
 2. Run **Comment on the selection or the note** (its first shortcut is Cmd+Shift+M on macOS, Ctrl+Shift+M on Windows and Linux).
 3. Type inside **Write a comment** (Markdown works, and Enter starts a new line), then press **Comment** or Cmd+Enter (Ctrl+Enter on Windows and Linux). Typing alone posts nothing.
 
+To comment on a whole paragraph, list item, table, formula, picture or section, run **Choose a block and comment on it** (first shortcut Cmd+Shift+K on macOS, Ctrl+Shift+K on Windows and Linux). A frame shows what is chosen. The up and down arrows go to another block, the left arrow takes what stands around it, such as the list or the section, the right arrow what is inside, and Shift with an arrow adds the next one. Enter opens the box, Esc leaves. With a mouse or a finger press the block; the line above the note has the same steps as buttons. In the editor, both ways to comment also stand in the menu of a right click or a long press.
+
 To attach another passage from the same note while writing or inside an open thread, press **Add another passage**, select the words in the note, and press **It's this one**. On an open thread, pick **Add it to this thread** or **Start another thread**. To drop one passage from a multi-passage draft, press **Take this passage out**.
 
 If Orbit can't place a selection inside the note, press **Comment on the whole note** or select again in the editor. On a private note, comments are kept with your private notes and cover the whole note. Pressing **Comment** twice or retrying after an interruption never creates a second copy, and typing an `@` name alone sends no request.
@@ -51,5 +53,7 @@ Drafts for the whole note and for threads return in the same input box. Passage 
 When a note is edited, Orbit keeps the words you originally commented on and reports each passage's state on its own. Where two places could match, it refuses to guess.
 
 An unchanged passage stays silent. When the text shifts, the thread marks **Passage changed**, **Same words, but the paragraph around them changed**, **These words are gone, their paragraph is still here**, or **Not found again so far**, and names how many places could match when several are alike.
+
+Press what the thread says to read the words as they were above the words of now, with every change marked, so that a removed "not" isn’t missed. Where several places are possible, each stands there with its heading, and **It's this one** takes it. If two people chose different passages, both choices are shown with their names until one is taken. For a passage that wasn’t found, Orbit goes through the earlier versions it can read and says when it was last there, or that there is no history to check. Once another passage was chosen, the thread names who chose it, and **Go back to the original** returns to the first one.
 
 To repoint one passage within the same note, press **Choose the passage again**, select the new words, and press **It's this one**. Other passages in the same thread stay where they were.
