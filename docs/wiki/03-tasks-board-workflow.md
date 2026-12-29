@@ -59,6 +59,7 @@ sequenceDiagram
 ```
 
 Three steps of this story belong to a person alone: pressing **Done / Accept** on a task, pressing **Approve** or **Request changes** on a note under review, and voting, deciding or reopening a decision. An agent may prepare each of them, and every record names the agent that wrote it, but it may not take them. These are the acts other people rely on. An accepted task says that somebody checked the work, an approved note says that somebody read the text, and a settled decision says that the question is closed. An agent that could take them could certify its own work, and nobody would see the difference.
+
 ## Tasks (`task`)
 
 <!-- markdownlint-disable MD033 -->
@@ -176,6 +177,7 @@ Contradictions are named at the task instead of being left to the reader. They a
 | Write chosen tasks into a canvas | `graph.create-canvas` |
 
 Input, results and refusals are in the [graph reference](../reference/graph.md). For the steps, see [See what holds up what](../guide/plan.md).
+
 ## Decisions (`decision`)
 
 <!-- PLATE: decide-review -->
@@ -277,6 +279,7 @@ In a team only the **Lead** and the maintainers change the project team, the fol
 | Create a project, change it | `project.create`, `project.update` |
 
 Input, results and refusals are in the [project reference](../reference/project.md). For the steps, see [Keep a project together](../guide/projects.md).
+
 ## GitHub (`forge`)
 
 The GitHub module reads the issues and pull requests of a project's repositories beside the notes. **Connect GitHub** chooses how to sign in; on a phone that is an access token instead of the GitHub CLI or Git. Each request checks the account and the connection before it is sent, and changing the account ends the reads and forgets the copies on this device.
@@ -342,7 +345,7 @@ Input, results and refusals are in the [metrics reference](../reference/metrics.
 ## Related pages
 
 - [Chapter 2: Devices, history and access](02-sync-history-security.md): how records reach other devices, and what happens when two of them change the same task.
-- [Chapter 4: Writing, live parts and export](04-writing-rich-content-export.md): the notes that tasks, decisions and reviews point into, and the properties whose change a review can allow.
+- [Chapter 4: Writing, rich content and export](04-writing-rich-content-export.md): the notes that tasks, decisions and reviews point into, and the properties whose change a review can allow.
 - [Chapter 5: Comments and messages](05-collaboration-comments-messages.md): the threads on an item, the Inbox that collects what waits for you, and notifications.
-- [Chapter 6](06-alphaino-agent-search-memory.md): the agent that hands in work, and what it may do without asking.
-- [Chapter 7](07-ui-design-layout-onboarding.md): the settings pages where a module is switched off, and the guide that opens inside Orbit.
+- [Chapter 6: AlphainO, search and memory](06-alphaino-agent-search-memory.md): the agent that hands in work, and what it may do without asking.
+- [Chapter 7: Interface, settings and first steps](07-ui-design-layout-onboarding.md): the settings pages where a module is switched off, and the guide that opens inside Orbit.
