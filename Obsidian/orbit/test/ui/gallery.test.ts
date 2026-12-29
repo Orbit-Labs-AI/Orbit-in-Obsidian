@@ -90,11 +90,12 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
     });
 
     const fnSource = measureCentre.toString();
+    const beside = stock.flatMap(({ declaration, examples }) => examples.map((example, index) => example.beside ? `${declaration.id}-${index}` : null)).filter((id): id is string => id !== null);
     const measured: MeasuredSurface[] = [];
     for (const sz of CENTRE_SIZES) {
       await screen.size(sz.width, sz.height, sz.touch);
       const batch = await screen.run(
-        async (payload: { ids: string[]; width: number; height: number; sizeName: string; fnSource: string }) => {
+        async (payload: { ids: string[]; beside: string[]; width: number; height: number; sizeName: string; fnSource: string }) => {
           const { settings } = (window as unknown as Book).orbit;
           const measureFn = new Function("return (" + payload.fnSource + ")")() as typeof measureCentre;
           const out: { page: string; size: string; owner: string; measure: CentreMeasure }[] = [];
@@ -113,8 +114,8 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
             for (let idx = 0; idx < figures.length; idx += 1) {
               const fig = figures[idx]!;
               const still = fig.querySelector<HTMLElement>(".gallery-still");
-              const groundRoot = fig.querySelector<HTMLElement>(".gallery-ground > .orbit-root")
-                ?? fig.querySelector<HTMLElement>(".gallery-ground");
+              const ground = fig.querySelector<HTMLElement>(".gallery-ground");
+              const groundRoot = fig.querySelector<HTMLElement>(".gallery-ground > .orbit-root") ?? ground;
               if (!groundRoot) continue;
               if (["list", "table", "thread", "action-row", "segmented"].includes(id)) {
                 const over = groundRoot.scrollWidth - groundRoot.clientWidth;
@@ -150,6 +151,7 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
                   viewportWidth: payload.width,
                   viewportHeight: payload.height,
                   clipToViewport: true,
+                  openedBeside: payload.beside.includes(ground?.id ?? ""),
                 });
                 out.push({ page: "gallery/" + id + "#" + String(idx), size: payload.sizeName, owner: "ui", measure });
               } finally {
@@ -159,7 +161,7 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
           }
           return out;
         },
-        { ids: stockIds, width: sz.width, height: sz.height, sizeName: sz.name, fnSource },
+        { ids: stockIds, beside, width: sz.width, height: sz.height, sizeName: sz.name, fnSource },
       );
       measured.push(...batch);
     }

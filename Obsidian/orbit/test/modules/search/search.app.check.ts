@@ -64,7 +64,7 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     await hand.type("Harbour");
     await hand.reach("apply", () => document.querySelector(".orbit-popover .orbit-button[data-tone=main]"));
     await hand.until("folder applied", () => searchWalk.asks.at(-1)?.path === "Harbour");
-    await hand.reach("remove", () => document.querySelector(".orbit-search .orbit-filter-chip"));
+    await hand.reach("remove", () => document.querySelector(".orbit-search .orbit-page-counts > .orbit-filter-chip"));
     await hand.until("folder removed", () => !searchWalk.asks.at(-1)?.path);
     assert.equal(await hand.run(() => searchWalk.asks.at(-1)?.words), "港口");
     await hand.run(() => {
@@ -91,6 +91,11 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     await hand.type("Morning departures");
     await hand.reach("keep name", () => [...document.querySelectorAll(".orbit-popover .orbit-button[data-tone=main]")].at(-1));
     await hand.until("closed", () => !document.querySelector(".orbit-popover"));
+    const hidden = await hand.run(field => !document.querySelector<HTMLInputElement>(field)?.getClientRects().length, field);
+    if (hidden) {
+      await hand.reach("open search field", () => document.querySelector(".orbit-search .orbit-page-seek button"));
+      await hand.until("search field visible", field => !!document.querySelector<HTMLInputElement>(field)?.getClientRects().length, field);
+    }
     await hand.run(field => {
       const input = document.querySelector<HTMLInputElement>(field)!;
       input.focus();

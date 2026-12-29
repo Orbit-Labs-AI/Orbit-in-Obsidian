@@ -1,6 +1,5 @@
 import { createElement } from "preact";
 import { contract, implement, type Module } from "../../../src/kernel/index.ts";
-import { wireCardPasting } from "../../../src/modules/card/paste.ts";
 import { fields } from "../../../src/contracts/editor.ts";
 import { screens, type PastedAt } from "../../../src/ui/host.ts";
 
@@ -10,7 +9,6 @@ const of = contract({
 });
 
 interface PasteProbe {
-  pasteAsCard: boolean;
   citeCalls: Array<{ path: string | null; isAlone: boolean; from: number; to: number; text: string }>;
   mountComposer(parent: HTMLElement): { readonly text: string; readonly kind: string; setText(value: string): void; focus(): void; unload(): void };
 }
@@ -23,7 +21,6 @@ export const modules: readonly Module[] = [{
       const boundFields = ctx.use(fields)(ui.host.life);
 
       const probe: PasteProbe = {
-        pasteAsCard: true,
         citeCalls: [],
         mountComposer(parent) {
           const composer = boundFields.composer(parent, {
@@ -45,10 +42,6 @@ export const modules: readonly Module[] = [{
         },
       };
       (globalThis as unknown as { orbitPasteProbe?: PasteProbe }).orbitPasteProbe = probe;
-
-      const endCard = wireCardPasting(ui, {
-        enabled: () => probe.pasteAsCard,
-      });
 
       const endCite = ui.pasting?.({
         offers(pasted) {
@@ -110,7 +103,6 @@ export const modules: readonly Module[] = [{
       });
 
       ctx.defer(() => {
-        endCard();
         endCite?.();
         endStandIn?.end();
       });
