@@ -23,7 +23,7 @@ Once published, download `orbit-installer.zip` from the [project releases](https
 
 1. Extract the entire installer into a new folder outside the vault. Keep both launchers, `install.sh`, `install.ps1`, `SHA256SUMS`, `release.json` and `THIRD_PARTY_NOTICES.txt` together. Leave the inner plugin ZIP unopened. The installer checks it against the bundled `SHA256SUMS` and verifies the build against `release.json`.
 2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, open a terminal in the extracted folder and run `bash ./install.sh`.
-3. Check the full path in the list of vaults known to Obsidian. For one vault, press Enter at `Install into this vault? [Y/n]` to accept or type `n` to stop. For several, enter the number beside `Orbit Test` at `Number of the vault to install into`. That choice is final. If asked to quit Obsidian, quit and press Enter, or type `q` to stop.
+3. Check the full path in the list of vaults known to Obsidian. For one vault, press Enter at `Install into this vault? [Y/n]` to accept or type `n` to stop. For several, enter the number beside `Orbit Test` at `Number of the vault to install into`. There is no second confirmation prompt. If asked to quit Obsidian, quit and press Enter, or type `q` to stop.
 4. After `Installed Orbit in Obsidian` appears, reopen the test vault. In “Settings → Community plugins”, allow community plugins for this test vault if prompted. The installer has already added Orbit to the enabled list. Check that Orbit in Obsidian is on.
 
 If Gatekeeper or SmartScreen blocks the launcher, leave system protections on. Check the download source and checksum again. If you cannot verify the package, stop. If local policy allows only manual installation, use the verified plugin files below.
@@ -40,7 +40,7 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 .\install.ps1 -Vault "C:\Vaults\Orbit Test" -DryRun
 ```
 
-The bundled scripts default to the extracted folder. To specify the folder containing the plugin ZIP, checksums and release metadata, use `--offline` or `-Offline`. Keep all files from the same release. `--yes` and `-Yes` turn off prompts; if several vaults are listed, you must still supply `--vault` or `-Vault`. These flags do not bypass the [legacy plugin or team vault checks](update.md#moving-from-earlier-multi-plugin-setups).
+By default, the bundled scripts look in the extracted folder for the plugin ZIP, checksums and release metadata. To use a different folder, specify it with `--offline` or `-Offline`. Keep all files from the same release. `--yes` and `-Yes` turn off prompts; if several vaults are listed, you must still supply `--vault` or `-Vault`. These flags do not bypass the [legacy plugin or team vault checks](update.md#moving-from-earlier-multi-plugin-setups).
 
 ## Manual installation
 
@@ -80,7 +80,7 @@ The earlier plugin-only preview and the upcoming installer both use `0.1.0-dev.2
 
 ## How to go back or uninstall
 
-To pause Orbit, turn it off under “Settings → Community plugins”. To preview removal, use the dry-run example above with `--uninstall` or `-Uninstall` added. See [rollback and uninstall](update.md#roll-back-or-uninstall) before removing files.
+To disable Orbit temporarily, turn it off under “Settings → Community plugins”. To preview removal, add `--uninstall` or `-Uninstall` to the dry-run command above. See [rollback and uninstall](update.md#roll-back-or-uninstall) before removing files.
 
 ## Related pages
 

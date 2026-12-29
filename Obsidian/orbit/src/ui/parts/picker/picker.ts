@@ -38,6 +38,7 @@ export type PickerPerson = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
   readonly away?: Words | undefined;
   readonly status?: "ready" | "off" | undefined;
@@ -118,7 +119,7 @@ type ListProps = {
 
 function optionTitle(option: PickerOption, say: (words: Words) => string) {
   const p = option.person;
-  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true });
+  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, hue: p.hue, left: p.left, seal: true });
   if (option.state) return createElement(StateMark, { state: option.state, label: option.label });
   return [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, say(option.label))];
 }
