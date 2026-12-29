@@ -331,3 +331,70 @@ test("detaching and losing the upstream have the same causes without restarting"
   const missing = await a.now();
   assert.deepEqual([detached.cause, missing.cause], ["detached", "no-remote"]);
 });
+
+test("an editor opening after staging still owns its save after the round", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), b = await s.add("B");
+  let editor: Awaited<ReturnType<typeof fs.open>> | undefined, armed = false;
+  const a = await s.add("A", { async passed(step) {
+    if (armed && step === "written") editor = await fs.open(join(a.root, "Plan.md"), "r+");
+  } });
+  await Promise.all([a.now(), b.now()]);
+  await b.write("Plan.md", "peer");
+  await b.now();
+  armed = true;
+  await a.now();
+  assert.ok(editor);
+  try { await editor.writeFile("editor words"); } finally { await editor.close(); }
+  assert.equal(await a.read("Plan.md"), "editor words");
+  assert.equal(a.carrier.place("Plan.md")?.why, "busy");
+});
+
+test("a deletion restores a competing save to its own name", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.remove("Plan.md");
+  await b.now();
+  const rename = fs.rename;
+  try {
+    fs.rename = async (from, to) => {
+      if (from === join(a.root, "Plan.md")) await writeFile(from, "saved");
+      return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    await a.now();
+  } finally { fs.rename = rename; syncBuiltinESMExports(); }
+  assert.equal(await a.read("Plan.md"), "saved");
+  assert.equal(a.carrier.place("Plan.md")?.why, "uncertain");
+  assert.equal(await s.there("Plan.md"), null);
+});
+
+for (const boundary of ["landed", "brought"] as const) test("a displaced save at " + boundary + " stays visible until a choice, even if the file matches the server", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), b = await s.add("B");
+  let editor: Awaited<ReturnType<typeof fs.open>> | undefined, armed = false;
+  const a = await s.add("A", { async passed(step) {
+    if (!armed || step !== boundary) return;
+    const stage = join(a.root, ".git/.orbit-landing");
+    const [id] = await readdir(stage);
+    editor = await fs.open(join(stage, id!, "prior"), "r+");
+    if (boundary === "landed") await editor.writeFile("late save");
+  } });
+  await Promise.all([a.now(), b.now()]);
+  await b.write("Plan.md", "peer");
+  await b.now();
+  armed = true;
+  await a.now();
+  assert.ok(editor);
+  try { if (boundary === "brought") await editor.writeFile("late save"); } finally { await editor.close(); }
+  const kept = (await readdir(a.root)).find(name => name.includes("Orbit kept"));
+  assert.equal(kept && await a.read(kept), "late save");
+  assert.equal(a.carrier.place("Plan.md")?.why, "uncertain");
+  await a.stop();
+  const again = await s.open("A");
+  await again.now();
+  assert.equal(again.carrier.place("Plan.md")?.why, "uncertain");
+  const question = again.carrier.choices("Plan.md")!;
+  assert.ok(await again.carrier.choose("Plan.md", question.version, "take", t.signal));
+  await again.now();
+  assert.equal(again.carrier.place("Plan.md")?.at, "elsewhere");
+  assert.equal(await s.there(kept!), null);
+});

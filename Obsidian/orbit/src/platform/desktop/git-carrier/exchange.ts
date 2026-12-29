@@ -89,7 +89,7 @@ export class Exchange {
     const why = neverMoves(path);
     if (why && why !== "name") return;
     this.#open.add(path);
-    if (why) { this.held.set(path, why); return; }
+    if (why) { this.held.set(path, why); this.#refresh = true; return; }
     this.#touched.add(path);
     const was = this.#is.folder.files.get(path)?.oid ?? this.#there.get(path);
     if (byOrbit && was) this.#is.copy.removed.set(path, was);
@@ -170,14 +170,18 @@ export class Exchange {
   async #resume(signal: AbortSignal) {
     const { folder } = this.#is;
     const { landed, doubtful } = await folder.recover();
-    for (const path of doubtful) { this.#open.add(path); this.held.set(path, "uncertain"); }
+    this.#uncertain(doubtful);
     for (const path of landed) {
       if (this.#pendingLog(path)) continue;
       this.#apart.delete(path);
       this.#dirty = true;
     }
     await this.#save(signal);
-    await folder.finish();
+    this.#uncertain(await folder.finish());
+  }
+
+  #uncertain(paths: Set<string>) {
+    for (const path of paths) { this.#open.add(path); this.held.set(path, "uncertain"); }
   }
 
   #set(path: string, mode: string, oid: string | null) {
@@ -258,6 +262,11 @@ export class Exchange {
 
   #settle() {
     for (const path of this.#open) if (!this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
+      if (this.#is.folder.doubtful(path) || this.held.get(path) === "uncertain") {
+        const pick = this.#picks.get(path);
+        if (!pick?.applied && pick?.version !== this.#version(path)) { this.held.set(path, "uncertain"); continue; }
+        pick.applied = true;
+      }
       this.#open.delete(path);
       this.#is.folder.resolved(path);
       this.held.delete(path);
@@ -293,6 +302,7 @@ export class Exchange {
       }
     }
     for (const path of this.#open) {
+      if (folder.doubtful(path)) this.held.set(path, "uncertain");
       const prior = this.held.get(path);
       if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
       let end = path.length;
@@ -368,7 +378,10 @@ export class Exchange {
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
-    const paths = [...candidates].filter(path => !neverMoves(path));
+    const paths = [...candidates].filter(path => {
+      const why = neverMoves(path);
+      return !why || why === "name" && folder.blocked.has(path) && Buffer.from(path).toString() === path;
+    });
     if (!paths.length) return;
     const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, folder.matches(this.#rules) ? undefined : this.#rules).catch(error => {
       if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
@@ -567,8 +580,7 @@ export class Exchange {
           await folder.put(path, seen, bytes, async () => {
             if (bytes) await passed("written");
             await verify();
-            if (ready && !ready()) throw Object.assign(new Error("Note changed"), { code: "EBUSY" });
-          });
+          }, ready);
         };
         if (note && isNote(path)) {
           if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return; }
@@ -644,7 +656,7 @@ export class Exchange {
     }
     await flush();
     const { doubtful } = await folder.recover();
-    for (const path of doubtful) this.held.set(path, "uncertain");
+    this.#uncertain(doubtful);
     await folder.look(list, signal, path => this.held.set(path, "busy"));
     const confirmed = brought.filter(({ path }) => !this.held.has(path));
     for (const { path } of confirmed) if (!this.#pendingLog(path) && this.#apart.delete(path)) this.#dirty = true;
@@ -652,7 +664,7 @@ export class Exchange {
     await this.#save(signal);
     if (list.length || confirmed.length) port.brought(confirmed.sort((a, b) => Number(!!b.gone) - Number(!!a.gone)), true);
     await passed("brought");
-    await folder.finish();
+    this.#uncertain(await folder.finish());
     this.#delivered();
   }
 
