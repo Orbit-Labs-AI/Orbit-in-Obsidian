@@ -398,3 +398,81 @@ test("mounted orbit-root survives window adoption without remounting its compone
     env.dispose();
   }
 });
+
+test("unsaid refusals name what failed and offer one-press retry or reload instead of generic check-input or reopen prose", { tags: ["ui.late-refusal"] }, async () => {
+  const env = domHost();
+  const clear = () => {
+    for (const btn of [...env.dom.document.querySelectorAll<HTMLButtonElement>(".orbit-toast-card button:last-child")]) btn.click();
+    env.flushFrames();
+  };
+  try {
+    let retries = 0, reloads = 0;
+    const tell = refusals(
+      () => null,
+      presses(() => undefined),
+      { reload: () => { reloads += 1; } },
+    );
+
+    tell(new Refusal("invalid", "title: text of at most 80 characters", { path: "title", wants: "text of at most 80 characters" }), env.ground);
+    env.flushFrames();
+    const invalidText = [...env.dom.document.querySelectorAll(".orbit-toast-text")].map(el => el.textContent ?? "").join(" ");
+    assert.match(invalidText, /title/);
+    assert.doesNotMatch(invalidText, /Check the input|reopen Orbit/i);
+    clear();
+
+    tell(new Refusal("not-allowed", "only the author changes this entry"), env.ground);
+    env.flushFrames();
+    const deniedText = [...env.dom.document.querySelectorAll(".orbit-toast-text")].map(el => el.textContent ?? "").join(" ");
+    assert.match(deniedText, /permission/i);
+    assert.doesNotMatch(deniedText, /Check the input|reopen Orbit/i);
+    clear();
+
+    tell(new Refusal("failed", "broken on purpose"), env.ground, {
+      what: ["出错的操作", "A broken act"] as const,
+      again: () => { retries += 1; },
+    });
+    env.flushFrames();
+    const failedTexts = [...env.dom.document.querySelectorAll(".orbit-toast-text")].map(el => el.textContent ?? "");
+    assert.ok(failedTexts.some(t => t.includes("A broken act") && !/reopen Orbit/i.test(t)), "expected named failed act toast, got: " + failedTexts.join(" | "));
+    const tryAgainBtn = [...env.dom.document.querySelectorAll(".orbit-toast-card button")].find(b => b.textContent?.trim() === "Try again") as HTMLButtonElement | undefined;
+    assert.ok(tryAgainBtn, "one-press Try again button shown");
+    tryAgainBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(retries, 1);
+    clear();
+
+    tell(new Error("unexpected boom"), env.ground);
+    env.flushFrames();
+    const unexpectedTexts = [...env.dom.document.querySelectorAll(".orbit-toast-text")].map(el => el.textContent ?? "");
+    assert.ok(unexpectedTexts.every(t => !/reopen Orbit|Check the input/i.test(t)), "must not show generic reopen/check prose: " + unexpectedTexts.join(" | "));
+    const reloadBtn = [...env.dom.document.querySelectorAll(".orbit-toast-card button")].find(b => b.textContent?.trim() === "Reload Orbit") as HTMLButtonElement | undefined;
+    assert.ok(reloadBtn, "one-press Reload Orbit button shown");
+    reloadBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(reloads, 1);
+  } finally {
+    env.dispose();
+  }
+
+  const envZh = domHost();
+  (envZh.host.language as { value: "zh" | "en" }).value = "zh";
+  try {
+    let zhReloads = 0;
+    const tellZh = refusals(
+      () => null,
+      presses(() => undefined),
+      { reload: () => { zhReloads += 1; } },
+    );
+    tellZh(new Error("unexpected zh boom"), envZh.ground);
+    envZh.flushFrames();
+    const zhTexts = [...envZh.dom.document.querySelectorAll(".orbit-toast-text")].map(el => el.textContent ?? "");
+    assert.ok(zhTexts.every(t => !t.includes("重新打开 Orbit") && !t.includes("请检查输入")), "must not show generic Chinese prose: " + zhTexts.join(" | "));
+    const zhReloadBtn = [...envZh.dom.document.querySelectorAll(".orbit-toast-card button")].find(b => b.textContent?.trim() === "重新加载 Orbit") as HTMLButtonElement | undefined;
+    assert.ok(zhReloadBtn, "one-press Chinese Reload Orbit button shown");
+    zhReloadBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(zhReloads, 1);
+  } finally {
+    envZh.dispose();
+  }
+});

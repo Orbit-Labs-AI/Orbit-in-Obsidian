@@ -147,7 +147,9 @@ if (scenario === "detail") {
     }
     await quietly(hand);
     await choose(hand, "A broken act");
-    await hand.until("the error is said", shows, "That did not work.");
+    await hand.until("the error is said", shows, "“A broken act” did not work.");
+    assert.equal(await hand.run(shows, "Try again"), true);
+    assert.equal(await hand.run(shows, "reopen Orbit"), false);
     assert.equal(await hand.run(() => document.querySelectorAll(".notice").length), 0);
     await quietly(hand);
   });

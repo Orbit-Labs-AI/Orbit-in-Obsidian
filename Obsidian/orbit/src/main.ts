@@ -154,6 +154,7 @@ export default class OrbitPlugin extends Plugin {
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
+    let reload: (() => Promise<void> | undefined) | undefined;
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
@@ -168,7 +169,7 @@ export default class OrbitPlugin extends Plugin {
     ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
-      const shell = this.shell = active.addChild(new Shell(active, modules, language));
+      const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
@@ -271,6 +272,7 @@ export default class OrbitPlugin extends Plugin {
         await this.close();
       });
     };
+    reload = () => { restart(); return this.ready; };
     restart();
     await this.ready;
   }
