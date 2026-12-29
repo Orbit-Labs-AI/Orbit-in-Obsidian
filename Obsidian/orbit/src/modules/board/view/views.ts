@@ -120,7 +120,15 @@ const viewsMenu = (board: Board): Opens => menu(() => {
     const start = opened.start.value, built = builtins(board.stay.workspace.kind).find(one => one.start === start)
     return !clean || (built && changedBetween(built.view, clean).size === 0) ? { start } : { view: clean }
   })()
-  if (board.stay.may(copyViewLink, linkInput).yes) add("copy-link", words.copyLink, "share", { icon: "link", onPress: ({ event }: From) => { void board.copyLink(linkInput, event) } })
+  if (board.stay.may(copyViewLink, linkInput).yes) add("copy-link", words.copyLink, "share", {
+    icon: "link",
+    onPress: ({ event }: From) => {
+      void Promise.resolve(board.copyLink(linkInput, event)).catch(error => {
+        if (error instanceof Refusal) toast(board.surface.ground, { key: "board.copy-link", text: pair(error.says), tone: "warn" })
+        else board.surface.ground.host.report(error)
+      })
+    },
+  })
   if (row && mine) {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
     add("delete", words.delete, "danger", { icon: "trash-2", onPress: confirm({ title: fill(words.deleteTitle, { name: row.name }), says: words.deleteSays, act: { label: words.deleteAct, onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) } }) })

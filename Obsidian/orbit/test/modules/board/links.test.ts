@@ -1,15 +1,17 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict"
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardLink, boardMain, boardModule, createView, openBoard, type BoardView } from "../../../src/contracts/board.ts"
+import { boardLink, boardMain, boardModule, copyViewLink, createView, deleteView, openBoard, updateView, views, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
+import { clipboard } from "../../../src/contracts/services.ts"
 import { assignTask, createTask, type TaskKey } from "../../../src/contracts/task.ts"
-import { offer, Orbit, type Json, type Module } from "../../../src/kernel/index.ts"
+import { offer, Orbit, Refusal, type Json, type Module } from "../../../src/kernel/index.ts"
 import { startOf } from "../../../src/modules/board/views.ts"
 import { Opened, type TabKeep } from "../../../src/modules/board/view/opened.ts"
 import { screens } from "../../../src/ui/host.ts"
 import { Looks } from "../../../src/ui/shell/looks.ts"
 import { linkAddress, readLink } from "../../../src/ui/index.ts"
+import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
@@ -21,21 +23,27 @@ const beside: readonly Module[] = [
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ]
 
-async function desk(Kind: typeof Alone = Alone, person = "ada") {
-  const world = new World(17), opened: unknown[] = [], mods = [projectMod, taskMod, ...beside, boardMod]
+async function desk(Kind: typeof Alone = Alone, person = "ada", options: { readonly world?: World; readonly withClipboard?: boolean } = {}) {
+  const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, taskMod, ...beside, boardMod]
   const device = new Kind(world, mods, person)
   let orbit!: Orbit
+  const setup = device.setup()
   orbit = await world.finish(Orbit.open(device.host(), mods, {
-    ...device.setup(),
-    services: [...device.setup().services ?? [], offer(screens, {
-      host: { life: { ended: false }, keep: { read: () => null, write: () => true }, language: { value: "en", peek: () => "en" } },
-      here: {}, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(), lines: () => [],
-      open: async (what: unknown, input?: Json) => { opened.push({ id: (what as { id: string }).id, input }) },
-    } as never)],
+    ...setup,
+    workspace: { ...setup.workspace, name: setup.workspace.name || "Solo vault" },
+    services: [
+      ...setup.services ?? [],
+      ...options.withClipboard === false ? [] : [offer(clipboard, { async write(data) { copied.push(data.text) } })],
+      offer(screens, {
+        host: { life: { ended: false }, keep: { read: () => null, write: () => true }, language: { value: "en", peek: () => "en" } },
+        here: {}, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(), lines: () => [],
+        open: async (what: unknown, input?: Json) => { opened.push({ id: (what as { id: string }).id, input }) },
+      } as never),
+    ],
   }))
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey
-  return { world, device, orbit, me: orbit.me, make, opened }
+  return { world, device, orbit, me: orbit.me, make, opened, copied }
 }
 
 function openTab(from: Awaited<ReturnType<typeof desk>>, input: { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, tab?: TabKeep) {
@@ -109,4 +117,60 @@ test("board.open with person visits that member's tasks in a team without touchi
   const soloBegun = startOf(solo.me, { workspace: "solo", me: "ada", device: "d" }, { person: "gh-alice" })!
   deepStrictEqual(soloBegun.view, { layout: "list" })
   deepStrictEqual(boardLink.data.readOld!({ member: "alice" }, "solo"), { open: "board" })
+})
+
+test("board.copy-link names saved views by ID only, strips search and team fields when alone, and syncs across devices without leaking private views", async () => {
+  const world = new World(29), hub = new Hub(world)
+  const alice = await desk(Member, "ada", { world }), bob = await desk(Member, "bob", { world })
+  const meet = async () => {
+    for (let turn = 0; turn < 2; turn++) {
+      await world.finish(hub.meet(alice.device, "git"))
+      await world.finish(hub.meet(bob.device, "git"))
+      await world.run()
+    }
+  }
+
+  const { out: { view: sharedKey } } = await world.finish(alice.me.call(createView, { name: "Sprint", view: { layout: "columns", filters: { priority: ["high"] } }, shared: true }))
+  const { out: { view: privateKey } } = await world.finish(alice.me.call(createView, { name: "Alice Secret", view: { layout: "table", filters: { priority: ["urgent"] } }, shared: false }))
+  const { out: { view: deletedKey } } = await world.finish(alice.me.call(createView, { name: "Gone", view: { layout: "table" }, shared: true }))
+  await world.finish(alice.me.call(deleteView, { view: deletedKey }, { expect: [alice.me.get(views, deletedKey)!.$.revision] }))
+
+  await world.finish(alice.me.call(copyViewLink, { start: sharedKey, view: { layout: "columns", filters: { priority: ["high"] }, search: "secret-search-term" } }, { press: alice.orbit.press() }))
+  const savedAddr = alice.copied.at(-1)!
+  ok(savedAddr.startsWith("obsidian://orbit?open=board&"))
+  ok(!savedAddr.includes("secret-search-term"), "search never enters saved view link")
+  ok(!savedAddr.includes("view="), "saved view link names view by ID only")
+  deepStrictEqual(readLink(boardLink, savedAddr), { start: sharedKey })
+
+  await world.finish(alice.me.call(copyViewLink, { view: { layout: "table", filters: { priority: ["urgent"] }, search: "must-not-leak" } }, { press: alice.orbit.press() }))
+  const unsavedAddr = alice.copied.at(-1)!
+  ok(!unsavedAddr.includes("must-not-leak"), "search never enters unsaved view link")
+  deepStrictEqual(readLink(boardLink, unsavedAddr), { view: { layout: "table", filters: { priority: ["urgent"] } } })
+
+  await world.finish(alice.me.call(copyViewLink, { start: "today" }, { press: alice.orbit.press() }))
+  deepStrictEqual(readLink(boardLink, alice.copied.at(-1)!), { start: "today" })
+
+  await rejects(world.finish(alice.me.call(updateView, { view: sharedKey, first: true })), (err: unknown) => err instanceof Refusal && err.code === "maintainers-only")
+
+  await meet()
+  const bobKept: Json[] = []
+  const bobShared = openTab(bob, readLink(boardLink, savedAddr)!, { look: { start: "today", changed: null, base: null }, keep: v => { bobKept.push(v) } })
+  deepStrictEqual([bobShared.opened.start.value, bobShared.opened.view.value, bobShared.opened.gone.value], [sharedKey, { layout: "columns", filters: { priority: ["high"] } }, null])
+  strictEqual(bobKept.length, 0, "opening a copied view link on a second device keeps tab look untouched")
+  bobShared.close()
+
+  for (const hidden of [privateKey, deletedKey, "view:neverexisted"]) {
+    const visit = openTab(bob, { start: hidden })
+    deepStrictEqual([visit.opened.start.value, visit.opened.view.value, visit.opened.gone.value], ["all", { layout: "list" }, { draft: null }])
+    visit.close()
+  }
+
+  const solo = await desk(Alone, "ada")
+  await world.finish(solo.me.call(copyViewLink, { view: { layout: "list", filters: { priority: ["high"], concerns: ["gh-alice"] }, group: "acceptor", search: "solo-secret" } }, { press: solo.orbit.press() }))
+  const soloAddr = solo.copied.at(-1)!
+  ok(!soloAddr.includes("solo-secret") && !soloAddr.includes("gh-alice") && !soloAddr.includes("acceptor"))
+  deepStrictEqual(readLink(boardLink, soloAddr), { view: { layout: "list", filters: { priority: ["high"] } } })
+
+  const noClip = await desk(Alone, "ada", { withClipboard: false })
+  strictEqual(noClip.me.may(copyViewLink, { start: "all" }).yes, false)
 })

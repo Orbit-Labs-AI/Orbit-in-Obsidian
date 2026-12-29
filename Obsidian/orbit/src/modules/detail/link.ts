@@ -14,6 +14,7 @@ export function itemAddress(input: Place, vault: string): string {
 export async function copyItemLink(context: Pick<Context, "workspace" | "use" | "has">, input: Place): Promise<string> {
   const address = itemAddress(input, context.workspace.name);
   await context.use(clipboard).write({ text: address });
-  if (context.has(screens)) toast(context.use(screens).here, { key: "detail.copy-link", text: words.copied });
+  const here = context.has(screens) ? context.use(screens).here : undefined;
+  if (here?.host) toast(here, { key: "detail.copy-link", text: words.copied });
   return address;
 }
