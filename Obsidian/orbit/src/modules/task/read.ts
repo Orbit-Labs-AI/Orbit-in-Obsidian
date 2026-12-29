@@ -120,8 +120,8 @@ export async function report(work: Work, key: Key, stay: Stay): Promise<Line | n
   const row = stay.get(tasks, key as TaskKey);
   const said = row && await handoff(stay, row);
   if (!said || said.did !== submitTask.id && said.did !== updateTask.id) return null;
-  const who = said.by.agent?.id ?? (stay.workspace.kind === "team" ? { person: said.by.person }
-    : stay.say(work.context.device === said.device ? { zh: "这台设备", en: "This device" } : { zh: "你的另一台设备", en: "Your other device" }));
+  const who = said.by.agent || stay.workspace.kind === "team" ? { person: said.by.person, ...said.by.agent && { agent: said.by.agent.id } }
+    : stay.say(work.context.device === said.device ? { zh: "这台设备", en: "This device" } : { zh: "你的另一台设备", en: "Your other device" });
   const signs = Array.from(said.words);
   return {
     read: said.act, with: { who, when: { at: said.at }, words: signs.length > 280 ? signs.slice(0, 280).join("") + "…" : said.words },

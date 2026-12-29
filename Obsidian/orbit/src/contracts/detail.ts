@@ -119,7 +119,7 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day } | { readonly at: string };
+export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string; readonly agent?: string } | { readonly day: Day } | { readonly at: string };
 export interface Line { readonly words: Name; readonly read?: string; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
@@ -287,7 +287,7 @@ export const history = give(parts, {
 });
 const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(1_200_010);
 export const listChanges = operation({
-  id: "detail.list-changes", feature: "task.history", does: "read", agent: "may",
+  id: "detail.list-changes", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "查看条目的历史", en: "List the changes of an item" },
   what: { zh: "谁在什么时候把哪个字段从什么改成了什么，以及附上的理由；新的在前。", en: "Who changed which field from what to what, when, and the reason that was given; the latest first." },
   input: shape({ item, act: maybe(text(80, { zh: "只看这一次修改", en: "Only this change" })), after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
@@ -318,7 +318,7 @@ export const toBuild = {
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
-  operations: { dropBlank, keepBlank, openItem, openNew, listChanges },
+  operations: { dropBlank, keepBlank, listChanges, openItem, openNew },
   signals: [showing],
   needs: [editorModule],
   points: [items, parts],

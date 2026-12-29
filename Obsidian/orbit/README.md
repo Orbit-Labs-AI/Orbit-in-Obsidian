@@ -25,6 +25,12 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Reports and task history
+
+Before you Accept, read the report beside the button. After Send back, the reason appears in the same place. Read all opens that entry in History, where you can also scroll through earlier edits and use Take this value to restore a single field.
+
+For an agent, `task.get` returns the current report or reason in `said`. If there are no visible words it returns `null`. A shortened report marks the answer `partial`; use `detail.list-changes` to read the full entry.
+
 ## Repeating tasks
 
 Open a task, choose “Add” and “Repeat”, and check the next three dates before applying. “Mon–Fri” always means Monday to Friday. “Every working day” follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. “Custom” lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.

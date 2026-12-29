@@ -15,7 +15,7 @@ const events = {
 
 function heading(view: PageView, entry: Entry): Child {
   const { by, source, at } = entry;
-  const who: Words = by ? asWritten(by.agent ?? view.source.nameOf("person", by.person))
+  const who: Words = by ? view.authorName(by)
     : view.workspace !== "solo" ? ["未知作者", "Unknown author"]
     : source === "here" ? ["这台设备", "This device"] : ["你的另一台设备", "Your other device"];
   if (source === "import") {
