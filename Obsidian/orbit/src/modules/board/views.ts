@@ -3,12 +3,13 @@ import {
   type BoardView, type Filter, type Name, type OwnSavedView, type SavedView, type ViewField, type ViewKey,
 } from "../../contracts/board.ts"
 import { recordAccess, type MayChange } from "../../contracts/access.ts"
-import { projects } from "../../contracts/project.ts"
-import { tasks } from "../../contracts/task.ts"
+import { projects, type ProjectKey } from "../../contracts/project.ts"
+import { tasks, type TaskKey } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { privateWords } from "../../shared/private.ts"
 import { identities } from "../../shared/held.ts"
 import { forWorkspace, stripSearch } from "./looks.ts"
+import type { NoteFiles } from "./notes.ts"
 
 export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
 export type Saved = SavedView | OwnSavedView
@@ -61,10 +62,10 @@ export function patchBetween(from: BoardView, to: BoardView): { readonly set?: B
   return { ...Object.keys(set).length && { set }, ...clear.length && { clear }, ...drop.length && { drop } }
 }
 
-const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "白板布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" }, checkboxes: { zh: "笔记复选框", en: "note checkboxes" } }
-export const unsupportedIn = ({ layout, swimlane, checkboxes }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
+const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "白板布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" } }
+export const unsupportedIn = ({ layout, swimlane }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
   ...layout && !(layout in layouts) && !guests.some(one => one.layout === layout) ? [MISSING[layout] ?? { zh: `布局“${layout}”`, en: `“${layout}” layout` }] : [],
-  ...swimlane ? [MISSING["swimlane"]!] : [], ...checkboxes && checkboxes !== "none" ? [MISSING["checkboxes"]!] : [],
+  ...swimlane ? [MISSING["swimlane"]!] : [],
 ]
 
 const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)
@@ -112,38 +113,32 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
 }
 export function ofTasks(of = "task", known?: ReadonlySet<string>) { if (of !== "task" && !known?.has(of)) throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
 
-function stripPrivateFilters(look: Look, view: BoardView | null): BoardView | null {
+function shareableView(look: Look, notes: NoteFiles, view: BoardView | null, omitted: () => void): BoardView | null {
   if (!view?.filters) return view
-  const hidden = (of: typeof tasks | typeof projects, value: string) => {
-    const row = look.get(of, value as never)
-    return row?.$.private === true || (!row && look.fate(of, value as never) === "deleted")
-  }
-  const isPrivateKey = (value: unknown) => typeof value === "string" && (
-    value.startsWith("task:") && hidden(tasks, value) ||
-    value.startsWith("project:") && hidden(projects, value)
-  )
-  const clean = (entry: Filter): Filter | null => {
-    if (Array.isArray(entry)) {
-      const kept = entry.filter(one => !isPrivateKey(one))
-      return kept.length ? kept : null
+  const filters: Record<string, Filter> = {}
+  for (const [field, entry] of Object.entries(view.filters)) {
+    const shared = (value: unknown) => {
+      if (typeof value !== "string") return true
+      if (field === "files" || field === "folder" || value.startsWith("file:") || /[\\/]|\.md$/i.test(value)) return notes.isShared(value)
+      if (value.startsWith("task:")) return look.get(tasks, value as TaskKey)?.$.private === false
+      if (value.startsWith("project:")) return look.get(projects, value as ProjectKey)?.$.private === false
+      return true
     }
-    if ("not" in entry) {
-      const kept = entry.not.filter(one => !isPrivateKey(one))
-      return kept.length ? { not: kept } : null
-    }
-    return entry
+    const choices = Array.isArray(entry) ? entry : "not" in entry ? entry.not : null
+    if (choices) {
+      const kept = choices.filter(shared)
+      if (kept.length !== choices.length) omitted()
+      if (kept.length) filters[field] = "not" in entry ? { not: kept } : kept
+    } else if (Object.values(entry).every(shared)) filters[field] = entry
+    else omitted()
   }
-  const next: Record<string, Filter> = {}
-  for (const [key, entry] of Object.entries(view.filters)) {
-    const kept = clean(entry)
-    if (kept !== null) next[key] = kept
-  }
-  return Object.keys(next).length ? { ...view, filters: next } : (({ filters: _drop, ...rest }) => rest)(view)
+  const { filters: _, ...rest } = view
+  return Object.keys(filters).length ? { ...rest, filters } : rest
 }
 
 export function viewLinkInput(
   look: Look,
-  context: ViewContext,
+  context: ViewContext & { readonly notes: NoteFiles; readonly omitted: () => void },
   input: { readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined },
   known?: ReadonlySet<string>,
 ): { readonly of?: string; readonly start?: string; readonly view?: BoardView } {
@@ -154,15 +149,16 @@ export function viewLinkInput(
     const chosen = savedView(look, context, input.start, kind)
     if (chosen && (chosen.$.private || context.workspace === "team" && !isShared(chosen))) throw new Refusal("private", privateWords.noLink)
   }
-  const clean = stripPrivateFilters(look, input.view ? stripSearch(kind === "task" ? forWorkspace(input.view, context.workspace) : input.view) : null)
+  const clean = shareableView(look, context.notes, stripSearch(kind === "task" && input.view ? forWorkspace(input.view, context.workspace) : input.view), context.omitted)
   if (kind === "task" && clean?.layout === "today") return { ...of, start: "today" }
   if (input.start !== undefined) {
     if (!clean) return { ...of, start: input.start }
     const saved = savedView(look, context, input.start, kind)
     if (saved) {
-      const savedClean = stripPrivateFilters(look, stripSearch(viewOf(saved))) ?? LIST
+      const savedClean = shareableView(look, context.notes, stripSearch(viewOf(saved)), context.omitted) ?? LIST
       if (changedBetween(savedClean, clean).size === 0) return { ...of, start: input.start }
-      return { ...of, view: stripPrivateFilters(look, stripSearch(kind === "task" ? forWorkspace({ ...savedClean, ...clean }, context.workspace) : { ...savedClean, ...clean })) ?? clean }
+      const merged = { ...savedClean, ...clean }
+      return { ...of, view: kind === "task" ? forWorkspace(merged, context.workspace) : merged }
     }
     const built = kind === "task" ? builtins(context.workspace).find(one => one.start === input.start) : undefined
     if (built) {
@@ -193,12 +189,18 @@ function named(tx: Tx, context: ViewContext, name: string, shared: boolean, exce
   return trimmed
 }
 
+function noPrivate(look: Look, notes: NoteFiles, view: BoardView) {
+  shareableView(look, notes, view, () => { throw new Refusal("private", createView.refuses!.private!) })
+}
+
+/** Today is a page of its own that is always there; a view saved with it by an older build opens as a list. */
 function noToday({ layout }: BoardView) { if (layout === "today") throw new Refusal("today", createView.refuses!.today!) }
 
-export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }, known?: ReadonlySet<string>): { readonly view: ViewKey } {
+export function createSavedView(tx: Tx, context: ViewContext & { readonly notes: NoteFiles }, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }, known?: ReadonlySet<string>): { readonly view: ViewKey } {
   ofTasks(of, known)
   noToday(view)
   if (context.workspace === "solo" && shared) throw new Refusal("not-shared", createView.refuses!["not-shared"]!)
+  if (shared) noPrivate(tx, context.notes, view)
   const kind = of ?? "task"
   const fields = { ...recordOf(view), name: named(tx, context, name, shared, undefined, kind), of: kind }
   return { view: context.workspace === "team" && !shared ? tx.create(ownViews, { ...fields, owner: tx.by.person }) : tx.create(views, { ...fields, shared }) }
@@ -224,12 +226,13 @@ function changeable(tx: Tx, context: ViewContext, key: ViewKey, operation: typeo
   if (!mayChange(row, tx.by, context)) throw new Refusal("not-yours", operation.refuses!["not-yours"]!)
   return row
 }
-export function updateSavedView(tx: Tx, context: ViewContext, { view: key, name, set = {}, clear = [], drop = [], first }: {
+export function updateSavedView(tx: Tx, context: ViewContext & { readonly notes: NoteFiles }, { view: key, name, set = {}, clear = [], drop = [], first }: {
   readonly view: ViewKey; readonly name?: string | undefined; readonly set?: BoardView | undefined; readonly clear?: readonly ViewField[] | undefined; readonly drop?: readonly string[] | undefined; readonly first?: boolean | undefined
 }): { readonly view: ViewKey } {
   if (first !== undefined) throw new Refusal("maintainers-only", updateView.refuses!["maintainers-only"]!)
   noToday(set)
   const row = changeable(tx, context, key, updateView), all = recordOf(set) as Record<string, unknown>, gone = clear.includes("filters") ? Object.keys(row.filters) : drop
+  if (isShared(row)) noPrivate(tx, context.notes, set)
   const patch = {
     ...Object.fromEntries(viewFields.flatMap(field => field === "filters" ? [] : clear.includes(field) ? [[field, null]] : set[field] !== undefined ? [[field, all[field]]] : [])),
     ...(gone.length || set.filters) && { filters: { ...Object.fromEntries(gone.map(field => [field, null])), ...set.filters } },

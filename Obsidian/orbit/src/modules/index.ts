@@ -61,7 +61,6 @@ import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeView } from "./board/views.ts";
 import { mayChangeReminders } from "./calendar/reminders.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
-import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeMark } from "./inbox/marks.ts";
 import { mayChangeHandoff, mayChangeStartup, mayChangeTemplate } from "./layout/rights.ts";
 import { mayChangeMove } from "./lifecycle/rights.ts";
@@ -117,7 +116,7 @@ export const modules: readonly Module[] = [
   { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
-  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
+  { of: guarded(decisionModule, recordRule(decisions, "owner"), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
   { of: guarded(deliveryModule, recordRule(letters, (change, by) => recordAccess(change.is === "create" && !by.agent))), load: () => import("./delivery/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },

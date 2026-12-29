@@ -7,7 +7,9 @@ import { authorOf } from "../../shared/author.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, assigned, identities, type Acceptance, type Wrote } from "../../shared/held.ts"
 import { rankKey } from "../../shared/rank.ts"
-import { closed, taskReading, type TaskIndex } from "../../shared/tasks.ts"
+import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
+import { foldersOf } from "./belongs.ts"
+import { awayNote, calledOf, type NoteFiles } from "./notes.ts"
 import { Kin } from "./kin.ts"
 import { guardField } from "./rows/fields.ts"
 import { partOf, type ForToday } from "./today.ts"
@@ -346,21 +348,28 @@ export interface Naming {
   readonly say: (name: Name) => string
   readonly person: (one: Assignee) => string
   readonly personOf?: (id: string) => string
-  readonly fileOf?: (key: string) => string
+  readonly notes?: NoteFiles
   readonly items?: readonly Item[]
   readonly projects: readonly Project[]
   readonly known: readonly Assignee[] | (() => readonly Assignee[])
 }
 
-const fold = (words: string) => words.normalize("NFKC").toLowerCase()
+export const fold = (words: string) => words.normalize("NFKC").toLowerCase()
+/** Whether every word that was typed stands somewhere in this text, which has been folded. */
+export const holdsAll = (folded: string, search: string) => fold(search).split(/\s+/).every(word => folded.includes(word))
 interface Choice { readonly value: string; readonly label: string }
 
-export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
+export function sourceOf({ say, person, personOf = id => id, notes, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
   const moment = (at: (item: Item) => string | null) => plain(item => { const found = at(item); return found && localDay(found) }, { order: at })
   const none = (field: "status" | "due" | "project" | "files" | "tags" | "acceptor" | "parents" | "start" | "askedBy") => say(taskKind.fields[field].none)
+  const about = new WeakMap<Item, readonly string[]>(), notesIn = (item: Item) => {
+    let found = about.get(item)
+    if (!found) about.set(item, found = [...new Set(notesOf(item.row).map(key => notes?.keyOf(key) ?? key))])
+    return found
+  }
   const getKnown = typeof known === "function" ? known : () => known
   let myAgentsCache: readonly string[] | undefined
   const getMyAgents = (): readonly string[] => {
@@ -383,15 +392,16 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
   let gathered: { readonly people: readonly Choice[]; readonly parents: readonly Choice[]; readonly tags: readonly Choice[]; readonly files: readonly Choice[] } | undefined
   const gather = () => {
     if (gathered) return gathered
-    const people = new Map<string, string>(getKnown().filter(one => one.to === "person").map(one => [one.person, person(one)])), parents = new Map<string, string>(), tags = new Set<string>(), files = new Map<string, string>()
-    for (const { key, title, acceptor, askedBy, subtasks, row } of items) {
+    const people = new Map<string, string>(getKnown().filter(one => one.to === "person").map(one => [one.person, person(one)])), parents = new Map<string, string>(), tags = new Set<string>(), files = new Set<string>()
+    for (const item of items) {
+      const { key, title, acceptor, askedBy, subtasks, row } = item
       for (const id of [acceptor, askedBy]) if (id && !people.has(id)) people.set(id, personOf(id))
       if (subtasks.all > 0) parents.set(key, title)
       for (const tag of row.tags) tags.add(tag)
-      for (const file of row.files) if (!files.has(file)) files.set(file, fileOf(file))
+      for (const file of notesIn(item)) files.add(file)
     }
     const choices = (all: Iterable<readonly [string, string]>): Choice[] => Array.from(all, ([value, label]) => ({ value, label }))
-    return gathered = { people: choices(people), parents: choices(parents), tags: choices([...tags].sort().map(tag => [tag, tag])), files: choices(files) }
+    return gathered = { people: choices(people), parents: choices(parents), tags: choices([...tags].sort().map(tag => [tag, tag])), files: choices(calledOf(files, notes ?? { pathOf: () => null }, say(awayNote))) }
   }
   const found = (of: keyof ReturnType<typeof gather>, read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>>) =>
     Object.defineProperty(plain(read, more), "values", { enumerable: true, get: () => gather()[of] })
@@ -415,7 +425,8 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     project: plain(item => item.project, { writable: true, none: none("project"), values: projects.map(one => ({ value: one.key, label: one.name })) }),
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
-    files: found("files", item => item.row.files, { multiple: true, none: none("files") }),
+    folder: plain(item => [...new Set(notesIn(item).flatMap(note => foldersOf(notes?.pathOf(note) ?? "")))], { multiple: true }),
+    files: found("files", notesIn, { multiple: true, none: none("files") }),
     tags: found("tags", item => item.row.tags, { multiple: true, none: none("tags") }),
     subtasks: plain(item => item.subtasks.all),
     acceptor: found("people", item => item.acceptor, { none: none("acceptor") }),
@@ -441,7 +452,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     match(item, search) {
       let words = hay.get(item)
       if (words === undefined) hay.set(item, words = fold([item.title, ...item.row.tags, item.project ? names.get(item.project) ?? "" : ""].join("\n")))
-      return fold(search).split(/\s+/).every(word => words.includes(word))
+      return holdsAll(words, search)
     },
   }
 }

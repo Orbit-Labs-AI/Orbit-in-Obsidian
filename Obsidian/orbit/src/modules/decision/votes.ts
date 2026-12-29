@@ -6,7 +6,7 @@ import {
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { managesDecision, poll, showPoll, type Poll } from "./poll.ts";
+import { managesDecision, poll, showPoll, type Poll, type Who } from "./poll.ts";
 import { rulesOf } from "./rules.ts";
 
 type Shown = Of<typeof pollShown>;
@@ -31,7 +31,7 @@ export function votesSay(row: Decision, { state }: Poll, { ballots, missing, exc
   };
 }
 
-export const votes = (context: Context, people: People): Draw => (screen, stay) => {
+export const votes = (context: Context, people: People, who?: Who): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, send = sends(stay, screen.pressed), error = state<Words | null>(null), tick = state(0);
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item, "wording"])), { keep: store } = surface.ground.host;
@@ -40,7 +40,7 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
     stay.on(turned, ({ decision }) => { if (decision === item) tick.value++; });
     surface.life.own(people.follow(stay, () => { tick.value++; }));
     const run = async (work: () => PromiseLike<unknown>) => { try { error.value = null; await work(); return true; } catch (failure) { error.value = why(failure); return false; } };
-    const rules = rulesOf(stay, people, (rules, event) => { const row = nearby.peek().find(one => one.key === item); return row && run(() => send({ by: updateDecision, input: { decision: item, rules }, expect: [row.$.revision] }, event)); });
+    const rules = rulesOf(stay, people, (rules, event) => { const row = nearby.peek().find(one => one.key === item); return row && run(() => send({ by: updateDecision, input: { decision: item, rules }, expect: [row.$.revision] }, event)); }, who);
     /** The question as the owner found it when he began to change it, with his words. */
     const draft = state<{ readonly from: Decision; readonly question: State<string>; readonly options: readonly { readonly id: string; readonly words: State<string> }[]; readonly removed: State<readonly string[]>; readonly added: State<string>; readonly kind: State<string> } | null>(null);
     const begin = (row: Decision) => { draft.value = { from: row, question: state(row.question), options: row.options.map(({ id, words }) => ({ id, words: state(words) })), removed: state([]), added: state(""), kind: state("") }; };
@@ -75,7 +75,7 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
       const row = nearby.value.find(one => one.key === item);
       void tick.value;
       if (!row) return null;
-      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now()), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(row, stay);
+      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now(), who), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(info.owner, stay);
       const name = (person: string): Words => pair(people.name(person, stay)), said = ({ labels = [], words }: { readonly labels?: readonly string[]; readonly words: string }): Words => { const all = [...labels, ...words ? [words] : []]; return [all.join("、"), all.join(", ")]; };
       const label = (id: string) => row.options.find(one => one.id === id)?.words ?? "";
       if (now.state === "draft") return [error.value && h(AlertBar, { tone: "crit", text: error.value }), rules(row, writes)];
