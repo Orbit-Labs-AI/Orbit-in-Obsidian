@@ -2,14 +2,13 @@ import { getOutline, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { getLink, ItemInNote, listItems } from "../../contracts/embed.ts";
 import { files, Refusal, type Context, type Eye, type Key, type Look, type Of, type Stop } from "../../kernel/index.ts";
-import { findItemLinks, paperItemText, supportsLiveBlock, writeItemMarkdown } from "../../shared/item-link.ts";
+import { findItemLinks, itemTitle, paperItemText } from "../../shared/item-link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { screens } from "../../ui/index.ts";
 import type { KnownItems } from "./known.ts";
 
 const MAX_LIST = 500;
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
-const NO_BLOCK = { zh: "这种条目没有实时块。", en: "This kind of item has no live block." };
 
 export function createReader(context: Context, known: KnownItems, getManaged: () => ManagedNotes | undefined) {
   let register: FileRegister | undefined;
@@ -68,7 +67,7 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     if (text === null) throw new Refusal("no-note", NO_NOTE);
     const since = (await readVersion(path)) || "v0";
     const tree = parse(text);
-    const all = findItemLinks(tree).filter(one => !input.at || one.at === input.at);
+    const all = findItemLinks(tree, known.blocks).filter(one => !input.at || one.at === input.at);
     const shown = all.slice(0, MAX_LIST);
     const left = Math.max(0, all.length - shown.length);
     const cache = new Map<Key, ReturnType<KnownItems["snapshot"]>>();
@@ -90,7 +89,7 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
         at: found.at,
         as: found.form,
         words: found.label,
-        old: entry.is === "here" && found.form !== "block" && found.label.trim() !== "" && found.label.trim() !== entry.title.trim(),
+        old: entry.is === "here" && found.label.trim() !== "" && found.label.trim() !== itemTitle(entry.title),
       });
     }
     void getManaged;
@@ -99,9 +98,6 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
 
   const get = async (input: Of<typeof getLink["input"]>, eye: Eye): Promise<Of<typeof getLink["output"]>> => {
     const form = input.as ?? "link";
-    if (form === "block" && !supportsLiveBlock(input.item)) {
-      throw new Refusal("no-block", NO_BLOCK);
-    }
     const entry = await known.snapshot(input.item, eye);
     const label = entry.title || input.item;
     return {
@@ -110,7 +106,7 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
       state: entry.state,
       says: entry.says,
       is: entry.is,
-      markdown: writeItemMarkdown(input.item, label, form),
+      markdown: known.markdown(input.item, label, form),
     };
   };
 

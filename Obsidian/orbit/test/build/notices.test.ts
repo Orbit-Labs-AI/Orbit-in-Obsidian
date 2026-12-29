@@ -178,7 +178,7 @@ test("missing or stale THIRD_PARTY_NOTICES.txt fails verification with actionabl
   assert.equal(writeRun.status, 0, writeRun.stderr);
   const okRun = spawnSync(process.execPath, [cli, "--check", "--dir", root], { encoding: "utf8" });
   assert.equal(okRun.status, 0, okRun.stderr);
-  const checkedFiles = await checkPlugin(root);
+  const { files: checkedFiles } = await checkPlugin(root);
   assert.ok(checkedFiles.has("main.js"));
   writeFileSync(noticePath, readFileSync(noticePath, "utf8").replace("alpha@1.0.0", "stale@0.0.1"));
   await assert.rejects(checkPlugin(root), /THIRD_PARTY_NOTICES\.txt is out of date.*missing: alpha@1\.0\.0/);
