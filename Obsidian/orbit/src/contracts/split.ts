@@ -778,19 +778,6 @@ export const menuSwitchHuman = way("menu", switchSection, {
 
 const replaces = (name: string) => ["team", "personal"].map(line => `${line}/orbit-split-explorer/command/${name}`);
 
-export const dialogPaneManager = dialog({
-  id: "split.pane-manager", feature: "split.manage-panes",
-  name: { zh: "管理分栏", en: "Manage panes" },
-  icon: "layout-panel-top", size: "medium",
-});
-
-export const splitStatusPart = settingsPart({
-  id: "split.status-summary", feature: "split.sections",
-  name: { zh: "分栏视图状态", en: "Split view status" },
-  icon: "folder-tree",
-  at: "files/file-list", order: 20,
-});
-
 export interface ListPlace { readonly folder: string | null; readonly at: "row" | "room" | "icon" }
 export type Dragged =
   | { readonly from: "here"; readonly paths: readonly string[] }
@@ -921,6 +908,19 @@ export const splitToBuild = {
   finding: { operations: { revealFile }, settings: [settingMemberFolders, settingNewestFirst] },
   takingOver: { operations: { takeOver } },
 } as const;
+
+export const dialogPaneManager = dialog({
+  id: "split.pane-manager", feature: "split.manage-panes",
+  name: { zh: "管理分栏", en: "Manage panes" },
+  icon: "layout-panel-top", size: "medium",
+});
+
+export const splitStatusPart = settingsPart({
+  id: "split.status-summary", feature: "split.sections",
+  name: { zh: "分栏视图状态", en: "Split view status" },
+  icon: "folder-tree",
+  at: "files/file-list", order: 20,
+});
 
 export const splitModule = contract({
   id: "split",
