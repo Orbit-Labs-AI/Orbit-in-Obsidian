@@ -208,8 +208,8 @@ export const Dialog = component({
     box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
-    const { width: across } = room.peek();
-    room.value = roomOf(win.peek());
+    const { width: across } = room.peek(), next = roomOf(win.peek());
+    if (next.left !== room.peek().left || next.top !== room.peek().top || next.width !== across || next.height !== room.peek().height) room.value = next;
     if (room.peek().width !== across) grown.value = 0;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
