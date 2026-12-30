@@ -122,7 +122,7 @@ const withTasks = (tasks: readonly number[] | undefined, language: keyof Words) 
   !tasks ? "" : language === "zh" ? `，创建 ${tasks.length} 个任务` : `, with ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
 
 export const createNote = operation({
-  id: "template.create-note", feature: "template.note", does: "reach", agent: "may", inNotes: true, uses: [files, templateHost], resumes: true,
+  id: "template.create-note", feature: "template.note", does: "reach", stays: "here", agent: "may", inNotes: true, uses: [files, templateHost], resumes: true,
   name: { zh: "从模板新建笔记", en: "New note from a template" },
   what: { zh: "用模板新建一篇笔记，并创建模板里标明的任务。中途中断时再次调用会接着完成，不会重复。template.undo 一步撤回全部。", en: "Makes a note from a template, and the tasks that the template names. After an interruption the same call goes on where it stopped and does nothing twice. template.undo takes all of it back in one step." },
   input: shape({
@@ -141,7 +141,7 @@ export const createNote = operation({
 });
 
 export const insertTemplate = operation({
-  id: "template.insert", feature: "template.insert", does: "reach", agent: "may", uses: [files, templateHost], resumes: true,
+  id: "template.insert", feature: "template.insert", does: "reach", stays: "here", agent: "may", uses: [files, templateHost], resumes: true,
   name: { zh: "插入模板", en: "Insert a template" },
   what: { zh: "把模板的内容写进一篇笔记，并创建模板里标明的任务。模板的属性只补上笔记里没有的。template.undo 一步撤回全部。", en: "Writes a template into a note, and makes the tasks that the template names. Of its properties only those are added that the note lacks. template.undo takes all of it back in one step." },
   input: shape({
@@ -163,7 +163,7 @@ export const insertTemplate = operation({
 });
 
 export const undoTemplate = operation({
-  id: "template.undo", feature: "template.undo", does: "reach", agent: "asks", uses: [files],
+  id: "template.undo", feature: "template.undo", does: "reach", stays: "here", agent: "asks", uses: [files],
   name: { zh: "撤回套用的模板", en: "Take a used template back" },
   what: { zh: "一步撤回一次套用：新建的笔记移到回收站，写入的内容取出，创建的任务撤销。之后有人改过的笔记或任务不动，并会说明。", en: "Takes one use of a template back in one step: a new note goes to the trash, what was written into a note comes out, and the tasks are undone. A note or task that somebody has changed since stays, and is named." },
   input: shape({ run, path: path({ zh: "写到了哪篇笔记，照抄当时的回答", en: "The note that was written, as the answer gave it" }) }),
@@ -189,7 +189,7 @@ export const examples = {
 export type ExampleTemplate = keyof typeof examples;
 
 export const createTemplate = operation({
-  id: "template.create", feature: "template.save", does: "reach", agent: "may", uses: [files],
+  id: "template.create", feature: "template.save", does: "reach", stays: "here", agent: "may", uses: [files],
   name: { zh: "新建模板", en: "Make a template" },
   what: { zh: "把一篇笔记存为模板，或放入一个现成的模板。原来的笔记不变。", en: "Saves a note as a template, or puts a ready-made one into the template folder. The note itself stays as it is." },
   input: shape({

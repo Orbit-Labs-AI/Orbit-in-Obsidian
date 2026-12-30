@@ -251,7 +251,7 @@ export const storeLayout = operation({
 export const ensureStoreReadme = operation({
   id: "store.ensure-readme",
   feature: "store.readme",
-  does: "reach",
+  does: "reach", stays: "here",
   agent: "may",
   uses: [storeInspection],
   name: { zh: "生成存储文件夹说明", en: "Create store folder guide" },

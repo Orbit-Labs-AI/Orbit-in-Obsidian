@@ -83,7 +83,7 @@ export const getLink = operation({
 });
 
 export const updateLink = operation({
-  id: "embed.update", feature: "embed.form", does: "reach", agent: "may",
+  id: "embed.update", feature: "embed.form", does: "reach", stays: "here", agent: "may",
   name: { zh: "改变条目的显示", en: "Change how an item stands in a note" },
   what: { zh: "把笔记里的一个条目换成链接、卡片或实时块，其他文字不动，撤销一次即可撤回。", en: "Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo reverts it." },
   input: shape({ file, since: maybe(since), at: place, item, as: form }),
@@ -101,7 +101,7 @@ export const updateLink = operation({
 });
 
 export const updateTitles = operation({
-  id: "embed.update-titles", feature: "embed.titles", does: "reach", agent: "may",
+  id: "embed.update-titles", feature: "embed.titles", does: "reach", stays: "here", agent: "may",
   name: { zh: "更新条目的标题", en: "Bring the titles of items up to date" },
   what: { zh: "条目改名以后，把笔记里写的旧标题换成现在的标题，供没有 Orbit 的读者阅读。自己写的说法不动。", en: "After items were renamed, puts their present titles in place of the old ones in a note, for readers without Orbit. Words of your own stay." },
   input: shape({ file }),

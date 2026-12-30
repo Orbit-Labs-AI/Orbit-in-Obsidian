@@ -115,7 +115,7 @@ export const getProperties = operation({
   input: shape({ path: notePath }), output: about, refuses: { "no-note": refusals["no-note"] },
   example: { input: { path: "Projects/Delta.md" } },
 });
-const inNote = { does: "reach", output: about } as const;
+const inNote = { does: "reach", stays: "here", output: about } as const;
 export const updateProperties = operation({
   id: "property.update", feature: "property.safe-edit", ...inNote, agent: "may", properties: [added, updated, agents, types],
   name: { zh: "修改笔记属性", en: "Change properties of a note" },
@@ -309,7 +309,7 @@ const running = {
   "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
 } as const;
 export const tidyNote = operation({
-  id: "property.tidy", feature: "property.normalize-note", does: "reach", agent: "may", properties: seven,
+  id: "property.tidy", feature: "property.normalize-note", does: "reach", stays: "here", agent: "may", properties: seven,
   name: { zh: "整理这篇笔记的属性", en: "Tidy the properties of this note" },
   what: { zh: "把旧名称、顺序和写法改成 Orbit 的方案。不猜测缺少的值，看不明白的保持原样。", en: "Brings old names, order and form into the workspace's own scheme. Missing values are never guessed, and what isn't clear stays." },
   input: shape({
@@ -325,7 +325,7 @@ export const tidyNote = operation({
   saysField: "path",
   replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
 });
-const ofMany = { does: "reach", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
+const ofMany = { does: "reach", stays: "here", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
 export const tidyAll = operation({
   id: "property.tidy-all", feature: "property.normalize-all", ...ofMany,
   name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },
@@ -349,7 +349,7 @@ export const undoTidy = operation({
 });
 /** Personal 0.0.12 kept its way back in a file of its own. A run comes over with the notes that still have the properties it gave them; it is read and never changed. */
 export const takeOver = operation({
-  id: "property.take-over", feature: "property.undo", does: "reach", agent: "may", uses: [oldDevice],
+  id: "property.take-over", feature: "property.undo", does: "reach", stays: "here", agent: "may", uses: [oldDevice],
   name: { zh: "接管旧版的整理记录", en: "Take over the tidying runs of the old version" },
   what: { zh: "切换之后由 Orbit 调用一次：个人版最近的整理仍可撤销。之后改过的笔记会列出。", en: "Called by Orbit once after the switch: the last tidyings of Personal can still be taken back. Notes that were changed since are named." },
   input: shape({}), output: taken, says: (_, language) => language === "zh" ? "接管旧版的属性整理记录" : "Take over the tidying runs of the old version",

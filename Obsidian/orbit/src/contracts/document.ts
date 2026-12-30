@@ -426,7 +426,7 @@ export const checkName = operation({
   example: { input: { title: "Harbour plan", path: "Projects" } },
 });
 export const createNote = operation({
-  id: "document.create", feature: "document.agent-create-update", does: "reach", agent: "may", uses: [files], inNotes: true,
+  id: "document.create", feature: "document.agent-create-update", does: "reach", stays: "here", agent: "may", uses: [files], inNotes: true,
   name: { zh: "新建笔记", en: "New note" },
   what: { zh: "在一个文件夹里新建笔记，从不覆盖已有文件。团队中可以同时写上合著者。", en: "Makes a note in a folder and never replaces a file. In a team it can name co-authors at once." },
   input: shape({
