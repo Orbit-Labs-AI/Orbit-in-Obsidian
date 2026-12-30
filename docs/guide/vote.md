@@ -16,7 +16,7 @@ Before starting, edit the rule sentences inside **Votes**:
 - **What it takes** picks **the most votes win** or **it takes more than half of the votes** (single-choice only).
 - **Answers in one’s own words** lets voters write another answer. The **Tie-breaker** chosen for this decision takes precedence. If no one is chosen, a new decision uses the team default, or its owner if the default is blank.
 
-A maintainer can set the default in **Team** under **Team conventions**. Enter the exact ID of a confirmed, active member, not a display name or an old login. Clear the field to return to the owner. Changing the default does not change existing drafts or votes. If the member can no longer be verified, choose a tie-breaker for the new decision or have a maintainer update the default.
+A maintainer can set the default in **Team** under **Team conventions**. Enter the exact ID of a confirmed, active member, not a display name or an old login. Clear the field to return to the owner. Changing the default does not change existing drafts or votes. If the default tie-breaker can no longer be verified, the owner decides instead.
 
 While **Voting**, the owner can move or clear the deadline; closing early with **End the vote** works only after quorum is met and at least one ballot is cast. Press **Decide again** on a concluded, tied, or unanswered vote to reopen it for three days.
 
@@ -24,17 +24,18 @@ While **Voting**, the owner can move or clear the deadline; closing early with *
 
 While the decision is **Voting**, eligible voters press an option to cast their own ballot right away; agents cannot vote. If **Answers in one’s own words** is allowed, choose **Something else**, write 1 to 200 characters, and press **Vote**. Where several answers are allowed, each press adds or removes that answer immediately.
 
-Press your chosen option again, or choose **Withdraw the vote**, to take your ballot back. A notice offers **Undo**, which casts what stood before because ballots stay in history. Single-choice votes also appear in the Inbox with direct option buttons (see [See what waits for you](waiting.md)).
+Press your chosen option again, or choose **Withdraw the vote**, to take your ballot back. A notice offers **Undo**, which casts what stood before because ballots stay in history. In the Inbox, direct voting is offered only for a single-choice vote with 2 to 6 options and no write-in answer. For other votes, open the full ballot (see [See what waits for you](waiting.md)).
 
 Only a ballot written by the voter counts. Different voters never overwrite one another, and a ballot cast before the deadline counts whenever it arrives. After the deadline passes, Orbit keeps a two-minute **Counting** window for ballots in flight; changing a ballot after the deadline leaves the earlier vote in force and notes the late change. While any record cannot be read on this device, the state shows **Waiting for complete records** and no result appears.
 
 ## How a vote ends
 
-Once the two-minute **Counting** window closes, Orbit tallies every valid ballot on each device to reach the same result:
+Once the two-minute **Counting** window closes, Orbit tallies every valid ballot on each device to reach the same result. When a vote ends, everyone who could vote is told once.
 
 - If nobody votes or too few people meet **Minimum voters**, the vote extends by three days automatically, up to three times. After that, the state becomes **No answer has won** for the owner to decide.
-- If a single-choice vote wins with enough ballots (and more than half when required), the decision settles. The owner can press **Add the reason**. The owner or the owner’s agent can press **Carry it out** to start, cancel, assign, or create related tasks together; one **Undo** takes both back.
-- If top options end with the same count, the state becomes **Tie**. The **Tie-breaker** picks among the tied options, and may choose even without more than half. A timely ballot arriving later can replace that tie-break until the decision is carried out.
+- If a single-choice vote wins with enough ballots (and more than half when required), the decision settles. The owner can press **Add the reason**. The owner or the owner’s agent can press **Carry it out** to start, cancel, assign, or create related tasks together. Undoing **Carry it out** can undo that action’s task changes. It doesn’t withdraw votes or erase the result they produced.
+- A multiple-choice vote, a single-choice vote that lacks the required majority, or a winning write-in with different wording produces no automatic winner; the owner decides after seeing the tally.
+- For a single-choice vote, a tie at the top makes the state **Tie**. The **Tie-breaker** picks among the tied options and may choose even without more than half. A timely ballot that arrives later can change the result.
 
 ## When the question is changed
 
@@ -49,4 +50,4 @@ A maintainer can manage or archive a decision under their own name. This does no
 
 The owner manages the decision, starts or ends the vote, reopens it, corrects wording, and carries out the outcome. Each voter alone writes their own ballot and their own **Objections**. After an outcome exists, members can press **Raise an objection** or **Change my objection**, and leaving the text empty or pressing **Take it back** removes it; changing the outcome leaves earlier objections in history.
 
-Only a person can vote, end a vote, decide, reopen, raise an objection, or mark a correction that keeps existing votes. The owner’s agent can start the vote, correct the wording while no ballot has been cast, ask the question anew, and carry out an outcome that the ballots decided; while people vote, it may otherwise only add points, background, priority, and relations. Undo and choosing between two versions follow the same rules: a ballot is only ever appended, and a decided result returns only when its owner decides again.
+Only a person can vote, end a vote, decide, reopen, raise an objection, or mark a correction that keeps existing votes. The owner’s agent can start the vote, correct the wording while no ballot has been cast, ask the question anew, and carry out an outcome the ballots decided; while people vote, it may otherwise only add points, background, priority, and relations. Undo and choosing between two versions follow the same rules: a ballot is only ever appended. To reconsider a settled result, the owner uses **Decide again**.

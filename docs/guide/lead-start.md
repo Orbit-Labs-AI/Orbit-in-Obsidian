@@ -4,18 +4,18 @@ English | [简体中文](lead-start.zh-CN.md)
 
 This page covers what a maintainer sets up when sharing a vault with a team. For entering an existing team vault and confirming devices, see [Join a team](join.md) and [Your name and your devices](settings.md#your-name-and-your-devices).
 
-Begin with your own vault, new or in use. A clone of a team's repository and a vault from an earlier Team version open as team spaces by themselves; for those, go on with [how the vault is shared](#choose-how-the-vault-is-shared).
-
 ## Start team setup
+
+Begin with your own vault, new or in use. A clone of a team’s repository and a vault from an earlier Team version open as team spaces when they contain the team records; for those, go on with [how the vault is shared](#choose-how-the-vault-is-shared).
 
 On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** in the **Workspace** row. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
 
 1. Enter the **Team name** and check **Your name**.
-2. Read what the others will see. After the first sync, every member can read the notes, tasks, comments and decisions that are already in this vault, including what you wrote before. Move what you don't want to share to `Private/` first. Your chats with AlphainO are not shared.
+2. Read what the others will see. After the first sync, every member can read the notes, tasks, comments and decisions already in this vault, including what you wrote before. Move what you don’t want to share to a private folder first; folders named `private` (any capitalization), `私有` or `私人` and `Orbit-Ob/private/` stay on this device automatically. Private chats with AlphainO stay private, but vault files and shared records, including their Git history, are readable by the team.
 3. Under **Advanced settings**, name an additional private folder if you need one, or leave it blank for none.
 4. Press **Set up a team workspace**. Orbit starts anew, and you become the first super administrator. You can then appoint several maintainers.
 
-If the remote already holds a team, clone it and [join that team](join.md) instead. If a list of maintainers already exists, or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
+If the remote already holds a team, clone it and [join that team](join.md) instead. If a list of maintainers already exists, or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. If two people set up the same team separately, the roster diverges; the super administrator must resolve it before appointments count.
 
 ## Choose how the vault is shared
 
@@ -25,19 +25,19 @@ On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** a
 
 ## Make the space
 
-Orbit decides whether a vault is a personal workspace or a team space from the records it holds. Setting up a team writes the first of them. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. A vault without them is a personal workspace. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
+Orbit decides whether a vault is a personal workspace or a team space from the records it holds. Setting up a team writes the first of them. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. A vault without them is a personal workspace. A partial copied vault may not contain those records. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
 
 ## Let people in
 
-An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague, together with the address of the Git repository. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
+An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague, together with the address of the Git repository. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access and does not install Git, choose a remote repository or grant repository access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
 
 Members can be listed before they join: on the Members page press **Add a name**, type a name and optionally a GitHub username. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
 
 ## Confirm their devices
 
-Every device has a comparison code taken from the records it signed. Open **Identity and devices**, look under **My devices**, and compare the code with what the other device shows. When Orbit asks whether a waiting device belongs to you, press **It’s mine**; for another person’s device, check the codes and press **Confirm as their device** (or **Not mine**). A device can ask agents on another device only after both sides confirm each other.
+Every device has a comparison code taken from the records it signed. For comparing codes, confirming your own and another person’s devices, and request switches, see [Join a team](join.md#have-your-device-confirmed). A device can ask agents on another device only after both sides confirm each other.
 
-Under **Agents here**, press **Allow requests** to let confirmed devices ask an agent on this device, and **Stop answering** to pause it. To remove a lost device, open **More** on its row and choose **Remove**. A removal stops requests at once here and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
+To remove a lost device of yours, open **More** on its row and choose **Remove**. Removal stops requests at once on this device and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. For another member’s device, a super administrator can choose **Revoke across team**, which stops it on every team device after syncing; another maintainer can only choose **Stop trusting on this device**, which affects this device alone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
 
 ## Make groups
 
