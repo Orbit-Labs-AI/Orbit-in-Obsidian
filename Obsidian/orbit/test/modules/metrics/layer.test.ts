@@ -185,7 +185,7 @@ test("review response and approval rounds are computed from review records and w
   await device.close();
 });
 
-test("personal pages belong to their owner, shared pages need a maintainer, and no page stores results", { tags: ["metrics.pages"] }, async () => {
+test("personal pages belong to their owner, shared pages need a maintainer, and no page stores results", { tags: ["metrics.metric-pages"] }, async () => {
   const item: PageItem = { widget: "figure", metric: "writing.memberWords", version: 1, days: 30, col: 1, row: 0, span: 4 };
   const world = new World(7), device = new Device(world, [metrics]), orbit = await device.open();
   const made = (await world.finish(orbit.me.call(setPage, { name: "Mine", scope: "mine", items: [item] }, { press: orbit.press() }))).out;
