@@ -160,6 +160,7 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
       const signing = git && roster.verified ? await git.signerStatus(eye.signal) : null;
       return {
         canBegin, founders: [...roster.founders ?? []],
+        ...(!eye.by.agent && roster.earlierMaintainers && { earlierMaintainers: roster.earlierMaintainers }),
         ...(roster.waitingForRoster && { waitingForRoster: roster.waitingForRoster }),
         verified: roster.verified, administrator: roster.administrator, maintains: roles.maintains(context.me),
         maintainers: roles.people(), diverged: roster.diverged, fallbackActive,
