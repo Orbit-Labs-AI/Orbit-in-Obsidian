@@ -68,6 +68,27 @@ export const margin: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); });
     }
   } },
+  { name: "on a phone the whole-note mark is a reachable target beside the title, not behind the app bar", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await stand(screen, 4, "100%");
+    await screen.run(() => {
+      const pane = document.querySelector<HTMLElement>("#strip .orbit-margin-ground")!;
+      pane.style.paddingBlockStart = "108px";
+      const title = pane.ownerDocument.createElement("div");
+      title.className = "inline-title";
+      title.style.height = "36px";
+      title.textContent = "Guide";
+      pane.firstElementChild!.prepend(title);
+    });
+    await screen.rest(120);
+    const mark = await screen.run(() => {
+      const title = document.querySelector("#strip .inline-title")!.getBoundingClientRect();
+      const box = document.querySelector("#strip .orbit-margin-mark")!.getBoundingClientRect();
+      const pill = document.querySelector("#strip .orbit-margin-pill")!.getBoundingClientRect();
+      return { touch: box.width >= 44 && box.height >= 44, beside: pill.top >= title.top && pill.bottom <= title.bottom };
+    });
+    assert.deepEqual(mark, { touch: true, beside: true });
+  } },
   { name: "a short note keeps the table row visible below its toolbar and unfolds the original lines", async run({ screen }) {
     await screen.size(1100, 800);
     await stand(screen, 4, "1000px");
