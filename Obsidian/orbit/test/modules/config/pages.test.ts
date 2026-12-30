@@ -458,7 +458,7 @@ describe("config settings pages in Chrome", () => {
         return { ready, disabled, reason, empty, hint, none, writes: stand.stats.updateCalls.length };
       }, RAW_ROWS);
       assert.deepEqual([result.ready, result.disabled, result.writes], [null, "true", 0]);
-      assert.equal(result.hint, "Search settings, or describe the problem");
+      assert.equal(result.hint, "Search settings or describe a problem");
       assert.equal(result.none.trim(), "No matching settings. Try another word, or describe the problem.");
       assert.match(result.reason, /Lin/);
       assert.match(result.empty, /No cause was found\./);

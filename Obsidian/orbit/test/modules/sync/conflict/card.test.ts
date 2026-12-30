@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import {
   checksum, listConflicts, readConflict, resolveFileConflict, type ConflictKey,
 } from "../../../../src/contracts/conflict.ts";
+import { showing } from "../../../../src/contracts/detail.ts";
 import { syncChanged } from "../../../../src/contracts/sync.ts";
 import { Refusal, type Context, type Of, type Screen, type Stay } from "../../../../src/kernel/index.ts";
 import { card } from "../../../../src/modules/sync/conflict/card.ts";
@@ -27,7 +28,7 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   win.document.body.append(el);
   const end = new AbortController(), signal = end.signal, opened: string[] = [], actions: unknown[] = [];
   const model = {
-    rows: [question()], read: Promise.resolve(), save: Promise.resolve(), failure: "", closed: 0, reads: 0, title: "",
+    shown: [] as { item: ConflictKey; open: boolean }[], rows: [question()], read: Promise.resolve(), save: Promise.resolve(), failure: "", closed: 0, reads: 0, title: "",
   };
   const change = new Map<unknown, () => void>();
   const stay = {
@@ -55,7 +56,9 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   const screen: Screen = { signal, el, input: scope, host: dom.host,
     title: words => { model.title = words; }, close: () => { model.closed++; end.abort(); }, pressed: () => undefined };
   const ui = { here: dom.ground, notes: { show: async (name: string) => { opened.push(name); } }, open: async () => { opened.push("dialog"); } };
-  const context = { signal, has: () => true, use: () => ({ ...ui, beside: async () => { opened.push("beside"); } }), defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
+  const context = {
+    signal, emit: (event: unknown, value: { item: ConflictKey; open: boolean }) => { assert.ok(event === showing); model.shown.push(value); },
+    has: () => true, use: () => ({ ...ui, beside: async () => { opened.push("beside"); } }), defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
   const part = card(context);
   const settle = async () => {
     for (let i = 0; i < 4; i++) { await new Promise<void>(done => setImmediate(done)); dom.flushFrames(); }
@@ -224,11 +227,14 @@ test("an empty inbox gives no choice; the list opens a single comparison and can
   s.refresh(); await s.settle();
   assert.ok(s.el.querySelector(".orbit-list"));
   assert.equal(s.model.reads, 0);
+  assert.deepEqual(s.model.shown, []);
   const row = s.el.querySelector(".orbit-list [data-id]")!;
   row.dispatchEvent(new s.el.ownerDocument.defaultView!.MouseEvent("click", { bubbles: true }));
   await s.settle();
   assert.equal(s.model.reads, 1);
+  assert.deepEqual(s.model.shown, [{ item: row.getAttribute("data-id"), open: true }]);
   s.press("All conflicts"); await s.settle();
+  assert.deepEqual(s.model.shown.at(-1), { item: row.getAttribute("data-id"), open: false });
   assert.ok(s.el.querySelector(".orbit-list"));
 });
 

@@ -49,11 +49,18 @@ function boxes() {
   return { fields, all, get here() { return all.filter(({ area }) => area.isConnected); } };
 }
 
-export function reactionButton(root: ParentNode, name: string): HTMLButtonElement {
-  const button = [...root.querySelectorAll<HTMLButtonElement>(".orbit-thread-reaction")].find(one => {
+/** The sign that stands beside who and when, once somebody has given this reaction. */
+export function reactionSign(root: ParentNode, name: string): HTMLButtonElement | undefined {
+  return [...root.querySelectorAll<HTMLButtonElement>(".orbit-thread-entry-head .orbit-thread-reaction")].find(one => {
     const id = one.getAttribute("aria-labelledby");
     return id && one.ownerDocument.getElementById(id)?.textContent === name;
   });
+}
+
+/** Given, it is a sign in the head of the entry; until then it is one of the entry's quiet acts. */
+export function reactionButton(root: ParentNode, name: string): HTMLButtonElement {
+  const button = reactionSign(root, name) ?? [...root.querySelectorAll<HTMLButtonElement>(".orbit-thread-entry-quiet button")]
+    .find(one => one.getAttribute("aria-label") === name || one.textContent?.trim() === name);
   assert.ok(button, name);
   return button;
 }

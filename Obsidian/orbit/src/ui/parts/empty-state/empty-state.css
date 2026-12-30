@@ -6,7 +6,7 @@
     align-content: center;
     row-gap: 8px;
     padding: 24px 0;
-    max-inline-size: 48ch;
+    max-inline-size: 720px;
   }
 
   .orbit-empty-state[data-density="inline"] {
@@ -20,12 +20,12 @@
   }
 
   .orbit-empty-state-reason,
-  .orbit-empty-state-detail {
+  .orbit-empty-state-detail,
+  .orbit-empty-state-exits {
     grid-column: 2;
   }
 
   .orbit-empty-state-exits {
-    grid-column: 1 / -1;
     flex-wrap: wrap;
     gap: 8px 12px;
     margin-block-start: 4px;

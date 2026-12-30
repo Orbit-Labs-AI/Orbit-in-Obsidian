@@ -97,7 +97,7 @@ export function createThreadEntries(
     }
     const folded = body ? null : foldCommentText(row.said.text);
     const reactions = parts.flatMap(part => part.reactions?.(row) ?? []);
-    const notes = parts.flatMap(part => part.notes?.(row, reactions) ?? []).map(({ id, words, icon, onPress }) =>
+    const notes = parts.flatMap(part => part.notes?.(row) ?? []).map(({ id, words, icon, onPress }) =>
       icon ? h(UnfoldingAction, { key: id, icon, label: words, words: "icon", onPress })
         : h(Button, { key: id, label: words, onPress }));
     const named = env.whoOf(row.$.made, [row.$.last], row.$.private);

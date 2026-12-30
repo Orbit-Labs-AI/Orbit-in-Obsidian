@@ -222,7 +222,7 @@ const choosing: typeof list = [
     await hand.press("unfold", "More for AlphainO");
     await hand.until("where the words go", shows, "The words go to nowhere.example.");
     await pictures("strip-open");
-    await hand.press("take out", "Don’t ask it, keep only the name");
+    await hand.press("take out", "Don’t ask for an answer");
     await hand.until("only named", shows, "AlphainO is only named.");
     await hand.press("ask again", "Ask it");
     await line("asks", "Small Model default on your Sample account");

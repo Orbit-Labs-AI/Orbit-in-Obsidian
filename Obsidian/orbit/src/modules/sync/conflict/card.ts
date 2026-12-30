@@ -1,6 +1,7 @@
 import {
   conflictDialog, conflictFiles, conflictLimits, listConflicts, readConflict, resolveFileConflict, showConflicts, type ConflictKey,
 } from "../../../contracts/conflict.ts";
+import { showing } from "../../../contracts/detail.ts";
 import { syncChanged } from "../../../contracts/sync.ts";
 import { digest, Refusal, type Context, type Draw, type Eye, type Of, type Screen } from "../../../kernel/index.ts";
 import {
@@ -27,6 +28,13 @@ export function card(context: Context) {
       const questions = state<Questions | null>(null), comparison = state<Comparison | null>(null);
       const busy = state(false), loading = state(true), failure = state<Words | null>(null);
       let selected = input.conflict, page = 0, request = 0, scheduled = false;
+      const visible = derived(() => !loading.value && comparison.value?.entry.conflict);
+      life.effect(() => {
+        const item = visible.value;
+        if (!item) return;
+        context.emit(showing, { item, open: true });
+        return () => { if (!context.signal.aborted) context.emit(showing, { item, open: false }); };
+      });
       surface.title(derived(() => comparison.value ? fill(["“{name}”有两个版本", "Two versions of “{name}”"], { name: nameOf(comparison.value.entry.path) }) : title));
 
       async function load(keepFailure = false) {
