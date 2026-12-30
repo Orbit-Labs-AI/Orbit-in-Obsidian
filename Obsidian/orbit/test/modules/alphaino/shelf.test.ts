@@ -10,6 +10,9 @@ import {
 import { anchorModule, anchors } from "../../../src/contracts/anchor.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { drafts, fields } from "../../../src/contracts/editor.ts";
+import { eraseLimits, pendingErases } from "../../../src/contracts/erase.ts";
+import { storeInspection, storeModule } from "../../../src/contracts/store.ts";
+import { showStoreDiagnostics } from "../../../src/modules/store/screen.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { listModels, modelModule } from "../../../src/contracts/model.ts";
 import { privateFiles, surroundings, workers, type PrivateFiles } from "../../../src/contracts/services.ts";
@@ -48,6 +51,7 @@ async function openShelfEnv(t: TestContext, options: {
   readonly probe?: FileCheck;
   readonly now?: number;
   readonly withFields?: boolean;
+  readonly withStore?: boolean;
 } = {}) {
   const { win, ground, host, life, clock, flushFrames, dispose } = domHost();
   const baseNow = options.now ?? Date.parse("2026-12-29T12:00:00Z");
@@ -120,6 +124,12 @@ async function openShelfEnv(t: TestContext, options: {
 
   const services = [
     offer(screens, ui),
+    ...options.withStore ? [offer(storeInspection, {
+      async health() { return { aside: [], missing: [], unwritten: 0, held: [] }; },
+      logStats: () => ({ files: 0, totalBytes: 0, largestBytes: 0, limitBytes: 1_000_000, carrierKind: "none" as const }),
+      collections: () => [], async legacyFolders() { return []; },
+      async readReadme() { return undefined; }, async writeReadme() { assert.fail("unexpected write"); },
+    })] : [],
     offer(workers, { start() { throw new Error("unused"); } }),
     offer(surroundings, createFakeSurroundings({ signal: t.signal, emit() {} }).service),
     ...(options.withPrivateFiles === false ? [] : [offer(privateFiles, privateService)]),
@@ -180,6 +190,7 @@ async function openShelfEnv(t: TestContext, options: {
           })),
         }),
       },
+      ...(options.withStore ? [{ of: storeModule, load: () => import("../../../src/modules/store/index.ts") }] : []),
       alphainoWrapper,
     ],
     { person: "ann", workspace: { kind: options.team ? "team" : "solo", name: "" }, environment: { device: "computer" }, services },
@@ -292,8 +303,8 @@ function orbitStay(env: Awaited<ReturnType<typeof openShelfEnv>>, t: TestContext
   return env.orbit.stay(env.me, ctl.signal);
 }
 
-test("deleting a chat from the list needs no confirm, offers Undo through ops.undo, and restoring brings it back", { tags: ["alphaino.chat-list"] }, async t => {
-  const env = await openShelfEnv(t);
+test("deleting a chat from the list offers Undo, a reviewed erasure schedule, cancellation and Restore", { tags: ["alphaino.chat-list", "store.erase-private"] }, async t => {
+  const env = await openShelfEnv(t, { withStore: true });
   const { me, context, ui, host, win, wait } = env;
   const { chat } = (await me.call(createQuestion, { words: "Harbour charter" })).out;
   await me.call(createQuestion, { chat, words: "Second question" });
@@ -338,6 +349,44 @@ test("deleting a chat from the list needs no confirm, offers Undo through ops.un
   assert.equal(deletedGroup.getAttribute("aria-expanded"), "true", "Deleted opens as the only populated group");
   const restoreBtn = [...box.querySelectorAll<HTMLButtonElement>(".orbit-list-actions button")].find(el => el.textContent?.trim() === "Restore");
   assert.ok(restoreBtn, "Restore action is shown on deleted chat row");
+  const button = (text: string) => {
+    const found = [...win.document.querySelectorAll("button")].find(el => el.textContent?.trim() === text);
+    assert.ok(found, text + ": " + win.document.body.textContent);
+    return found;
+  };
+  const tickets = () => [...me.all(pendingErases)];
+  const gone = context.deleted(chats, chat)!;
+  const before = stay.now();
+  button("Schedule erasure…").click();
+  await wait();
+  const dialog = win.document.querySelector('[role="alertdialog"]')?.textContent ?? "";
+  assert.match(dialog, /Harbour charter/);
+  assert.match(dialog, /Chat message/);
+  assert.match(dialog, /1 hour/);
+  assert.match(dialog, /cannot be undone/);
+  assert.doesNotMatch(dialog, /turn:/);
+  assert.equal(tickets().length, 0);
+  button("Schedule erasure").click();
+  await wait();
+  const row = tickets()[0]!;
+  assert.ok(row, win.document.body.textContent ?? "");
+  assert.deepEqual(row.deleteActs, [gone.$.last.act]);
+  assert.equal(row.targets.length, 3);
+  assert.deepEqual(row.targets[0], { of: chats.id, key: chat, revision: gone.$.revision });
+  assert.equal(Date.parse(row.eraseAt), before + eraseLimits.defaultGraceMs);
+  const el = win.document.createElement("div");
+  win.document.body.append(el);
+  showStoreDiagnostics({ el, host, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay);
+  await wait();
+  assert.match(el.textContent ?? "", /Harbour charter/);
+  button("Cancel erasure").click();
+  await wait();
+  assert.equal(tickets().length, 1);
+  button("Stop erasure").click();
+  await wait();
+  assert.equal(tickets().length, 0);
+  assert.ok(context.deleted(chats, chat), "canceling leaves the deleted chat intact");
+  assert.doesNotMatch(el.textContent ?? "", /Harbour charter/);
   restoreBtn.click();
   await wait(40);
   assert.ok(me.get(chats, chat), "Restore brings the deleted chat back");

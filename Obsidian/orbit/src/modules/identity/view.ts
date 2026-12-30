@@ -388,6 +388,7 @@ const IdentityPage = component(
       const { source, remembered } = asks!;
       return h(AlertBar, {
         key: id,
+        question: W.earlierQuestion,
         text,
         exits: [
           remembered ? { label: W.rememberedYes, onPress: async (from: From) => { answered = { at: from.at, source: own }; await reclaiming(source)(from); } }

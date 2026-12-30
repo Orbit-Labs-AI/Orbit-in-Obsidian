@@ -412,6 +412,11 @@ export const nameProblems = {
 } as const;
 const title = text(300, { zh: "标题，也是文件名，不带 .md", en: "The title, which is also the name of the file, without .md" });
 const where = text(1_000, { zh: "放在哪个文件夹；给出笔记时用它所在的文件夹，空白表示仓库根目录", en: "In which folder; a note stands for its folder, and empty means the top of the vault" });
+export function noteName(title: string) {
+  const stem = title.replace(/\.md$/i, "").normalize("NFC");
+  return { stem, at: (folder: string) => (folder ? folder + "/" : "") + stem + ".md" };
+}
+
 export const checkName = operation({
   id: "document.check-name", feature: "document.create-attributed", does: "read", agent: "may", uses: [files],
   name: { zh: "检查新笔记的标题和位置", en: "Check title and place of a new note" },
@@ -464,7 +469,7 @@ export const documentModule = contract({
   points: [fileRegister, noteScope, noteBirth],
   gives: [
     give(noteBirth, { id: "document.birth", feature: "document.auto-attribution", data: {} }),
-    touching(createNote, ({ path }, folderOf) => [{ does: "create", path: folderOf(path ?? "") }]),
+    touching(createNote, ({ title, path }, { folderOf }) => [{ does: "create", path: noteName(title).at(folderOf(path ?? "")) }]),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2", menuGroup: 2, menuOrder: 20 }),

@@ -1,5 +1,5 @@
 import { readmePath } from "../../shared/orbit-root.ts";
-import { eraseStatus } from "../../contracts/erase.ts";
+import { eraseStatus, eraseStatusChanged, pendingErases } from "../../contracts/erase.ts";
 import {
   ensureStoreReadme,
   storeLayout,
@@ -9,6 +9,8 @@ import {
 } from "../../contracts/store.ts";
 import type { Name, Of, Screen, Stay } from "../../kernel/index.ts";
 import {
+  ActionRow,
+  asWritten,
   Button,
   Disclosure,
   h,
@@ -19,6 +21,8 @@ import {
   state,
   type Words,
 } from "../../ui/index.ts";
+import { eraseTime } from "../../ui/erase.ts";
+import { cancelScheduled } from "./erase/dialog.ts";
 import { formatBytes } from "./status.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
@@ -123,6 +127,7 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
       }
     };
 
+    stay.on(eraseStatusChanged, () => { void refresh(); });
     void refresh();
 
     return () => {
@@ -166,6 +171,10 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
           sentence(pair(current.capacity.summary), {}, "side"),
           readmeNote.value && sentence(readmeNote.value, {}, "side"),
         ),
+        !!erase.value?.scheduled && [...stay.all(pendingErases)].filter(row => row.scope === "private").map(row =>
+          h(ActionRow, { key: row.ticket, label: asWritten(row.label), end: h(Button, {
+            label: ["取消定时抹除", "Cancel erasure"], onPress: cancelScheduled(stay, row, event => screen.pressed(event)),
+          }) }, sentence(["{item} · 将于 {at} 彻底抹除", "{item} · Erase at {at}"], { item: asWritten(row.label), at: eraseTime(row.eraseAt) }))),
         issues.length > 0 && list({
           label: ["需要关注的存储项目", "Store items needing attention"],
           place: "store.issues",

@@ -221,6 +221,27 @@ describe("the page Identity and devices in a window, on real kernels with real s
           return found.slice(0, 5);
         });
         assert.deepEqual(wrong, [], `${name} at ${width}`);
+        if (name === "12-new" || name === "14-remembered") {
+          const bar = await screen.run(() => {
+            const message = document.querySelector<HTMLElement>("#view .orbit-alert-bar-text")!, inside = message.parentElement!;
+            const exits = inside.querySelector<HTMLElement>(".orbit-alert-bar-exits")!, box = exits.getBoundingClientRect();
+            return {
+              question: message.querySelector("strong")?.innerText, text: message.innerText,
+              answers: [...exits.querySelectorAll("button")].map(button => button.innerText.trim()),
+              below: box.top >= message.getBoundingClientRect().bottom, gap: inside.getBoundingClientRect().right - box.right,
+            };
+          });
+          const zh = language === "zh", remembered = name === "14-remembered";
+          assert.equal(bar.question, zh ? "以前在这里写的是你吗？" : "Did you write here before?");
+          assert.ok(bar.text.startsWith(`${bar.question}\n`), "the question stands alone before the explanation");
+          assert.deepEqual(bar.answers, zh ? [remembered ? "是我，确认" : "是我写的", "不是我写的"] : [remembered ? "Yes, confirm" : "I wrote that", "Not me"]);
+          if (remembered) assert.equal(bar.text, `${bar.question}\n` + (zh
+            ? "恢复备份或复制仓库之后，Orbit 会把这台设备当作新设备：核对码换了，它和你的其他设备要重新互相确认。确认后，那些记录重新算作你写的，你当时设定的规则（例如哪个文件夹仅自己可见）重新生效，笔记的评论也会重新列出。仍在使用以前密钥的仓库副本，写的内容也会算作你写的。"
+            : "After a restored backup or a copied vault, Orbit counts this device as a new one: its comparison code has changed, and it and your other devices have to confirm each other again. If you confirm, those records count as yours again, the rules you made then apply again (for example which folder only you can see), and the comments of your notes are listed again. What a copy of the vault that still uses the old key writes counts as yours as well."));
+          else assert.ok(bar.text.endsWith(zh ? "回答只改变显示的名字。" : "Your answer changes names only."));
+          assert.equal(bar.below, width === 360, "answers follow the explanation on narrow screens only");
+          if (width === 1100) assert.ok(Math.abs(bar.gap) < 1, "answers align with the right edge");
+        }
         if (pictures) for (const theme of ["orbit-light", "orbit-dark"] as const) {
           await screen.run((theme: string) => { identity.wear(theme); }, theme);
           await screen.rest(40);
@@ -263,6 +284,22 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await page.until(words, aim, words);
     await page.screen.click(await page.screen.at("[data-aim]"));
   };
+
+  for (const language of ["zh", "en"] as const) test(`the focused name field leaves room before Join the team (${language})`, { timeout: 40_000, tags: ["identity.join"] }, async t => {
+    const page = await Page.open(t, language, "&team"), { screen } = page;
+    await enter(page, language === "zh" ? "加入团队" : "Join the team");
+    await page.until("the name field", () => document.querySelector("#view .orbit-plain-field input"));
+    await screen.click(await screen.at("#view .orbit-plain-field input"));
+    await screen.type("陈默");
+    await page.settled();
+    const gap = await screen.run(() => {
+      const field = document.querySelector("#view .orbit-plain-field:focus-within")!, join = document.querySelector('#view button[data-tone="main"]')!;
+      return join.getBoundingClientRect().top - field.getBoundingClientRect().bottom;
+    });
+    assert.equal(gap, 30);
+    await picture(page, "join-form-filled");
+    await page.clean();
+  });
 
   for (const language of ["zh", "en"] as const) test(`people stand in the middle, one fact each, and one act is filled (${language})`, { timeout: 40_000, tags: ["identity.members", "identity.avatar"] }, async t => {
     const page = await Page.open(t, language, "&team"), { screen } = page, w = M[language];

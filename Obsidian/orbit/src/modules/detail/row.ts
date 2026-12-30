@@ -112,7 +112,7 @@ export function buildFactRow(
     const icon = sign ? undefined : (field.icon ?? person.icon);
     const action = host.rowAction(fieldName);
     const missRaw = pair(field.empty ?? nameOfField(field, workspace));
-    const missing: Words = short ? [missRaw[0], capEn(missRaw[1])] : [fillClause(zhText, "zh"), fillClause(enText, "en")];
+    const missing: Words = short || fieldName === "assignees" ? [missRaw[0], capEn(missRaw[1])] : [fillClause(zhText, "zh"), fillClause(enText, "en")];
 
     let shownValue: Words | undefined;
     let tone: Line["tone"];

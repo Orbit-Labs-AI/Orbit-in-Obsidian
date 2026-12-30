@@ -40,13 +40,12 @@ export const Trash = component({
 })
 
 export const TrashFoot = component({
-  id: "board-trash-foot", name: ["回收站的最后一行", "Last line of the trash"], purpose: ["说明有多少已删除的任务，并带人回到看板。", "Says how many tasks were deleted, and leads back to the board."],
+  id: "board-trash-foot", name: ["回收站的最后一行", "Last line of the trash"], purpose: ["显示已删除的任务总数，还可以查看更早删除的任务。", "Shows the deleted task count and lets you see older tasks."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => {
   const next = older(board.trash.value, !!board.inTrash.value?.more)
   return h(FootLine, {}, [
     sentence(fill(words.deleted, { n: board.deleted.value.all }), {}),
     next !== null && h(Button, { label: words.older, onPress: () => { board.trash.value = next } }),
-    h(Button, { label: words.back, onPress: () => { board.trash.value = 0 } }),
   ])
 })
