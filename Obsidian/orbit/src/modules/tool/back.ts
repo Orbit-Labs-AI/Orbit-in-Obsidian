@@ -30,12 +30,13 @@ async function undoLinks(context: Context, steps: readonly Step[], signal: Abort
   const acts = steps.flatMap(step => step.act && step.operation !== patchNote.id ? [step.act] : []);
   if (!acts.length) return links;
   const originals = await context.past({ acts, most: acts.length });
+  const until = originals.acts.at(-1)?.act.at;
+  if (!until) return links;
   const records = [...new Set(originals.acts.flatMap(({ act }) => act.do.map(change => change.id)))];
-  if (!records.length) return links;
   let before: string | undefined;
   do {
     signal.throwIfAborted();
-    const page = await context.past({ records, most: 100, ...before && { before } });
+    const page = await context.past({ records, until, most: 100, ...before && { before } });
     for (const { act } of page.acts) {
       if (act.undoes) links.set(act.undoes, act.act);
     }

@@ -10,7 +10,7 @@ import { add, drive, notes, rename, stamp, start, words } from "../../kernel/rev
 import { domHost } from "../../ui/dom-host.ts";
 import { DELTA, deskWithRuns } from "../docmodel/desk.ts";
 
-test("tool.undo-steps skips changes already undone from history, preserves later edits and redoes cleanly", { tags: ["alphaino.undo-run"] }, async () => {
+test("tool.undo-steps skips changes already undone from history, preserves later edits and redoes cleanly", { tags: ["alphaino.undo-run"] }, async t => {
   const part = modules.find(({ of }) => of === toolModule)!;
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
   let context!: Context;
@@ -27,6 +27,7 @@ test("tool.undo-steps skips changes already undone from history, preserves later
     const first = (await world.finish(device.orbit.me.call(add, { title: "Alpha" }))).out.id;
     const second = (await world.finish(device.orbit.me.call(add, { title: "Beta" }))).out.id;
     const third = (await world.finish(device.orbit.me.call(add, { title: "Gamma" }))).out.id;
+    for (let i = 0; i < 300; i++) await world.finish(device.orbit.me.call(rename, { id: first, title: `Before ${i}` }));
     const firstRev = device.orbit.me.get(notes, first)!.$.revision;
     const secondRev = device.orbit.me.get(notes, second)!.$.revision;
     const thirdRev = device.orbit.me.get(notes, third)!.$.revision;
@@ -58,7 +59,9 @@ test("tool.undo-steps skips changes already undone from history, preserves later
     await world.finish(device.orbit.me.call(undo, { act }, { press: device.orbit.press() }));
     assert.equal(device.orbit.me.get(notes, third)?.title, "Gamma");
 
+    const history = t.mock.method(device.orbit.store, "past");
     const undone = await world.finish(device.orbit.me.call(undoSteps, { request: "request:r1" as never }, { press: device.orbit.press() }));
+    assert.equal(history.mock.calls.filter(call => call.arguments[0].records).length, 1, "one page covers the plan without reading 300 older changes");
     assert.equal(undone.out.back, 1);
     assert.deepEqual(undone.out.stayed.map(({ step, why }) => [step, why]), [[1, "changed"]]);
     assert.equal(device.orbit.me.get(plans, became.plan)!.steps[2]!.state, "taken-back");
