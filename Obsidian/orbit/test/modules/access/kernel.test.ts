@@ -516,7 +516,7 @@ test("imported identity labels and takeover receipts stay on the importing devic
 });
 
 test("only access guards, and each shared collection is accounted for by one owner rule or an explicit write policy", () => {
-  assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
+  assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access", "flow-gate"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
   assert.equal(deviceSettings.place, "device");
   assert.equal(questions.place, "device");

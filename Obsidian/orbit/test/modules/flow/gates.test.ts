@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, matchSeats, evaluateGate, approveStep, bindTemplate, grantException, saveTemplate, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
-import { archiveProject, createProject, projects, type ProjectKey } from "../../../src/contracts/project.ts";
+import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, matchSeats, evaluateGate, approveStep, bindTemplate, disableRule, grantException, recordNotice, saveTemplate, sendBackStep, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
+import { archiveProject, connectProject, createProject, projects, setPeople, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
+import { publishNote } from "../../../src/contracts/forge-publish.ts";
+import type { FileKey } from "../../../src/contracts/document.ts";
 import { createTask, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import { switchModule } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -220,3 +222,270 @@ test("a template keeps its version for bound projects and updates only for new o
   assert.equal(at.me.get(flowBindings, project)?.version, 2);
   assert.ok(at.me.get(flowTemplates, templateKeyOf("v", 1) as never));
 });
+
+test("parallel seats are matched across the whole stage so one person cannot fill two seats alone", { tags: ["flow.gate"] }, () => {
+  const stage = [
+    step("s1", { approvers: ["alpha", "bob"], need: 1 }),
+    step("s2", { approvers: ["alpha", "cy"], need: 1 }),
+  ];
+  const onlyAlpha = evaluateGate(facts({ template: template([stage]), actions: [approve("s1", "alpha"), approve("s2", "alpha")] }));
+  assert.equal(onlyAlpha.status, "blocked");
+  assert.equal(onlyAlpha.stages[0]!.filter(one => one.satisfied).length, 1);
+  const matched = evaluateGate(facts({ template: template([stage]), actions: [approve("s1", "alpha"), approve("s2", "alpha"), approve("s1", "bob")] }));
+  assert.equal(matched.status, "satisfied");
+});
+
+test("a send-back in stage 0 starts a new round in stage 0 and in every later stage", { tags: ["flow.gate"] }, () => {
+  const stages = template([[step("s1")], [step("s2")]]);
+  const base = [approve("s1", "ada"), approve("s2", "bob")];
+  const sent = evaluateGate(facts({ template: stages, actions: [...base, sendBack("s1", "ada", 1)] }));
+  assert.equal(sent.stages[0]![0]!.round, 2);
+  assert.equal(sent.stages[1]![0]!.round, 2);
+  assert.equal(sent.stages[1]![0]!.satisfied, false);
+  const firstAgain = evaluateGate(facts({ template: stages, actions: [...base, sendBack("s1", "ada", 1), approve("s1", "ada", 2)] }));
+  assert.equal(firstAgain.status, "blocked");
+  assert.deepEqual(firstAgain.missing.map(one => one.id), ["s2"]);
+  const bothAgain = evaluateGate(facts({ template: stages, actions: [...base, sendBack("s1", "ada", 1), approve("s1", "ada", 2), approve("s2", "bob", 2)] }));
+  assert.equal(bothAgain.status, "satisfied");
+  const twice = evaluateGate(facts({ template: stages, actions: [...base, sendBack("s1", "ada", 1), approve("s1", "ada", 2), sendBack("s1", "bob", 2)] }));
+  assert.equal(twice.stages[1]![0]!.round, 3);
+});
+
+test("human-only and non-approval steps are never waived by an active exception", { tags: ["flow.exception", "flow.gate"] }, () => {
+  const activeException = { exception: "flow-exception:live", project: "project:p", kind: "task-done" as const, reason: "urgent", expiresAt: "2026-12-31T00:00:00.000Z", grantedBy: "ada", step: null, followUp: "task:follow" };
+  const human = evaluateGate(facts({ template: template([[step("s1", { humanOnly: true })]], { emergency: "ada" }), exceptions: [activeException] }));
+  assert.equal(human.status, "blocked");
+  assert.equal(human.waived, null);
+  const reviewStep = evaluateGate(facts({ template: template([[step("s1", { by: "review" })]], { emergency: "ada" }), exceptions: [activeException] }));
+  assert.equal(reviewStep.status, "blocked");
+});
+
+test("upgrading a bound project to a human-only template invalidates its earlier exception", { tags: ["flow.exception", "flow.gate"] }, async () => {
+  const at = await open({ team: true, person: "ada" });
+  at.orbit.setRole("maintainer");
+  const first = (await at.call(saveTemplate, {
+    template: "upgrade-safe", name: "Safe v1", guards: ["task-done"], emergency: "bob",
+    stages: [[step("s1", { approvers: ["ada", "bob"], need: 1, separation: false })]],
+  })).out;
+  const project = (await at.call(createProject, { name: "Upgraded" })).out.project as ProjectKey;
+  await at.call(bindTemplate, { project, template: first.template });
+  const task = await at.task("Guarded after upgrade", { project });
+  const bob = at.orbit.as({ person: "bob" }, "window");
+  await at.world.finish(bob.call(grantException, { project, kind: "task-done", reason: "outage", expiresAt: new Date(at.world.now + 3_600_000).toISOString() }, { press: at.orbit.press() }));
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "waived");
+  const second = (await at.call(saveTemplate, {
+    template: "upgrade-safe", name: "Safe v2", guards: ["task-done"], emergency: "bob",
+    stages: [[step("s1", { approvers: ["ada", "bob"], need: 1, separation: false, humanOnly: true })]],
+  })).out;
+  assert.equal(second.version, 2);
+  await at.call(bindTemplate, { project, template: first.template, version: second.version, upgrade: true });
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "blocked");
+  await assert.rejects(finish(at, task), { code: "state.precondition" });
+});
+
+test("an open conflict on the project or a file-linked project decision forbids waiving the gate", { tags: ["flow.exception", "flow.gate"] }, async () => {
+  const at = await open({ team: true, person: "ada" });
+  at.orbit.setRole("maintainer");
+  await at.call(saveTemplate, {
+    template: "conflict-gate", name: "Conflict gate", guards: ["task-done"], emergency: "bob",
+    stages: [[step("s1", { approvers: ["ada", "bob"], need: 1, separation: false })]],
+  });
+  const project = (await at.call(createProject, { name: "Clashing" })).out.project as ProjectKey;
+  await at.call(bindTemplate, { project, template: "conflict-gate" });
+  const fileD = "file:linked-spec" as FileKey;
+  const projectD = (await at.call(createProject, { name: "File decision conflict" })).out.project as ProjectKey;
+  await at.call(updateProject, { project: projectD, set: { files: { add: [fileD] } } });
+  await at.call(bindTemplate, { project: projectD, template: "conflict-gate" });
+  const { createDecision, decisions } = await import("../../../src/contracts/decision.ts");
+  const decision = (await at.call(createDecision, { question: "Which file version?", related: [fileD] })).out.decisions[0]!;
+  await at.world.run();
+
+  const until = new Date(at.world.now + 3_600_000).toISOString();
+  const bobSpeaker = at.orbit.as({ person: "bob" }, "window");
+  const bobGrant = (target: ProjectKey) => at.world.finish(bobSpeaker.call(grantException, { project: target, kind: "task-done", reason: "outage", expiresAt: until }, { press: at.orbit.press() }));
+
+  for (const name of ["Ada name", "Other name"]) {
+    await at.world.finish(at.orbit.store.commit({ by: { person: "ada" }, via: "window", op: "project.update", do: [{ in: projects.id, id: project, seen: [], set: { name } }] }));
+  }
+  assert.ok(at.me.get(projects, project)!.$.open.length > 0);
+  await assert.rejects(bobGrant(project), { code: "conflict" });
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "blocked");
+
+  for (const question of ["Ada question", "Other question"]) {
+    await at.world.finish(at.orbit.store.commit({ by: { person: "ada" }, via: "window", op: "decision.update", do: [{ in: decisions.id, id: decision, seen: [], set: { question } }] }));
+  }
+  assert.ok(at.me.get(decisions, decision)!.$.open.length > 0);
+  await assert.rejects(bobGrant(projectD), { code: "conflict" });
+  assert.ok(gateStateOf(at.orbit.me, projectD, "task-done", at.world.now)?.conflicts.includes(decision));
+});
+
+test("creating a done subtask under a gated project is refused and needs gate approval", { tags: ["flow.gate", "flow.template"] }, async () => {
+  const { at, project } = await bound();
+  const parent = await at.task("Parent work", { project });
+  await assert.rejects(at.call(createTask, { title: "Done child", parent, status: "done" }), { code: "state.precondition" });
+  await assert.rejects(at.call(createTask, { title: "Direct done", project, status: "done" }), { code: "state.precondition" });
+  assert.equal([...at.me.all(tasks)].some(task => task.title === "Done child"), false);
+  const bob = at.orbit.as({ person: "bob" }, "window");
+  await at.world.finish(bob.call(approveStep, { project, step: "s1" }, { press: at.orbit.press() }));
+  const child = (await at.call(createTask, { title: "Done child after", parent, status: "done" })).out.tasks[0]!;
+  assert.equal(at.me.get(tasks, child)?.status, "done");
+});
+
+test("forge.publish-note gate resolves folders, file memberships, sole repository and root folder", { tags: ["flow.gate", "flow.template"] }, async () => {
+  const at = await open({ team: true, person: "ada", notes: { "Docs/": 1, "Docs/guide.md": 1 } });
+  at.orbit.setRole("maintainer");
+  await at.call(saveTemplate, {
+    template: "pub-gate", name: "Publish gate", guards: ["note-publish"],
+    stages: [[step("pub-step", { approvers: ["ada", "bob"], need: 1, separation: false })]],
+  });
+  const p1 = (await at.call(createProject, { name: "Foldered" })).out.project as ProjectKey;
+  await at.call(connectProject, { project: p1, folders: { add: ["Docs"] } });
+  const specFile = "file:spec-outside" as FileKey;
+  await at.call(updateProject, { project: p1, set: { files: { add: [specFile] } } });
+  await at.call(bindTemplate, { project: p1, template: "pub-gate" });
+  const guard = at.orbit.part("flow-gate").living!.guard!;
+  const mayPublish = async (path: string, file = "file:unlisted") =>
+    guard.may({ operation: publishNote, by: at.orbit.me.by, via: "window", input: { path, file } });
+  assert.equal((await mayPublish("Unrelated/notes.md")).yes, true);
+  for (const [path, file] of [["docs/guide.md", "file:guide"], ["/Docs/guide.md", "file:guide2"], ["Outside/spec.md", specFile]] as const) {
+    const answer = await mayPublish(path, file);
+    assert.equal(answer.yes, false, path);
+    assert.equal(answer.yes === false ? answer.code : "", "state.precondition", path);
+  }
+
+  const pRepo = (await at.call(createProject, { name: "Repo only" })).out.project as ProjectKey;
+  await at.call(updateProject, { project: pRepo, set: { repositories: { add: ["acme/docs"] } } });
+  await at.call(bindTemplate, { project: pRepo, template: "pub-gate" });
+  const soleRepo = await mayPublish("NoFolder/elsewhere.md", "file:elsewhere");
+  assert.equal(soleRepo.yes, false);
+  assert.equal(soleRepo.yes === false ? soleRepo.code : "", "state.precondition");
+
+  await at.world.finish(at.orbit.as({ person: "bob" }, "window").call(approveStep, { project: pRepo, step: "pub-step" }, { press: at.orbit.press() }));
+  assert.equal((await mayPublish("NoFolder/elsewhere.md", "file:elsewhere")).yes, true);
+
+  const solo = await open({ team: false, person: "ada" });
+  await solo.call(saveTemplate, {
+    template: "root-pub", name: "Root publish", guards: ["note-publish"],
+    stages: [[step("root-step", { approvers: ["ada"], need: 1, separation: false })]],
+  });
+  const rootProject = (await solo.call(createProject, { name: "Whole vault" })).out.project as ProjectKey;
+  await solo.call(connectProject, { project: rootProject, folders: { add: [""] } });
+  await solo.call(bindTemplate, { project: rootProject, template: "root-pub" });
+  const rootGuard = solo.orbit.part("flow-gate").living!.guard!;
+  const rootAnswer = await rootGuard.may({ operation: publishNote, by: solo.orbit.me.by, via: "window", input: { path: "Anywhere/note.md", file: "file:root-note" } });
+  assert.equal(rootAnswer.yes, false);
+  assert.equal(rootAnswer.yes === false ? rootAnswer.code : "", "state.precondition");
+});
+
+test("send-back on an unopened stage refuses cleanly, cascading resets later stages, and every guard supplies doers", { tags: ["flow.gate", "flow.template"] }, async () => {
+  const at = await open({ team: true, person: "ada" });
+  at.orbit.setRole("maintainer");
+  const { template } = (await at.call(saveTemplate, {
+    template: "cascade", name: "Cascade", guards: ["note-publish", "task-done"],
+    stages: [
+      [step("s1", { approvers: ["ada", "bob", "cy"], need: 1, separation: true })],
+      [step("s2", { approvers: ["ada", "bob"], need: 1, separation: false })],
+    ],
+  })).out;
+  const project = (await at.call(createProject, { name: "Cascade project" })).out.project as ProjectKey;
+  await at.call(bindTemplate, { project, template });
+  await at.task("Work done by cy", { project, assignees: [{ to: "person", person: "cy" }] });
+  const bob = at.orbit.as({ person: "bob" }, "window"), cy = at.orbit.as({ person: "cy" }, "window");
+  const bobDo = (op: typeof sendBackStep | typeof approveStep, stepId: string) =>
+    at.world.finish(bob.call(op, { project, step: stepId }, { press: at.orbit.press() }));
+  const cyDo = (op: typeof sendBackStep | typeof approveStep, stepId: string) =>
+    at.world.finish(cy.call(op, { project, step: stepId }, { press: at.orbit.press() }));
+  const adaDo = (op: typeof sendBackStep | typeof approveStep, stepId: string) =>
+    at.world.finish(at.orbit.me.call(op, { project, step: stepId }, { press: at.orbit.press() }));
+  const problemsBefore = at.orbit.problems.length;
+
+  await assert.rejects(bobDo(sendBackStep, "s2"), { code: "not-open" });
+  assert.equal(at.orbit.problems.length, problemsBefore);
+  await assert.rejects(cyDo(approveStep, "s1"), { code: "separation" });
+  await assert.rejects(cyDo(sendBackStep, "s1"), { code: "separation" });
+
+  await bobDo(approveStep, "s1");
+  await adaDo(approveStep, "s2");
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "satisfied");
+
+  await bobDo(sendBackStep, "s1");
+  const afterBack = gateStateOf(at.orbit.me, project, "task-done", at.world.now)!;
+  assert.equal(afterBack.stages[1]![0]!.satisfied, false);
+  await bobDo(approveStep, "s1");
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "blocked");
+  await adaDo(approveStep, "s2");
+  assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "satisfied");
+});
+
+test("agents and non-leads cannot disable rules or forge notices, and record rules guard all six flow collections", { tags: ["flow.rule", "flow.gate"] }, async () => {
+  const at = await open({ team: true, person: "ada" });
+  at.orbit.setRole("maintainer");
+  const project = (await at.call(createProject, { name: "Rule rights" })).out.project as ProjectKey;
+  const rule = (await at.call(setRule, { project, when: "task-created", action: "post", title: "TeamRule", words: "Team rule notice" })).out.rule;
+  const atTime = new Date(at.world.now).toISOString();
+  const agent = at.orbit.as({ person: "charlie", agent: { id: "alphaino" } }, "agent"), charlie = at.orbit.as({ person: "charlie" }, "window");
+
+  await assert.rejects(at.world.finish(agent.call(disableRule, { rule, why: "loop", at: atTime })), { code: "not-trusted" });
+  await assert.rejects(at.world.finish(charlie.call(disableRule, { rule, why: "loop", at: atTime }, { press: at.orbit.press() })), { code: "not-trusted" });
+  assert.equal(at.me.get(flowRules, rule)?.disabled, undefined);
+
+  for (const caller of [agent, charlie]) {
+    const notice = "flow-notice:forged-" + caller.via as never;
+    await assert.rejects(at.world.finish(caller.call(recordNotice, { notice, rule, project, why: "post", at: atTime, text: "Forged notice" }, caller.via === "window" ? { press: at.orbit.press() } : {})), { code: "not-trusted" });
+  }
+  assert.equal([...at.me.all(flowNotices)].length, 0);
+
+  const accessGuard = at.orbit.part("access").living!.guard!;
+  const cases = [
+    { of: flowTemplates, op: saveTemplate, id: "flow-template:rogue", set: { template: "rogue", version: 1, name: "Rogue", guards: ["task-done"], stages: [[step("x")]] }, goodBy: { person: "ada" }, badBy: { person: "charlie" } },
+    { of: flowBindings, op: bindTemplate, id: project, set: { template: "pub", version: 1 }, goodBy: { person: "ada" }, badBy: { person: "charlie" } },
+    { of: flowActions, op: approveStep, id: "flow-action:rogue", set: { project, step: "s1", kind: "approve", person: "ada", round: 1, at: atTime }, goodBy: { person: "ada" }, badBy: { person: "charlie" } },
+    { of: flowExceptions, op: grantException, id: "flow-exception:rogue", set: { project, kind: "task-done", reason: "x", expiresAt: atTime, grantedBy: "ada", followUp: "task:none", at: atTime }, goodBy: { person: "ada" }, badBy: { person: "charlie" } },
+    { of: flowRules, op: setRule, id: "flow-rule:rogue", set: { project, when: "task-done", action: "post", title: "Rogue", words: "Rogue", setBy: "ada" }, goodBy: { person: "ada" }, badBy: { person: "charlie" } },
+    { of: flowNotices, op: recordNotice, id: "flow-notice:rogue", set: { rule, project, why: "post", at: atTime, text: "Notice" }, goodBy: { person: "ada" }, badBy: { person: "charlie" }, badSet: { rule: "flow-rule:missing" } },
+  ];
+  for (const one of cases) {
+    const good = await accessGuard.may({ operation: one.op, by: one.goodBy, via: "window", input: {}, changes: [{ in: one.of.id, id: one.id, seen: [], made: true, set: one.set }] });
+    assert.equal(good.yes, true, one.of.id + " allow");
+    const badSet = "badSet" in one ? { ...one.set, ...one.badSet } : one.set;
+    const bad = await accessGuard.may({ operation: one.op, by: one.badBy, via: "window", input: {}, changes: [{ in: one.of.id, id: one.id, seen: [], made: true, set: badSet }] });
+    assert.equal(bad.yes, false, one.of.id + " deny");
+  }
+  const deleteAction = await accessGuard.may({
+    operation: approveStep, by: { person: "ada" }, via: "window", input: {},
+    changes: [{ in: flowActions.id, id: "flow-action:rogue", seen: [], set: { $gone: true } }],
+  });
+  assert.equal(deleteAction.yes, false);
+});
+
+test("a rule stops firing when its setter loses lead rights, and disabled or stale deadline rules never post", { tags: ["flow.rule"] }, async () => {
+  const at = await open({ team: true, person: "ada" });
+  at.orbit.setRole("maintainer");
+  const bobWindow = at.orbit.as({ person: "bob" }, "window");
+  const bobProject = (await at.world.finish(bobWindow.call(createProject, { name: "Bob owned" }, { press: at.orbit.press() }))).out.project as ProjectKey;
+  const bobRule = (await at.world.finish(bobWindow.call(setRule, {
+    project: bobProject, when: "task-done", action: "post", title: "BobRule", words: "Bob rule fired",
+    deadline: new Date(at.world.now + 60_000).toISOString(),
+  }, { press: at.orbit.press() }))).out.rule;
+  await at.call(setRule, {
+    when: "notice-posted", action: "post", title: "LoopTimer", words: "Loop timer fired",
+    deadline: new Date(at.world.now + 60_000).toISOString(),
+  });
+
+  const first = await at.task("Bob task one", { project: bobProject });
+  await finish(at, first);
+  await at.world.run(at.world.now + 5_000);
+  const countBob = () => [...at.me.all(flowNotices)].filter(one => one.text.includes("Bob rule fired") && one.why === "post").length;
+  assert.equal(countBob(), 1);
+  const loopRule = [...at.me.all(flowRules)].find(one => one.title === "LoopTimer")!;
+  assert.equal(loopRule.disabled?.why, "loop");
+
+  await at.call(setPeople, { project: bobProject, set: { lead: null } });
+  const second = await at.task("Bob task two", { project: bobProject });
+  await finish(at, second);
+  await at.world.run(at.world.now + 120_000);
+  assert.equal(countBob(), 1);
+  assert.equal(at.me.get(flowRules, bobRule)?.disabled, undefined);
+  assert.equal([...at.me.all(flowNotices)].some(one => one.why === "deadline" && (one.text.includes("Bob rule fired") || one.text.includes("Loop timer fired"))), false);
+});
+
