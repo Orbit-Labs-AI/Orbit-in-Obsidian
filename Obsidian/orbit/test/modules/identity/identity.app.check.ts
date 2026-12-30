@@ -73,7 +73,7 @@ const L = zh
     };
 
 async function peerLogs(name: string, form: "tablet" | "phone"): Promise<readonly (readonly [string, string])[]> {
-  const seat = await Seat.at(name, { form, language: zh ? "zh" : "en" });
+  const seat = await Seat.at(name, { form, language: zh ? "zh" : "en", signedLog: true });
   const files = [...seat.disk.data.entries()];
   await seat.orbit.close();
   return files;

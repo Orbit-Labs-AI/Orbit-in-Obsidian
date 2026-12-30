@@ -2,10 +2,12 @@ import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
 import { devices, join, linkRecords, members, people, trustDevice, update, type Members } from "../../../src/contracts/identity.ts";
 import { undo } from "../../../src/kernel/index.ts";
+import { readLine, type Seal } from "../../../src/kernel/store/act.ts";
+import { logKeys } from "../../../src/platform/host/device.ts";
 import { meet, Seat } from "./seats.ts";
 
-async function open(t: TestContext, name: string) {
-  const seat = await Seat.at(name, { team: true });
+async function open(t: TestContext, name: string, options: { readonly signedLog?: boolean } = {}) {
+  const seat = await Seat.at(name, { team: true, ...options });
   t.after(async () => {
     assert.deepEqual(seat.orbit.problems.map(p => p.where), []);
     await seat.orbit.close();
@@ -81,6 +83,28 @@ test("recognising my earlier writing lets me join under its key once; undo remov
   assert.notEqual(await b.is(a), "mine");
   await b.press(undo, { act: act! });
   assert.ok(!b.identity.mine().includes(person));
+});
+
+test("a Seat signs its log lines with its device key, so a host with keys verifies the joined name it delivers", { tags: ["identity.join"] }, async t => {
+  const pad = await open(t, "Pad", { signedLog: true });
+  await pad.press(join, { name: "Lin" });
+  const keys = logKeys(pad.host, pad.person)!;
+  const files = [...pad.disk.data].filter(([name]) => (name.startsWith("log/") || name.includes("/log/")) && name.endsWith(".jsonl"));
+  assert.ok(files.length > 0, "the seat wrote its log");
+  let sealed = 0;
+  for (const [, raw] of files) {
+    const lines = raw.split("\n"), decoded = lines.map(readLine);
+    for (const [i, entry] of decoded.entries()) {
+      if (typeof entry !== "object" || !("seal" in entry)) continue;
+      const seal = entry as Seal & { readonly sig?: string };
+      assert.match(seal.seal, /^[\w-]{43}$/, "the seal names the signing key");
+      assert.equal(typeof seal.sig, "string", "the group carries its signature");
+      const group = lines.slice(i - seal.of, i).join("\n") + "\n";
+      assert.equal(await keys.authentic!("orbit/log/1\n" + group, { ...seal, sig: seal.sig! }), true);
+      sealed += 1;
+    }
+  }
+  assert.ok(sealed > 0, "at least one group is sealed");
 });
 
 test("two people who chose the same name apart both stay and neither gains the other’s devices", { tags: ["identity.join", "identity.alias"] }, async t => {

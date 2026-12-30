@@ -86,6 +86,12 @@ const pictures = async (name: string, open?: () => Promise<void>) => {
   await look(false, "en", 1100);
   await send("Emulation.clearDeviceMetricsOverride");
 };
+const closeOpenedBox = async () => {
+  if (!await hand.run(() => !!document.querySelector(".orbit-dialog"))) return;
+  await hand.press("the box the pictures opened", "Close");
+  await hand.until("the box the pictures opened closes", () => !document.querySelector(".orbit-dialog"));
+};
+
 
 const newBox = async () => {
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:comment.open-new"));
@@ -292,6 +298,7 @@ const sending: typeof list = [
     assert.deepEqual(await hand.run(() => (window as any).asked.map((ask: any) => ask.wish.model)), [null]);
     assert.match(await hand.run(byline), /alphaino/i);
     await pictures("thread");
+    await closeOpenedBox();
   }],
   ["what broke off after the words says so at its comment, and one press asks", async () => {
     await hand.run(() => { (window as any).changing = true; });
@@ -305,6 +312,11 @@ const sending: typeof list = [
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
     await hand.until("what it would run on", shows, "on your Sample account · The words go to nowhere.example.");
     await pictures("unasked");
+    await closeOpenedBox();
+    await look(false, "en", 360);
+    await hand.run(() => document.querySelector<HTMLElement>(".orbit-margin-mark")?.click());
+    await hand.until("the thread in its box", shows, "AlphainO: not asked yet.");
+    await hand.until("the terms of the thread", shows, "on your Sample account · The words go to nowhere.example.");
     await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
     await look(false, "zh", 360);
     await hand.press("ask now", "现在请求");
@@ -317,6 +329,7 @@ const sending: typeof list = [
     assert.deepEqual((await hand.run(terms)).at(-1), ["sample/small", "account:work"]);
     await look(false, "en", 1100);
     await send("Emulation.clearDeviceMetricsOverride");
+    await closeOpenedBox();
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
   ["a pasted name in a reply asks nobody", async () => {
