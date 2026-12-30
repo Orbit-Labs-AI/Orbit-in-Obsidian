@@ -37,6 +37,7 @@ function commands(t, files) {
   });
   const dir = join(root, "Obsidian/orbit");
   cpSync(new URL("../../src/kernel", import.meta.url), join(dir, "src/kernel"), { recursive: true });
+  cpSync(new URL("../../skills/", import.meta.url), join(dir, "skills"), { recursive: true });
   cpSync(new URL("../../src/shared/orbit-root.ts", import.meta.url), join(dir, "src/shared/orbit-root.ts"));
   cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
   cpSync(new URL("../../../orbit-testkit/process-guard.mjs", import.meta.url), join(root, "Obsidian/orbit-testkit/process-guard.mjs"));

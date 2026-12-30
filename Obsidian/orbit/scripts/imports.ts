@@ -46,10 +46,10 @@ function isPackageLoader(expression: ts.Expression) {
   return ts.isAccessExpression(callee) && loaderAccess(callee) !== undefined;
 }
 
-function isImportMetaUrl(expression: ts.Expression | undefined) {
+function isImportMeta(expression: ts.Expression | undefined, key: "url" | "dirname") {
   if (!expression) return false;
   const node = unwrap(expression);
-  return ts.isPropertyAccessExpression(node) && node.name.text === "url"
+  return ts.isPropertyAccessExpression(node) && node.name.text === key
     && ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
 }
 
@@ -133,6 +133,17 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
       add(node.argument.literal, "type");
     } else if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0], "dynamic");
+      if (includeUrls && ts.isIdentifier(node.expression) && node.expression.text === "join" && isImportMeta(node.arguments[0], "dirname")) {
+        const parts: string[] = [];
+        for (const part of node.arguments.slice(1)) {
+          const text = urlSpecifier(part);
+          if (text) parts.push(text);
+          if (!ts.isStringLiteralLikeNode(part)) break;
+        }
+        const target = posix.join(posix.dirname(file), ...parts);
+        if (target === "skills" || target.startsWith("skills/"))
+          edges.push({ name: parts.join("/"), mode: "url", target, reexport: false });
+      }
       if (isPackageLoader(node.expression)) {
         handled.add(unwrap(node.expression));
         add(node.arguments[0], "require");
@@ -149,7 +160,7 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
         }
       }
     } else if (includeUrls && ts.isNewExpression(node) && ts.isIdentifier(node.expression)
-        && node.expression.text === "URL" && isImportMetaUrl(node.arguments?.[1])) {
+        && node.expression.text === "URL" && isImportMeta(node.arguments?.[1], "url")) {
       add(node.arguments?.[0], "url");
     } else if (ts.isExternalModuleReference(node)) {
       add(node.expression, "require");

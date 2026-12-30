@@ -109,6 +109,7 @@ export function selectTests(dir: string, changed: string[], candidates?: string[
           dependencies.push(edge.target);
         }
       }
+      if (file === "scripts/guide-pack.ts") dependencies.push("skills/");
       if (!candidates && file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
@@ -172,7 +173,8 @@ const git = (...args: string[]) => execFileSync("git", args, {
 function changes(base?: string) {
   if (base === undefined) {
     const next = git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/next").trim();
-    base = next ? git("merge-base", next, "HEAD").trim() : "HEAD";
+    if (!next) throw new Error("No origin/next. Specify a comparison commit: npm run test:changed -- --base <commit>");
+    base = git("merge-base", next, "HEAD").trim();
   }
   const commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").trim();
   const files = git("diff", "--name-only", "--no-renames", "-z", commit, "--")
