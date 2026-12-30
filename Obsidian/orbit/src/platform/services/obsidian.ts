@@ -9,7 +9,7 @@ import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { createNoteLock } from "./note-lock.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
 import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
-import { bundledSkillTexts } from "../skills.ts";
+import { bundledSkills } from "../skills.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -407,7 +407,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
       app, borrowed, headOf, signal, registerPropertyType: options.registerPropertyType, report: error => { attachedOrbit?.report("host.properties", error); },
     })),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
-    offer<SkillTexts>(skillTexts, bundledSkillTexts),
+    offer<SkillTexts>(skillTexts, bundledSkills()),
     offer<TemplateHost>(templateHost, templates),
     offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
