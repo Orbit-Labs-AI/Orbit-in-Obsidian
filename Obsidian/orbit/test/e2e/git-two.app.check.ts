@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OrbitAppSession } from "./app.ts";
-import { call, git, twoDevices, write } from "./git-devices.ts";
+import { call, git, twoDevices, waitFor, write } from "./git-devices.ts";
 
 const began = Date.now();
 const said = (words: string) => console.log(`${((Date.now() - began) / 1000).toFixed(1)} s  ${words}`);
 
-const apps: OrbitAppSession[] = [];
+const apps: OrbitAppSession[] = [], until = waitFor(apps);
 
 async function reads(server: string, app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
   const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit-Ob/log")).slice(5);
@@ -138,14 +138,6 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession, tmp: string, se
   await read(ann, "Both.md", "Ben’s version.\n");
   assert.equal(await git(server, "show", "main:Both.md"), "Ben’s version.");
   said("after reconnecting, both versions survived in the conflict, the edit won over deletion and the other note arrived");
-}
-
-async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
-  for (const end = Date.now() + 8_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
-    const found = await look();
-    if (found) return found;
-  }
-  throw new Error("never: " + what + "; " + JSON.stringify(await Promise.all(apps.map(app => call(app, "sync.status", {})))));
 }
 
 await twoDevices({ "Plan.md": "# Plan\n\nWe go on Friday.\n" }, true, async (ann, ben, tmp, server) => {

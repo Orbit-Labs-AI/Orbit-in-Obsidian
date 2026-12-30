@@ -25,6 +25,16 @@ export async function write(app: OrbitAppSession, path: string, text: string | n
   }, path, text);
 }
 
+export function waitFor(apps: readonly OrbitAppSession[]) {
+  return async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
+    for (const end = Date.now() + 8_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
+      const found = await look();
+      if (found) return found;
+    }
+    throw new Error("never: " + what + "; " + JSON.stringify(await Promise.all(apps.map(app => call(app, "sync.status", {})))));
+  };
+}
+
 export async function twoDevices(
   files: Record<string, string>,
   withGit: boolean,
