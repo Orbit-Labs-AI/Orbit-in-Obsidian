@@ -4,7 +4,7 @@ English | [简体中文](board.zh-CN.md)
 
 The board shows the same tasks in **Today**, **List**, **Table**, and **Columns**. Choose the layout that fits what you are doing, then keep that arrangement as a saved view. For creating, editing, and archiving tasks, see [Keep track of tasks](tasks.md).
 
-To search, press `/` or select the magnifying glass at the top. If you don’t see it, open **More** and choose **Search tasks**. Type words from the task title, tags or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box. **Filter**, **Display** and **Inbox** are icons in the same bar; point at one, reach it by keyboard or hold it to see its name.
+To search, press `/` or select the magnifying glass at the top. If you don’t see it, open **More** and choose **Search tasks**. Type words from the task title, tags or project. Only tasks matching every word remain. Use the cross in the search field or press Escape to clear the words. Repeat to close the field. **Filter**, **Display** and **Inbox** are icons in the same bar; point at one, reach it by keyboard or hold it to see its name.
 
 ## Use the table
 

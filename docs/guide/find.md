@@ -48,7 +48,7 @@ On phones and tablets, search covers only the names of attachments; to search in
 
 Choose a passage to open it in context or go to the matching PDF page. Choose **Open in a new tab** from a file result’s menu to keep the current tab. If the note has changed, Orbit opens it without highlighting. Search again for the current wording.
 
-Move between results with **Next page** and **Previous page**. Under **More**, choose **Copy result links** or **Search in Obsidian** to run the same query there.
+Move between results with **Next page** and **Previous page**. Under **More**, choose **Copy result links** or **Search in Obsidian** to run the same query there. When Orbit controls the magnifier, the extra Obsidian search tab closes as soon as you switch to another tab in that sidebar.
 
 ## Use a search again
 
