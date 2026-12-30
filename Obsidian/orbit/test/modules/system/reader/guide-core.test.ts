@@ -9,6 +9,8 @@ import { packBytes, packGuide } from "../../../../scripts/guide-pack.ts";
 import {
   adaptGuideMarkdown,
   audienceWhen,
+  createGuideSearcher,
+  formatDeviceKey,
   guideAccess,
   guideOwners,
   headingAnchor,
@@ -336,6 +338,71 @@ test("system.guide-reader: search finds pages by title, question, heading and bo
   assert.ok(searchGuide(meta, body, env, "原文变了以后").some(h => h.page.id === "comment"), "Chinese heading");
   assert.ok(searchGuide(meta, body, env, "Awaiting acceptance").some(h => h.page.id === "tasks"), "English body text");
   assert.ok(searchGuide(meta, body, env, "访达").some(h => h.page.id === "start"), "Chinese body text");
+});
+
+test("system.guide-reader: prose needs the complete phrase in the introduction or section", {
+  tags: ["system.guide-reader"],
+}, async () => {
+  const { meta } = await loadRepoGuide();
+  const tasks = meta.pages.find(page => page.id === "tasks")!;
+  const section = tasks.sections[0]!;
+  const body = {
+    pages: { tasks: { en: "Blue ink", zh: `同一事件\n\n## ${section.zh}\n\n分别提醒和交给你的任务。` } },
+    drawings: {},
+  };
+  const search = createGuideSearcher(meta, body, { workspace: "solo" });
+  for (const query of ["同事", "和别人分担任务", "同一事件的来历", "blue ink cartridge"]) {
+    assert.equal(search(query).some(hit => hit.page.id === tasks.id), false, query);
+  }
+  assert.equal(search("BLUE INK").find(hit => hit.page.id === tasks.id)?.snippet, "Blue ink");
+  assert.equal(search("同一事件").find(hit => hit.page.id === tasks.id)?.snippet, "同一事件");
+  assert.equal(search("分别提醒").find(hit => hit.page.id === tasks.id)?.section?.id, section.id);
+});
+
+test("system.guide-reader: every paired shortcut in every guide page adapts to the device", {
+  tags: ["system.guide-reader"],
+}, () => {
+  const dir = resolve(repoRoot, "docs/guide");
+  for (const file of readdirSync(dir).filter(name => name.endsWith(".md"))) {
+    const language = file.endsWith(".zh-CN.md") ? "zh" : "en";
+    const lines = readFileSync(join(dir, file), "utf8").split("\n");
+    for (const [index, line] of lines.entries()) {
+      for (const [mac, key] of line.matchAll(/Cmd\+([\w+.-]+)/g)) {
+        const other = `Ctrl+${key}`;
+        if (!line.includes(other)) continue;
+        for (const platform of ["mac", "windows", "linux", "phone"] as const) {
+          const shown = adaptGuideMarkdown(line, { language, platform });
+          const where = `${file}:${index + 1} on ${platform}: ${mac}`;
+          assert.doesNotMatch(shown, /(?:Cmd|Mod)\+/, where);
+          if (platform === "mac" || platform === "phone") assert.doesNotMatch(shown, /Ctrl\+/, where);
+          if (platform !== "phone") assert.ok(shown.includes(platform === "mac" ? formatDeviceKey(true, mac) : other), where);
+        }
+      }
+    }
+  }
+});
+
+test("system.guide-reader: the wording around a shortcut does not change its binding or leave a fragment on phones", {
+  tags: ["system.guide-reader"],
+}, () => {
+  const en = "Run **Comment** (by default, Cmd+Shift+M on macOS or Ctrl+Shift+M on Windows or Linux).";
+  const zh = "运行**评论**（macOS 默认按 Cmd+Shift+M，Windows 和 Linux 默认按 Ctrl+Shift+M）。";
+  const hotkeys = { forCommand: (name: string) => name === "Comment" ? "⌘K" : name === "评论" ? "" : null };
+  assert.equal(adaptGuideMarkdown(en, { language: "en", platform: "mac", hotkeys }), "Run **Comment** (⌘K).");
+  assert.equal(adaptGuideMarkdown(en + " Run **Comment** again.", { language: "en", platform: "mac", hotkeys }),
+    "Run **Comment** (⌘K). Run **Comment** (⌘K) again.");
+  assert.equal(adaptGuideMarkdown(zh, { language: "zh", platform: "linux", hotkeys }), "运行**评论**。");
+  const palette = { forCommand: (name: string) => name === "command-palette:open" ? "Ctrl+Alt+P" : null };
+  const open = "按 Cmd+P（Windows 或 Linux 按 Ctrl+P）打开命令面板。";
+  assert.equal(adaptGuideMarkdown(open, { language: "zh", platform: "linux", hotkeys: palette }), "按 Ctrl+Alt+P 打开命令面板。");
+  assert.equal(adaptGuideMarkdown(open, { language: "zh", platform: "phone" }), "打开命令面板。");
+  const ask = "Press **Ask**, or use Mod+Enter (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).";
+  assert.equal(adaptGuideMarkdown(ask, { language: "en", platform: "phone" }), "Press **Ask**.");
+  const submit = "点**提问**或按 Cmd+Enter（Windows 和 Linux 按 Ctrl+Enter），即可发送。";
+  assert.equal(adaptGuideMarkdown(submit, { language: "zh", platform: "phone" }), "点**提问**，即可发送。");
+  const folders = "Use Cmd+Shift+. in Finder, Hidden items in Windows File Explorer or Ctrl+H on Linux.";
+  const sample = "`Cmd+P (Ctrl+P on Windows and Linux)`";
+  for (const line of [folders, sample]) assert.equal(adaptGuideMarkdown(line, { language: "en", platform: "mac" }), line);
 });
 
 test("system.guide-reader: shortcuts adapt to this device's key bindings and phone touch instructions", {

@@ -146,6 +146,28 @@ test("an answer to a press stands over settings covering all corners where nothi
   }
 });
 
+test("a reply uses a free side of Obsidian settings when all four corners have controls", () => {
+  const { env, stack } = cornerToast();
+  try {
+    const doc = env.win.document, modal = doc.createElement("div");
+    modal.className = "modal mod-settings";
+    doc.body.append(modal);
+    env.dom.place(modal, { left: 32, top: 32, width: 960, height: 736 });
+    for (const left of [80, 900]) for (const top of [72, 716]) {
+      const button = doc.createElement("button");
+      modal.append(button);
+      env.dom.place(button, { left, top, width: 80, height: 32 });
+    }
+    env.dom.css('.orbit-toast[data-corner="side-end"]', { right: "16px", top: "372px" });
+    Object.assign(env.host, { front: () => ({ elements: [modal], presses: "", bars: [], dialog: true }) });
+    assert.equal(settleIn(stack, env.ground, { banner: false, insists: false, arrives: true }).fits, false);
+    assert.equal(settleIn(stack, env.ground, { banner: false, insists: true }).fits, true);
+    assert.equal(stack.dataset.corner, "side-end");
+  } finally {
+    env.dispose();
+  }
+});
+
 test("a toast stack outside the document or hidden reserves no room for pages", () => {
   const outside = cornerToast();
   try {

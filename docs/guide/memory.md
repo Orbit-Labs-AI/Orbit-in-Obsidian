@@ -8,7 +8,7 @@ Run **Open Memory** to see what Orbit remembers about you and your projects. New
 
 Use **Subject** to choose a person, project, time or custom subject. Switch from **Current** to **Timeline** to see when entries began and ended. **New from agents** counts what your agents have added since you last checked.
 
-- Expand the sources below a chat answer to see which memories went with your question. **Memories sent with questions** lets Orbit include relevant sentences, up to 3,000 characters in total. **Most memories per question** defaults to 12 and accepts 1 to 40.
+- Expand the sources below a chat answer to see which memories went with your question. **Memories sent with questions** lets Orbit include relevant sentences, within a fixed length. **Most memories per question** defaults to 12 and accepts 1 to 40.
 - On a memory row, choose **Sources** and follow the note link to compare the quote with the original. **Needs a look** finds entries where the quoted text changed or the source disappeared. If the memory still holds, choose **Still true** to clear the mark.
 - To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. You can also use **Add memory** in Memory or on a project or task. **Remember this** also appears below comments.
 - Choose **Sum up** to draft a private chat question about selected memories, or the current page if none are selected. Orbit includes the sentences in order, without details or source quotes, within the same limits. Check before sending. **Remember this** saves the answer. Shared questions don’t include your selection.
@@ -27,8 +27,8 @@ Where available, **Share** lets others read and correct an entry. Check the text
 
 **Use in shared answers** keeps a memory private but lets your agent reveal its sentence in an answer, without the details or sources. Subject restrictions still apply. Only you see the indication that it was used.
 
-## Add a dimension of your own
+## Add a subject of your own
 
-Under **Subject**, enter “Suppliers/North Press” in **New subject**. Choose **Use this subject**, then **Add memory**. The part before the slash groups suppliers; the part after it names one of them.
+Under **Subject**, enter “Suppliers/North Press” in **New subject**. Choose **Use this subject**, then **Add memory**. The part before the slash is a group, here suppliers; the part after it names one of them.
 
-Orbit reuses an existing name even if you change the capitalization. Select a custom dimension or a name within it and choose **Rename subject** to update all its entries.
+Orbit reuses an existing name even if you change the capitalization. Select one of your own groups or a name within it and choose **Rename subject** to update all its entries.

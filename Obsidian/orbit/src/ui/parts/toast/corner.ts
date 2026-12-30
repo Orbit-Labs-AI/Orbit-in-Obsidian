@@ -76,7 +76,7 @@ const held = (view: Document) =>
 
 /** Whoever insists may lie over a dialog, where nothing can be pressed; everybody else waits for ground beside it. */
 export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, arrives = false }: { readonly banner: boolean; readonly insists: boolean; readonly arrives?: boolean }) {
-  const win = ground.win.peek(), { elements, presses, bars, main } = ground.host.front(win), whole = roomOf(win);
+  const win = ground.win.peek(), { elements, presses, bars, main, dialog } = ground.host.front(win), whole = roomOf(win);
   const narrow = whole.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name)), room = areaOf(stack, ground, whole, main, narrow), feet = bottomFeet(ground, room);
   const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
   const fronts = [...inFront(ground), ...elements, ...cards];
@@ -93,7 +93,7 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, 
   lift(stack, ground, room, bars, feet);
   /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
   const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
-  if (!narrow && insists && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
+  if (!narrow && insists && (dialog || fronts.some(front => front.matches("[data-kind=dialog]")))) order.push("side-end", "side-start");
   const faces = facesOf(fronts), free = (beside: boolean) => (corner: string) => {
     stack.dataset.corner = corner;
     const { left, top, right, bottom } = card!.getBoundingClientRect();

@@ -282,7 +282,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `graph.connect-by-line` | Draw a line to relate | Phone | Another way | at a chosen task, Wait for… opens a list of tasks to choose from; there is no room to draw a line |
-| `graph.map` | Dependency graph | Phone | Another way | upright, the way to a goal stands as rows step by step; across, the map itself |
+| `graph.map` | Dependency graph | Phone | Another way | upright, each task below its step heading, with paired details such as day and person or project and source below the title; across, the map itself |
 
 ### Protection (`guard`)
 

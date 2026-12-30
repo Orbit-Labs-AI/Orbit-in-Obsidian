@@ -11,9 +11,12 @@ Orbit 要在电脑上安装。安装程序把插件复制到你选的仓库里�
 
 1. Obsidian `1.15.0` 或更新版本，以及一个测试仓库。在“管理仓库”里新建 `Orbit Test`，位置放在其他仓库之外，打开一次，再完全退出 Obsidian。
 2. [发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)上同一个版本的 `orbit-installer.zip` 和 `SHA256SUMS`。手里只有插件压缩包时，请看[手动安装](#手动安装)；发布页上没有你要的版本时，可以[从源码构建](#从源码构建)。
-3. 一致的校验值。解压安装包之前，运行下面对应系统的命令，把结果和 `SHA256SUMS` 里 `orbit-installer.zip` 那一行比较。找不到这一行，或者两者不同，就不要安装。压缩包里面的校验文件不能证明压缩包本身没有问题。
 
-| 系统 | 在下载文件夹里运行 |
+### 核对下载的文件
+
+解压安装包之前，在下载文件夹里打开终端，运行对应系统的命令，把结果和 `SHA256SUMS` 里 `orbit-installer.zip` 那一行比较。两者相同，说明文件和发布时一样。找不到这一行，或者两者不同，就不要安装。压缩包里面的校验文件不能证明压缩包本身没有问题。
+
+| 系统 | 命令 |
 | --- | --- |
 | macOS | `shasum -a 256 orbit-installer.zip` |
 | Windows (PowerShell) | `Get-FileHash -LiteralPath .\orbit-installer.zip -Algorithm SHA256` |
@@ -23,8 +26,15 @@ Orbit 要在电脑上安装。安装程序把插件复制到你选的仓库里�
 
 1. 把安装包完整解压到仓库以外的新文件夹，里面的文件放在一起不要动。其中的插件压缩包不用解压，安装程序会先核对它，再复制文件。
 2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`，Linux 上在解压出来的文件夹里打开终端，运行 `bash ./install.sh`。
-3. 核对窗口里显示的仓库完整路径。Obsidian 只有一个仓库时，在 `Install into this vault? [Y/n]` 后按回车确认，输入 `n` 则停止。有几个仓库时，在 `Number of the vault to install into` 后输入 `Orbit Test` 的编号，普通仓库随后不会再问一次。如果安装程序要你退出 Obsidian，退出后按回车，输入 `q` 则停止。如果它认出这是团队的仓库，会询问 `Install anyway? [y/N]`，[只有维护者才应该同意](update.zh-CN.md#从旧版多插件迁移)。
+3. 核对窗口里显示的仓库完整路径，再回答安装程序的问题，回答方法见下表。
 4. 出现 `Installed Orbit in Obsidian` 以后，重新打开测试仓库。Obsidian 询问时允许使用第三方插件，再到“设置 → 第三方插件”里确认 Orbit in Obsidian 已经启用。
+
+| 安装程序显示 | 怎样回答 |
+| --- | --- |
+| `Install into this vault? [Y/n]`，Obsidian 只有一个仓库时出现 | 按回车安装，输入 `n` 则停止 |
+| `Number of the vault to install into`，有几个仓库时出现 | 输入 `Orbit Test` 的编号。普通仓库随后不会再问一次 |
+| 要求退出 Obsidian | 退出后按回车，输入 `q` 则停止 |
+| `Install anyway? [y/N]`，认出这是团队的仓库时出现 | [只有维护者才应该同意](update.zh-CN.md#从旧版多插件迁移) |
 
 如果 Gatekeeper 或 SmartScreen 拦住了启动文件，不要关掉系统防护。再核对一次下载来源和校验值，然后按[手动安装](#手动安装)把插件复制进去。
 
@@ -43,26 +53,6 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 路径没有问题，就去掉 `--dry-run` 或 `-DryRun` 再运行一次。
 
 `--offline` 或 `-Offline` 指定另一个存放发布文件的文件夹。`--yes` 或 `-Yes` 关闭所有询问；这时如果 Obsidian 有几个仓库，必须用 `--vault` 或 `-Vault` 写明装进哪一个。这些参数都不会跳过[对早期插件和团队仓库的检查](update.zh-CN.md#从旧版多插件迁移)。
-
-## 手动安装
-
-1. 用[环境要求](#环境要求)里的命令核对插件压缩包，文件名换成它自己的，再和 `SHA256SUMS` 里它自己的那一行比较。[自己构建](#从源码构建)的文件不用核对。
-2. 在测试仓库里打开“设置 → 第三方插件”，点“已安装插件”旁边的文件夹图标，就会打开 `.obsidian/plugins/`，然后退出 Obsidian。如果要自己找这个文件夹，先显示隐藏文件：访达里按 `Cmd+Shift+.`，文件资源管理器里选“查看 → 显示 → 隐藏的项目”，Linux 上按 `Ctrl+H`。
-3. 解压插件压缩包，把里面的 `orbit` 文件夹复制到 `.obsidian/plugins/`。最后 `main.js`、`manifest.json` 和 `styles.css` 要直接放在 `.obsidian/plugins/orbit/` 里，中间不能多一层文件夹。
-4. 重新打开仓库，允许使用第三方插件，刷新“已安装插件”，启用 Orbit in Obsidian。
-
-## 从源码构建
-
-需要 Git 和 Node.js `22.19.0` 或更新版本。构建得到的三个文件和发布包里的相同。
-
-```sh
-git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
-cd Orbit-in-Obsidian
-npm ci --ignore-scripts
-npm run build
-```
-
-文件生成在 `Obsidian/orbit/dist/`。在测试仓库里新建文件夹 `.obsidian/plugins/orbit/`，把它们复制进去，再做[手动安装](#手动安装)的最后一步。想修改代码，请先读[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 ## 首次启动
 
@@ -99,6 +89,26 @@ npm run build
 ### 启用插件
 
 在设备上打开仓库，在“设置 → 第三方插件”里允许使用第三方插件，刷新列表，启用 Orbit in Obsidian。
+
+## 手动安装
+
+1. 用[核对下载的文件](#核对下载的文件)里的命令核对插件压缩包，文件名换成它自己的，再和 `SHA256SUMS` 里它自己的那一行比较。[自己构建](#从源码构建)的文件不用核对。
+2. 在测试仓库里打开“设置 → 第三方插件”，点“已安装插件”旁边的文件夹图标，就会打开 `.obsidian/plugins/`，然后退出 Obsidian。如果要自己找这个文件夹，先显示隐藏文件：访达里按 `Cmd+Shift+.`，文件资源管理器里选“查看 → 显示 → 隐藏的项目”，Linux 上按 `Ctrl+H`。
+3. 解压插件压缩包，把里面的 `orbit` 文件夹复制到 `.obsidian/plugins/`。最后 `main.js`、`manifest.json` 和 `styles.css` 要直接放在 `.obsidian/plugins/orbit/` 里，中间不能多一层文件夹。
+4. 重新打开仓库，允许使用第三方插件，刷新“已安装插件”，启用 Orbit in Obsidian。随后会看到什么，见[首次启动](#首次启动)。
+
+## 从源码构建
+
+需要 Git 和 Node.js `22.19.0` 或更新版本。构建得到的三个文件和发布包里的相同。
+
+```sh
+git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+cd Orbit-in-Obsidian
+npm ci --ignore-scripts
+npm run build
+```
+
+文件生成在 `Obsidian/orbit/dist/`。在测试仓库里新建文件夹 `.obsidian/plugins/orbit/`，把它们复制进去，再做[手动安装](#手动安装)的最后一步。想修改代码，请先读[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 ## 装好以后
 
