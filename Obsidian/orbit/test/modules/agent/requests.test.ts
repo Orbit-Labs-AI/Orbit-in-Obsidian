@@ -14,7 +14,7 @@ import { Starts } from "../../../src/modules/agent/starts.ts";
 import { Bench, TASK } from "./bench.ts";
 
 setFlagsFromString("--expose-gc");
-const collect = runInNewContext("gc") as () => void;
+const collect = runInNewContext("gc") as NodeJS.GCFunction;
 
 const code = (wanted: string) => (error: unknown): boolean => error instanceof Refusal && error.code === wanted;
 const never = (): Promise<never> => new Promise(() => undefined);
@@ -536,35 +536,46 @@ test("the 15-minute limit holds across sleep and clock jumps, while an already a
   }
 });
 
-test("previews and refusals retain no questions, and saved questions are released when the run begins", { tags: ["agent.request", "agent.stop"] }, async () => {
+test("previews and refusals retain no questions, and saved questions are released when the run begins", { tags: ["agent.request", "agent.stop"] }, async t => {
   const bench = await new Bench().open(), { terms } = bench.program;
-  let asked: WeakRef<object>[] = [];
+  const asked: WeakRef<object>[] = [];
   bench.program.terms = async (request, signal) => { asked.push(new WeakRef(request.ask)); return terms(request, signal); };
-  const kept = async (): Promise<number> => {
+
+  // The test's own request variables must leave scope before V8 can collect the questions.
+  const released = async (stage: string, exercise: () => Promise<void>) => {
+    asked.length = 0;
+    await exercise();
+    assert.ok(asked.length, stage + " reached the driver");
     await bench.pass();
-    await new Promise(done => setImmediate(done));
-    collect();
-    return asked.filter(one => one.deref()).length;
+    await t.waitFor(async () => {
+      await collect({ type: "major", execution: "async" });
+      assert.equal(asked.filter(one => one.deref()).length, 0, stage);
+    }, { timeout: 3_000 });
   };
-  for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `preview-${i}` }));
-  assert.equal(await kept(), 0, "previewed");
-  for (let i = 0; i < 20; i++) {
-    const refused = bench.request({ key: `refused-${i}` });
-    assert.equal(await bench.soon(bench.port().create(refused, await bench.sealed(refused) + "x")), "plan-changed");
-  }
-  assert.equal(await kept(), 0, "refused");
-  asked = [];
-  for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `sent-${i}` }));
-  assert.equal(bench.program.runs.splice(0).length, 10);
-  assert.equal(await kept(), 0, "begun");
-  const stopped = bench.request({ key: "stopped" });
-  await bench.sealed(stopped);
-  await bench.soon(bench.port().stop(stopped.ask.request));
-  assert.equal(await kept(), 0, "stopped");
-  await bench.sealed(bench.request({ key: "last" }));
-  assert.equal(await kept(), 0, "open");
-  await bench.device.close();
-  assert.equal(await kept(), 0, "closed");
+
+  await released("previewed", async () => {
+    for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `preview-${i}` }));
+  });
+  await released("refused", async () => {
+    for (let i = 0; i < 20; i++) {
+      const refused = bench.request({ key: `refused-${i}` });
+      assert.equal(await bench.soon(bench.port().create(refused, await bench.sealed(refused) + "x")), "plan-changed");
+    }
+  });
+  await released("begun", async () => {
+    for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `sent-${i}` }));
+    assert.equal(bench.program.runs.splice(0).length, 10);
+  });
+  await released("stopped", async () => {
+    const stopped = bench.request({ key: "stopped" });
+    await bench.sealed(stopped);
+    await bench.soon(bench.port().stop(stopped.ask.request));
+  });
+  await released("open", async () => { await bench.sealed(bench.request({ key: "last" })); });
+  await released("closed", async () => {
+    await bench.sealed(bench.request({ key: "closing" }));
+    await bench.device.close();
+  });
 });
 
 test("a program that has ended can't write any more, however soon it tries", { tags: ["agent.progress"] }, async () => {
