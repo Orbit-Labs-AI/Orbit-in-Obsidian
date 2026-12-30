@@ -1125,8 +1125,7 @@
   }
 
   .orbit-picker-list-foot,
-  .orbit-date-field-slip-foot,
-  .orbit-confirm-foot {
+  .orbit-date-field-slip-foot {
     display: flex;
     justify-content: flex-end;
   }

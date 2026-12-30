@@ -81,6 +81,10 @@
     flex: none;
   }
 
+  .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+    margin-inline-end: 0;
+  }
+
   .orbit-split-height {
     position: absolute;
     width: 1px;

@@ -23,7 +23,7 @@ test("a question in both languages is asked, and its button is the act", () => {
   const asked = ask();
   assert.deepEqual([asked.open, asked.broken, asked.errors], [true, false, []]);
   assert.deepEqual(asked.shown.slice(0, 2), ["Delete these 3 comments for good?", "Comments do not go to the trash."]);
-  assert.ok(asked.shown.at(-1)?.includes("Delete 3 comments"), asked.shown.join(" | "));
+  assert.ok(asked.shown[2]?.includes("Delete 3 comments"), asked.shown.join(" | "));
 });
 
 test("a question that is blank in either language is not asked: it is reported where it was written", () => {
