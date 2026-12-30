@@ -116,21 +116,21 @@ export class Asking {
     this.#send({ type: "response.reasoning_summary_text.delta", item_id: this.#openBlock.id, output_index: this.#openBlock.index, summary_index: 0, delta: text });
   }
 
-  call(operation: string, input: Readonly<Record<string, unknown>>): void {
+  call(operation: string, input: Readonly<Record<string, unknown>>, tool = "invoke"): void {
     this.#length += 1;
-    if (this.provider === "google") return this.#part({ functionCall: { name: "invoke", args: { operation, input } } });
+    if (this.provider === "google") return this.#part({ functionCall: { name: tool, args: { operation, input } } });
     this.#ensureStarted();
     this.#closeBlock();
     const index = this.#blockIndex++, args = JSON.stringify({ operation, input });
     if (this.provider === "anthropic") {
-      this.#event("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: `toolu_${index}`, name: "invoke", input: {} } });
+      this.#event("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: `toolu_${index}`, name: tool, input: {} } });
       this.#event("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: args } });
       return this.#event("content_block_stop", { type: "content_block_stop", index });
     }
     const id = `fc_${index}`, callId = `call_${index}`;
-    this.#send({ type: "response.output_item.added", output_index: index, item: { id, call_id: callId, type: "function_call", name: "invoke", arguments: "" } });
+    this.#send({ type: "response.output_item.added", output_index: index, item: { id, call_id: callId, type: "function_call", name: tool, arguments: "" } });
     this.#send({ type: "response.function_call_arguments.delta", item_id: id, output_index: index, delta: args });
-    this.#send({ type: "response.output_item.done", output_index: index, item: { id, call_id: callId, type: "function_call", name: "invoke", arguments: args } });
+    this.#send({ type: "response.output_item.done", output_index: index, item: { id, call_id: callId, type: "function_call", name: tool, arguments: args } });
   }
 
   end(counted: Counted | null = {}, why = "STOP"): void {
