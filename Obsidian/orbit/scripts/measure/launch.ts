@@ -141,7 +141,7 @@ export async function measure(root: string, build: Packages, plan: Plan) {
   const queued: { fixture: Awaited<ReturnType<typeof profile>>; row: Row }[] = [];
   const verify = plan.mode === "verify", exercising = plan.mode === "exercise" || verify;
   const board = plan.mode === "board", counting = board || plan.mode === "closed";
-  const isolated = <T>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
+  const isolated = <T extends object>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
   let corpus: string | undefined;
   let trial: { round: number; variant: Variant; phase: string } | undefined;
   const rejected = await untilBusy(async () => {
