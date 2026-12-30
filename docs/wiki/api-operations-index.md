@@ -37,7 +37,7 @@ Internal device writes marked `silent` are unavailable to external callers. A re
 
 ## MCP on this computer
 
-In Orbit settings, open **Agents**, then **Other programs**. A connected client uses `http://127.0.0.1:<port>/mcp` with a Bearer token. Orbit keeps its credential in Obsidian Secret Storage. The client needs the token too. Keep the setup command out of notes, screenshots, shared files and shell history.
+In Orbit settings, open **Agents**, expand **Advanced settings**, then open **Other programs**. A connected client uses `http://127.0.0.1:<port>/mcp` with a Bearer token. Orbit keeps its credential in Obsidian Secret Storage. The client needs the token too. Keep the setup command out of notes, screenshots, shared files and shell history.
 
 Orbit listens only on loopback, using the first program's saved port or a port assigned by the system. It accepts JSON-RPC 2.0 requests up to 1 MiB through `POST /mcp`, checks the Host header, rejects an Origin header and compares token hashes in constant time. Revoking a token cancels its in-flight requests. The listener closes when no program or temporary session needs it.
 

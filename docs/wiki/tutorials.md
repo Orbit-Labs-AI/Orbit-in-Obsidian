@@ -51,7 +51,7 @@ For filters and saved views, see [Arrange the board](../guide/board.md). For the
 Use only text you are willing to send to the provider. These steps use an API key. On a computer you can instead add your own model server by address or [connect a Pi subscription](../guide/models.md). Subscription use is separate from the estimated monthly limit.
 
 1. Run **Find in settings**, open **Agents** and look under **Model and accounts**. Press **Connect an account**, choose a **Provider**, enter your **API key**, then press **Connect**. Never enter a subscription login or token in the key field. Orbit generates an account name that you can change later with **Rename**.
-2. Orbit stores the key in Obsidian Secret Storage and checks it with the provider. If refused, verify or replace it, then press **Check again**. This check is separate from agreeing to send note content.
+2. Orbit stores the key in Obsidian Secret Storage and checks it with the provider. If a check does not finish, **Check again** on the account row retries the stored key; it does not check a replacement key. To replace a rejected key, choose **Enter another key**, enter the new **API key**, then press **Save and check**. This check is separate from agreeing to send note content.
 3. Press **Choose a model**, pick a model and press the button showing its name. Before a choice, that button reads **Use this model**. The summary tells you whether agents can answer.
 4. Under **Answers and spending**, set **Monthly cost limit (estimated)**. The default is 20 US dollars per device; 0 removes the limit. Orbit can count an interrupted request or one with incomplete usage data at its highest estimate. The provider's bill may differ.
 
@@ -217,7 +217,7 @@ Use an MCP client you trust on the same computer. It can read permitted content 
 </p>
 <!-- markdownlint-enable MD033 -->
 
-1. Run **Find in settings** and open **Agents**, then **Other programs**. Choose **Connect a program**. Select **Claude Code**, **Codex** or **Pi**, or choose **Other program** and enter its name. Press **Connect**.
+1. Run **Find in settings**, open **Agents**, expand **Advanced settings**, then open **Other programs**. Choose **Connect a program**. Select **Claude Code**, **Codex** or **Pi**, or choose **Other program** and enter its name. Press **Connect**.
 2. For a preset, use **Copy** if a setup command is available. Check it against your client's version and run it privately, without saving it in shell history. Codex needs `ORBIT_MCP_TOKEN` in its environment. For **Other program**, configure the supplied local URL and authorization header in the client. Keep credentials out of the vault, screenshots and shared files.
 3. If you close the dialog too soon, choose **How to connect**, then **Show connection command**. For clients that do not read MCP instructions, choose **Save** beside **Instructions for outside agents** to save `orbit.md` where the client reads skills.
 4. Ask the agent to list active modules and create one disposable task. Check that **Waiting for first call** changes to a recent time and that the task appears on the board. Open the completed change, choose **Take back this change** if offered and verify the task is gone.

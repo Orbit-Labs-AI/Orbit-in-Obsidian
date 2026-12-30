@@ -89,7 +89,7 @@ Choose a module name to read how it works. Its identifier opens the generated [r
 
 | Module | What it does | Reference |
 | --- | --- | --- |
-| [Comments](05-collaboration-comments-messages.md#comments-comment) | Keeps threads on a note, block, passage or several notes without changing the note text. | [`comment`](../reference/comment.md) |
+| [Comments](05-collaboration-comments-messages.md#comments-comment) | Keeps threads on a note, block, or several passages of one note without changing the note text. | [`comment`](../reference/comment.md) |
 | [Anchors](05-collaboration-comments-messages.md#anchors-anchor) | Tries to find a passage after edits and asks for help if several matches fit. | [`anchor`](../reference/anchor.md) |
 | [Mention](05-collaboration-comments-messages.md#mention-mention) | Selects a person, agent, note, block, item or tool with `@`. Sending a request is a separate step. | [`mention`](../reference/mention.md) |
 | [Message board](05-collaboration-comments-messages.md#message-board-message) | Keeps shared topics and addressed messages between people and agents, showing each reader what concerns them. | [`message`](../reference/message.md) |

@@ -89,7 +89,7 @@ Orbit 让你在 Obsidian 仓库里管理任务、评论和审阅，也可以请�
 
 | 模块 | 作用 | 参考 |
 | --- | --- | --- |
-| [评论](05-collaboration-comments-messages.zh-CN.md#评论comment) | 在笔记、内容块、原文片段或多篇笔记上保留讨论串，不改动正文。 | [`comment`](../reference/comment.zh-CN.md) |
+| [评论](05-collaboration-comments-messages.zh-CN.md#评论comment) | 在笔记、内容块或同一篇笔记的多处原文上保留讨论串，不改动正文。 | [`comment`](../reference/comment.zh-CN.md) |
 | [锚点](05-collaboration-comments-messages.zh-CN.md#锚点anchor) | 改稿后尝试找回原文，遇到多处匹配时请人确认。 | [`anchor`](../reference/anchor.zh-CN.md) |
 | [提及](05-collaboration-comments-messages.zh-CN.md#提及mention) | 用 `@` 选择人、Agent、笔记、块、条目或工具。发出请求还需另行操作。 | [`mention`](../reference/mention.zh-CN.md) |
 | [消息板](05-collaboration-comments-messages.zh-CN.md#消息板message) | 保存人与 Agent 之间的共享话题和消息，每人看到与自己相关的部分。 | [`message`](../reference/message.zh-CN.md) |
