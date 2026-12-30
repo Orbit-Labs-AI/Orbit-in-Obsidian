@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listWaiting } from "../../../src/contracts/inbox.ts";
 import { assignTask, createTask, deleteTask, finishTask, getTask, listTasks, nameOfAssignee, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import type { Of } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { Device as Team, helper, only, people, taskModules, two } from "./fixture.ts";
+import { Device as Team, helper, only, people, proofSeat, taskModules, two } from "./fixture.ts";
 
 for (const [mac, phone] of [["me", "me"], ["local:mac", "local:phone"], ["gh-bob", "gh-alice"]] as const)
   test(`the solo owner on ${phone} manages tasks created on ${mac}, without meeting another person`, async () => {
@@ -33,6 +35,38 @@ for (const [mac, phone] of [["me", "me"], ["local:mac", "local:phone"], ["gh-bob
     await author.close();
     await reader.close();
   });
+
+test("a subtask inherits the parent’s assignees and editors when a device card is still being read", { tags: ["task.create", "task.split"] }, async t => {
+  const world = new World(7), assignees = [{ to: "person", person: "gh-bob" }] as const, editors = ["gh-cia"];
+  let loading = false, arriving = Promise.resolve();
+  const proof = proofStandIn(() => loading ? { state: "unknown", why: "loading" } : "proven");
+  const device = new Team(world, [...taskModules, proofSeat("gh-ada", proof, undefined, () => arriving)], "gh-ada");
+  t.after(() => device.close());
+  const orbit = await device.open();
+  await world.finish(orbit.part("task").start());
+  const make = (input: Of<typeof createTask.input>) => orbit.me.call(createTask, input, { press: orbit.press() });
+  const parent = (await world.finish(make({ title: "Parent", assignees, editors }))).out.tasks[0]!;
+  const split = () => orbit.me.call(splitTask, { task: parent, into: [{ title: "Part" }] });
+  const child = () => make({ title: "Child", parent });
+  loading = true;
+  await assert.rejects(world.finish(child()), only("changed"));
+  await assert.rejects(world.finish(split()), only("changed"));
+  assert.equal([...orbit.me.all(tasks)].length, 1);
+  await world.finish(make({ title: "Own people", parent, assignees: [], editors: [] }));
+  loading = false;
+  const arrival = Promise.withResolvers<void>();
+  arriving = arrival.promise;
+  void orbit.part("identity").stop();
+  await world.run(world.now + 100);
+  const pending = Promise.all([child(), split()]);
+  await world.run(world.now + 100);
+  assert.equal([...orbit.me.all(tasks)].length, 2);
+  arrival.resolve();
+  for (const { out } of await world.finish(pending)) {
+    const row = orbit.me.get(tasks, out.tasks[0]!)!;
+    assert.deepEqual([row.assignees, row.editors], [assignees, editors]);
+  }
+});
 
 test("a team split does not reassign the former device's me to its new writer", async () => {
   const { all, meet } = await people("me", "me");
