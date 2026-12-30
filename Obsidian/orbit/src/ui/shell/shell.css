@@ -20,6 +20,23 @@
     pointer-events: none;
   }
 
+  .orbit-way-progress {
+    position: fixed;
+    z-index: var(--layer-popover);
+    inset: auto 12px 10%;
+    block-size: auto;
+    pointer-events: none;
+  }
+
+  .orbit-way-progress .orbit-loading-state:not([data-stage="grace"]) {
+    inline-size: fit-content;
+    margin-inline: auto;
+    background: var(--background-primary);
+    border-radius: var(--orbit-round);
+    box-shadow: var(--shadow-s);
+    padding: 8px 12px;
+  }
+
   .orbit-selection-action {
     position: fixed;
     z-index: var(--layer-popover);

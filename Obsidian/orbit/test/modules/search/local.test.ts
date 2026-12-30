@@ -173,7 +173,15 @@ async function firstSearch(t: TestContext, local: ReturnType<typeof fixture>["lo
   await settle();
   const field = doc.querySelector<HTMLInputElement>(".orbit-page-find input");
   ok(field);
+  const checkScope = async (label: string) => {
+    await click(label);
+    match(doc.querySelector(".orbit-popover")?.textContent ?? "", /DOCX.*50 MB/);
+    dom.pressKey("Escape");
+    await settle();
+    ok(!doc.querySelector(".orbit-popover"));
+  };
   ok(!button(localSearch.name.en));
+  await checkScope("What can I find in attachments?");
   field.value = "whale";
   field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
   await settle();
@@ -181,12 +189,13 @@ async function firstSearch(t: TestContext, local: ReturnType<typeof fixture>["lo
     equal(doc.querySelector<HTMLInputElement>(".orbit-page-find input")?.value, "whale");
     match(doc.querySelector(".orbit-search .orbit-list-line")?.textContent ?? "", /Note/);
   };
+  await checkScope("Searched 1 note");
   wordsStillWork();
   deepEqual(opened, [searchView.id]);
   return { s, dom, doc, opened, button, click, wordsStillWork };
 }
 
-test("search opens local setup only on request, keeps the words on cancellation and installs once after agreement", tags, async t => {
+test("attachment scope stays available before and after typing; local setup keeps the query on cancel and installs once after agreement", tags, async t => {
   const { local, state } = fixture();
   const { s, dom, doc, opened, button, click, wordsStillWork } = await firstSearch(t, local);
   deepEqual(state.requests, []);
@@ -196,6 +205,7 @@ test("search opens local setup only on request, keeps the words on cancellation 
   match(doc.body.textContent ?? "", /Apache 2\.0/);
   await click("Cancel");
   wordsStillWork();
+  ok(button("Searched 1 note"));
   await click(localSearch.name.en);
   state.license = "unknown";
   await click("Check size on Hugging Face");

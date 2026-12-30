@@ -218,6 +218,13 @@ export const PAGES: readonly Page[] = [
           "module": "diagram",
           "scope": "person"
         }),
+      {
+        "id": "templates",
+        "level": "advanced",
+        "module": "template",
+        "scope": "team",
+        "name": { zh: "模板", en: "Templates" }
+      },
       advanced("export", { zh: "导出", en: "Export" },
         words("为导出为 PDF 添加自定义 CSS，不影响编辑器内的显示。", "Add custom CSS applied only when exporting to PDF, leaving the editor unchanged."), {
           "module": "export",
@@ -230,6 +237,7 @@ export const PAGES: readonly Page[] = [
       topic(["card."], "链接卡片外观", "link card appearance"),
       topic(["cite."], "文献引用", "citations"),
       diagrams,
+      topic(["template.for-folders"], "文件夹的默认模板", "default templates for folders"),
       topic(["export."], "PDF 的 CSS", "CSS for PDFs")
     ],
     "lead": words("配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。", "Configure margin comments, link card appearance and caching, diagram styling and scaling, and PDF export options. Display settings never alter note content.")
@@ -274,7 +282,7 @@ export const PAGES: readonly Page[] = [
     "name": { zh: "维护", en: "Maintenance" },
     "what": [
       topic(["property.maintenance"], "整理笔记属性", "tidying note properties"),
-      topic(["system.", "store."], "Orbit 版本、记录、存储与本机诊断", "Orbit's version, records, storage and device diagnostics"),
+      topic(["system.", "store.", "guard.kept-files"], "Orbit 版本、记录、存储、本机文件副本与诊断", "Orbit's version, records, storage, local file copies and diagnostics"),
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : []),
       topic(["forge.maintenance"], "GitHub 本机副本", "GitHub device copies")
     ],
@@ -282,6 +290,7 @@ export const PAGES: readonly Page[] = [
       "system.state",
       "system.build",
       "store.state",
+      "guard.kept-files",
       "property.maintenance",
       "forge.maintenance"
     ],

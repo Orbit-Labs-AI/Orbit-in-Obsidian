@@ -19,6 +19,7 @@ const {
 const { contract, give, implement, Orbit, operation, Refusal, shape } = await import("../../src/kernel/index.ts");
 const { deviceWords } = await import("../../src/ui/unsent.ts");
 const { offerEditorServices } = await import("../../src/ui/editor-fields.ts");
+const { registeredTriggers } = await import("../../src/ui/rich-field/triggers.ts");
 const { Device, World } = await import("../kit/world/world.ts");
 const { createFakeLife } = await import("../modules/editor/fake-host.ts");
 
@@ -277,6 +278,8 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
   assert.equal(status0.out.mode, "plain", "stubbed Obsidian without internal embed reports plain fallback mode");
   assert.ok(status0.out.triggers.includes("outside.at"), "contributed trigger is registered");
   const suggestions = registered[0] as import("../../src/ui/rich-field/triggers.ts").Triggers;
+  const former = [...registeredTriggers(app)][0]!;
+  assert.ok(former);
   const trigger = [...suggestions.all].find(item => item.id === "outside.at")!;
   for (let i = 0; i < 2; i++) {
     trigger.onPicks!({ where: "note", note: "N.md", pane: "n", picks: [], why: "picked", refresh() {} });
@@ -293,6 +296,8 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
 
   await device.close();
   assert.equal(registered.length, 0, "Triggers EditorSuggest is unregistered on Orbit.close()");
+  suggestions.all.add(former);
+  assert.equal([...registeredTriggers(app)].length, 0, "late entries cannot reach the disposed fallback");
   assert.equal(listening.size, 0, "nothing listens to the vault after Orbit.close()");
   assert.throws(() => gotFields!(createFakeLife()), Refusal, "fields service refuses after close");
   assert.equal(device.disk.names().length, 0, "no synced files written");

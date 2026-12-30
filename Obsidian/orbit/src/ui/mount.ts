@@ -17,13 +17,10 @@ const windowOf = (node: Node): Win => {
   return win as Win;
 };
 
-/**
- * The element that carries a tree. The browser calls adoptedCallback in the moment in which it comes into another window,
- * so nobody has to ask. A tag cannot be taken back, so the class knows nothing and a newer build goes on using it.
- */
+/** Only a host without a disposable migration hook needs a permanently registered constructor. */
 function rootElement(place: Element): HTMLElement {
   const view = place.ownerDocument, win = windowOf(place);
-  if (!win.customElements.get(TAG)) win.customElements.define(TAG, class extends win.HTMLElement {
+  if (typeof win.HTMLElement.prototype.onWindowMigrated !== "function" && !win.customElements.get(TAG)) win.customElements.define(TAG, class extends win.HTMLElement {
     adoptedCallback() {
       const now = this.ownerDocument?.defaultView;
       if (now) this.dispatchEvent(new now.Event(MOVED));
@@ -90,13 +87,15 @@ export function mount(...args: unknown[]): Mounted {
   watchInput(host, win.peek());
   let stopSight = watchSight(host, win.peek());
   life.own(() => { stopSight(); render(null, element); element.remove(); });
-  life.on(element, MOVED as "change", () => {
-    const next = windowOf(element);
+  const moved = (next: Win) => {
+    if (life.ended || next === win.peek()) return;
     win.value = next;
     watchInput(host, next);
     stopSight();
     stopSight = watchSight(host, next);
-  });
+  };
+  if (typeof element.onWindowMigrated === "function") life.own(element.onWindowMigrated(next => moved(next as Win)));
+  else life.on(element, MOVED as "change", () => moved(windowOf(element)));
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);
