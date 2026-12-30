@@ -28,7 +28,7 @@ The board shows the same tasks in several ways. **Today** answers what to do now
 
 ## Change a task
 
-State and day can be changed in the row itself: press the word. For everything else press the title, which opens the task. **Add** brings what a task doesn't show yet, such as a priority, a tag, a start date or an estimate in working days. Rarer steps, **Archive** and **Delete** among them, are under **All actions**.
+State and day can be changed in the row itself: press the word. For everything else press the title, which opens the task. **Add** brings what a task doesn't show yet, such as a priority, a tag, a start date or an estimate in working days. Rarer steps, **Archive** and **Delete** among them, are under **More**.
 
 After a step a message offers **Undo** for a moment.
 

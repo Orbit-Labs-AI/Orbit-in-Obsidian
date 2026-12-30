@@ -265,7 +265,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
   context.defer(stopModelReads);
   const setUp = (): void => { context.emit(settingUp, null, stay); };
-  const { going, strip, lines, line, recipientLines, underLine, scope, end } = stripOf({
+  const { going, strip, lines, wishLine, line, recipientLines, underLine, scope, end } = stripOf({
     host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp,
     async askOnSave({ item, run }, event) {
       const asker = boxAsker, press = ui.pressed(event);
@@ -354,7 +354,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     now: () => context.now(),
     asker: () => boxAsker,
     fileOf,
-    lines: (going, change, label) => lines(going, change, label ? { label } : undefined),
+    wishLine,
     look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
   });
   context.defer(ui.host.language.subscribe(() => waiting.again()));

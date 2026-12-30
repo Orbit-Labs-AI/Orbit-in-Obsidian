@@ -4,8 +4,8 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
-  type Child, type Line, type Live, type Words,
+  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, Native, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  type Child, type Line, type Live, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
 import { replyIn } from "../window/sending.ts";
@@ -48,6 +48,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
   const { about, privacy, choose } = around;
 
   let active: { readonly id: ThreadKey; readonly row: ReturnType<typeof state<Thread>>; readonly entries: ThreadEntries } | null = null;
+  let drawnEntries: readonly ThreadEntry[] = [], openedMenu: { readonly open: boolean } | null = null;
   const clear = () => { active?.entries.end(); active = null; };
   /** What the button of the box says. While somebody writes in it nothing is changed there, or his place in the words would be lost. */
   let reopens = false, boxOf: ThreadKey | null = null;
@@ -133,6 +134,59 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     }
     if (again) others.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
     if (canDeleteThread) others.push({ id: "delete-thread", icon: "trash-2", label: words.deleteThread, section: "danger", onPress: () => removal.remove("thread", row) });
+    const backWords = backLabel();
+    if (backWords && onBack) others.unshift({ id: "back", icon: "messages-square", label: backWords, onPress: onBack });
+    const builtEntries = entriesController.build(row, visibleComments, view.deleted, {
+      quotes: passages.quotes.value,
+      jump: passages.jump,
+      restoreComment: commentRow => removal.restore("comment", commentRow),
+    });
+    drawnEntries = builtEntries;
+    const hold = h(Native, {
+      key: "comment-hold",
+      mount: (element: HTMLElement, own: import("../../../ui/index.ts").Life) => {
+        const parent = element.parentElement, win = element.ownerDocument.defaultView;
+        if (!parent || !win) return;
+        element.hidden = true;
+        parent.classList.add("orbit-comment-drawer");
+        own.own(() => parent.classList.remove("orbit-comment-drawer"));
+        const openEntry = (entryEl: HTMLElement, event: Event, spot?: { x: number; y: number }) => {
+          if (openedMenu?.open) return;
+          const actions = drawnEntries.find(one => one.id === entryEl.dataset.entry)?.actions ?? [];
+          if (!actions.length) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const lines: Line[] = actions.map(a => ({
+            id: a.id, icon: a.icon, label: a.label, onPress: a.onPress,
+            ...(a.blocked && { blocked: a.blocked }),
+            section: a.section ?? (a.danger ? "danger" as const : "other" as const),
+          }));
+          openedMenu = menu(lines, { label: words.moreActions })({ at: entryEl, ground: env.ground, life: own, event, ...(spot && { spot }) }) ?? null;
+        };
+        const entryAt = (target: EventTarget | null) => (target as Element | null)?.closest<HTMLElement>("[data-entry]") ?? null;
+        own.on(parent, "contextmenu", event => {
+          const entryEl = entryAt(event.target);
+          if (!entryEl || (event.target as Element | null)?.closest("button, a, input, textarea")) return;
+          const mouse = event as MouseEvent;
+          openEntry(entryEl, event, typeof mouse.clientX === "number" ? { x: mouse.clientX, y: mouse.clientY } : undefined);
+        }, { capture: true });
+        own.on(parent, "keydown", event => {
+          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+          const entryEl = entryAt(event.target);
+          if (entryEl) openEntry(entryEl, event);
+        });
+        own.on(parent, "pointerdown", event => {
+          if (event.pointerType !== "touch") return;
+          const target = event.target as Element | null, entryEl = entryAt(target);
+          if (!entryEl || target?.closest("button, a, input, textarea, [contenteditable='true']")) return;
+          const sub = own.child(), { clientX, clientY } = event;
+          sub.after(500, () => { sub.end(); openEntry(entryEl, event, { x: clientX, y: clientY }); });
+          sub.on(win, "pointermove", next => { if (next.pointerId === event.pointerId && Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) > 8) sub.end(); });
+          sub.on(win, "blur", () => sub.end());
+          for (const type of ["pointerup", "pointercancel", "contextmenu"] as const) sub.on(win, type, () => sub.end(), { capture: true });
+        });
+      },
+    });
     const footer: Child = (changeStanding || others.length > 0) && h(ActionRow, { key: "about", label: words.doable,
       ...(others.length > 0 && { end: h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions, onPress: menu(others, { label: words.moreActions }) }) }) },
       changeStanding && h(UnfoldingAction, { key: "resolve", words: "shown", toward: "start", ...changeStanding }));
@@ -161,19 +215,15 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
       }),
       env.trouble(),
       canPoint && offer?.(thread),
+      hold,
       h(ThreadPart, {
         key: thread,
         label: env.name.value ? fill(words.thread, { name: env.name.value }) : words.bare,
         passages: pointed,
         ...(several && !pointed.some(one => one.lost || one.says) ? { passageSummary: fill(words.countPassages, { n: pointed.length }) } : {}),
-        entries: entriesController.build(row, visibleComments, view.deleted, {
-          quotes: passages.quotes.value,
-          jump: passages.jump,
-          restoreComment: commentRow => removal.restore("comment", commentRow),
-        }),
+        entries: builtEntries,
         place: thread,
         says: facts(env.place === "item" ? 0 : visibleComments.length, writable && resolved, writable && Boolean(row.$.private), !pointed.length && row.on.startsWith("file:"), stay.workspace.kind === "team" ? onDevice : words),
-        ...(back ? { aside: back } : {}),
         ...(at ? { at } : {}),
         ...(footer ? { footer } : {}),
         ...(readOnly() || !writable

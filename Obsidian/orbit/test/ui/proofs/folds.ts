@@ -53,10 +53,10 @@ export const folds: readonly Proof[] = [
     });
     await screen.click(await screen.at(".orbit-disclosure-word"));
     await screen.rest(40);
-    assert.deepEqual([await screen.run(() => document.querySelectorAll(".orbit-disclosure").length), (await seen(screen))[0]], [1, "Advanced, 2 changed: how often it looks"]);
+    assert.deepEqual([await screen.run(() => document.querySelectorAll(".orbit-disclosure").length), (await seen(screen))[0]], [1, "Advanced settings, 2 changed: how often it looks"]);
     await screen.click(await screen.at(".orbit-disclosure-body .orbit-button"));
     await screen.rest(40);
-    assert.deepEqual(await seen(screen), ["Advanced: how often it looks", "A sentence inside."]);
+    assert.deepEqual(await seen(screen), ["Advanced settings: how often it looks", "A sentence inside."]);
   } },
   { name: "seven tabs at 360 px keep the open one in sight and fold the rest behind More", async run({ screen }) {
     await screen.size(360, 640, true);

@@ -1,5 +1,5 @@
 import { noteMoments } from "../../../contracts/docmodel.ts";
-import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, type FileKey } from "../../../contracts/document.ts";
+import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, teamPrivateExportWords, type FileKey } from "../../../contracts/document.ts";
 import { copyMarkdown, getMarkdown } from "../../../contracts/export.ts";
 import { noteLinks } from "../../../contracts/lifecycle.ts";
 import { clipboard } from "../../../contracts/services.ts";
@@ -107,6 +107,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
       vault: host.getVaultName(), language: host.language(),
       breaks: host.getVaultConfig("strictLineBreaks") !== true,
       shared, sharedTarget, privatePath,
+      rootRefusalWords: (path: string) => teamPrivateExportWords(context.workspace, path, scopeOf(path), look.readPrivate()),
       follow: (target, from) => links.follow(target, from, () => true)?.path ?? null,
       async read(path) {
         try {
@@ -153,7 +154,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
   async function one(input: Of<typeof getMarkdown.input>, turn: Speaker, destination: "read" | "clipboard", picked?: Picked | null) {
     const { source, resolve } = await access(turn);
     const path = resolve(input.file);
-    if (!/\.md$/i.test(path) || !source.shared(path)) noNote();
+    if (!/\.md$/i.test(path) || !source.shared(path)) noNote(source.rootRefusalWords?.(path));
     const basename = path.split("/").at(-1)!.slice(0, -3);
     const at = input.at as Place | undefined;
     const select: MarkdownSource["select"] = picked ? text => {

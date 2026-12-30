@@ -106,7 +106,7 @@ const WORDS = {
   openItem: ["打开", "Open"],
   reschedule: ["改期…", "Reschedule…"],
   schedule: ["排期…", "Schedule…"],
-  itemActions: ["更多操作", "More actions"],
+  itemActions: ["更多", "More"],
   holiday: ["休", "Off"],
   workday: ["班", "Work"],
   holidaySpoken: ["节假日", "Holiday"],

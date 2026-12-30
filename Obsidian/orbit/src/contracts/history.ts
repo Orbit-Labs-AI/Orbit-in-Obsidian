@@ -232,7 +232,7 @@ export const historyModule = contract({
   operations: { getAuthors, getVersion, getVersions, keepLook, listVersions, openHistory, restoreVersion },
   points: [versionMarks],
   gives: [
-    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history" }),
+    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history", menuGroup: 1, menuOrder: 10 }),
     historyView,
     give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),

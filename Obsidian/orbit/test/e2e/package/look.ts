@@ -141,7 +141,7 @@ try {
   await wait(400);
   ok("description shows", (await dialog()).includes("40"));
   if (phone) {
-    await press("all actions", W("全部操作", "All actions"));
+    await press("all actions", W("更多", "More"));
     await wait(300);
   }
   await press("done", W("完成", "Done"));
@@ -221,7 +221,7 @@ try {
     await orbit.me.call(orbit.named("detail.open"), { item: out.tasks.find(one => one.title === title)?.key });
   }, title);
   ok("the task opens again", await until(() => !!document.querySelector(".orbit-dialog")));
-  await press("all actions", W("全部操作", "All actions"));
+  await press("all actions", W("更多", "More"));
   await press("delete", W("删除", "Delete"));
   ok("the task is gone", await comes(false));
   ok("trash notice with Undo", await until((words: string) => document.body.innerText.includes(words), W("已移到回收站", "Moved to the trash")));

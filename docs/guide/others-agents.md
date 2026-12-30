@@ -24,4 +24,4 @@ You can press **Withdraw** until a start is reported. Wait for a reply to the wi
 
 ## When it is refused
 
-If you see **Couldn’t answer**, read the reason below the comment or message. A request can be declined or expire before the agent starts. If the reason says that the colleague’s device has taken its requests for today, try again after local midnight on that device. If the device is unconfirmed, [check its identity](join.md#have-your-device-confirmed) before trusting it.
+If you see **Couldn’t answer**, read the reason below the comment or message. A request can be declined or expire before the agent starts. If the reason says that the colleague’s device has taken its requests for today, try again after local midnight on that device. If the device is unconfirmed, [check its identity](join.md#have-your-device-confirmed) before trusting it. A run that fails, is stopped or is refused on the colleague's device also ends with this reason, so you can ask again; an answer that already arrived still stands.

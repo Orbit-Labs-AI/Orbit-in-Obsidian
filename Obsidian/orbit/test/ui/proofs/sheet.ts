@@ -261,6 +261,7 @@ export const sheets: readonly Proof[] = [
     await screen.rest(90);
     await clear(".orbit-layer[data-kind=popover]", "picker sheet");
     await clear(".orbit-layer[data-kind=popover] .orbit-picker-list", "picker list", false);
+    assert.equal(await screen.run(() => { const [sheet, list] = [".orbit-layer[data-kind=popover]", ".orbit-picker-list"].map(one => document.querySelector(one)!.getBoundingClientRect()); return Math.round(sheet!.width - list!.width); }), 24, "the list is as wide as its sheet");
     await screen.key("Escape");
     await screen.rest(80);
 
