@@ -146,7 +146,7 @@ async function machine(world: World, person: string, initial: ReadonlyMap<string
 
 const baseFiles = () => {
   const files = new Map<string, string>();
-  for (const [path, bytes] of readStore("team-dev23").files as Map<string, Buffer>) files.set(path, bytes.toString("utf8"));
+  for (const [path, bytes] of readStore("team-dev23").files) files.set(path, bytes.toString("utf8"));
 
   const reviewId = "40000000-0000-4000-8000-000000000009";
   const waitingId = "40000000-0000-4000-8000-000000000010";
@@ -287,7 +287,7 @@ test("a team moves from dev.23 in one go", { tags: ["transfer.import-records"] }
       assert.equal(inReview?.status, "in-review", who + " in-review task");
       assert.equal(inReview?.askedBy, "gh-chenmo", who + " task author");
 
-      const root = orbit.me.get(comments, "comment:" + digest("50000000-0000-4000-8000-000000000001"));
+      const root = orbit.me.get(comments, `comment:${digest("50000000-0000-4000-8000-000000000001")}`);
       assert.equal(root?.said.text, "请确认这段正文位移后评论锚点仍能定位 📍", who + " comment words");
       assert.equal(root?.$.made.by?.person, "linwei", who + " comment author");
 
