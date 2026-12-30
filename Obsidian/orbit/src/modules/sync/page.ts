@@ -150,6 +150,11 @@ export const page: Draw = (screen, stay) => {
       const what = info.kind === "move" ? info.from ? fill(incomingKinds.move, { from: asWritten(info.from) }) : ["移入了文件", "moved the file"] as Words : incomingKinds[info.kind];
       return sentence(["{author} · {what} · 规则：{rule} · {when}", "{author} · {what} · rule: {rule} · {when}"], { author, what, rule, when: h(Time, { at: info.at }) }, "side");
     };
+    /** What a person decides here, before anything goes on. */
+    const yours = ({ files: all }: Held) => all.filter(row => turns[row.why] === "you" && !together(row.why));
+    const arrived = (rows: Rows) => rows.filter(row => row.why === "incoming-rights" && row.actions.length > 0);
+    /** One filled act: that of the only change that waits, or of the one that is being compared. */
+    const leads = ({ path }: HeldBack) => !waiting.value.length && (compared.value ? compared.value.path === path : held.value !== null && arrived(yours(held.value)).length === 1);
     const incomingRow = (row: HeldBack): Child => {
       const info = row.incoming, showing = compared.value?.path === row.path ? compared.value : null;
       const body: Child[] = [
@@ -157,7 +162,7 @@ export const page: Draw = (screen, stay) => {
         h(ActionRow, { label: asWritten(row.path) }, sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side")),
         h(ActionRow, { label: asWritten(row.path) },
           h(Button, { key: "compare", label: showing ? ["收起对比", "Hide comparison"] : ["对比", "Compare"], onPress: compare(row.path) }),
-          row.actions.map(action => h(Button, { key: action, label: incomingActionLabels[action], tone: action === "send" ? "main" : "quiet", onPress: choose(row, action) }))),
+          row.actions.map(action => h(Button, { key: action, label: incomingActionLabels[action], tone: action === "send" && leads(row) ? "main" : "quiet", onPress: choose(row, action) }))),
         showing && (showing.binary
           ? sentence(["二进制文件无法逐行对比。", "Binary files cannot be compared line by line."], {}, "side")
           : h(Diff, {
@@ -202,7 +207,7 @@ export const page: Draw = (screen, stay) => {
           : fill(["已处理 {n} 个文件，原版保留在本机。", "Changed {n} files. The originals are kept on this device."], { n: out.done });
         again();
       });
-      const of = (whose: "you" | "orbit" | "rule") => all.filter(row => turns[row.why] === whose && !together(row.why)), you = of("you");
+      const of = (whose: "orbit" | "rule") => all.filter(row => turns[row.why] === whose && !together(row.why)), you = yours({ total, files: all });
       const folds = (["orbit", "rule"] as const).flatMap(whose => {
         const rows = of(whose), says: Words = fill(folded[whose], { files: total > all.length ? fill(["{n} 多个文件", "More than {n} files"], { n: rows.length }) : files(rows.length) });
         return rows.length ? [{ id: whose, says, draw: () => [rowsOf(says, whose, rows), pages(total, all.length)] }] : [];
@@ -240,8 +245,10 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !status.apart && !waiting.value.length && own?.kept !== false;
-      const tone = waiting.value.length || own?.kept === false ? "quiet" : "main";
+      const deciding = through && held.value ? yours(held.value).filter(row => row.actions.length > 0) : [];
+      const tone = waiting.value.length || own?.kept === false || arrived(deciding).length ? "quiet" : "main";
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
+      const syncing = { label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress };
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
@@ -252,7 +259,7 @@ export const page: Draw = (screen, stay) => {
             onPress: attempt(() => stay.call(showConflicts, {})),
           },
           tools: [
-            ...sync && !status.holds && !status.paused ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...sync && !status.holds && !status.paused ? [{ id: "sync.now", ...syncing }] : [],
             ...status.paused ? [{ id: "sync.resume", label: ["继续同步", "Resume sync"] as Words, icon: "play", onPress: attempt(() => stay.call(syncResume, {})) }] : [],
             ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
           ],
@@ -260,8 +267,9 @@ export const page: Draw = (screen, stay) => {
           act: { tone, label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
           tools: [{ id: "sync.settings", ...configure }],
         } : sync && !status.holds ? {
-          act: { tone, label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          ...!deciding.length && { act: { tone, ...syncing } },
           tools: [
+            ...deciding.length ? [{ id: "sync.now", ...syncing }] : [],
             { id: "sync.pause-menu", label: ["暂停同步", "Pause sync"], icon: "pause", onPress: menu([
               { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
               { id: "sync.pause", label: ["暂停到我继续", "Pause until I resume"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },

@@ -100,8 +100,9 @@ test("the founding dialog shows every Git state, blocks until it is ready and se
   const ready = await show({ status: { why: null, remote: "github.com/me/vault", syncOn: true, privateFiles: 0 } });
   const readyText = ready.text();
   assert.match(readyText, /Members share this vault through Git; each has their own devices and agents\./);
-  assert.match(readyText, /Git is ready: github\.com\/me\/vault/);
-  assert.ok(!readyText.includes("sync is switched on with it"));
+  assert.equal(ready.el.querySelector(".orbit-setting-state-name")?.textContent, "Git is ready", "the state alone is the emphasized word");
+  assert.equal(ready.el.querySelector(".orbit-setting-state-says[data-place]")?.textContent, "github.com/me/vault", "the whole address stands in one quiet line");
+  assert.ok(!readyText.includes("also turns sync on"));
   assert.match(readyText, /You become the first super administrator and can appoint maintainers later\./);
   assert.ok(readyText.includes("Members who join later see everything in this vault except Private/, also what you wrote before today: notes, tasks, comments, decisions and projects, your saved board views, your daily word counts and the history in Git. Setting up a team workspace cannot be undone automatically."));
   assert.ok(readyText.includes("Your chats with AlphainO, its memories and your drafts stay on your devices."));
@@ -116,7 +117,7 @@ test("the founding dialog shows every Git state, blocks until it is ready and se
   assert.equal(ready.closed(), true);
 
   const unsynced = await show({ status: { why: null, remote: "github.com/me/vault", syncOn: false, privateFiles: 0 } });
-  assert.match(unsynced.text(), /Git is ready: github\.com\/me\/vault; sync is switched on with it/);
+  assert.match(unsynced.text(), /Git is ready.*github\.com\/me\/vault.*also turns sync on\./);
 
   const missing = await show({ status: { why: "no-git", remote: null, syncOn: false, privateFiles: 0 } });
   assert.ok(missing.text().includes("No Git remote yet"));

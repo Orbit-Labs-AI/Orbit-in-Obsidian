@@ -30,7 +30,7 @@ Run **Show who can edit this note** (or open **Who can edit** from the note menu
 
 On a restricted or locked note, a bar at the top names who is in charge and says whether this is only a reminder. If the team enforces its rules or the note is locked, the note opens read-only. You can still read, select and copy text, but not change the text, properties, title or link cards.
 
-Choose **Who can edit** on a note or folder to see the **People in charge**, their **Responsibility**, the **Selected editors**, where the rule comes from and whether the team only reminds or enforces. On a computer, you can also point at a folder in the file list.
+Choose **Who can edit** on a note or folder to see the **People in charge**, their **Responsibility**, the selected **Members**, where the rule comes from and whether the team only reminds or enforces. On a computer, you can also point at a folder in the file list.
 
 Everybody can look at these rules. Only a maintainer, the note’s owner or the person in charge of its folder can change them or choose **Lock**, **Keep agents out** or **Unlock**. A lock prevents everyone from changing or deleting the note until **Unlock**. **Keep agents out** still lets people edit. Agents cannot lift either restriction. A note keeps its lock when it is moved or renamed.
 

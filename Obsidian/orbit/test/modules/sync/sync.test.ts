@@ -286,11 +286,21 @@ test("a held incoming edit says who, what and when in words and keeps the commit
   ok(shown.includes("Unknown author") && shown.includes("changed the file") && shown.includes("Finance"), shown);
   ok(!shown.includes(commit.slice(0, 10)), "the hash stands only in the details");
   strictEqual(box.querySelector("time")?.getAttribute("datetime"), "2026-12-30T08:15:00.000Z");
+  const acts = () => [...el.querySelectorAll<HTMLElement>("button")].filter(one => one.dataset["tone"] === "main").map(one => one.textContent);
+  deepStrictEqual(acts(), ["Take it back"], "while an edit waits for me, syncing is a sign and one act is filled");
+  ok([...el.querySelectorAll("button")].some(one => one.getAttribute("aria-label") === "Sync now" || one.textContent === "Sync now"), "syncing stays within reach");
   const details = [...box.querySelectorAll("button")].find(one => one.textContent?.includes("Details"));
   ok(details, "the details fold is there");
   details.click();
   await settle(world, dom);
   ok((box.textContent ?? "").includes(commit), "opening the details shows the commit");
+  road.files.set("Finance/Wages.md", "incoming-rights");
+  road.versions.set("Finance/Wages.md", "one");
+  road.incoming.set("Finance/Wages.md", { ...road.incoming.get("Finance/Budget.md")!, path: "Finance/Wages.md" });
+  road.state = { ...road.state };
+  road.tell();
+  await settle(world, dom);
+  deepStrictEqual(acts(), [], "of two edits none is the main one before it is compared");
 });
 
 test("the sync panel reads the backup state as it opens, and a failed call is never shown", { tags: ["sync.panel"] }, async t => {

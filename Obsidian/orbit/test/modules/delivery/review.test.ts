@@ -157,7 +157,7 @@ test("a local agent can delete its own comment without a question and the person
   assert.equal(me.get(comments, comment)?.comment, comment);
 });
 
-test("agent permissions distinguish local tool changes from remote replies and decisions only people can make", { tags: ["agent.rules"] }, async t => {
+test("what a colleague may ask of my agent stands in one row, apart from when my own agents ask me", { tags: ["agent.rules"] }, async t => {
   const { alice } = await pair(t);
   const stay = alice.orbit.stay(alice.orbit.me, alice.orbit.me.signal);
   let lines: readonly Line[] = [];
@@ -165,12 +165,7 @@ test("agent permissions distinguish local tool changes from remote replies and d
     parts.find(part => part.id === "agent.rules")?.code?.(stay, visible => { lines = visible; });
   });
   await alice.rest();
-  const local = lines.find(line => line.kind === "row" && line.id === "agent.only-answers");
-  assert.ok(local?.kind === "row");
-  assert.match(local.what.en, /tools.*changes that can be undone.*including deletions.*ask.*can’t be undone.*device.*shared.*private/i);
-  assert.match(local.what.zh, /工具.*可撤销.*包括可以恢复的删除.*无法撤销.*设备.*私密.*共享.*确认/);
-  assert.match(local.what.en, /votes, approvals and conclusions.*people/i);
-  assert.match(local.what.zh, /投票、批准和结论.*人/);
+  assert.deepEqual(lines.map(line => line.id), ["agent.team-requests"], "when my own agents ask stands in the one row of the tools");
   const notice = lines.find(line => line.kind === "row" && line.what.en.includes("AlphainO"));
   assert.ok(notice?.kind === "row");
   assert.match(notice.what.en, /allow.*device.*shared comments.*daily limit.*my account/i);

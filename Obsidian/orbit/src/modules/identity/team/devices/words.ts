@@ -7,6 +7,7 @@ export const W = {
   compare: ["核对设备", "Check devices"],
   compareWith: ["请和设备主人核对每个核对码，只勾选核对过的设备。", "Compare each code with the device owner. Select only devices you have checked."],
   none: ["请选择已核对的设备。", "Select the devices you have checked."],
+  chosen: ["确认所选设备", "Confirm the selected devices"],
   named: ["确认是 {name} 的设备", "Confirm as devices of {name}"],
   mine: ["确认是我的设备", "Confirm as my devices"],
   code: ["核对码 {code}", "Code {code}"],

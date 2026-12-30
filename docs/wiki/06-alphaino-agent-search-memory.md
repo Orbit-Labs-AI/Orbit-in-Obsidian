@@ -174,7 +174,7 @@ See the [Agent reference](../reference/agent.md).
 
 ### Alone, in a team and on a phone
 
-In a personal workspace, only you and your devices can ask your agents, and no other names appear. **What agents may do** decides when agents on this device may make reversible changes without asking. Votes, approvals and conclusions always stay with people.
+In a personal workspace, only you and your devices can ask your agents, and no other names appear. **When agents ask first** says which changes agents on this device make without asking and which wait for you. Votes, approvals and conclusions always stay with people.
 
 In a team, **Requests from teammates** decides, for each device, who may ask for replies in shared comments. Once the daily limit is reached, or if it is 0, each request waits for **Allow once** or **Decline**.
 
