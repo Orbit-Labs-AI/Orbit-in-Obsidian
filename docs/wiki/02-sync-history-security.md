@@ -196,7 +196,7 @@ Input, results and refusals are in the [git reference](../reference/git.md). Wor
 
 To recover a paragraph without replacing today's edits, use **Show the history of this note**, the margin button or the file menu. Versions are grouped by local date beside the note title and folder. Compare them within the page or use **Open as new note** to keep a separate copy.
 
-Filter by time or, in a team, by member. Under **More**, use **All sources** to choose a source. Versions that change only properties appear by default. Turn on **Hide property-only** to omit them. **Clear filters** restores filtered entries; **Load more versions** retrieves older ones.
+Filter by time or, in a team, by member. Under **More**, use **All sources** to choose a source. **Clear filters** restores filtered entries; **Load more versions** retrieves older ones. Versions that change only properties appear by default. Turning on **Hide property-only**, also under **More**, leaves them in the list, hides properties from comparisons, and shows a notice that only properties changed instead of a diff for such a version.
 
 ### Which versions are available
 
@@ -302,7 +302,9 @@ After a backup restore, all signed versions of the agent card must permit replie
 
 ### Removing or resetting a device
 
-On the device row, open **More** and choose **Remove**. Removal is permanent. Trust and agent requests stop here immediately and on devices that trust this one after their next sync. Orbit names devices still accepting the removed one. Remove it separately on devices that do not trust this one.
+To remove a waiting device, open **More** on its row. The menu offers **Remove** for your own device, and **Stop trusting on this device** or **Revoke across team** for a colleague's. A confirmed device of your own has a direct **Remove** action on its row; a colleague's confirmed device offers **Stop trusting on this device**, or **Revoke across team** for a super administrator.
+
+Removal cannot be undone. **Stop trusting on this device** affects only this device; **Revoke across team** makes every team device reject the removed device after syncing. Removing your own device stops trust and agent requests here immediately and, after syncing, on your other devices that trust this one. Orbit names devices still accepting the removed one; remove it there too.
 
 Earlier writing and existing file copies remain. For a lost device or departing member, also revoke vault access on GitHub or in the Obsidian account to stop future transfers. Restoring a name cannot undo removal.
 
