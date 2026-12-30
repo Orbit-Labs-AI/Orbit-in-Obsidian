@@ -36,19 +36,46 @@ export async function settled(host: Host, meter: Meter) {
   throw new Error("No sustained quiet window within 90 seconds");
 }
 
-export function competitors(rows: ProcessRow[], previous: ProcessRow[], profile: string, pid = process.pid) {
-  const mine = new Set([pid]), harness = new Set<number>();
-  const parent = new Map(rows.map(row => [row.pid, row.ppid]));
-  for (let p = parent.get(pid); p && !harness.has(p); p = parent.get(p)) harness.add(p);
-  for (const row of rows) if (ownsProcess(row.command, profile)) mine.add(row.pid);
-  const used = new Map(previous.map(row => [row.pid, row.cpuSeconds]));
-  return rows.filter(row => {
-    if (harness.has(row.pid) || mine.has(row.pid) || mine.has(row.ppid)) return false;
-    if (!used.has(row.pid) && row.cpuSeconds < 0.05 && row.command.includes("node -e console.log(JSON.stringify((function probe(")) return false;
-    if (/^(?:\S*\/)?(?:node|npm|esbuild)(?:\s|$)|\/MacOS\/Obsidian(?:\s|$)/.test(row.command)) return true;
-    if (/^\/(?:System|usr|sbin|Library\/Apple)\//.test(row.command)) return false;
-    return row.cpuSeconds - (used.get(row.pid) ?? row.cpuSeconds) > 0.15;
-  }).map(row => row.pid);
+export class Background {
+  readonly usage = { samples: 0, cpuMs: 0, peakMs: 0, systemMs: 0 };
+  #baseline: Set<number>;
+  #previous: Map<number, number>;
+  #profile: string;
+  #pid: number;
+
+  constructor(rows: ProcessRow[], profile: string, pid = process.pid) {
+    this.#baseline = new Set(rows.map(row => row.pid));
+    this.#previous = new Map(rows.map(row => [row.pid, row.cpuSeconds]));
+    this.#profile = profile;
+    this.#pid = pid;
+  }
+
+  observe(rows: ProcessRow[]) {
+    const mine = new Set([this.#pid]), harness = new Set<number>();
+    const parent = new Map(rows.map(row => [row.pid, row.ppid]));
+    for (let p = parent.get(this.#pid); p && !harness.has(p); p = parent.get(p)) harness.add(p);
+    for (const row of rows) if (ownsProcess(row.command, this.#profile)) mine.add(row.pid);
+    for (const pid of this.#baseline) if (!parent.has(pid)) this.#baseline.delete(pid);
+    const busy: number[] = [];
+    this.usage.samples++;
+    for (const { pid, ppid, command, cpuSeconds } of rows) {
+      if (harness.has(pid) || mine.has(pid) || mine.has(ppid)) continue;
+      const before = this.#previous.get(pid);
+      if (before !== undefined && cpuSeconds < before) this.#baseline.delete(pid);
+      const ms = Math.round(1000 * (cpuSeconds - (before !== undefined && before <= cpuSeconds ? before : 0)));
+      if (/^\/(?:System|usr|sbin|Library\/Apple)\//.test(command)) {
+        this.usage.systemMs += ms;
+        continue;
+      }
+      this.usage.cpuMs += ms;
+      this.usage.peakMs = Math.max(this.usage.peakMs, ms);
+      if (before === undefined && cpuSeconds < 0.05 && command.includes("node -e console.log(JSON.stringify((function probe(")) continue;
+      const job = /^(?:\S*\/)?(?:node|npm|esbuild)(?:\s|$)|\/MacOS\/Obsidian(?:\s|$)/.test(command);
+      if (ms > 150 || job && !this.#baseline.has(pid)) busy.push(pid);
+    }
+    this.#previous = new Map(rows.map(row => [row.pid, row.cpuSeconds]));
+    return busy;
+  }
 }
 
 export class BusySample extends Error {}
@@ -62,23 +89,22 @@ export async function untilBusy(run: () => Promise<void>) {
   return undefined;
 }
 
-export async function exclusive<T>(profile: string, work: () => Promise<T>) {
-  let previous = await listProcesses(), stop = false;
-  const interference = new Set(competitors(previous, [], profile));
-  if (interference.size) throw new BusySample("Other jobs before start: " + [...interference].join());
+export async function exclusive<T extends object>(profile: string, work: () => Promise<T>) {
+  const other = new Background(await listProcesses(), profile);
+  const started = Date.now(), interference = new Set<number>();
+  let stop = false;
   async function watch() {
     do {
       await delay(750);
-      const rows = await listProcesses();
-      for (const pid of competitors(rows, previous, profile)) interference.add(pid);
-      previous = rows;
+      for (const pid of other.observe(await listProcesses())) interference.add(pid);
     } while (!stop);
   }
   const [sample, monitor] = await Promise.allSettled([work().finally(() => { stop = true; }), watch()]);
   if (sample.status === "rejected") throw sample.reason;
   if (monitor.status === "rejected") throw monitor.reason;
-  if (interference.size) throw new BusySample("Discarding run; other jobs: " + [...interference].join());
-  return sample.value;
+  const background = { ...other.usage, elapsedMs: Date.now() - started };
+  if (interference.size) throw new BusySample("Discarding run; other jobs: " + [...interference].join() + "; background: " + JSON.stringify(background));
+  return { ...sample.value, background };
 }
 
 export async function memory(host: Host, meter: Meter) {

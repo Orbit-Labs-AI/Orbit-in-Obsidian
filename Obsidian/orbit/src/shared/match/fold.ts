@@ -1,3 +1,4 @@
+import { lazy } from "../memo.ts";
 import { T2S_SIMP, T2S_TRAD } from "./t2s-data.ts";
 import type { FoldedText, MatchRange } from "./types.ts";
 
@@ -6,11 +7,7 @@ export const CJK_END = 0x9fff;
 export const CJK_LEN = CJK_END - CJK_START + 1;
 const T2S_EXTRA_SENTINEL = 0xffff;
 
-let t2sBmp: Uint16Array | null = null;
-let t2sExtra: Map<number, number> | null = null;
-
-function ensureT2S(): void {
-  if (t2sBmp !== null) return;
+const simplified = lazy(() => {
   const bmp = new Uint16Array(CJK_LEN);
   const extra = new Map<number, number>();
   const tradCps = Array.from(T2S_TRAD);
@@ -28,17 +25,16 @@ function ensureT2S(): void {
     }
     extra.set(t, s);
   }
-  t2sBmp = bmp;
-  t2sExtra = extra;
-}
+  return { bmp, extra };
+});
 
 export function foldHanCodePoint(cp: number): number {
-  ensureT2S();
+  const { bmp, extra } = simplified();
   if (cp >= CJK_START && cp <= CJK_END) {
-    const mapped = t2sBmp![cp - CJK_START];
+    const mapped = bmp[cp - CJK_START];
     if (mapped !== T2S_EXTRA_SENTINEL) return mapped || cp;
   }
-  return t2sExtra!.get(cp) ?? cp;
+  return extra.get(cp) ?? cp;
 }
 
 export function isHanCodePoint(cp: number): boolean {

@@ -1,8 +1,9 @@
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { folderSetting, templateHost, type TemplateHost } from "../../contracts/template.ts";
+import { folderSetting, templateHost, templateLimits, type TemplateHost } from "../../contracts/template.ts";
 import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
+import { fillTemplate, type FilledTemplate, type FillOptions } from "./fill.ts";
 import { parseTemplate } from "./read.ts";
 import type { IncludeLoader } from "./templater.ts";
 
@@ -67,7 +68,7 @@ function canReadPath(reg: FileRegister | undefined, path: string, eye: Eye): boo
   return priv === "shared" || eye.readPrivate();
 }
 
-export function listTemplatePaths(context: Context, store: Files, eye: Eye): { readonly folder: string | null; readonly paths: readonly string[] } {
+function listTemplatePaths(context: Context, store: Files, eye: Eye): { readonly folder: string | null; readonly paths: readonly string[] } {
   const folder = resolveTemplateFolder(context);
   if (!folder) return { folder: null, paths: [] };
   const reg = readRegister(context);
@@ -86,9 +87,8 @@ export function listTemplatePaths(context: Context, store: Files, eye: Eye): { r
 export interface LoadedTemplate {
   readonly path: string;
   readonly name: string;
-  readonly raw: string;
   readonly version: string;
-  readonly loadInclude: IncludeLoader;
+  fill(title?: string, answers?: FillOptions["answers"]): FilledTemplate;
   readonly sources: ReadonlyMap<string, boolean>;
 }
 
@@ -107,13 +107,13 @@ async function preloadIncludes(
   loaded: Map<string, IncludedNote>,
   depth: number,
 ): Promise<void> {
-  if (depth >= 5) return;
+  if (depth >= templateLimits.depth) return;
   const includeRe = /tp\.file\.include\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
   for (const match of raw.matchAll(includeRe)) {
     const target = match[1]!.replace(/^\[\[|\]\]$/g, "").trim();
     if (!target || loaded.has(target)) continue;
-    const candidate = findSingleTemplatePath(context, store, eye, folder, target);
-    if (!candidate) continue;
+    const [candidate, other] = matchingPaths(context, store, eye, target, folder);
+    if (!candidate || other) continue;
     const shared = readRegister(context)?.privacy(candidate, eye) === "shared";
     const text = await store.read(candidate).catch(() => null);
     if (text === null) continue;
@@ -122,48 +122,24 @@ async function preloadIncludes(
   }
 }
 
-function findSingleTemplatePath(context: Context, store: Files, eye: Eye, folder: string | null, query: string): string | null {
-  const cleaned = cleanPath(query);
-  if (!cleaned || hasUnsafeSegment(cleaned)) return null;
-  const reg = readRegister(context);
-  const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
-  if (store.get(withExt) && !store.get(withExt)!.folder && canReadPath(reg, withExt, eye)) return withExt;
-  if (folder) {
-    const inFolder = `${folder}/${withExt}`;
-    if (store.get(inFolder) && !store.get(inFolder)!.folder && canReadPath(reg, inFolder, eye)) return inFolder;
-  }
-  const { paths } = listTemplatePaths(context, store, eye);
-  const low = templateBaseName(withExt).toLowerCase();
-  const hits = paths.filter(p => templateBaseName(p).toLowerCase() === low);
-  return hits.length === 1 ? hits[0]! : null;
-}
-
-export function resolveTemplatePath(context: Context, store: Files, eye: Eye, which: string): string {
+function matchingPaths(context: Context, store: Files, eye: Eye, which: string, folder = resolveTemplateFolder(context)): readonly string[] {
   const cleaned = cleanPath(which);
-  if (!cleaned || hasUnsafeSegment(cleaned)) throw new Refusal("no-template", NO_TEMPLATE);
+  if (!cleaned || hasUnsafeSegment(cleaned)) return [];
   const reg = readRegister(context);
   const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
-
-  const direct = store.get(withExt);
-  if (direct && !direct.folder && canReadPath(reg, withExt, eye)) return withExt;
-
-  const { folder, paths } = listTemplatePaths(context, store, eye);
-  if (folder) {
-    const inFolder = `${folder}/${withExt}`;
-    const found = store.get(inFolder);
-    if (found && !found.folder && canReadPath(reg, inFolder, eye)) return inFolder;
+  for (const path of folder ? [withExt, `${folder}/${withExt}`] : [withExt]) {
+    const found = store.get(path);
+    if (found && !found.folder && canReadPath(reg, path, eye)) return [path];
   }
-
-  const targetName = templateBaseName(withExt).toLowerCase();
-  const matches = paths.filter(p => templateBaseName(p).toLowerCase() === targetName);
-  if (matches.length === 1) return matches[0]!;
-  if (matches.length > 1) throw new Refusal("several", SEVERAL);
-  throw new Refusal("no-template", NO_TEMPLATE);
+  const target = templateBaseName(withExt).toLowerCase();
+  return listTemplatePaths(context, store, eye).paths.filter(path => templateBaseName(path).toLowerCase() === target);
 }
 
 export async function loadTemplate(context: Context, eye: Eye, which: string): Promise<LoadedTemplate> {
   const store = context.use(files);
-  const path = resolveTemplatePath(context, store, eye, which);
+  const [path, other] = matchingPaths(context, store, eye, which);
+  if (!path) throw new Refusal("no-template", NO_TEMPLATE);
+  if (other) throw new Refusal("several", SEVERAL);
   const sources = new Map([[path, readRegister(context)?.privacy(path, eye) === "shared"]]);
   const raw = await store.read(path).catch(() => { throw new Refusal("no-template", NO_TEMPLATE); });
   const folder = resolveTemplateFolder(context);
@@ -178,9 +154,11 @@ export async function loadTemplate(context: Context, eye: Eye, which: string): P
   return {
     path,
     name: templateBaseName(path),
-    raw,
     version: hash(raw, 10),
-    loadInclude,
+    fill: (title, answers) => fillTemplate(raw, {
+      host: getTemplateHost(context), now: context.now(), loadInclude,
+      ...(title && { title }), ...(answers && { answers }),
+    }),
     sources,
   };
 }

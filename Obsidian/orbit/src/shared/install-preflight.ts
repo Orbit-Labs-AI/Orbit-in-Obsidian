@@ -95,6 +95,8 @@ export const PERSONAL_LEGACY_CONFLICTS = Object.freeze([
   "orbit-comments",
 ] as const);
 
+export const RETIRED_V001_PLUGIN_IDS: ReadonlySet<string> = new Set(["orbit-service", "orbit-core-service"]);
+
 export const LEGACY_SUITE_IDS = Object.freeze([
   "orbit-identity",
   "orbit-personal",
@@ -188,6 +190,30 @@ function folderListValid(value: unknown): value is string[] {
   return Array.isArray(value)
     && value.length <= 100
     && value.every(item => item === "" || isSafePreflightFolder(item));
+}
+
+function personalStore(path: string): InstallPreflightIssue {
+  return {
+    code: "invalid-store-marker", path,
+    says: {
+      en: `This vault runs an unsupported Personal 0.0.1 with its old store (${path}). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run the installer again.`,
+      zh: `这个仓库保留了个人版 0.0.1 的旧存储（${path}）。请先升级到 Orbit Personal 0.0.9 或更高版本，并在 Obsidian 中打开一次仓库，再运行安装程序。`,
+    },
+  };
+}
+
+function personalMarker(snapshot: VaultPreflightSnapshot, productName: string): string | undefined {
+  if (snapshot.topLevelNames.includes(".orbit-personal-v1")) return ".orbit-personal-v1";
+  if (snapshot.orbitChildren.some(child => child.name === "store-v1.json")) return "Orbit/store-v1.json";
+  for (const { id, manifestText } of snapshot.plugins) {
+    if ((id !== "orbit-personal" && id !== "orbit-identity") || !manifestText) continue;
+    const parsed = parseJson(manifestText), path = `${snapshot.configDirName}/plugins/${id}`;
+    if (!parsed.ok || !isRecord(parsed.value)) return `${path}/manifest.json cannot be read as JSON`;
+    if (id === "orbit-personal") {
+      const version = parsed.value.version;
+      if (typeof version === "string" && /^0\.0\.1(?:$|[+-])/.test(version)) return `${path} 0.0.1`;
+    } else if (parsed.value.name === "Orbit Personal" || parsed.value.name === `${productName} Personal`) return path;
+  }
 }
 
 export function evaluateInstallPreflight(
@@ -434,48 +460,27 @@ export function evaluateInstallPreflight(
     }
   }
 
-  if (options.mode === "install" && snapshot.collaborationStoreKind === "file" && snapshot.collaborationStoreText !== undefined && snapshot.collaborationStoreText !== null) {
-    const parsed = parseJson(snapshot.collaborationStoreText);
-    const marker = !parsed.ok || !isRecord(parsed.value) ? "Collaboration/store.json cannot be read as JSON" : parsed.value.movedBy === "me" ? "Collaboration/store.json" : null;
-    if (marker) {
+  if (options.mode === "install") {
+    const retired = targetEdition === "orbit" && snapshot.plugins.find(plugin => RETIRED_V001_PLUGIN_IDS.has(plugin.id));
+    if (retired) {
+      const path = `${snapshot.configDirName}/plugins/${retired.id}`;
       issues.push({
-        code: "invalid-store-marker",
-        path: marker,
+        code: "invalid-store-marker", path,
         says: {
-          zh: `这个仓库保留了个人版 0.0.1 的旧存储（${marker}）。请先升级到 Orbit Personal 0.0.9 或更高版本并在 Obsidian 中打开一次，再运行安装程序。`,
-          en: `This vault runs an unsupported Personal 0.0.1 with its old store (${marker}). Upgrade to Orbit Personal 0.0.9 or later and open Obsidian once, then run the installer again.`,
+          en: `Orbit cannot migrate this Team 0.0.1 vault directly (${path}). Keep the original vault intact and ask a maintainer to plan the upgrade using a full backup.`,
+          zh: `Orbit 无法直接迁移团队版 0.0.1 的仓库（${path}）。请保留原仓库，做好完整备份，再请维护者用备份规划升级步骤。`,
         },
       });
-    }
-  }
-
-  if (options.mode === "install" && targetEdition === "orbit") {
-    const markers: string[] = [];
-    if (snapshot.topLevelNames.includes(".orbit-personal-v1")) markers.push(".orbit-personal-v1");
-    if (snapshot.orbitChildren.some(child => child.name === "store-v1.json")) markers.push("Orbit/store-v1.json");
-    for (const plugin of snapshot.plugins) {
-      if (plugin.id === "orbit-service" || plugin.id === "orbit-core-service") markers.push(`${snapshot.configDirName}/plugins/${plugin.id}`);
-      if ((plugin.id === "orbit-personal" || plugin.id === "orbit-identity") && plugin.manifestText) {
-        const parsed = parseJson(plugin.manifestText);
-        if (!parsed.ok || !isRecord(parsed.value)) {
-          markers.push(`${snapshot.configDirName}/plugins/${plugin.id}/manifest.json cannot be read as JSON`);
-        } else if (plugin.id === "orbit-personal") {
-          const version = parsed.value.version;
-          if (typeof version === "string" && /^0\.0\.1(?:$|[+-])/.test(version)) markers.push(`${snapshot.configDirName}/plugins/orbit-personal 0.0.1`);
-        } else if (parsed.value.name === "Orbit Personal" || parsed.value.name === `${productName} Personal`) {
-          markers.push(`${snapshot.configDirName}/plugins/orbit-identity`);
-        }
+    } else {
+      if (snapshot.collaborationStoreKind === "file" && snapshot.collaborationStoreText != null) {
+        const parsed = parseJson(snapshot.collaborationStoreText);
+        if (!parsed.ok || !isRecord(parsed.value)) issues.push(personalStore("Collaboration/store.json cannot be read as JSON"));
+        else if (parsed.value.movedBy === "me") issues.push(personalStore("Collaboration/store.json"));
       }
-    }
-    if (markers.length) {
-      issues.push({
-        code: "invalid-store-marker",
-        path: markers[0]!,
-        says: {
-          zh: `这个仓库保留了个人版 0.0.1 的旧存储（${markers[0]}）。请先升级到 Orbit Personal 0.0.9 或更高版本并在 Obsidian 中打开一次，再运行安装程序。`,
-          en: `This vault runs an unsupported Personal 0.0.1 with its old store (${markers[0]}). Upgrade to Orbit Personal 0.0.9 or later and open Obsidian once, then run the installer again.`,
-        },
-      });
+      if (targetEdition === "orbit") {
+        const marker = personalMarker(snapshot, productName);
+        if (marker) issues.push(personalStore(marker));
+      }
     }
   }
 
