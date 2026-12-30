@@ -37,6 +37,33 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "only drawn signs and facts take space and a name reaches the first fact in its row", async run({ screen }) {
+    await screen.run(() => {
+      const rows = orbit.state(["bare", "signed"]);
+      Object.assign(window, { rows });
+      orbit.stand("sparse", () => orbit.list<string>({
+        label: ["笔记", "Notes"], empty: ["空", "Empty"], place: "sparse", heads: true, rows: rows.value, id: id => id,
+        name: () => "The printer needs the cover paper confirmed before the handbook can go to press",
+        sign: id => id === "signed" && orbit.h(orbit.StateMark, { state: "in-progress", words: "none" }),
+        facts: [
+          { id: "where", name: ["位置", "Place"], width: 160, draw: id => id === "signed" && "Handbook" },
+          { id: "who", name: ["作者", "Author"], width: 200, draw: () => "" },
+          { id: "day", name: ["日期", "Day"], width: 108, end: true, draw: () => "Monday" },
+        ],
+      }), "width:700px");
+    });
+    for (const signed of [true, false, true]) {
+      await screen.run((signed: boolean) => { (window as unknown as { rows: { value: string[] } }).rows.value = signed ? ["bare", "signed"] : ["bare"]; }, signed);
+      await screen.rest(70);
+      const layout = await screen.run(() => [...document.querySelectorAll("#sparse .orbit-list-line")].map(row => {
+        const box = (selector: string) => row.querySelector(selector)!.getBoundingClientRect();
+        const name = box(".orbit-list-name"), day = box('[data-fact="day"]');
+        const first = row.getAttribute("data-id") === "signed" ? box('[data-fact="where"]') : day;
+        return [Math.round(box(".orbit-list-words").left - name.left), Math.round(first.left - name.right), Math.round(row.getBoundingClientRect().right - day.right), document.querySelectorAll("#sparse [role=columnheader]").length];
+      }));
+      assert.deepEqual(layout, signed ? [[24, 16, 0, 3], [24, 16, 0, 3]] : [[0, 16, 0, 2]]);
+    }
+  } },
   { name: "a column follows the font at the same text size and reveals a note that exceeds its cap", async run({ screen }) {
     await screen.size(1100, 740);
     const title = "Pneumonoultramicroscopicsilicovolcanoconiosis";
