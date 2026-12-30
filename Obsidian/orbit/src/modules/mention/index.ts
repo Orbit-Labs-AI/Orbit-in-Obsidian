@@ -111,9 +111,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     report: error => { context.work.once("terms", "now", () => { throw error; }); },
   });
   context.hear(identityChanged, () => { told.value += 1; offers.renew(); });
-  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
+  context.defer(context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); }));
   let sent: Map<RequestKey, Route> | undefined;
-  if (stay) context.modules(() => {
+  if (stay) context.defer(context.modules(() => {
     told.value += 1;
     if (!sent && context.isOn(deliveryModule)) {
       sent = new Map();
@@ -126,7 +126,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       context.defer(stay.live(rows, {}, () => offers.renew()));
     }
     offers.renew();
-  });
+  }));
   const madeIn = (source: Key): Known | "hidden" => {
     try {
       if (source.startsWith("turn:")) return turnStanding(context, source as Key<"turn">);
@@ -225,20 +225,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
   }
+  const hasAgent = state(false);
   let stopPrograms: (() => void) | undefined;
-  context.modules(() => {
-    if (context.isOn(agentModule)) {
-      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
-        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
-        offers.renew();
-      }, () => { programs.value = []; });
-    } else {
-      stopPrograms?.();
-      stopPrograms = undefined;
-      programs.value = [];
-    }
-  });
-  context.defer(() => stopPrograms?.());
   let stopModels: (() => void) | undefined, stopAccounts: (() => void) | undefined, stopStatus: (() => void) | undefined;
   const stopModelReads = (): void => {
     stopModels?.();
@@ -248,7 +236,18 @@ export function wireMention(context: Context): { readonly around: Around; readon
     models.value = [];
     payers.value = [];
   };
-  context.modules(() => {
+  context.defer(context.modules(() => {
+    const active = context.isOn(agentModule);
+    if (active) {
+      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
+        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
+        offers.renew();
+      }, () => { programs.value = []; });
+    } else {
+      stopPrograms?.();
+      stopPrograms = undefined;
+      programs.value = [];
+    }
     if (context.isOn(modelModule)) {
       if (!stopModels) {
         stopModels = stay.answer(listModels, {}, answer => {
@@ -262,8 +261,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       stopModelReads();
       offers.renew();
     }
-  });
-  context.defer(stopModelReads);
+    hasAgent.value = active;
+  }));
+  context.defer(() => { stopPrograms?.(); stopModelReads(); });
   const setUp = (): void => { context.emit(settingUp, null, stay); };
   const { going, strip, lines, wishLine, line, recipientLines, underLine, scope, end } = stripOf({
     host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp,
@@ -292,8 +292,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
     extra: ({ query, note, sends, signal, inside }) => sources.menuEntries(query, note || null, sends, signal, inside.flatMap(row => row.is === "entry" ? [row.entry] : [])),
   });
-  const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
-  context.modules(() => { hasAgent.value = context.isOn(agentModule); });
+  const seen = state<{ readonly draw: Draw } | undefined>(undefined), filed = state(0);
   let unfile: (() => void) | undefined;
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());

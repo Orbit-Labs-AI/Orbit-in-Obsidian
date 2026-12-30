@@ -25,8 +25,8 @@ export type Fact<T> = {
   readonly draw: (row: T) => Cell;
   /** Numbers and dates stand at the end of their column. */
   readonly end?: boolean;
-  /** Only in a column of its own: below a name it is left out, because the sign of the row says it already. */
-  readonly beside?: boolean;
+  /** A default takes no second line. A fact already conveyed by the sign yields to a new one. */
+  readonly below?: (row: T) => "omit" | "spare" | undefined;
   /** Below a title the name stands before the value, for what does not explain itself. */
   readonly named?: boolean;
 };
