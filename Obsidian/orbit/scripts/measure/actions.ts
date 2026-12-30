@@ -25,9 +25,15 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
     if (legacy) await (window as any).app.plugins.plugins["orbit-board"].openTask(item.dataset.taskId);
     else item.click();
   }, row, legacy), detail);
+  const margin = ".orbit-margin-card[data-open]";
+  const thread = `:is(.orbit-dialog, ${margin})`;
   const closeDialog = async () => {
-    const open = ".orbit-dialog, .modal-container .modal";
+    const open = `.orbit-dialog, .modal-container .modal, ${margin}`;
     for (let i = 0; i < 5 && await host.eval(s => !!document.querySelector(s), open); i++) {
+      await host.eval(selector => {
+        const card = document.querySelector<HTMLElement>(selector);
+        if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
+      }, margin);
       await hand.key("Escape", "Escape", 27);
       await delay(100);
     }
@@ -67,7 +73,7 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
       await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Notes/Draft 0.md"));
     });
     await command(legacy ? "orbit-comments:comment-document" : "orbit:comment.open-new");
-    const editor = legacy ? ".orbit-discussion-live" : ".orbit-dialog .orbit-composer";
+    const editor = legacy ? ".orbit-discussion-live" : thread + " .orbit-composer";
     await hand.until("comment focused", s => !!document.activeElement?.closest(s), editor);
     const comment = "Please check the title";
     await hand.type(comment);
@@ -76,7 +82,7 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
       if (!legacy && await host.eval(s => document.activeElement?.closest(s)?.textContent?.includes("Please check the title"), editor)) {
         await hand.key("Enter", "Enter", 13, 4);
       }
-    }, legacy ? ".orbit-comments-sent, .orbit-discussion-text, .orbit-comments-note-body" : ".orbit-dialog [data-entry]", comment);
+    }, legacy ? ".orbit-comments-sent, .orbit-discussion-text, .orbit-comments-note-body" : thread + " [data-entry]", comment);
     await closeDialog();
   };
 

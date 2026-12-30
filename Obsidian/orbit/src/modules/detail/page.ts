@@ -1,7 +1,7 @@
-import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
+import { act, cameOf, items, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import type { RecordProof } from "../../contracts/identity.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
-import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Context, type Gesture, type Item, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Stop, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
@@ -22,12 +22,28 @@ export interface Trouble { readonly says: Name; readonly wanted?: { readonly val
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
 export interface Home { readonly of: AnyCollection; readonly labels: Readonly<Record<string, Name>> }
-export function homesOf(all: readonly ModuleState[]) {
+function homesOf(all: readonly ModuleState[]) {
   return new Map<string, Home>(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => {
     const kind = Object.values(of.key)[0]?.prefix;
     return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : [];
   })));
 }
+export type Kind = Item<ItemData, ItemCode>;
+export class ItemCatalog {
+  readonly kinds = state<readonly Kind[]>([]);
+  homes: ReadonlyMap<string, Home> = new Map();
+  readonly homesReady: Promise<void>;
+  readonly ready: Promise<unknown>;
+
+  constructor(from: Context | Stay) {
+    const own = (stop: Stop) => "defer" in from ? from.defer(stop) : from.leaving(stop);
+    this.homesReady = new Promise<void>(done => own(from.modules(all => { this.homes = homesOf(all); done(); })));
+    this.ready = Promise.all([this.homesReady, new Promise<void>(done => own(from.items(items, all => { this.kinds.value = all; done(); })))]);
+  }
+  kind(prefix: string) { return this.kinds.peek().find(one => one.data.kind === prefix); }
+  creator(by: string) { return this.kinds.peek().find(one => one.data.creates?.by.id === by); }
+}
+
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
 /** Words that are the act itself, such as what is missing when work goes back. Once the item has changed so that it can't be done any more, it is gone. */

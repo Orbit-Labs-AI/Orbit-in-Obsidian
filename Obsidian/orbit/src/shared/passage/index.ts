@@ -1,5 +1,5 @@
 export { createPassageEngine, fileOfPlace, limits, sliceSafe } from "./rules.ts";
-export { besideOfRead, createMarksDriver, drawnQuote, groupMarks, OLD_BESIDE, placedPassages, standsAsRead } from "./marks.ts";
+export { besideOfRead, createMarksDriver, drawnQuote, groupMarks, OLD_BESIDE, passageWatcher, placedPassages, standsAsRead } from "./marks.ts";
 export type { AnchorShown, MarkEditStepLike, MarkHostLike, MarksDriverNeed, PassageBeside, PassageItem, PlacedPassage } from "./marks.ts";
 export type {
   AskHistory,
