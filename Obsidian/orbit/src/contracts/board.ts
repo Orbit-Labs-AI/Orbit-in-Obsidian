@@ -277,7 +277,7 @@ export const taskKind = {
     waiting: { name: said("在等待", "Waiting"), tone: "warn", filters: { waits: [true] } },
     ready: { name: said("可开始", "Ready"), filters: { ready: [true] } },
     repeat: { name: said("重复", "Repeats"), filters: { repeat: [true] } },
-    agents: { name: said("交给了 Agent", "With my agents"), tone: "ai", filters: { assignees: [{ ref: "my-agents" }] } },
+    agents: { name: said("交给了我的 Agent", "With my agents"), tone: "ai", filters: { assignees: [{ ref: "my-agents" }] } },
     loose: { name: said("没有项目", "No project"), filters: { project: [null] } },
   },
   views: {
@@ -493,7 +493,7 @@ export const copyViewLink = operation({
 export const refreshBoard = operation({
   id: "board.refresh", feature: "board.refresh", does: "reach", agent: "may",
   name: { zh: "立即获取", en: "Fetch now" },
-  what: { zh: "先同步一次，再重新读取本机的记录和笔记并更新看板；没有开启同步或离线时，只重新读取本机内容。", en: "Syncs once, then rereads the records and notes on this device and updates the board. Without sync or offline, it only rereads this device." },
+  what: { zh: "先同步一次，再重新读取这台设备的记录和笔记并更新看板；未开启同步或处于离线状态时，只重新读取这台设备上的记录和笔记。", en: "Syncs once, then rereads the records and notes on this device and updates the board. When sync is off or this device is offline, only local records and notes are reread without syncing." },
   input: shape({}),
   output: shape({ refreshed: flag(), at: number(0, 1e15) }),
   says: (_, language) => language === "zh" ? "立即获取看板的最新内容" : "Fetch the latest for the board",

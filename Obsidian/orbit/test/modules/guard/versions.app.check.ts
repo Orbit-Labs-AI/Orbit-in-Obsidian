@@ -50,7 +50,6 @@ try {
     }
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" });
     });
     await hand.until("folder list", () => Array.from(document.querySelectorAll<HTMLElement>(".orbit-settings-row"))

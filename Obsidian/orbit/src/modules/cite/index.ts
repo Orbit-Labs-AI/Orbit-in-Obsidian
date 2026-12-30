@@ -1,4 +1,4 @@
-import { checkZotero, citeDialog, citeModule, referencesView, styleSetting } from "../../contracts/cite.ts";
+import { checkZotero, citeDialog, citeModule, referencesView, styleSetting, zoteroState } from "../../contracts/cite.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { implement, Refusal, type Eye, type Given, type Draw, type Json } from "../../kernel/index.ts";
 import { pair, screens, toast } from "../../ui/index.ts";
@@ -17,7 +17,7 @@ export default implement(citeModule,context=>{
     if(!ui) throw new Refusal("off",screens.missing);
     const open=()=>ui.open(which,input);
     if(!eye.by.agent) { await open();return {shown:"here" as const}; }
-    toast(ui.here,{text:pair(which.name),action:{label:["打开","Open"],onPress:open},lasting:true});
+    toast(ui.here,{text:pair(which.name),action:{label:["打开","Open"],onPress:open},lasting:true,arrives:true});
     return {shown:"offered" as const};
   }
   return {
@@ -38,7 +38,10 @@ export default implement(citeModule,context=>{
       "cite.notes":writer.hold,
       "cite.check":{check:({text,path},eye)=>problems(read(text),writer.works(path??"",eye),writer.style(path??""),writer.heading())},
       "cite.print":(path,text)=>text.includes("[^") && lib.privacy(path,context)==="shared"?print(read(text),writer.works(path,context),writer.style(path)):text,
-      "cite.zotero-state":(_,show)=>show([{id:"cite.check-zotero",kind:"act",act:{by:checkZotero,input:{},name:checkZotero.name!}}])
+      "cite.zotero-state":(_,show)=>show([{
+        kind:"row",id:"cite.check-zotero",name:zoteroState.name,what:checkZotero.what,
+        control:{words:{zh:"检查",en:"Check"},act:{by:checkZotero,input:{},name:checkZotero.name!}}
+      }])
     }
   };
 });

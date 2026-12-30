@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 [English](README.md) | 简体中文
 
+> 已归档 — 由 [`Obsidian/orbit/`](../orbit/README.zh-CN.md)（0.1.0-dev.24）取代。
+> 这个已退役的多插件包仅作为历史参考保留。现行文档：[Obsidian/orbit/README.md](../orbit/README.zh-CN.md)、文档 Wiki `docs/wiki/` 和[文档索引](../../docs/README.zh-CN.md)。
+
 Orbit in Obsidian 两个版本共用的代码。它不是插件，也从不安装：构建时把插件需要的部分打包进插件的 `main.js`。
 
 | 文件夹 | 里面是什么 |
@@ -29,10 +32,10 @@ Orbit in Obsidian 两个版本共用的代码。它不是插件，也从不安�
 
 文件夹只能引用排在前面的，顺序见[代码结构](../orbit-collab-core/docs/development.zh-CN.md#代码结构)；任何文件夹都不引用 `orbit-collab-core` 或某个插件。
 
-- [架构](../../docs/agent/orbit-collab/architecture.zh-CN.md)：包、启动、变更总线和打包文件
-- [界面组件库](../../docs/agent/orbit-collab/ui-kit.zh-CN.md)：每个部件用来做什么
-- [协作存储](../../docs/agent/orbit-collab/contract/store.zh-CN.md)：什么存在哪里
-- [平台说明](../../docs/agent/orbit-collab/platform-notes.zh-CN.md)：关于 Obsidian、Git 和 GitHub 的事实
+- [架构](../../docs/archive/legacy-dev23/agent-orbit-collab/architecture.zh-CN.md)：包、启动、变更总线和打包文件
+- [界面组件库](../../docs/archive/legacy-dev23/agent-orbit-collab/ui-kit.zh-CN.md)：每个部件用来做什么
+- [协作存储](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/store.zh-CN.md)：什么存在哪里
+- [平台说明](../../docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.zh-CN.md)：关于 Obsidian、Git 和 GitHub 的事实
 
 ## 检查改动
 

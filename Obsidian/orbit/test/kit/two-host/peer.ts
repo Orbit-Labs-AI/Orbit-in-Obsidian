@@ -70,6 +70,7 @@ async function cloneVault(folder: string, home: string, remote: string, vault: s
     ["user.name", order.login],
     ["user.email", noreply(order.login)],
     ["commit.gpgsign", "false"],
+    ["core.autocrlf", "false"],
     ["core.hooksPath", ".git/hooks"],
   ] as const) {
     await git(vault, ["config", key, value], home);
@@ -119,6 +120,8 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
   const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
   const baseContext: AdapterContext = {
     login: order.login,
+    ...(order.otherLogin ? { otherLogin: order.otherLogin } : {}),
+    autoTrust: order.adapter === "orbit",
     home,
     vault,
     userdata,
@@ -280,6 +283,12 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "lookVault":
         looks[step.moment] = await adapter.lookVault(step.readPaths);
         return;
+      case "rights": {
+        if (adapter.name !== "orbit") return;
+        const evidence = await adapter.rights(step.check);
+        checks.rights = { ...checks.rights, ...evidence };
+        return;
+      }
     }
   };
 
@@ -295,6 +304,15 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
       await adapter.syncOnce();
       say(entry.journey, "started");
+    }
+    await adapter.trustPeer();
+    await adapter.syncOnce();
+    if (order.seed) {
+      say(entry.journey, "trusted");
+      await hear(entry.journey, "trusted");
+    } else {
+      await hear(entry.journey, "trusted");
+      say(entry.journey, "trusted");
     }
     const steps = spec.buildSteps ? spec.buildSteps(entry, order.adapter)[order.side] : spec.steps[order.side];
     for (const step of steps) {

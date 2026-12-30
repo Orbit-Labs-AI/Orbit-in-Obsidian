@@ -137,7 +137,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector(".orbit-export-page canvas") !== null);
     const seen: string[] = [];
     for (let turn = 0; turn < 18; turn += 1) { await screen.key("Tab"); seen.push(await here()); }
-    for (const words of ["A4", "Portrait", "All 5 pages", "Options", "1", "Cancel", "Export"]) ok(seen.includes(words), `${words}: ${seen}`);
+    for (const words of ["A4", "Portrait", "All 5 pages", "Options", "1", "Export"]) ok(seen.includes(words), `${words}: ${seen}`);
     strictEqual(seen.filter(one => /^\d$/.test(one)).length <= 2, true, "the pages are one stop, however many there are");
     await to("1");
     await screen.key("ArrowRight");

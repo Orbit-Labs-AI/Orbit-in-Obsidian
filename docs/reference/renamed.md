@@ -36,7 +36,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
-| `personal/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `personal/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | View | [`activity.main`](activity.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
@@ -412,7 +411,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/setting/kinds.mention` | Setting | [`notify.mentions`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.task` | Setting | [`notify.tasks`](notify.md) | — |
-| `team/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `team/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/view/orbit-changes` | View | [`history.note`](history.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | View | [`activity.main`](activity.md) | — |
@@ -483,7 +481,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/record/Tools/obsidian/protection.json` | Record | [`guard.protected`](guard.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/sync.json` | Record | [`guard.maintainers`](guard.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
-| `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | Setting | [`git.check-interval`](git.md) | — |
 | `team/orbit-sync/setting/gitBinary` | Setting | [`git.program`](git.md) | — |
 | `team/orbit-sync/setting/keepsAppearance` | Setting | [`config.keep-own-appearance`](config.md) | — |
@@ -527,6 +524,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Edition | Plugin | Key | Fate |
 | --- | --- | --- | --- |
 | Team and Personal | `orbit-board` | `projectRoot` | Stored as record |
+| Team and Personal | `orbit-notify` | `openIn` | Decided by Orbit |
 | Team and Personal | `orbit-notify` | `schema` | Stored as state |
 | Team and Personal | `orbit-split-explorer` | `labels` | Decided by Orbit |
 | Team and Personal | `orbit-split-explorer` | `position` | Decided by Orbit |
@@ -602,6 +600,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-projects` | `openIn` | Remembered automatically |
 | Team | `orbit-projects` | `projects.json` | Stored as record |
 | Team | `orbit-split-explorer` | `author` | Removed |
+| Team | `orbit-sync` | `enabled` | Decided by Orbit |
 | Team | `orbit-sync` | `obsidianGit` | Stored as state |
 | Team | `orbit-sync` | `signersPin` | Stored as record |
 | Team | `orbit-sync` | `sync.json:plugins.*.defaults` | Merged into `config.team-policy` |

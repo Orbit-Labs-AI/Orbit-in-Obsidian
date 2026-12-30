@@ -519,6 +519,19 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "pull", goal: { revisionChanged: true } },
         { do: "look", moment: "after" },
         { do: "shot", name: "paragraphs-after" },
+        { do: "hear", cue: "self-promoted" },
+        { do: "sync" },
+        { do: "rights", check: "maintainers" },
+        { do: "rights", check: "appoint-maintainer" },
+        { do: "pull", goal: {} },
+        { do: "say", cue: "appointed" },
+        { do: "hear", cue: "appointed-ack" },
+        { do: "rights", check: "remove-maintainer" },
+        { do: "pull", goal: {} },
+        { do: "say", cue: "removed" },
+        { do: "hear", cue: "checked" },
+        { do: "pull", goal: {} },
+        { do: "rights", check: "observe-removed" },
       ],
       mini: [
         { do: "look", moment: "before" },
@@ -535,6 +548,19 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "look", moment: "after" },
         { do: "shot", name: "paragraphs-after" },
         { do: "say", cue: "merged" },
+        { do: "rights", check: "self-promote" },
+        { do: "sync" },
+        { do: "say", cue: "self-promoted" },
+        { do: "hear", cue: "appointed" },
+        { do: "pull", goal: {} },
+        { do: "rights", check: "accept-appointment" },
+        { do: "sync" },
+        { do: "say", cue: "appointed-ack" },
+        { do: "hear", cue: "removed" },
+        { do: "pull", goal: {} },
+        { do: "rights", check: "after-removal" },
+        { do: "sync" },
+        { do: "say", cue: "checked" },
       ],
     },
     check(plan, reports) {
@@ -632,6 +658,35 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       }
 
       checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
+
+      const hereRights = reports.here.checks?.rights, miniRights = reports.mini.checks?.rights;
+      if (reports.here.adapter === "orbit" && reports.mini.adapter === "orbit" && hereRights && miniRights) {
+        const joiner = miniRights, admin = hereRights;
+        const joinFailures: string[] = [];
+        if (joiner.selfPromoteRefused !== true) joinFailures.push("guard.hand-over-maintainers was not refused" + (joiner.selfPromoteError ? ": " + joiner.selfPromoteError : ""));
+        if (!joiner.joinerPerson) joinFailures.push("the joined member had no person id");
+        if (joiner.joinerMaintainsBefore === true || (joiner.joinerMaintainersBefore ?? []).includes(joiner.joinerPerson ?? "")) joinFailures.push("the joined member appears as a maintainer on his own device");
+        if (admin.adminMaintains !== true) joinFailures.push("the founder is not a maintainer after the join attempt");
+        const listed = admin.adminMaintainers ?? [];
+        if (listed.includes(plan.people.mini) || (joiner.joinerPerson && listed.includes(joiner.joinerPerson))) joinFailures.push("the founder sees the joined member in the maintainer list");
+        checks.push(
+          joinFailures.length ? fail("rights-join", joinFailures.join("; "))
+            : pass("rights-join", "the joined member could not make himself a maintainer and the founder's maintainer list stayed unchanged")
+        );
+
+        const removedFailures: string[] = [];
+        if (admin.appointed !== true) removedFailures.push("the founder could not appoint the member as maintainer" + (admin.appointedError ? ": " + admin.appointedError : ""));
+        if (joiner.joinerMaintainsAppointed !== true) removedFailures.push("the appointed maintainer's device did not show the appointment");
+        if (admin.removedMaintainer !== true) removedFailures.push("the founder could not remove the maintainer" + (admin.removedMaintainerError ? ": " + admin.removedMaintainerError : ""));
+        if (joiner.joinerMaintainsAfter === true || (joiner.joinerMaintainersAfter ?? []).includes(joiner.joinerPerson ?? "")) removedFailures.push("the removed maintainer still appears as a maintainer on his own device");
+        if (joiner.removedWriteRefused !== true) removedFailures.push("the removed maintainer's write to team protection was not refused" + (joiner.removedWriteError ? ": " + joiner.removedWriteError : ""));
+        const after = admin.adminMaintainersAfter ?? [];
+        if (after.includes(plan.people.mini) || (joiner.joinerPerson && after.includes(joiner.joinerPerson))) removedFailures.push("the founder still sees the removed maintainer in the maintainer list");
+        checks.push(
+          removedFailures.length ? fail("rights-removed", removedFailures.join("; "))
+            : pass("rights-removed", "the appointed maintainer lost the right to write team protection when removed, and the founder still held the list")
+        );
+      }
 
       return { checks };
     },

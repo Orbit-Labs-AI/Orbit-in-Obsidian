@@ -365,15 +365,19 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), ["没有发出去"]);
     await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
     await screen.rest(60);
+    assert.deepEqual(await heard(screen), ["已归档六"], "the Undo that a failure has pushed aside is there again");
     await screen.run(() => { document.querySelectorAll<HTMLElement>("#ask button")[1]!.click(); });
     await screen.rest(300);
     await say(screen, "七");
     await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
     await screen.rest(60);
-    assert.deepEqual(await heard(screen), ["已复制"], "below a dialog the Undo cannot be used yet");
+    assert.deepEqual(await heard(screen), ["已复制"], "an answer without an action is told at once even over a dialog");
+    await screen.move({ x: 5, y: 5 });
     await screen.key("Escape");
     await screen.rest(300);
     assert.deepEqual(await heard(screen), []);
+    await wait(screen, 5);
+    assert.deepEqual(await heard(screen), ["已归档七"], "after the answer expires, the Undo returns and is told");
     await say(screen, "八");
     await screen.rest(60);
     assert.deepEqual(await heard(screen), ["已归档八"]);
@@ -431,6 +435,179 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["五"], []]);
   } },
+  { name: "an answer stands before an Undo, which returns with its time left; what arrives by itself waits behind the Undo", async run({ screen }) {
+    await screen.run(stand);
+    await say(screen, "一");
+    await wait(screen, 3);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
+    await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 3);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 2);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 5);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await press(screen, 1);
+    await screen.move({ x: 5, y: 5 });
+    await screen.rest(40);
+    assert.deepEqual([await did(screen), await texts(screen)], [["一"], []]);
+    await say(screen, "二");
+    await wait(screen, 3);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "calendar.day", text: ["1 项今天到期", "1 due today"], arrives: true }); });
+    await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已归档二"]);
+    await wait(screen, 6);
+    assert.deepEqual(await texts(screen), ["已归档二"]);
+    await wait(screen, 2);
+    assert.deepEqual(await texts(screen), ["1 项今天到期"]);
+    await wait(screen, 2);
+    assert.deepEqual(await texts(screen), ["1 项今天到期"]);
+    await wait(screen, 3);
+    assert.deepEqual(await texts(screen), []);
+  } },
+  { name: "it stands in the corner of the views, beside an open side pane, and above the field in which somebody writes", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(stand);
+    await screen.run(() => {
+      for (const [name, css] of [["mod-root", "left:40px;right:300px;top:0;bottom:0"], ["orbit-composer", "left:810px;width:280px;bottom:90px;height:100px"]] as const) { const place = document.createElement("div"); place.className = `bench ${name}`; place.style.cssText = `position:fixed;${css}`; document.body.append(place); }
+    });
+    const box = () => screen.run(() => { const { right, bottom } = document.querySelector(".orbit-toast-card")!.getBoundingClientRect(); return { right, bottom }; });
+    await say(screen, "一");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 760 });
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-composer")!.style.left = "500px"; });
+    await say(screen, "二");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 602 });
+    await screen.run(() => { const field = document.querySelector<HTMLElement>(".orbit-composer")!, line = document.createElement("div"); line.className = "bench"; line.style.cssText = field.style.cssText; field.replaceWith(line); field.style.cssText = "display:contents"; line.append(field); });
+    await say(screen, "三");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 602 }, "a field without a box of its own has that of its line");
+    await screen.run(() => { document.querySelector<HTMLElement>(".mod-root")!.style.right = "0"; });
+    await screen.rest(80);
+    assert.deepEqual(await box(), { right: 1084, bottom: 602 }, "when the pane closes the message goes back to the corner");
+    await screen.size(390, 844, true);
+    await screen.run(() => { document.querySelector<HTMLElement>(".mod-root")!.style.cssText = "position:fixed;left:-328px;width:390px;top:0;bottom:0"; dispatchEvent(new Event("resize")); });
+    await screen.rest(60);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-toast-card")!.getBoundingClientRect().width > 300), "a drawer that pushes the views away leaves the message its width");
+    await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
+  } },
+  { name: "a notice stays in the corner when a margin card is open with a reply field, and still keeps clear of a chat input", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(stand);
+    await screen.run(() => {
+      const main = document.createElement("div");
+      main.className = "bench mod-root";
+      main.style.cssText = "position:fixed;left:40px;right:0;top:0;bottom:0";
+      const card = document.createElement("div");
+      card.className = "bench orbit-margin-card";
+      card.setAttribute("data-open", "");
+      card.style.cssText = "position:fixed;left:800px;width:280px;top:260px;height:280px;display:flex;flex-direction:column;justify-content:flex-end;padding:12px;box-sizing:border-box";
+      const composer = document.createElement("div");
+      composer.className = "orbit-composer";
+      composer.style.cssText = "height:110px;display:flex;flex-direction:column;justify-content:space-between";
+      const input = document.createElement("textarea");
+      input.style.cssText = "height:60px";
+      const reply = document.createElement("button");
+      reply.type = "button";
+      reply.textContent = "回复";
+      reply.style.cssText = "height:32px";
+      composer.append(input, reply);
+      card.append(composer);
+      document.body.append(main, card);
+    });
+    const measure = () => screen.run(() => {
+      const toast = document.querySelector<HTMLElement>(".orbit-toast-card")!.getBoundingClientRect();
+      const card = document.querySelector<HTMLElement>(".orbit-margin-card")!.getBoundingClientRect();
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const chat = document.querySelector<HTMLElement>(".bench.chat-field")?.getBoundingClientRect() ?? null;
+      const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return {
+        corner: stack.dataset.corner,
+        left: toast.left,
+        right: toast.right,
+        bottom: toast.bottom,
+        overCard: overlaps(toast, card),
+        overChat: chat ? overlaps(toast, chat) : false,
+      };
+    });
+    await say(screen, "一");
+    await screen.rest(60);
+    const mid = await measure();
+    assert.deepEqual({ corner: mid.corner, right: mid.right, bottom: mid.bottom, overCard: mid.overCard }, { corner: "below-end", right: 1084, bottom: 760, overCard: false }, "a margin card reply field mid-note does not lift the notice");
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-margin-card")!.style.top = "480px"; });
+    await say(screen, "二");
+    await screen.rest(60);
+    const low = await measure();
+    assert.deepEqual({ corner: low.corner, left: low.left, bottom: low.bottom, overCard: low.overCard }, { corner: "below-start", left: 56, bottom: 760, overCard: false }, "an open margin card at the bottom-right moves the notice to the free corner without lifting it");
+    await screen.run(() => {
+      document.querySelector<HTMLElement>(".mod-root")!.style.right = "300px";
+      document.querySelector<HTMLElement>(".orbit-margin-card")!.style.left = "500px";
+      const chat = document.createElement("div");
+      chat.className = "bench chat-field orbit-composer";
+      chat.style.cssText = "position:fixed;left:810px;width:280px;bottom:90px;height:100px";
+      document.body.append(chat);
+    });
+    await say(screen, "三");
+    await screen.rest(80);
+    const side = await measure();
+    assert.deepEqual({ corner: side.corner, left: side.left, bottom: side.bottom, overCard: side.overCard, overChat: side.overChat }, { corner: "below-start", left: 56, bottom: 760, overCard: false, overChat: false }, "with a chat in the side pane the notice stays in the corner clear of both card and chat");
+    await screen.run(() => {
+      document.querySelector<HTMLElement>(".orbit-margin-card")!.style.top = "260px";
+      document.querySelector<HTMLElement>(".bench.chat-field")!.style.left = "480px";
+    });
+    await say(screen, "四");
+    await screen.rest(60);
+    const inView = await measure();
+    assert.deepEqual({ bottom: inView.bottom, overCard: inView.overCard, overChat: inView.overChat }, { bottom: 602, overCard: false, overChat: false }, "a chat input in the views still lifts the notice above it without being hoisted by the margin card");
+    await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
+  } },
+  { name: "over a dialog that leaves no free corner an answer to a press stands where nothing can be pressed or written; what arrives by itself waits", async run({ screen }) {
+    for (const [width, height, touch] of [[1100, 800, false], [390, 844, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(() => { orbit.clear(); });
+      await screen.run(stand);
+      await screen.run(front);
+      await cover(screen, RIGHT);
+      await screen.run(() => {
+        const composer = document.createElement("div");
+        composer.className = "orbit-composer";
+        composer.style.cssText = "position:absolute;left:20px;bottom:20px;width:240px;height:60px";
+        composer.append(document.createElement("textarea"));
+        document.querySelector(".modal")!.append(composer);
+      });
+      const plain = () => screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "news", arrives: true, text: ["等你决定", "Waits for you"], action: { label: ["打开", "Open"], onPress: () => {} } }); });
+      await plain();
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), [], `${width}`);
+      await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "system.clean-device", text: ["已重建设备缓存", "Rebuilt device caches"] }); });
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /已重建设备缓存 top/, `${width}: answer stands over dialog clear of button and composer`);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), [], `${width}: arriving notice still waits after answer closes`);
+      await say(screen, "一");
+      await screen.rest(60);
+      assert.equal((await standing(screen)).length, 1);
+      await wait(screen, 1);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["没有保存", "Not saved"], tone: "crit" }); });
+      await screen.rest(60);
+      assert.equal((await standing(screen)).length, 1);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await plain();
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), []);
+      await screen.run(() => { document.querySelector<HTMLElement>(".modal")!.style.top = "60%"; dispatchEvent(new Event("resize")); });
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /等你决定 top/, "above a sheet there is room");
+      await back(screen);
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /等你决定 bottom/);
+      await wait(screen, 20);
+    }
+  } },
   { name: "one notice keeps a failure until it is read and remembers only the latest ordinary message", async run({ screen }) {
     await screen.run(stand);
     await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["没有保存", "Not saved"], tone: "crit" }); });
@@ -458,7 +635,10 @@ export const toasts: readonly Proof[] = [
     await wait(screen, 16);
     assert.deepEqual(await texts(screen), ["存不下"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
+    await screen.move({ x: 5, y: 5 });
     await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 5);
     assert.deepEqual(await texts(screen), []);
   } },
   { name: "it outlives the view that said it, stands above a dialog, and a press on it closes nothing", async run({ screen }) {
@@ -606,7 +786,7 @@ export const toasts: readonly Proof[] = [
     await screen.click(await screen.at("#ask button"));
     await say(screen, ..."一二三".split("").map(name => name + "：核对潮间带样线记录并把结果写回项目页".repeat(2)));
     await screen.rest(60);
-    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
+    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button:first-child"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
     assert.deepEqual([seen, (await texts(screen)).length], [[true, true, true], 1]);
     await screen.key("Escape");
   } },
@@ -715,7 +895,10 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(reverse, { corner: 1, foot: 0 });
     await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);
+    assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], ["已归档一"]]);
+    await press(screen, 1);
+    await screen.rest(60);
+    assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], []]);
   } },
   { name: "a refusal on a phone stays readable in a non-blocking banner when every corner covers a control", async run({ screen }) {
     await screen.size(390, 780, true);
@@ -771,5 +954,56 @@ export const toasts: readonly Proof[] = [
     await screen.key("Enter");
     await screen.rest(60);
     assert.deepEqual([await did(screen), await standing(screen)], [["一"], []]);
+  } },
+  { name: "a notice never covers an open popover and re-settles immediately when one opens or closes", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(() => {
+      const anchor = document.createElement("button");
+      anchor.id = "popover-anchor";
+      anchor.textContent = "Anchor";
+      anchor.style.cssText = "position:fixed;top:16px;left:16px;width:96px;height:44px;";
+      document.body.appendChild(anchor);
+      const ground = orbit.grounds.get("view")!;
+      orbit.toast(ground, { text: ["有一套自己的外观", "Has a look of its own"], action: { label: ["切回", "Switch"], onPress: () => {} } });
+    });
+    await screen.rest(80);
+    const before = await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const card = stack.querySelector<HTMLElement>(".orbit-toast-card")!;
+      return { corner: stack.dataset.corner, waits: card.hasAttribute("data-waits") };
+    });
+    assert.equal(before.waits, false);
+    assert.equal(before.corner, "below-end");
+    await screen.run(() => {
+      const anchor = document.getElementById("popover-anchor")!;
+      const ground = orbit.grounds.get("view")!;
+      const handle = orbit.popover({
+        title: ["操作引导", "Guide"],
+        stays: true,
+        quiet: true,
+        draw: () => orbit.createElement(orbit.Button, { label: ["下一步", "Next"], tone: "main", onPress: () => {} }),
+      })({ at: anchor, ground, life: ground.host.life });
+      (window as unknown as { __guideCard: typeof handle }).__guideCard = handle;
+    });
+    await screen.rest(120);
+    const during = await screen.run(() => {
+      const pop = document.querySelector<HTMLElement>('.orbit-layer[data-kind="popover"]')!.getBoundingClientRect();
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const waits = card.hasAttribute("data-waits");
+      const toastRect = card.getBoundingClientRect();
+      const overlaps = !waits && toastRect.left < pop.right && pop.left < toastRect.right && toastRect.top < pop.bottom && pop.top < toastRect.bottom;
+      return { waits, overlaps, corner: document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')?.dataset.corner };
+    });
+    assert.equal(during.overlaps, false, "toast must never overlap the open popover sheet: " + JSON.stringify(during));
+    await screen.run(() => {
+      (window as unknown as { __guideCard: { close(): void } | null }).__guideCard?.close();
+    });
+    await screen.rest(120);
+    const after = await screen.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      return { waits: card.hasAttribute("data-waits"), corner: document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')?.dataset.corner };
+    });
+    assert.equal(after.waits, false, "closing the popover lets the toast re-settle visibly");
   } },
 ];

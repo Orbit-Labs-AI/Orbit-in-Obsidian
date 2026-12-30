@@ -14,7 +14,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`alphaino`](alphaino.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.md) | 12 | 11 | 1 | 0 |
 | [`auth`](auth.md) | 13 | 11 | 2 | 0 |
-| [`board`](board.md) | 41 | 37 | 4 | 0 |
+| [`board`](board.md) | 41 | 36 | 5 | 0 |
 | [`calendar`](calendar.md) | 13 | 11 | 2 | 0 |
 | [`card`](card.md) | 24 | 12 | 12 | 0 |
 | [`cite`](cite.md) | 17 | 16 | 1 | 0 |
@@ -64,14 +64,14 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.md) | 30 | 11 | 19 | 0 |
+| [`system`](system.md) | 31 | 12 | 19 | 0 |
 | [`task`](task.md) | 52 | 51 | 1 | 0 |
 | [`telemetry`](telemetry.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1063 | 878 | 185 | 0 |
+| [`ui`](ui.md) | 18 | 17 | 1 | 0 |
+| Total | 1065 | 879 | 186 | 0 |
 
 ## Differences by module
 
@@ -97,7 +97,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `agent.programs` | Let other agent programs work in Orbit | Tablet, Phone | Another way | shows programs on your computer and asks them through delivery; no external program runs on a phone or tablet |
-| `agent.swarm` | Split a request among several agents | Tablet, Phone | Another way | runs AlphainO parts here or asks your computer through delivery; external-program parts run on a computer |
+| `agent.swarm` | Split a request among several agents with Swarm | Tablet, Phone | Another way | runs AlphainO subtasks here or asks your computer through delivery; external-program subtasks run on a computer |
 
 ### AlphainO (`alphaino`)
 
@@ -124,6 +124,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `board.belongs` | Find tasks by project and note | Tablet, Phone | Another way | below 860 px the projects and notes open over the list from a button |
+| `board.in-place` | Change it where it stands | Phone | Another way | a held row offers the changes in its menu, and the open task holds them all |
 | `board.keyboard` | Keyboard and screen reader | Tablet, Phone | Another way | every key action has its line in the row menu; with a keyboard the same keys work |
 | `board.layout-table` | Table | Phone | Another way | below 510 px the list takes the place of the table |
 | `board.swimlanes` | Swimlanes | Phone | Another way | below 510 px the bands stand as headings inside the one open column |

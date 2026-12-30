@@ -2,10 +2,7 @@
 
 English | [简体中文](memory.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
-Run **Open Memory** from the command palette to see what Orbit remembers about you and your projects. New memories are private by default. Agents can look them up, and Orbit can include relevant ones with a question. **Memories with one question** sets the limit.
+Run **Open Memory** from the command palette to see what Orbit remembers about you and your projects. New memories are private by default. Agents can look them up, and Orbit can include relevant ones with a question. **Most memories per question** sets the limit.
 
 ## Look at a memory and its source
 
@@ -16,7 +13,7 @@ Use **Subject** to choose a person, project, time or custom subject. Switch from
 - To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. You can also use **Add memory** in Memory or on a project or task. **Remember this** also appears below comments.
 - Choose **Sum up** to draft a question in chat about the selected entries, or the current page if nothing is selected. Review it before sending. To keep the answer, choose **Remember this** below it.
 
-With **Let agents remember things** on, an agent answering you can save up to 5 memories per answer and 20 per day. The “Remembered” line below the answer offers **Undo** and **Change**. Turn the setting off to stop automatic saving.
+With **Automatic memories of agents** on, an agent answering you can save up to 5 memories per answer and 20 per day. The “Remembered” line below the answer offers **Undo** and **Change**. Turn the setting off to stop automatic saving.
 
 ## Correct it, or let it be forgotten
 

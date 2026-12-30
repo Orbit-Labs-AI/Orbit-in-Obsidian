@@ -28,7 +28,7 @@ export function teamGuide(stay: Stay, previous: string | undefined, hasNote: Gui
   return { label: words.team, icon: "book-open", onPress: async () => { await show(path); } };
 }
 
-export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host: GuideHost) {
+export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host: GuideHost, actionStay: Stay = stay) {
   mount(screen, stay, ({ life, ground }) => {
     const { rows } = new FirstSteps(stay, life, error => { ui.host.report(error); }), say = ([zh, en]: Words) => stay.say({ zh, en });
     const link = state<ReturnType<typeof teamGuide>>(undefined);
@@ -41,7 +41,7 @@ export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host
       }, error => ui.host.report(error));
     }
     const act = ({ step }: Row, at = screen.el.querySelector(`[data-id="${step.id}"]`) ?? screen.el) =>
-      step.act({ stay, ui, host, from: { at, ground, life }, pressed: event => ({ press: screen.pressed(event) }) });
+      step.act({ stay: actionStay, ui, host, from: { at, ground, life }, pressed: event => ({ press: screen.pressed(event) }) });
     /** Only the next step explains itself and has a button; the others are a name until it is their turn. */
     const next = (row: Row) => {
       const { step: { how }, says, does } = row, link = how === undefined ? null : ui.host.guide?.find([how]);

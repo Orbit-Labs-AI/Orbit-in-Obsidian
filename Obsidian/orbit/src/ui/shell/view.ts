@@ -29,11 +29,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
+const titleTarget = (view: View) => view.containerEl.querySelector<HTMLElement>(".orbit-page-title button") ?? view.containerEl.querySelector<HTMLElement>(".orbit-page-title");
 
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
 export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, pictures, stage, places }: Around, registeredAs = typeOf(declared)) {
-  const { icon, name } = declared.what, data = dataOf(declared);
+  const { icon, name } = declared.what, data = dataOf(declared), restoredAs = new WeakMap<object, string>();
   return class extends ItemView {
     override navigation = data.place === "main";
     /** The head of the view, which the types of Obsidian leave out. */
@@ -46,9 +47,12 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
     #untrack: (() => void) | null = null;
+    #ready = false;
+    #focusTitle = false;
     givesWay = true;
 
-    getViewType() { return data.keepLayout ? registeredAs : typeOf(declared); }
+    getViewType() { return restoredAs.get(this) ?? (data.keepLayout ? registeredAs : typeOf(declared)); }
+    restoreAs(type: string | null) { if (type === null) restoredAs.delete(this); else restoredAs.set(this, type); }
     getDisplayText() { return belongs() ? this.title ?? inLanguage([name.zh, name.en], language()) : NEUTRAL.title; }
     override getIcon() { return belongs() ? icon : NEUTRAL.icon; }
     override getState() { const look = this.#look?.key; return { ...super.getState(), ...this.#kept, ...look !== undefined && { look } }; }
@@ -67,7 +71,11 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
+    focusTitle() {
+      this.#focusTitle = !this.#ready;
+      titleTarget(this)?.focus({ preventScroll: true });
+    }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); this.#ready = false; this.#focusTitle = false; }
 
     #show(input: unknown, lost: boolean, known?: string) {
       this.#wait?.();
@@ -83,6 +91,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
+      this.#ready = false;
+      this.#focusTitle = false;
       const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
@@ -106,6 +116,14 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
             this.title = words;
             this.titleEl?.setText(words);
             (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          onReady: () => {
+            this.#ready = true;
+            if (!this.#focusTitle) return;
+            this.#focusTitle = false;
+            const doc = place.ownerDocument, active = doc.activeElement;
+            if (active && active !== doc.body && active !== place && active !== this.containerEl && !active.closest(".orbit-page-title")) return;
+            titleTarget(this)?.focus({ preventScroll: true });
           },
           close: () => this.leaf.detach(),
           draw: (code, screen, stay) => {
@@ -160,8 +178,9 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
   if (!instead) return;
   const { workspace } = app, type = typeOf(declared);
   const left = (name: string) => workspace.getLeavesOfType(name).find(leaf => leaf.getRoot() === workspace.leftSplit);
-  let original: ViewState | undefined, ready = false, present = false;
-  let pending = Promise.resolve();
+  let original: ViewState | undefined, ready = false, present = false, wanted: boolean | undefined, running = false;
+  const waiters: (() => void)[] = [];
+  const settle = () => { if (!running && wanted === undefined) for (const done of waiters.splice(0)) done(); };
   const set = async (on: boolean) => {
     const ours = left(type);
     if (on) {
@@ -171,20 +190,41 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
       original = native.getViewState();
       await native.setViewState({ type, active: false, state: {} });
     } else if (ours) {
-      if (left(instead.type)) ours.detach();
-      else await ours.setViewState({ ...original, type: instead.type, active: false });
+      const view = ours.view as (View & { restoreAs?(type: string | null): void }) | undefined;
+      if (left(instead.type)) {
+        view?.restoreAs?.(instead.type);
+        ours.detach();
+      } else {
+        const pending = ours.setViewState({ ...original, type: instead.type, active: false });
+        view?.restoreAs?.(instead.type);
+        await pending;
+        if (view && ours.view === view) view.restoreAs?.(null);
+      }
       original = undefined;
     }
   };
+  const pump = () => {
+    if (running || wanted === undefined) { settle(); return; }
+    const on = wanted;
+    wanted = undefined;
+    running = true;
+    void set(on).catch(report).finally(() => { running = false; pump(); });
+  };
   const move = () => {
     if (!ready) return;
-    const on = present && stay.setting(instead.when);
-    pending = pending.then(() => set(on)).catch(report);
+    wanted = present && stay.setting(instead.when);
+    pump();
   };
   const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
   const stopSettings = stay.settings([instead.when], move);
   workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
-  stay.leaving(() => { stopItems(); stopSettings(); return pending.then(() => set(false)); });
+  stay.leaving(() => {
+    stopItems();
+    stopSettings();
+    wanted = false;
+    pump();
+    return running || wanted !== undefined ? new Promise<void>(done => waiters.push(done)) : Promise.resolve();
+  });
 }
 
 export async function searchVault({ workspace }: App, query: string) {
@@ -250,5 +290,9 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-page-title button, .orbit-page-title")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) {
+    const view = leaf.view as View & { focusTitle?(): void };
+    if (view.focusTitle) view.focusTitle();
+    else titleTarget(leaf.view)?.focus({ preventScroll: true });
+  }
 }

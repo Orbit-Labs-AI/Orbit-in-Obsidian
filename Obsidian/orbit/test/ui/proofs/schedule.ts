@@ -486,6 +486,12 @@ export const schedule: readonly Proof[] = [
         const minW = Math.min(...stripDays.map(b => b.getBoundingClientRect().width));
         const minH = Math.min(...stripDays.map(b => b.getBoundingClientRect().height));
         return {
+          apart: [...document.querySelectorAll(".orbit-schedule-strip .orbit-schedule-wd")].map((letter, at) => {
+            const range = document.createRange(), middle = ({ left, width }: DOMRect) => left + width / 2;
+            range.selectNodeContents(letter);
+            return Math.abs(middle(range.getBoundingClientRect()) - middle(stripDays[at]!.querySelector(".orbit-schedule-strip-num")!.getBoundingClientRect()));
+          }),
+          numbers: new Set([...document.querySelectorAll(".orbit-schedule-strip-num")].map(one => Math.round(one.getBoundingClientRect().top))).size,
           narrowAttr: document.querySelector(".orbit-schedule")?.getAttribute("data-mode"),
           hasMonthGrid: Boolean(document.querySelector(".orbit-schedule-grid")),
           stripCount: stripDays.length,
@@ -495,6 +501,8 @@ export const schedule: readonly Proof[] = [
           agendaCount: document.querySelectorAll(".orbit-schedule-agenda .orbit-schedule-agenda-item").length,
         };
       });
+      assert.ok(Math.max(...check.apart) <= 1, `the letters of the weekdays stand beside their numbers: ${check.apart.join(", ")} px`);
+      assert.equal(check.numbers, 1, "the seven numbers stand on one line");
       assert.equal(check.narrowAttr, "narrow");
       assert.equal(check.hasMonthGrid, false);
       assert.equal(check.stripCount, 7);

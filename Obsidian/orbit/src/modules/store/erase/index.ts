@@ -8,10 +8,16 @@ import {
   unreachableLimits,
   type EraseDependentData,
   type EraseDependentResolver,
+  type EraseOwnStaying,
   type EraseRecordTarget,
   type ErasedNotice,
   type EraseScope,
+  type EraseStayingDetail,
+  type EraseStayingKind,
+  type EraseStayingNotice,
+  type EraseStayingReason,
   type ReviewedTarget,
+  type TargetRef,
   type openErase,
   type previewErase,
 } from "../../../contracts/erase.ts";
@@ -69,17 +75,28 @@ export function createStoreErase(context: Context) {
     for (const [act, targets] of kernel.pendingCopyScrubs()) queueScrub(act, targets);
   };
 
-  const resolveAttachments = async (targets: readonly { readonly of: string; readonly key: string }[]): Promise<string[]> => {
-    const attachments = new Set<string>();
+  const keysForResolver = (
+    item: Item<EraseDependentData, EraseDependentResolver>,
+    batch: readonly TargetRef[],
+    byCollection: ReadonlyMap<string, readonly string[]>,
+  ): readonly string[] => item.data.of === "*" ? batch.map(t => t.key) : (byCollection.get(item.data.of) ?? []);
+
+  const groupByCollection = (targets: readonly TargetRef[]): Map<string, string[]> => {
     const byCollection = new Map<string, string[]>();
     for (const target of targets) {
       const keys = byCollection.get(target.of) ?? [];
       keys.push(target.key);
       byCollection.set(target.of, keys);
     }
+    return byCollection;
+  };
+
+  const resolveAttachments = async (targets: readonly TargetRef[]): Promise<string[]> => {
+    const attachments = new Set<string>();
+    const byCollection = groupByCollection(targets);
     for (const item of dependentItems) {
-      const keys = byCollection.get(item.data.of);
-      if (!keys?.length) continue;
+      const keys = keysForResolver(item, targets, byCollection);
+      if (!keys.length) continue;
       const resolver = item.code ?? await item.load();
       if (!resolver.attachments) continue;
       for (const hash of await resolver.attachments(keys)) attachments.add(hash);
@@ -87,46 +104,121 @@ export function createStoreErase(context: Context) {
     return [...attachments];
   };
 
-  const expandTargets = async (initial: readonly { readonly of: string; readonly key: string }[], reviewed = false) => {
-    const ordered: { readonly of: string; readonly key: string; readonly dependent: boolean }[] = [];
+  const discoverDependents = async (initial: readonly TargetRef[]): Promise<{
+    readonly primary: readonly TargetRef[];
+    readonly dependents: readonly TargetRef[];
+  }> => {
+    const primary: TargetRef[] = [];
+    const dependents: TargetRef[] = [];
     const seen = new Set<string>();
-    const queue: { readonly of: string; readonly key: string }[] = [];
+    const queue: TargetRef[] = [];
     for (const target of initial) {
       const id = target.of + "/" + target.key;
       if (seen.has(id)) continue;
       seen.add(id);
-      ordered.push({ of: target.of, key: target.key, dependent: false });
-      queue.push(target);
+      primary.push({ of: target.of, key: target.key });
+      queue.push({ of: target.of, key: target.key });
     }
     while (queue.length) {
       const batch = queue.splice(0, queue.length);
-      const byCollection = new Map<string, string[]>();
-      for (const target of batch) {
-        const keys = byCollection.get(target.of) ?? [];
-        keys.push(target.key);
-        byCollection.set(target.of, keys);
-      }
+      const byCollection = groupByCollection(batch);
       for (const item of dependentItems) {
-        const keys = byCollection.get(item.data.of);
-        if (!keys?.length) continue;
+        const keys = keysForResolver(item, batch, byCollection);
+        if (!keys.length) continue;
         const resolver = item.code ?? await item.load();
         const found = await resolver.dependents(keys);
         for (const dep of found) {
           const id = dep.of + "/" + dep.key;
           if (seen.has(id)) continue;
-          if (reviewed) throw new Refusal("stale", eraseRefusals.stale);
           seen.add(id);
-          if (ordered.length >= eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
-          ordered.push({ of: dep.of, key: dep.key, dependent: true });
-          queue.push(dep);
+          const ref = { of: dep.of, key: dep.key };
+          dependents.push(ref);
+          queue.push(ref);
         }
       }
     }
-    return ordered;
+    return { primary, dependents };
+  };
+
+  const describeStaying = async (targets: readonly TargetRef[]): Promise<Map<string, EraseStayingDetail>> => {
+    const details = new Map<string, EraseStayingDetail>();
+    if (!targets.length) return details;
+    for (const item of dependentItems) {
+      const matched = item.data.of === "*" ? targets : targets.filter(t => t.of === item.data.of);
+      if (!matched.length) continue;
+      const resolver = item.code ?? await item.load();
+      if (!resolver.describeStaying) continue;
+      for (const detail of await resolver.describeStaying(matched)) {
+        details.set(detail.of + "/" + detail.key, detail);
+      }
+    }
+    return details;
+  };
+
+  const collectOwnStaying = async (targets: readonly TargetRef[], erasing: ReadonlySet<string>, allowPrivate: boolean): Promise<readonly EraseOwnStaying[]> => {
+    const out: EraseOwnStaying[] = [];
+    const byCollection = groupByCollection(targets);
+    for (const item of dependentItems) {
+      const keys = keysForResolver(item, targets, byCollection);
+      if (!keys.length) continue;
+      const resolver = item.code ?? await item.load();
+      if (!resolver.staying) continue;
+      for (const entry of await resolver.staying(keys, erasing, allowPrivate)) {
+        if (entry.count > 0) out.push(entry);
+      }
+    }
+    return out;
+  };
+
+  const inspectOne = async (target: TargetRef, by: By, allowPrivate: boolean) => {
+    try {
+      const [inspected] = await kernel.inspect([target], by, allowPrivate);
+      return inspected ? { ok: true as const, item: inspected } : { ok: false as const };
+    } catch (error) {
+      if (error instanceof Refusal && error.code === "not-allowed") return { ok: false as const };
+      throw error;
+    }
+  };
+
+  const verifyReviewedDependents = async (
+    targets: readonly TargetRef[],
+    scope: EraseScope,
+    by: By,
+    allowPrivate: boolean,
+    reviewedStaying?: readonly TargetRef[],
+  ): Promise<void> => {
+    const { dependents } = await discoverDependents(targets);
+    const unreviewed = dependents.filter(dep => !kernel.isErased(dep.of, dep.key));
+    if (!unreviewed.length) return;
+    const erasableUnreviewed: TargetRef[] = [];
+    const stayingUnreviewed: TargetRef[] = [];
+    for (const dep of unreviewed) {
+      const checked = await inspectOne(dep, by, allowPrivate);
+      if (checked.ok && checked.item.scope === scope) erasableUnreviewed.push(dep);
+      else stayingUnreviewed.push(dep);
+    }
+    const details = await describeStaying(stayingUnreviewed);
+    const keptContainers = new Set<string>();
+    for (const detail of details.values()) {
+      for (const keep of detail.keep ?? []) keptContainers.add(keep.of + "/" + keep.key);
+    }
+    for (const dep of erasableUnreviewed) {
+      if (!keptContainers.has(dep.of + "/" + dep.key)) {
+        throw new Refusal("stale", eraseRefusals.stale);
+      }
+    }
+    if (reviewedStaying !== undefined) {
+      const allowedStaying = new Set(reviewedStaying.map(t => t.of + "/" + t.key));
+      for (const dep of unreviewed) {
+        if (!allowedStaying.has(dep.of + "/" + dep.key)) {
+          throw new Refusal("stale", eraseRefusals.stale);
+        }
+      }
+    }
   };
 
   const executeErase = async (
-    input: { readonly scope: EraseScope; readonly targets: readonly ReviewedTarget[]; readonly by: By },
+    input: { readonly scope: EraseScope; readonly targets: readonly ReviewedTarget[]; readonly staying?: readonly TargetRef[] | undefined; readonly by: By },
     fromSpeaker: Speaker | undefined,
     signal: AbortSignal,
   ): Promise<Of<typeof eraseNow.output>> => {
@@ -141,7 +233,7 @@ export function createStoreErase(context: Context) {
       eraseTargets.push({ in: target.of, id: target.key });
     }
     const attachments = input.scope === "private" ? await resolveAttachments(input.targets) : [];
-    await expandTargets(input.targets, true);
+    await verifyReviewedDependents(input.targets, input.scope, input.by, true, input.staying);
     let local: ActId | undefined;
     try {
       const result = await kernel.erase({
@@ -178,30 +270,101 @@ export function createStoreErase(context: Context) {
   const previewTargets = async (input: Of<typeof previewErase.input>, eye: Eye): Promise<Of<typeof previewErase.output>> => {
     if (!input.targets.length) throw new Refusal("empty", eraseRefusals.empty);
     if (input.targets.length > eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
-    const targets = await expandTargets(input.targets);
-    const extraAttachments = await resolveAttachments(targets);
-    const inspected = await kernel.inspect(
-      targets.map(({ of, key }) => ({ of, key })),
-      eye.by,
-      eye.readPrivate(),
-    );
-    const scopes = new Set(inspected.map(item => item.scope));
-    if (scopes.size > 1) throw new Refusal("mixed-scope", eraseRefusals["mixed-scope"]);
-    const scope: EraseScope = inspected[0]!.scope;
+    const allowPrivate = eye.readPrivate();
+    const { primary, dependents } = await discoverDependents(input.targets);
+    const primaryInspected = await kernel.inspect(primary, eye.by, allowPrivate);
+    const primaryScopes = new Set(primaryInspected.map(item => item.scope));
+    if (primaryScopes.size > 1) throw new Refusal("mixed-scope", eraseRefusals["mixed-scope"]);
+    const scope: EraseScope = primaryInspected[0]!.scope;
+
+    const erasableDeps = new Map<string, (typeof primaryInspected)[number]>();
+    const stayingRaw: { readonly of: string; readonly key: string; readonly why: Exclude<EraseStayingReason, "own"> }[] = [];
+    for (const dep of dependents) {
+      if (kernel.isErased(dep.of, dep.key)) continue;
+      const checked = await inspectOne(dep, eye.by, allowPrivate);
+      if (!checked.ok) {
+        if (!allowPrivate) {
+          const probe = await inspectOne(dep, { person: context.me }, true);
+          if (probe.ok && probe.item.scope === "private") continue;
+        }
+        stayingRaw.push({ of: dep.of, key: dep.key, why: "rights" });
+      } else if (checked.item.scope !== scope) {
+        stayingRaw.push({ of: dep.of, key: dep.key, why: "scope" });
+      } else {
+        erasableDeps.set(dep.of + "/" + dep.key, checked.item);
+      }
+    }
+
+    const stayingDetails = await describeStaying(stayingRaw);
+    const keptContainers: TargetRef[] = [];
+    const keptIds = new Set<string>();
+    for (const detail of stayingDetails.values()) {
+      for (const keep of detail.keep ?? []) {
+        const keepId = keep.of + "/" + keep.key;
+        if (erasableDeps.delete(keepId) && !keptIds.has(keepId)) {
+          keptIds.add(keepId);
+          keptContainers.push({ of: keep.of, key: keep.key });
+        }
+      }
+    }
+
+    if (primaryInspected.length + erasableDeps.size > eraseLimits.maxTargets) {
+      throw new Refusal("too-many", eraseRefusals["too-many"]);
+    }
+
+    const allInspected = [
+      ...primaryInspected.map(item => ({ item, dependent: false })),
+      ...[...erasableDeps.values()].map(item => ({ item, dependent: true })),
+    ];
+    const targetRefs = allInspected.map(({ item }) => ({ of: item.of, key: item.key }));
+    const extraAttachments = await resolveAttachments(targetRefs);
     const allAttachments = new Set<string>(extraAttachments);
-    const items = inspected.map((item, i) => {
+    const items = allInspected.map(({ item, dependent }) => {
       for (const hash of item.attachments) allAttachments.add(hash);
       return {
         of: item.of,
         key: item.key,
         label: item.label.slice(0, eraseLimits.maxLabel),
         revision: item.revision,
-        dependent: targets[i]!.dependent,
+        dependent,
       };
     });
+
+    const erasingIds = new Set(items.map(item => item.of + "/" + item.key));
+    const stayingGroups = new Map<string, { kind: EraseStayingKind; why: EraseStayingReason; count: number; by: Set<string> }>();
+    const addStaying = (kind: EraseStayingKind, why: EraseStayingReason, count: number, by?: string) => {
+      const groupKey = kind + "|" + why;
+      let group = stayingGroups.get(groupKey);
+      if (!group) stayingGroups.set(groupKey, group = { kind, why, count: 0, by: new Set() });
+      group.count += count;
+      if (by) group.by.add(by);
+    };
+    for (const entry of stayingRaw) {
+      const detail = stayingDetails.get(entry.of + "/" + entry.key);
+      if (detail?.skipCount) continue;
+      addStaying(detail?.kind ?? "items", entry.why, 1, detail?.by);
+    }
+    for (const own of await collectOwnStaying(targetRefs, erasingIds, allowPrivate)) {
+      addStaying(own.kind, "own", own.count);
+    }
+    const staying: EraseStayingNotice[] = [...stayingGroups.values()].map(group => ({
+      kind: group.kind,
+      why: group.why,
+      count: group.count,
+      ...(group.by.size > 0 ? { by: [...group.by].sort().slice(0, 50) } : {}),
+    }));
+    const stayingTargets: TargetRef[] = [];
+    const seenStaying = new Set<string>();
+    for (const ref of [...stayingRaw, ...keptContainers]) {
+      const id = ref.of + "/" + ref.key;
+      if (seenStaying.has(id)) continue;
+      seenStaying.add(id);
+      stayingTargets.push({ of: ref.of, key: ref.key });
+    }
+
     const eraseTargets: EraseRecordTarget[] = items.map(item => ({ in: item.of, id: item.key }));
     const localCopies = await countLocalCopies(context, eraseTargets, context.signal);
-    const env = kernel.environment();
+    const env = await kernel.environment(scope);
     const limits = unreachableLimits({ ...env, scope });
     return {
       scope,
@@ -209,6 +372,8 @@ export function createStoreErase(context: Context) {
       attachments: allAttachments.size,
       localCopies,
       limits: [...limits],
+      ...(staying.length ? { staying } : {}),
+      stayingTargets,
     };
   };
 
@@ -219,7 +384,7 @@ export function createStoreErase(context: Context) {
       if (turn.by.agent || turn.by.person !== context.me || turn.via !== "window") {
         throw new Refusal("person-only", eraseRefusals["not-allowed"]);
       }
-      return executeErase({ scope: input.scope, targets: input.targets, by: turn.by }, turn, turn.signal);
+      return executeErase({ scope: input.scope, targets: input.targets, staying: input.staying, by: turn.by }, turn, turn.signal);
     },
   };
 
@@ -254,7 +419,7 @@ export function createStoreErase(context: Context) {
 
   const scheduler = createEraseScheduler(context, kernel,
     (input, _caller, signal) => executeErase(input, undefined, signal),
-    targets => expandTargets(targets, true),
+    targets => verifyReviewedDependents(targets, "private", { person: context.me }, true),
   );
 
   kernel.onErased(notice => queueScrub(notice.act, notice.targets, notice), context.signal);

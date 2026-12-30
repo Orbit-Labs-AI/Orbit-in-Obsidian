@@ -30,6 +30,7 @@ export default implement(lintModule, context => {
           text: ["Agent 想给你看看笔记检查结果", "Your agent wants to show you the note checks"],
           action: { label: ["打开笔记检查", "Open note checks"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" };
       },

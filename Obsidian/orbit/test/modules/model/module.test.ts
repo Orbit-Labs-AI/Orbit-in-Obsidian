@@ -9,11 +9,11 @@ import { Device, World } from "../../kit/world/world.ts";
 import { googleOwn as own, googleWork as work, neon } from "./pi.ts";
 
 const model: Module = { of: modelModule, load: () => import("../../../src/modules/model/index.ts") };
-interface Setting { readonly modules?: readonly Module[]; readonly worker?: FakeWorkerBehavior; readonly device?: "computer" | "phone"; readonly on?: Device }
+interface Setting { readonly modules?: readonly Module[]; readonly worker?: FakeWorkerBehavior; readonly device?: "computer" | "phone"; readonly on?: Device; readonly maxActive?: number }
 
-async function open({ modules = [model, sampleAccounts], worker = listsModels, device = "computer", on }: Setting = {}) {
+async function open({ modules = [model, sampleAccounts], worker = listsModels, device = "computer", on, maxActive }: Setting = {}) {
   const here = on ?? new Device(new World(7), modules), { world } = here, end = new AbortController();
-  const fake = createFakeWorkers({ signal: end.signal });
+  const fake = createFakeWorkers({ signal: end.signal, ...(maxActive !== undefined && { maxActive }) });
   fake.register("alphaino", worker);
   const orbit = await world.finish(Orbit.open(here.host(), modules, { ...here.setup(), environment: { device }, services: [offer(workers, fake.service), modelHost(end.signal, device)] }));
   here.orbit = orbit;
@@ -571,6 +571,56 @@ test("repeated calls to a silent worker all return catalogue-off instead of too-
   match(second.blocked!.says.zh, /请稍后再试/);
   strictEqual(fake.started.length, 2);
   strictEqual(fake.terminated.length, 2);
+});
+
+test("a full pool holds the list until a worker is free, and then it is read once", { tags: ["model.choose", "model.why-not"] }, async () => {
+  const { world, orbit, fake } = await open({ maxActive: 1 });
+  fake.register("held", () => {});
+  const hold = new AbortController();
+  fake.service.start("held", hold.signal);
+  let done = false;
+  const pending = orbit.me.call(listModels, {});
+  pending.then(() => { done = true; }, () => { done = true; });
+  await world.run(world.now + 500);
+  strictEqual(done, false, "the list waits while the pool is full");
+  deepStrictEqual(fake.started, ["held"]);
+  hold.abort();
+  const listed = await world.finish(pending);
+  strictEqual(why(listed.out), null);
+  ok(listed.out.models.length > 50);
+  deepStrictEqual(fake.started, ["held", "alphaino"]);
+});
+
+test("a wait for a worker has an end and then says the list cannot be read", { tags: ["model.why-not"] }, async () => {
+  const { world, orbit, fake } = await open({ maxActive: 1 });
+  fake.register("held", () => {});
+  const hold = new AbortController();
+  fake.service.start("held", hold.signal);
+  const at = world.now;
+  const listed = await world.finish(orbit.me.call(listModels, {}));
+  strictEqual(why(listed.out), "catalogue-off");
+  match(listed.out.blocked!.says.en, /try again/i);
+  match(listed.out.blocked!.says.zh, /请稍后再试/);
+  ok(world.now >= at + 30_000, "the wait ends");
+  deepStrictEqual(fake.started, ["held"]);
+});
+
+test("cancelling a wait for the list ends it and starts no worker", { tags: ["model.choose", "model.why-not"] }, async () => {
+  const { world, orbit, fake } = await open({ maxActive: 1 });
+  fake.register("held", () => {});
+  const hold = new AbortController();
+  fake.service.start("held", hold.signal);
+  const stop = new AbortController();
+  let done = false;
+  const call = orbit.me.call(listModels, {}, { signal: stop.signal });
+  call.then(() => { done = true; }, () => { done = true; });
+  await world.run(world.now + 100);
+  strictEqual(done, false, "the list waits while the pool is full");
+  stop.abort();
+  await rejects(world.finish(call));
+  hold.abort();
+  await world.run(world.now + 1_000);
+  deepStrictEqual(fake.started, ["held"]);
 });
 
 test("the longest answer is 16,000 tokens unless said otherwise, and its help names tokens, thinking, the cut and a smaller limit of the model", { tags: ["model.longest-answer"] }, async () => {

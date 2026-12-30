@@ -780,4 +780,115 @@ describe("button and form drawing in Chrome at 390 px", () => {
     assert.ok(afterDrop.dropped.includes("form:4"));
     assert.equal(afterDrop.species, "");
   });
+
+  test("focused field stays above the sticky submit row when keyboard opens and when focus moves with keyboard open", { tags: ["genui.form"] }, async () => {
+    await screen.size(390, 844);
+    const mounted = await screen.run(async () => {
+      const orbit = (window as any).orbit;
+      orbit.clear();
+      const load = (p: string): Promise<any> => import(p);
+      const { drawBlock } = await load("/src/modules/component/draw/index.ts");
+      const { createFormSession } = await load("/src/modules/component/draw/form.ts");
+      const fields: readonly Asked[] = [
+        { name: "物种", label: "物种", needed: false, as: "text", most: 100 },
+        { name: "数量", label: "数量", needed: false, as: "number", most: 20 },
+        { name: "备注", label: "备注", needed: false, as: "text", most: 100 },
+      ];
+      const longSays = "在“东滩潮汐观察记录汇总与异常数据核对”下面的表末尾加一行，并同步保留物种、数量、备注、日期、区域和核对人的全部内容，写回之后还要把原始观测时间、天气情况和潮位记录一并附在备注末尾以便后续复核";
+      const shown = {
+        title: "记一次观察",
+        says: longSays,
+        parts: [{
+          part: "form",
+          fields,
+          label: "给表格加一行",
+          act: { does: "component.add-row", with: { table: { file: "Birds/2026.md", since: "v1", at: "/t1" }, row: {} } },
+          says: longSays,
+        }],
+      };
+      const frame: BlockFrame = {
+        here: { note: "Birds/2026.md", archived: false, workspace: "alone", me: "ada", myAgents: [], today: "2026-12-29", language: "zh", nameOf: k => k },
+        draft: { id: "form:kb", values: {}, state: "typing" },
+        keep() {},
+        drop() {},
+        ready(act): ReadyAct { return { ...act, on: { file: "Birds/2026.md", since: "v1", at: "/f1", text: "form: 记一次观察" }, says: longSays }; },
+        async run(): Promise<PressOutcome> { return { done: true, says: "已记录" }; },
+        go() {},
+        jump() {},
+      };
+      const session = createFormSession();
+      orbit.stand("kb-form", () => drawBlock({ shown, frame, findings: [], placeKey: "Birds/2026.md:kb-form", formSession: session }), "width:100%;box-sizing:border-box;padding:12px");
+      const box = document.querySelector<HTMLElement>("#kb-form")!;
+      const scroller = document.createElement("div");
+      scroller.id = "kb-scroll";
+      scroller.style.cssText = "position:fixed;inset:0;overflow-y:auto;background:white;z-index:50;";
+      const padTop = document.createElement("div");
+      padTop.style.height = "520px";
+      const padBottom = document.createElement("div");
+      padBottom.style.height = "520px";
+      document.body.append(scroller);
+      scroller.append(padTop, box, padBottom);
+      return true;
+    });
+    assert.equal(mounted, true);
+    await screen.rest(80);
+    const initial = await screen.run(() => ({ count: document.querySelectorAll("#kb-form input.orbit-plain-field-input").length, html: document.querySelector("#kb-form")?.innerHTML.slice(0, 500), errors: (window as any).orbit.errors }));
+    assert.equal(initial.count, 3, JSON.stringify(initial));
+
+    try {
+      const opened = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#kb-form")!;
+        const submitRow = box.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
+        const count = box.querySelectorAll<HTMLInputElement>("input.orbit-plain-field-input")[1]!;
+        count.scrollIntoView({ block: "end" });
+        count.focus();
+        const fakeVv = { height: window.innerHeight - 280, offsetTop: 0, addEventListener() {}, removeEventListener() {} };
+        (window as any).__kbOrigVv = Object.getOwnPropertyDescriptor(window, "visualViewport");
+        (window as any).__kbFakeVv = fakeVv;
+        Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fakeVv });
+        window.dispatchEvent(new Event("resize"));
+        const active = document.activeElement as HTMLElement;
+        const activeRect = active.getBoundingClientRect();
+        const submitRect = submitRow.getBoundingClientRect();
+        return {
+          isCount: active === count,
+          kbOpen: submitRow.hasAttribute("data-kb-open"),
+          submitHeight: submitRect.height,
+          submitTop: submitRect.top,
+          activeBottom: activeRect.bottom,
+        };
+      });
+      assert.equal(opened.isCount, true);
+      assert.equal(opened.kbOpen, true);
+      assert.ok(opened.submitHeight > 112, "regression needs a submit row taller than 7rem, got " + opened.submitHeight);
+      assert.ok(opened.activeBottom <= opened.submitTop + 1, "focused input on keyboard open: " + JSON.stringify(opened));
+
+      const moved = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#kb-form")!;
+        const submitRow = box.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
+        const third = box.querySelectorAll<HTMLInputElement>("input.orbit-plain-field-input")[2]!;
+        third.scrollIntoView({ block: "end" });
+        third.focus();
+        const active = document.activeElement as HTMLElement;
+        const activeRect = active.getBoundingClientRect();
+        const submitRect = submitRow.getBoundingClientRect();
+        return {
+          isThird: active === third,
+          submitTop: submitRect.top,
+          activeBottom: activeRect.bottom,
+        };
+      });
+      assert.equal(moved.isThird, true);
+      assert.ok(moved.activeBottom <= moved.submitTop + 1, "focused input after moving focus with keyboard open: " + JSON.stringify(moved));
+    } finally {
+      await screen.run(() => {
+        const origDesc = (window as any).__kbOrigVv;
+        if (origDesc) Object.defineProperty(window, "visualViewport", origDesc);
+        else delete (window as any).visualViewport;
+        (window as any).orbit.clear();
+        document.querySelector("#kb-scroll")?.remove();
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+  });
 });

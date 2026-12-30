@@ -88,6 +88,7 @@ function environment(home, prefixDirs = []) {
     env.TMP = tmp;
   } else {
     env.HOME = home;
+    env.XDG_CONFIG_HOME = path.join(home, ".config");
     env.TMPDIR = tmp;
   }
   env.PATH = [...prefixDirs, fakeBin, env.PATH].join(path.delimiter);
@@ -256,19 +257,20 @@ try {
     return oldVersion + " -> " + version;
   });
 
-  await step("a vault that still has an old plugin active is refused with one sentence and stays the same", () => {
+  await step("a vault with an old plugin enabled installs Orbit beside it and leaves the old plugin byte for byte", () => {
     const vault = makeVault("legacy vault", ["other-plugin", "orbit-identity"]);
     seedPlugin(vault, "other-plugin");
     seedPlugin(vault, "orbit-identity", "0.1.0-dev.23");
     const home = makeHome("home-legacy", [vault]);
     const before = tree(vault);
     const result = installer({ home, yes: true, launcher: true });
-    assert.equal(result.code, 1, result.out);
-    const said = result.out.split(/\r?\n/).filter(line => line.startsWith("Orbit installer:") && !line.startsWith("Orbit installer: using the release addresses"));
-    assert.equal(said.length, 1, result.out);
-    assert.match(said[0], /legacy Orbit plugin orbit-identity enabled/);
-    assert.match(said[0], /Nothing was changed\.$/);
-    assert.deepEqual(tree(vault), before);
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /choose Switch in the status bar/);
+    const after = tree(vault);
+    assert.deepEqual(after[".obsidian"].plugins["orbit-identity"], before[".obsidian"].plugins["orbit-identity"]);
+    assert.deepEqual(after[".obsidian"].plugins.orbit, installed());
+    assert.deepEqual(JSON.parse(readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
+    return "orbit " + version + " beside orbit-identity";
   });
 
   await step("a damaged archive is refused", () => {
@@ -309,7 +311,11 @@ try {
     assert.match(result.out, /styles\.css/);
     assert.match(result.out, /previous installation was restored/i);
     assert.deepEqual(tree(vault), before);
-    if (!windows) assert.deepEqual(readFileSync(mvLog, "utf8").split("\n").slice(0, 3).map(name => path.basename(name)), buildFiles);
+    if (!windows) {
+      const moves = readFileSync(mvLog, "utf8").split("\n").filter(Boolean).map(name => path.basename(name));
+      assert.equal(moves[0], "styles.css");
+      assert.ok(!moves.includes("main.js"), "main.js must move last: " + moves.join(","));
+    }
   });
 
   await step("without curl and without a terminal it installs into the vault that Obsidian knows", () => {

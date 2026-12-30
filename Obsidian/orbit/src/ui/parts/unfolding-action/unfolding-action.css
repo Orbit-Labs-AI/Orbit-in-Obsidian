@@ -73,8 +73,16 @@
   }
 
   @media (hover: none) {
-    .orbit-unfolding-action[data-words="unfold"]:not([data-blocked], [data-tone="danger"]) {
-      color: var(--orbit-here);
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) > .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
 

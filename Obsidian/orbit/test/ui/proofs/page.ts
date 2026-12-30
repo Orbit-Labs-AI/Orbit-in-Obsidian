@@ -5,6 +5,16 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const pages: readonly Proof[] = [
+  { name: "in a pane that is hardly wider than what one can read, a list and columns begin and end at the same place", async run({ screen }) {
+    await screen.size(1300, 700);
+    await screen.run(() => {
+      const { createElement: e, Page } = orbit;
+      for (const wide of [false, true]) orbit.stand(`page-${wide}`, () => e(Page, { title: ["全部任务", "All tasks"], wide, act: { label: ["新建", "New"], onPress: () => {} } }), "width:1056px;height:200px");
+    });
+    await screen.rest(60);
+    const [list, columns] = await screen.run(() => [...document.querySelectorAll(".orbit-page-bar")].map(bar => { const { left, right } = bar.getBoundingClientRect(); return [left, right]; }));
+    assert.deepEqual(list, columns);
+  } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");

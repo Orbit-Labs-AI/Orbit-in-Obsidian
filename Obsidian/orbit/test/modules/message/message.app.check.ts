@@ -28,8 +28,8 @@ const words = {
   awayGroup: say("已收起", "Put away"),
   allActions: say("全部操作", "All actions"),
   withdraw: say("撤回", "Withdraw"),
+  withdrawn: say("已撤回", "Withdrawn"),
   undo: say("撤销", "Undo"),
-  readOnly: say("消息只供阅读，不会启动任何 Agent。", "Messages are only read and start no agent."),
 };
 
 const session = await openOrbitApp({
@@ -141,6 +141,10 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
   await size(1100, 800, false);
   await theme(false);
   await openBoard();
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("config.update"), { for: "person", set: { "notify.agents": false } });
+  });
 
   await hand.until("empty board", (selector, text) => document.querySelector<HTMLElement>(selector)?.innerText.includes(text), view, words.empty);
   await checkNoColleagueWords(view, "empty board");
@@ -276,11 +280,18 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
   await hand.key("Enter", "Enter", 13);
   await hand.until("own message dialog opened", title => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(title), words.ownTitle);
   const ownDialogText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-  assert.ok(ownDialogText.includes(words.readOnly), "own message to agent shows read-only hint");
+  assert.ok(ownDialogText.includes(words.ownBody), "own message dialog shows message text");
 
   await hand.press("open all actions", words.allActions);
   await hand.press("withdraw own message", words.withdraw);
-  await hand.until("undo toast appears", label => [...document.querySelectorAll<HTMLElement>("button")].some(b => b.innerText.trim() === label), words.undo);
+  await hand.until(
+    "undo toast appears",
+    (label, says) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(card =>
+      !card.hasAttribute("data-leaving") && card.innerText.includes(says)
+      && [...card.querySelectorAll<HTMLElement>("button")].some(button => button.innerText.trim() === label)),
+    words.undo,
+    words.withdrawn,
+  );
   await hand.key("Escape", "Escape", 27);
   await hand.until("dialog closed after withdraw", () => !document.querySelector(".orbit-dialog"));
   await hand.until("own message gone from board", (sel, key) => !document.querySelector(`${sel} [role=row][data-id="${key}"]`), view, ownCreated.message);

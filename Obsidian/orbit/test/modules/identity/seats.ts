@@ -89,7 +89,7 @@ export class Seat {
         disk: this.disk,
         local: this.local,
         clock: this.clock,
-        device: options.renewOnCopy ? host : { id: host.id },
+        device: options.renewOnCopy ? host : { id: host.id, ...(host.key === null && { key: null }) },
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },

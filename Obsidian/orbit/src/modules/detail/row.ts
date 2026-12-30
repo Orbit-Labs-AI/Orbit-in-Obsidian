@@ -179,7 +179,12 @@ export function buildFactRow(
   }
 
   const notes = placesOf(said.en).filter(place => place !== "state" && place !== "where").map(place => host.restoredFieldLine(place, true)).filter(Boolean);
-  const measure = h(Native, { key: "facts-measure", mount: (el: HTMLElement, life: Life) => { el.hidden = true; if (el.parentElement) host.measure(el.parentElement, life); } });
+  const measure = h(Native, { key: "facts-measure", mount: (el: HTMLElement, life: Life) => {
+    el.hidden = true;
+    const at = el.nextElementSibling;
+    if (at?.classList.contains("orbit-property-list")) at.setAttribute("role", "row");
+    if (el.parentElement) host.measure(el.parentElement, life);
+  } });
   const row = properties.length > 0 ? h(PropertyList, { key: "facts-row", label: factsLabel, along: "row", properties, ...(end && { end }) }) : null;
   return { child: [measure, row, ...notes], attached: new Set(attachedLines.keys()) };
 }

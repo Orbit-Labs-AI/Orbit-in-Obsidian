@@ -1,7 +1,11 @@
 import type { Clock } from "../../kernel/index.ts";
-import type { GitSignerStatus, GitTeamFileVerdict, GuardGit, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
+import { gitLogin, type GitSignerStatus, type GitTeamFileVerdict, type GuardGit, type TeamChecks, type TrustedTeam } from "../../contracts/guard-team.ts";
+import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
 import { GitError, openGit, type GitRepository, type Settings } from "./git/index.ts";
 import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { sortIgnored } from "./git/private-sort.ts";
 import { syncHook } from "./git/hooks.ts";
 import { Folder } from "./git-carrier/folder.ts";
@@ -85,6 +89,32 @@ export class DesktopGuard implements GuardGit {
     return this.#last = { head, revision, team };
   }
 
+  async mayBegin(empty: (text: string) => boolean, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted();
+    const root = await readdir(this.root, { withFileTypes: true });
+    for (const tools of root) {
+      if (tools.name.toLowerCase() !== "tools") continue;
+      if (!tools.isDirectory()) return false;
+      const parent = join(this.root, tools.name);
+      for (const folder of await readdir(parent, { withFileTypes: true })) {
+        if (folder.name.toLowerCase() !== "obsidian") continue;
+        if (!folder.isDirectory()) return false;
+        const directory = join(parent, folder.name);
+        for (const file of await readdir(directory, { withFileTypes: true })) {
+          if (file.name.toLowerCase() !== "sync.json") continue;
+          const path = join(directory, file.name);
+          if (!file.isFile() || (await lstat(path)).size > 512 * 1024) return false;
+          const bytes = await readFile(path, { signal });
+          if (!isUtf8(bytes) || !empty(bytes.toString())) return false;
+        }
+      }
+    }
+    const marker = root.find(item => item.name.toLowerCase() === ".git");
+    if (!marker) return !this.#repository();
+    if (!marker.isFile() && !marker.isDirectory()) return false;
+    return this.withGit(signal, repo => repo.shallow ? Promise.resolve(false) : repo.remotes(signal).then(names => repo.signing.emptyRosterHistory(empty, names, signal)));
+  }
+
   replayMaintainers(signal: AbortSignal) {
     if (this.#source?.active === false) throw new GitError("not-repository");
     return this.withGit(signal, async repo => (await this.#trust(repo, signal)).team.roster);
@@ -94,6 +124,33 @@ export class DesktopGuard implements GuardGit {
     return this.withGit(signal, async repo => {
       const [{ team }, config] = await Promise.all([this.#trust(repo, signal), repo.settings(signal)]);
       return { ...team.status, signing: this.#delay.state(config.sshKey ?? "") };
+    });
+  }
+
+  verifyCommitAuthor(commitId: string, signal: AbortSignal, tip?: string): Promise<string | null> {
+    if (!this.#source) return Promise.resolve(null);
+    return this.withGit(signal, async repo => {
+      let team: TrustedTeam;
+      try {
+        team = (await this.#trust(repo, signal, tip)).team;
+      } catch (error) {
+        if (error instanceof GitError && error.kind !== "cancelled" && error.kind !== "disposed") return null;
+        throw error;
+      }
+      const keys = team.keysAt(commitId);
+      if (!keys) return null;
+      const verified = await repo.signing.verify([commitId], keys, signal);
+      const hit = verified.get(commitId);
+      if (!hit) return null;
+      for (const raw of hit.principal.split(",")) {
+        const part = raw.trim();
+        if (!part) continue;
+        const fromMail = gitLogin(part);
+        if (fromMail) return personOfLogin(fromMail);
+        const lower = part.toLowerCase();
+        if (GITHUB_LOGIN.test(lower)) return personOfLogin(lower);
+      }
+      return null;
     });
   }
 

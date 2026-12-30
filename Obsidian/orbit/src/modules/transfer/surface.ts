@@ -1,7 +1,7 @@
 import { personSettings, settings, updateSettings, deviceSettings, type Json, type Setting, type Stay } from "../../kernel/index.ts";
 import type { Device } from "./engine.ts";
 import { edition } from "./plugins.ts";
-import { planLegacySettings, readSettings } from "./legacy-settings.ts";
+import { planLegacySettings, readSettings, REGISTRIES_FILE } from "./legacy-settings.ts";
 
 export const TEAM_MANAGED_FILES = [
   "Tools/obsidian/sync.json",
@@ -88,10 +88,16 @@ export async function readSources(host: Device, ids: readonly string[]) {
   ]);
   const parsed = new Map<string, Record<string, Json>>();
   const found = new Set<string>();
+  let registriesRaw: string | null | undefined;
   await Promise.all(files.map(async path => {
-    const text = await host.read(path);
+    let text: string | null;
+    try { text = await host.read(path); } catch (error) {
+      if (path === REGISTRIES_FILE) { registriesRaw = null; return; }
+      throw error;
+    }
     if (text === null) return;
     found.add(path);
+    if (path === REGISTRIES_FILE) { registriesRaw = text; return; }
     if (strictPaths.has(path)) parsed.set(path, readSettings(text));
   }));
   const snapshots = plugins + "orbit-projects/snapshots";
@@ -120,6 +126,7 @@ export async function readSources(host: Device, ids: readonly string[]) {
         ...(parsed.get("Collaboration/team/scope.json") && { teamScope: parsed.get("Collaboration/team/scope.json")! }),
         ...(parsed.get("Orbit/data/scope.json") && { personalScope: parsed.get("Orbit/data/scope.json")! }),
         ...(parsed.get("Collaboration/team/team.json") && { teamInfo: parsed.get("Collaboration/team/team.json")! }),
+        ...(registriesRaw !== undefined && { registriesRaw }),
       });
       let loaded: ReadonlySet<string> | undefined;
       const stop = stay.modules(parts => { loaded ??= new Set(parts.flatMap(part => part.of.settings ?? []).map(one => one.id)); });

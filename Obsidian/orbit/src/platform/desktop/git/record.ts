@@ -45,6 +45,17 @@ function remoteUrl(remote: string) {
   throw new GitError("invalid-input");
 }
 
+const privateKey = (objects: string) => createHash("sha256").update(objects).digest("hex").slice(0, 16);
+const refKey = (branch: string) => createHash("sha256").update(branch).digest("hex").slice(0, 16);
+
+function privateFolder(device: string, objects: string) {
+  return join(device, "orbit-git-" + privateKey(objects));
+}
+
+function fetchedRef(branch: string) {
+  return "refs/remotes/orbit/" + refKey(branch);
+}
+
 function quote(path: string) {
   return '"' + path.replace(/[\x00-\x1f\x7f"\\]/g, char => "\\" + char.charCodeAt(0).toString(8).padStart(3, "0")) + '"';
 }
@@ -100,7 +111,7 @@ export abstract class Recorder {
     const parent = await realpath(this.#device);
     const rel = relative(this.#git.root, parent);
     if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) throw new GitError("invalid-input");
-    const dir = join(parent, "orbit-git-" + createHash("sha256").update(this.#objects).digest("hex"));
+    const dir = privateFolder(parent, this.#objects);
     this.#git.check(options.signal);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new GitError("invalid-input");
@@ -150,7 +161,7 @@ export abstract class Recorder {
   async #prepare(dir: string) {
     await mkdir(join(dir, "refs"), { recursive: true });
     await mkdir(join(dir, "objects"), { recursive: true });
-    const config = "[core]\nbare = true\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = " + this.objectFormat + "\n";
+    const config = "[core]\nbare = true\n" + (process.platform === "win32" ? "longpaths = true\n" : "") + "repositoryformatversion = 1\n[extensions]\nobjectFormat = " + this.objectFormat + "\n";
     for (const [name, expected] of [["config", config], ["HEAD", "ref: refs/heads/orbit\n"]] as const) {
       const path = join(dir, name);
       const value = await readFile(path, "utf8").catch(error => {
@@ -319,9 +330,8 @@ export abstract class Recorder {
     const ref = refName("refs/heads/" + branch);
     const head = options.head ?? await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
     const tips = head ? ["--negotiation-tip=" + oid(head, this.objectFormat), "--negotiation-tip=refs/remotes/*"] : [];
-    const key = createHash("sha256").update(branch).digest("hex");
     const result = await this.#transfer(remote, ["fetch", ...tips, "--verbose", "--porcelain", "--progress", "--no-tags",
-      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + key], options).catch(error => {
+      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":" + fetchedRef(branch)], options).catch(error => {
         if (error instanceof GitError && error.kind === "branch-missing") return null;
         throw error;
       });

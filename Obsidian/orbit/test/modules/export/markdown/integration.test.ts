@@ -151,7 +151,8 @@ test("export.markdown: real outgo + travel resolve nested referrers, labels, wid
   assert.equal(opened.includes("Port/photo.png"), false);
   assert.equal(opened.includes("Diary/Secret.md"), false);
   assert.equal(opened.includes("Diary/SecretPic.png"), false);
-  assert.doesNotMatch(ghText, /CANARY_|SecretVault|Port\/|Coast\/|file:\/\/|obsidian:\/\/|author:|secret_token:/);
+  assert.doesNotMatch(ghText, /CANARY_YAML|CANARY_PROP_99|CANARY_COMMENT|CANARY_NESTED_COMMENT|CANARY_PRIVATE_BODY|CANARY_ALT|CANARY_INLINE|SecretVault|Diary\/|Port\/|Coast\/|file:\/\/|obsidian:\/\/|author:|secret_token:/);
+  assert.ok(ghText.includes("CANARY_LINK_LABEL") && ghText.includes("CANARY_NESTED_LABEL"), "explicit labels stay as words without private paths");
   assert.ok(gh.stays.some(s => s.kind === "property" && s.what.includes("author") && s.what.includes("secret_token")));
 
   const withProp = await makeBundle(source, realTools)(
@@ -162,7 +163,8 @@ test("export.markdown: real outgo + travel resolve nested referrers, labels, wid
   );
   const plainText = withProp.texts[0]!.text;
   assert.match(plainText, /^---\nauthor: Lin\n---/);
-  assert.doesNotMatch(plainText, /secret_token|CANARY_|码头实景/);
+  assert.doesNotMatch(plainText, /secret_token|CANARY_YAML|CANARY_PROP_99|CANARY_COMMENT|CANARY_PRIVATE_BODY|码头实景/);
+  assert.ok(plainText.includes("CANARY_LINK_LABEL"));
   assert.match(plainText, /\*\*十一月\*\*/);
   assert.match(plainText, /\*\*冬季开放\*\*/);
   assert.equal(plainText.includes("```mermaid"), false);

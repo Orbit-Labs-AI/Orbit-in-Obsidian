@@ -1,10 +1,10 @@
-import { accessReads, type AccessReads } from "../../contracts/access.ts";
-import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { accessReads, approveIncoming, type AccessReads } from "../../contracts/access.ts";
+import { deletionDecided, policyChanged, transferGuard, type Guard, type IncomingHoldInfo } from "../../contracts/guard.ts";
 import { controls } from "./controls.ts";
 import {
-  gitCarries, heldPage, heldReasons, openSync, syncChanged, syncModule, syncNow, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  gitCarries, heldPage, heldReasons, openSync, syncChanged, syncCompareHeld, syncModule, syncNow, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../contracts/sync.ts";
-import { implement, Refusal, type Lines, type Moment } from "../../kernel/index.ts";
+import { implement, Refusal, type By, type Lines, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
 import { questions } from "./conflict/waiting.ts";
@@ -15,6 +15,7 @@ import { meant, said, together, turns, type Mark } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
+const unknownAuthor = { zh: "未知作者", en: "Unknown author" } as const;
 const place = (why: HeldWhy) => together(why) ? 3 : ["you", "orbit", "rule"].indexOf(turns[why]);
 const toneOf = (mark: Mark | null): "good" | "warn" | "busy" | "off" =>
   mark === "synced" ? "good" : mark === null ? "busy" : mark === "canceled" ? "off" : "warn";
@@ -39,6 +40,19 @@ export default implement(syncModule, async context => {
     return { phase, waiting, says, ...apart && { apart }, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
   let rights: AccessReads | undefined;
+  const incomingTargets = (now: Transport, path: string, info: IncomingHoldInfo | null | undefined): readonly string[] => {
+    if (!info) return [path];
+    const group = info.group.length ? info.group : [path];
+    return [...new Set(group.map(member => now.incomingDetails?.(member)?.because ?? member))];
+  };
+  const mayDecideIncoming = (now: Transport, path: string, by: By, info = now.incomingDetails?.(path)) => {
+    if (by.agent || !rights) return { yes: false as const };
+    for (const target of incomingTargets(now, path, info)) {
+      const grant = rights.sets(target, false, by);
+      if (!grant.yes) return grant;
+    }
+    return { yes: true as const };
+  };
   const review = comparisons(context, tell, () => guard ?? undefined);
   context.items(transferGuard, items => {
     guard = items.find(({ module }) => module === "guard")?.code ?? null;
@@ -82,13 +96,73 @@ export default implement(syncModule, async context => {
       async openSync(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(syncPage);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "sync.open", text: ["Agent 想打开同步页", "Your agent wants to show you the state of sync"], action: { label: ["打开", "Open"], onPress: open }, lasting: true });
+        toast(ui.here, { key: "sync.open", text: ["Agent 想打开同步页", "Your agent wants to show you the state of sync"], action: { label: ["打开", "Open"], onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
       keepBranch: { async run({ head }, turn) { return { accepted: await carrier().keepBranch(head, turn.signal) }; } },
       followAgain: { async run({ head }, turn) { return { accepted: await carrier().followAgain(head, turn.signal) }; } },
+      async syncCompareHeld({ path }, eye) {
+        const now = carrier();
+        const compared = await now.compare?.(path, eye.signal);
+        if (!compared) throw new Refusal("missing", syncCompareHeld.refuses!["missing"]!);
+        const { info } = compared;
+        const canDecide = mayDecideIncoming(now, path, eye.by, info).yes;
+        const authorName = info.author ? rights?.nameOf(info.author) ?? { zh: info.author, en: info.author } : unknownAuthor;
+        return {
+          path: compared.path,
+          version: compared.version,
+          local: compared.local,
+          incoming: compared.incoming,
+          base: compared.base,
+          binary: compared.binary,
+          detail: {
+            author: info.author,
+            authorName,
+            rule: info.rule,
+            commit: info.commit,
+            at: info.at,
+            kind: info.kind,
+            from: info.from,
+            because: info.because,
+            canDecide,
+          },
+        };
+      },
       syncChoose: { async run({ path, version, action }, turn) {
         const now = carrier(), why = now.place(path)?.why;
+        if (why === "incoming-rights") {
+          if (turn.by.agent) {
+            throw new Refusal("person-only", {
+              zh: "只有负责人本人可以处理到达的越权修改。",
+              en: "Only a person who looks after this place can decide on an arriving change against the rules.",
+            });
+          }
+          const info = now.incomingDetails?.(path);
+          const grant = mayDecideIncoming(now, path, turn.by, info);
+          if (!grant.yes) {
+            const refused = "code" in grant ? grant : null;
+            throw new Refusal(refused?.code ?? "owner-only", refused?.says ?? {
+              zh: "只有负责人或维护者可以处理这项修改。",
+              en: "Only whoever looks after this place or a maintainer can decide on this change.",
+            });
+          }
+          const offered = now.choices(path);
+          if (!offered || offered.version !== version) return { accepted: false };
+          if (action === "take" && info) {
+            const groupPaths = info.group.length ? info.group : [path];
+            const entries = groupPaths.map(memberPath => {
+              const memberInfo = now.incomingDetails?.(memberPath);
+              return {
+                commit: memberInfo?.commit ?? info.commit,
+                path: memberPath,
+                after: memberInfo ? memberInfo.after : info.after,
+                target: memberInfo?.because ?? memberPath,
+              };
+            });
+            await turn.call(approveIncoming, { entries });
+          }
+          return { accepted: await now.choose(path, version, action, turn.signal) };
+        }
         if (why === "rights" && action !== "take") return { accepted: false };
         if (why !== "rights" || action !== "take") {
           const grant = rights?.may({ does: "edit", path }, turn.by);
@@ -106,11 +180,36 @@ export default implement(syncModule, async context => {
         }
         return { done, stopped: null };
       } },
-      syncHeld({ offset = 0 }) {
+      syncHeld({ offset = 0 }, eye) {
         const now = carrier(), all = [...now.held()].sort(([a, why], [b, other]) =>
           place(why) - place(other) || (a < b ? -1 : a > b ? 1 : 0));
+        const detailOf = (path: string, by: By) => {
+          const info = now.incomingDetails?.(path);
+          if (!info) return null;
+          const canDecide = mayDecideIncoming(now, path, by, info).yes;
+          const authorName = info.author ? rights?.nameOf(info.author) ?? { zh: info.author, en: info.author } : unknownAuthor;
+          return {
+            author: info.author,
+            authorName,
+            rule: info.rule,
+            commit: info.commit,
+            at: info.at,
+            kind: info.kind,
+            from: info.from,
+            because: info.because,
+            canDecide,
+          };
+        };
         return { total: all.length, files: all.slice(offset, offset + heldPage).map(([path, why]) => {
           const { version, actions } = now.choices(path) ?? { version: "", actions: [] };
+          if (why === "incoming-rights") {
+            const detail = detailOf(path, eye.by);
+            return {
+              path, why, says: heldReasons[why], version,
+              actions: detail?.canDecide ? [...actions] : [],
+              ...(detail && { incoming: detail }),
+            };
+          }
           const grant = why === "rights" ? rights?.may({ does: "edit", path }, { person: context.me }) : null;
           return { path, why, says: grant && !grant.yes ? grant.says : heldReasons[why], version, actions: why === "rights" ? actions.filter(action => action === "take") : [...actions] };
         }) };
@@ -131,7 +230,14 @@ export default implement(syncModule, async context => {
         const stopped = !!control.paused || !!control.holds;
         const entries = await questions(review.ledger, eye, false);
         const total = entries.length, offered = new Set(entries.map(entry => entry.path));
-        const decisions = held.filter(([path, why]) => turns[why] === "you" && !together(why) && (why !== "clash" || !offered.has(path))).length;
+        const decisions = held.filter(([path, why]) => {
+          if (turns[why] !== "you" || together(why)) return false;
+          if (why === "clash" && offered.has(path)) return false;
+          if (why === "incoming-rights") {
+            return !!now && mayDecideIncoming(now, path, eye.by).yes;
+          }
+          return true;
+        }).length;
         return {
           ...control,
           by: [...actions.byGit() ? ["git" as const] : [], ...actions.byNative() ? ["obsidian-sync" as const] : []],

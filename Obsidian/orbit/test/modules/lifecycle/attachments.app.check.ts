@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
+import { startOrbitTeam, type GuardCall } from "../../kit/two-host/team-guard.ts";
 
 const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2WQAAAAASUVORK5CYII=", "base64");
 const shots = process.env["ORBIT_SHOTS"] || process.env["ORBIT_GATE_OUT"];
@@ -128,6 +132,19 @@ const session = await openOrbitApp({
   },
 });
 
+const run = promisify(execFile);
+const env = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+const git = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env, timeout: 15_000 })).stdout.trim();
+const tmp = await mkdtemp(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-attachments-"));
+const server = join(tmp, "server.git");
+await git(tmp, "init", "-q", "--bare", "-b", "main", server);
+await git(session.vault, "init", "-q", "-b", "main");
+for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"]]) await git(session.vault, "config", key!, value!);
+await git(session.vault, "add", "-A", "--", ".", ":(exclude).obsidian");
+await git(session.vault, "commit", "-qm", "seed");
+await git(session.vault, "remote", "add", "origin", server);
+await git(session.vault, "push", "-q", "-u", "origin", "main");
+
 try {
   await session.launch({ enableOrbit: true });
   await until(
@@ -137,6 +154,27 @@ try {
     20_000,
   );
   await pastFirstPage(session);
+  await call(session, "config.update", { for: "device", set: { "sync.git": true } });
+  await session.relaunch({ enableOrbit: true });
+  await until(
+    "Orbit running in team workspace after relaunch",
+    () => session.host.eval(() => (window as any).app.plugins.plugins.orbit?.running?.orbit?.me?.workspace?.kind ?? null),
+    kind => kind === "team",
+    20_000,
+  );
+  await pastFirstPage(session);
+  const teamCall: GuardCall = (operation, input = {}, press = false) =>
+    session.host.eval(async (operation: string, input: Record<string, unknown>, withPress: boolean) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      try {
+        const res = await orbit.me.call(orbit.named(operation), input, withPress ? { press: orbit.press() } : {});
+        return { ok: true, value: JSON.parse(JSON.stringify(res?.out ?? null)) };
+      } catch (error: any) {
+        return { ok: false, code: error?.code, error: error?.says?.en ? (error.code ?? "refused") + ": " + error.says.en : String(error?.message ?? error) };
+      }
+    }, operation, input, press);
+  const founded = await startOrbitTeam(teamCall, { folder: "Private", canFound: true });
+  assert.ok(founded.configured, JSON.stringify(founded));
 
   await call(session, "config.update", {
     for: "team",
@@ -174,6 +212,18 @@ try {
     20_000,
   );
 
+  const settled = () => until(
+    "Git sync settled",
+    () => session.host.eval(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("sync.now"), {});
+      return out.phase;
+    }),
+    phase => phase === "settled",
+    20_000,
+  );
+  // Whether Git ignores a file is known only after a round has covered it (core-169).
+  await settled();
   const preview = await call(session, "lifecycle.impact", { path: "Plans/Target.md", action: "delete" }) as {
     stamp: string;
     attachments?: readonly { path: string; destination: string; stays: { en: string; zh: string } | null }[];
@@ -193,6 +243,7 @@ try {
     assert.equal(row!.stays!.en.includes("Private") || row!.stays!.en.includes("Secret"), false, "stays reason must never leak private path");
   }
 
+  await settled();
   await call(session, "lifecycle.delete", { path: "Plans/Target.md", stamp: preview.stamp });
 
   const afterDelete = await until(
@@ -280,5 +331,6 @@ try {
   throw error;
 } finally {
   const cleanup = await session.close();
+  await rm(tmp, { recursive: true, force: true });
   assert.ok(cleanup.dirGone && cleanup.allPidsGone);
 }

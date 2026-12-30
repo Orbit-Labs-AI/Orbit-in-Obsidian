@@ -57,7 +57,7 @@ export function cardOperations(
     async openCard(of: CardOf, { by }: { readonly by: By }): Promise<{ shown: "here" | "offered" }> {
       const ui = context.use(screens), open = () => ui.open(cardDialog, of);
       if (!by.agent) { await open(); return { shown: "here" }; }
-      toast(ui.here, { key: "identity.open-card", text: fill(W.offered, { name: say(named(of).name) }), action: { label: W.show, onPress: open }, lasting: true });
+      toast(ui.here, { key: "identity.open-card", text: fill(W.offered, { name: say(named(of).name) }), action: { label: W.show, onPress: open }, lasting: true, arrives: true });
       return { shown: "offered" };
     },
   };

@@ -48,6 +48,7 @@ export interface Seat {
   readonly picture?: SeatPicture;
   title(words: string): void;
   heading?(draw: (() => unknown) | null): void;
+  onReady?(): void;
   close(): void;
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
@@ -230,6 +231,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     stopStalled();
     const { kind, text, detail, icon, out } = explain(orbit, found, name, pressed, what.feature);
     say(() => h(EmptyState, { kind, density, reason: text, ...detail && { detail }, ...icon && { icon }, ...out && { primary: out } }));
+    seat.onReady?.();
   };
   const lost = (way: AnyWay | undefined) => {
     forgetNow();
@@ -238,6 +240,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       density, reason: words.lost, exits: [{ label: words.close, onPress: () => seat.close() }],
       ...way && { primary: { label: pair(way.data.name ?? way.data.invokes.name), onPress: from => kernel.go(way, from.event) } },
     }));
+    seat.onReady?.();
   };
   const failed = (orbit: Orbit, error: unknown) => {
     forgetNow();
@@ -246,6 +249,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       cause: fill(words.failed, { name }), density, live: "alert", details: { raw: reasonOf(error), module },
       retry: { label: words.again, onPress: () => { retry(orbit, module); again.value += 1; } },
     }));
+    seat.onReady?.();
   };
   const open = async (orbit: Orbit, turn: Life) => {
     if (!pictureCover) loading();
@@ -284,6 +288,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       gen += 1;
       dropPictureCover();
       scheduleCapture();
+      seat.onReady?.();
     };
     const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
     await seat.draw(code as (...all: any[]) => unknown, {
@@ -360,8 +365,8 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     broken.value;
     if (here === false) why.value;
     untracked(() => {
-      if (isWords(orbit)) { forgetNow(); stopStalled(); say(() => h(FailedState, { cause: orbit, density })); }
-      else if (mine === false) { forgetNow(); stopStalled(); say(() => h(EmptyState, { density, icon: NEUTRAL.icon, reason: words.nothing })); }
+      if (isWords(orbit)) { forgetNow(); stopStalled(); say(() => h(FailedState, { cause: orbit, density })); seat.onReady?.(); }
+      else if (mine === false) { forgetNow(); stopStalled(); say(() => h(EmptyState, { density, icon: NEUTRAL.icon, reason: words.nothing })); seat.onReady?.(); }
       else if (!orbit || here === null || mine === undefined) loading();
       else if (!here) off(orbit, missing(orbit));
       else if (seat.lost) lost(back);

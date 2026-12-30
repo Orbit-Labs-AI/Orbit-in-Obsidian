@@ -1231,3 +1231,30 @@ test("a denied read or decision cannot filter the module’s shared index throug
   }
   assert.deepEqual(snapshots, Array.from({ length: 8 }, () => ["mine"]));
 });
+
+test("a module action shared across overlapping runs refuses as busy instead of not-allowed", { tags: ["ops.dispatch"] }, async () => {
+  const peek = operation({ ...base("peek"), id: "shared.peek", does: "read", agent: "may", input: given });
+  const ping = kernel.signal<string>({ id: "shared.ping", feature: "desk.read", name: words("ping") });
+  const shared = contract({ id: "shared", name: words("shared"), operations: { peek }, emits: [ping] });
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let startJob!: () => Promise<void>;
+  const { orbit, world, run } = await setup([drive(shared, context => {
+    startJob = () => context.work.run({ lane: "now" }, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    return { operations: { peek: () => { context.emit(ping, "hi"); } } };
+  })]);
+  await world.finish(orbit.part("shared").start());
+  const job = startJob();
+  await world.run(world.now + 25);
+  await entered.promise;
+  try {
+    const attempt = assert.rejects(Promise.resolve(run.call(peek, { id: "one" })), { code: "busy" });
+    await world.run(world.now + 25);
+    await attempt;
+  } finally {
+    release.resolve();
+    await world.finish(job);
+  }
+});

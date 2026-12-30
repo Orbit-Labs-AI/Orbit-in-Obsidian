@@ -56,6 +56,8 @@ export const Disclosure = component({
     open: s.optional(s.bound(s.own<Opened>())),
     /** Line keeps folding words with chevrons; tabs shows tab names with counts and puts overflow behind "…". One fold alone keeps line form. */
     as: s.preset(s.choice("line", "tabs"), "line"),
+    /** What stands at the right end of the line whatever is open, such as the menu of the whole. */
+    end: s.optional(s.slot()),
   },
   words: { more: ["更多标签", "More tabs"] },
   role: "group",
@@ -99,7 +101,9 @@ export const Disclosure = component({
     }
     const activeId = currentAt && folds.some(fold => fold.id === currentAt) ? currentAt : null;
     const shown = new Set<string>();
-    let budget = Math.max(0, barWidth - endWidth - MORE_WIDTH - gap);
+    const view = bar.ownerDocument.defaultView!, fs = parseFloat(view.getComputedStyle(bar).fontSize) || 14, finger = typeof view.matchMedia === "function" && view.matchMedia("(hover: none)").matches;
+    const moreWidth = finger ? Math.max(44, fs * 2.6667) : Math.max(MORE_WIDTH, fs * 2.2857);
+    let budget = Math.max(0, barWidth - endWidth - moreWidth - gap);
     if (activeId) {
       const activeFold = folds.find(fold => fold.id === activeId)!;
       shown.add(activeId);
@@ -144,10 +148,12 @@ export const Disclosure = component({
       wired = true;
       ui.life.own(() => { stopWatch?.(); pending?.(); });
     }
+    measure();
     schedule();
   });
+  ui.life.effect(() => { void ui.host.css?.value; measure(); });
 
-  return ({ label, folds, open, as }) => {
+  return ({ label, folds, open, as, end }) => {
     const has = (at: Opened) => at === null || folds.some(({ id }) => id === at), led = open?.value, chosen = own.value;
     if (stood === null || !has(stood)) stood = folds.find(({ waits }) => waits)?.id ?? null;
     const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : stood, shown = folds.find(({ id }) => id === at);
@@ -165,13 +171,14 @@ export const Disclosure = component({
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
         createElement("div", { ...ui.at("line"), ref: lineRef }, folds.map(({ id, says }) => createElement("button", {
           ...ui.at("word", { open: id === at }), key: id, type: "button", id: ui.id(`word-${id}`), "data-fold": id, "aria-expanded": id === at, "aria-controls": id === at ? ui.id("body") : undefined, onClick: press(id),
-        }, createElement("span", ui.at("says"), ui.say(says)), createElement(Icon, { name: "chevron-right" })))),
+        }, createElement("span", ui.at("says"), ui.say(says)), createElement(Icon, { name: "chevron-right" }))),
+          end && createElement("div", ui.at("end"), end)),
         shown && createElement("div", { ...ui.at("body"), key: shown.id, id: ui.id("body"), role: "region", "aria-labelledby": ui.id(`word-${shown.id}`) }, shown.draw()));
     }
     const hiddenSet = new Set(hiddenIds.value.filter(id => id !== at));
     const visible = folds.filter(fold => !hiddenSet.has(fold.id));
     const overflow = folds.filter(fold => hiddenSet.has(fold.id));
-    const endNode = shown?.end !== undefined ? (typeof shown.end === "function" ? shown.end() : shown.end) : null;
+    const act = typeof shown?.end === "function" ? shown.end() : shown?.end, endNode = act || end ? [act, end] : null;
     return createElement("div", { ...ui.at(undefined, { open: shown !== undefined, as: "tabs" }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       createElement("div", { ...ui.at("line"), ref: lineRef },

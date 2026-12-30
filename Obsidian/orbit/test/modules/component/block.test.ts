@@ -716,7 +716,7 @@ test("what reaches out of the vault is asked once, in its own words: no does not
     document.body.append(el);
     draw("live: Check", { el, signal: stop.signal, input: undefined, host: env.host, stands, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stop.signal));
     await settle();
-    for (const [answer, done] of [[0, []], [1, ["r1"]]] as const) {
+    for (const [answer, done] of [[1, []], [0, ["r1"]]] as const) {
       el.querySelector<HTMLButtonElement>(".orbit-component-tick")!.click();
       await settle();
       const asked = document.querySelector(".orbit-confirm");

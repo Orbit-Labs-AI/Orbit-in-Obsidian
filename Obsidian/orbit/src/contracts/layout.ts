@@ -367,7 +367,7 @@ export const settingStatusBarEntries = setting({
 export const settingTextWidthDefault = setting({
   id: "layout.text-width-default", feature: "layout.text-width",
   type: { ...whole(TEXT_WIDTH_BASE_PX, TEXT_WIDTH_MAX_PX), step: TEXT_WIDTH_STEP_PX, unit: { zh: "像素", en: "px" } },
-  normal: TEXT_WIDTH_BASE_PX, for: "device", level: "main", agent: "may", at: "general/basics", order: 40,
+  normal: TEXT_WIDTH_BASE_PX, for: "device", level: "main", agent: "may", at: "general/basics", order: 25,
   name: { zh: "正文默认宽度", en: "Default text width" },
   what: { zh: "设置笔记正文的最大宽度，范围为 700 至 1700 像素。窗口较窄时，正文随窗口收窄；单独设置过宽度的笔记不受影响。", en: "Sets the maximum width of note text on this device, from 700 to 1700 px. In a narrower window the text narrows with it, and notes with a width of their own keep it." },
   says: { some: { zh: "这台设备上，笔记正文最宽 {<n> 像素}，窗口变窄时跟着变窄。", en: "On this device, note text is at most {<n> px} wide and narrows with the window." } },

@@ -1,0 +1,398 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { test, type TestContext } from "node:test";
+
+const root = resolve(import.meta.dirname, "../../..");
+const imp = <M = any>(rel: string): Promise<M> => import(pathToFileURL(resolve(root, rel)).href);
+
+const orbit = {
+  access: await imp("src/contracts/access.ts"),
+  review: await imp("src/contracts/review.ts"),
+  decision: await imp("src/contracts/decision.ts"),
+  comment: await imp("src/contracts/comment.ts"),
+  message: await imp("src/contracts/message.ts"),
+  task: await imp("src/contracts/task.ts"),
+  lifecycle: await imp("src/contracts/lifecycle.ts"),
+  agent: await imp("src/contracts/agent.ts"),
+  model: await imp("src/contracts/model.ts"),
+  forge: await imp("src/contracts/forge-act.ts"),
+  forgePublish: await imp("src/contracts/forge-publish.ts"),
+  guardTeam: await imp("src/contracts/guard-team.ts"),
+  guard: await imp("src/contracts/guard.ts"),
+  identity: await imp("src/contracts/identity.ts"),
+  identityTeam: await imp("src/contracts/identity-team.ts"),
+  maintainers: await imp("src/contracts/maintainers.ts"),
+  kernel: await imp("src/kernel/index.ts"),
+  own: await imp("src/kernel/own.ts"),
+  deviceHost: await imp("src/platform/host/device.ts"),
+  kernelHost: await imp("src/platform/host/kernel.ts"),
+  roleHost: await imp("src/platform/host/role.ts"),
+  storageHost: await imp("src/platform/host/storage.ts"),
+  diskMod: await imp("test/kernel/store/disk.ts"),
+};
+
+const sha20 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 20);
+const VERSION = "a".repeat(64);
+const AT = "2026-06-06T06:06:06.000Z";
+type LogFile = [string, string];
+
+const extra = [
+  orbit.comment.comments, orbit.message.messages, orbit.message.acknowledgements, orbit.message.replyWaits,
+  orbit.task.tasks, orbit.review.reviews, orbit.decision.decisions, orbit.lifecycle.moves,
+  orbit.agent.requests, orbit.model.choices, orbit.forge.attempts, orbit.forgePublish.publications,
+];
+const RECORDS = { collections: extra, name: { en: "Records", zh: "记录" }, what: { en: "Shared records", zh: "共享记录" } };
+
+class Seat {
+  readonly disk = new orbit.diskMod.Disk();
+  readonly local = new orbit.diskMod.Disk();
+  readonly secrets = orbit.storageHost.projection();
+  host: any; keys: any; inst: any;
+  #stop?: AbortController;
+  idApi: any; maintApi: any;
+  readonly net: Net; readonly person: string; readonly name: string;
+  constructor(net: Net, person: string, name: string) { this.net = net; this.person = person; this.name = name; }
+  async boot(t: TestContext): Promise<this> {
+    this.host = await orbit.deviceHost.device(this.secrets, async () => {});
+    this.keys = orbit.deviceHost.logKeys(this.host, this.person)!;
+    t.after(async () => { await this.close(); });
+    await this.open();
+    return this;
+  }
+  async open(): Promise<void> {
+    const records = orbit.kernel.contract({ id: "records", ...RECORDS });
+    const mods = [
+      { of: orbit.access.accessModule, load: () => imp("src/modules/access/index.ts") },
+      { of: orbit.identity.identityModule, load: () => imp("src/modules/identity/index.ts") },
+      { of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) },
+      { of: orbit.guard.guardModule, load: () => imp("src/modules/guard/index.ts") },
+    ];
+    this.inst = await orbit.kernel.Orbit.open({
+      disk: this.disk, local: this.local, clock: this.net.clock, device: { id: this.host.id }, keys: this.keys,
+      hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
+      random: (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.net.pick(36)]).join(""),
+    }, mods, {
+      workspace: { kind: "team", name: "ExamTeam" }, person: this.person,
+      services: [...orbit.kernelHost.deviceServices(this.host, { name: this.name, form: "computer", called: this.person }), this.net.gitService()],
+    });
+    this.#stop = new AbortController();
+    orbit.roleHost.attachRole(this.inst, this.#stop.signal);
+    this.inst.me.items(orbit.identity.identityReads, ([item]: any[]) => { if (item?.code) this.idApi = item.code; });
+    this.inst.me.items(orbit.maintainers.maintainers, ([item]: any[]) => { if (item?.code) this.maintApi = item.code; });
+    await this.inst.caughtUp();
+    await this.inst.part("access").start();
+    await this.inst.part("identity").start();
+    await this.inst.part("guard").start();
+    await this.inst.still();
+    await this.rest();
+  }
+  async rest(): Promise<void> {
+    for (let i = 0; i < 6; i++) { await this.inst.still(); await new Promise(r => setImmediate(r)); }
+  }
+  async close(): Promise<void> {
+    this.#stop?.abort();
+    if (!this.inst) return;
+    const inst = this.inst; this.inst = undefined;
+    try { await inst.close(); } catch { /* closed */ }
+  }
+  key(): string { return this.host.key!; }
+  id(): string { return this.host.id; }
+  files(): LogFile[] { return [...this.disk.data].filter(([n]: LogFile) => n.startsWith("log/") && n.endsWith(".jsonl")); }
+  async receive(batch: readonly LogFile[]): Promise<void> {
+    for (const [n, raw] of batch) this.disk.data.set(n, raw);
+    this.disk.notify(); await this.rest();
+  }
+  async trust(other: Seat): Promise<void> {
+    await this.inst.me.call(orbit.identity.trustDevice, { key: other.key(), ...(other.person !== this.person ? { person: other.person } : {}) }, { press: this.inst.press() });
+    await this.rest();
+  }
+  async load(): Promise<void> {
+    for (const of of [orbit.own.settings, orbit.access.places, orbit.identityTeam.people, orbit.identityTeam.groups,
+      orbit.guardTeam.protectedRules, orbit.guardTeam.approvedBuilds, ...extra]) {
+      try { await this.inst.store.load(of); } catch { /* not declared */ }
+    }
+  }
+  table(of: any) { return this.inst.store.table(of); }
+  async commit(of: any, id: string, set: any, op = "test.write"): Promise<any> {
+    const act = await this.inst.store.commit({ by: { person: this.person }, op, via: "window", do: [this.table(of).change(id, set, true)] });
+    await this.rest();
+    return act;
+  }
+}
+
+class Net {
+  readonly clock = new orbit.diskMod.Time();
+  readonly #pick: (n: number) => number;
+  constructor(seed: number) { this.#pick = orbit.diskMod.random(seed); }
+  pick(n: number): number { return this.#pick(n); }
+  gitService() {
+    return orbit.kernel.offer(orbit.guardTeam.guardGit, {
+      replayMaintainers: async () => ({ verified: true, genesis: "a".repeat(40), maintainers: ["admin"], diverged: false, terms: [] }),
+      signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
+      verifyTeamFile: async () => { throw new Error("unused"); },
+      syncPreCommitHook: async () => { throw new Error("unused"); },
+      checkBinaryAttributes: async () => [],
+      sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+    });
+  }
+  open(t: TestContext, person: string, name: string) { return new Seat(this, person, name).boot(t); }
+  union(seats: readonly Seat[]): LogFile[] {
+    const m = new Map<string, string>();
+    for (const s of seats) for (const [n, r] of s.files()) m.set(n, r);
+    return [...m];
+  }
+  async syncAll(...seats: Seat[]) {
+    for (let r = 0; r < 2; r++) { const b = this.union(seats); for (const s of seats) await s.receive(b); }
+  }
+  async trustAll(...seats: Seat[]) {
+    await this.syncAll(...seats);
+    for (const a of seats) for (const b of seats) if (a !== b) await a.trust(b);
+    await this.syncAll(...seats);
+  }
+}
+
+/** Builds an UNSIGNED log file in Bob's device folder: no seal.sig, attacker has no key. */
+function forgedFile(seat: Seat, act: any, change: any): LogFile {
+  const one = JSON.stringify({ ...act, do: [change] });
+  const body = one + "\n" + JSON.stringify({ seal: "", of: 1, sum: sha20(one + "\n") }) + "\n";
+  return ["log/" + seat.id() + "/" + act.act.split(".")[0] + "-" + act.n + "-" + act.n + "." + sha20(body) + ".jsonl", body];
+}
+
+async function signedFile(seat: Seat, act: any, change: any): Promise<LogFile> {
+  const line = JSON.stringify({ ...act, do: [change] }) + "\n";
+  const sum = sha20(line);
+  const sig = await seat.keys.sign("orbit/log/1\n" + line);
+  const body = line + JSON.stringify({ seal: seat.keys.id, of: 1, sum, sig }) + "\n";
+  return ["log/" + seat.id() + "/" + act.act.split(".")[0] + "-" + act.n + "-" + act.n + "." + sha20(body) + ".jsonl", body];
+}
+
+async function team(t: TestContext, seed: number) {
+  const net = new Net(seed);
+  const admin = await net.open(t, "admin", "Admin-1");
+  const bob = await net.open(t, "bob", "Bob-1");
+  const carol = await net.open(t, "carol", "Carol-1");
+  const all = [admin, bob, carol];
+  await net.trustAll(...all);
+  for (const s of all) await s.load();
+  await net.syncAll(...all);
+  return { net, admin, bob, carol, all };
+}
+
+const stampOfAct = (a: any) => ({ act: a.act, n: a.n, at: a.at, device: a.device, by: a.by });
+
+async function multiForged(seat: Seat, acts: { act: any; change: any }[]): Promise<LogFile> {
+  const body = acts.map(({ act, change }) => JSON.stringify({ ...act, do: [change] }) + "\n").join("");
+  const sealed = body + JSON.stringify({ seal: "", of: acts.length, sum: sha20(body) }) + "\n";
+  const first = acts[0]!.act;
+  return ["log/" + seat.id() + "/" + first.act.split(".")[0] + "-" + first.n + "-" + first.n + "." + sha20(sealed) + ".jsonl", sealed];
+}
+
+test("unsigned approval, ballot, outcome, archiving and member name have no effect; signed have; a comment in the same unsigned file arrives", async t => {
+  const { net, bob, carol } = await team(t, 6201);
+  const request = { id: "r1", round: 1, kind: "submit", version: VERSION, versionAt: 1000, note: "", by: "carol", agent: null, at: AT };
+  const review = await bob.commit(orbit.review.reviews, "review:r1", { "requests/r1": request, "asked/bob": true, enough: "one" });
+  const decision = await bob.commit(orbit.decision.decisions, "d:1", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  const person = await bob.commit(orbit.identityTeam.people, "bob", { name: "Bobby" });
+  await net.syncAll(bob, carol);
+  assert.equal(carol.inst.me.get(orbit.decision.decisions, "d:1")?.question, "Which?");
+
+  const run = decision.act.split(".")[0], n = decision.n + 200;
+  const base = { v: 1, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "test.write" } as any;
+  const decisionDef = { id: "d1", round: 1, kind: "approve", version: VERSION, versionAt: 1000, reason: "", by: "bob", at: AT, supersedes: [] };
+  const f = await multiForged(bob, [
+    { act: { ...base, act: run + "." + n, n }, change: { in: orbit.review.reviews.id, id: "review:r1", seen: [], set: { "decisions/d1": decisionDef } } },
+    { act: { ...base, act: run + "." + (n + 1), n: n + 1 }, change: { in: orbit.decision.decisions.id, id: "d:1", seen: [], set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] } } },
+    { act: { ...base, act: run + "." + (n + 2), n: n + 2 }, change: { in: orbit.decision.decisions.id, id: "d:2", made: true, seen: [], set: { question: "Which?", options: [], asked: AT, outcome: { tie: false, preparedBy: { agent: null }, options: ["o1"], chosen: ["A"], wording: "w1" }, archived: true } } },
+    { act: { ...base, act: run + "." + (n + 3), n: n + 3 }, change: { in: orbit.identityTeam.people.id, id: "bob", seen: [], set: { name: "Forged" } } },
+    { act: { ...base, act: run + "." + (n + 4), n: n + 4, op: "comment.create" }, change: { in: orbit.comment.comments.id, id: "c:forged-with-approval", made: true, seen: [], set: { said: { text: "still arrives", names: [] } } } },
+  ]);
+  await carol.receive([f]);
+  assert.equal((carol.inst.me.get(orbit.review.reviews, "review:r1") as any)?.decisions?.["d1"] ?? null, null, "unsigned approval has no effect");
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:1") as any)?.ballots?.bob ?? null, null, "unsigned ballot has no effect");
+  assert.equal(carol.inst.me.get(orbit.decision.decisions, "d:2"), undefined, "unsigned outcome has no effect");
+  assert.equal(carol.inst.me.get(orbit.identityTeam.people, "bob")?.name, "Bobby", "unsigned rename has no effect");
+  assert.equal(carol.inst.me.get(orbit.comment.comments, "c:forged-with-approval")?.said.text, "still arrives", "separate comment act in the same file still arrives");
+
+  const s = await signedFile(bob, { ...base, act: run + "." + (n + 10), n: n + 10 }, { in: orbit.review.reviews.id, id: "review:r1", seen: [], set: { "decisions/d-signed": { ...decisionDef, id: "d-signed" } } });
+  await carol.receive([s]);
+  assert.ok((carol.inst.me.get(orbit.review.reviews, "review:r1")?.decisions ?? []).some((d: any) => d.id === "d-signed"), "signed approval counts");
+});
+
+test("signed with the forger's own key whose card claims Bob's device has no effect", async t => {
+  const { net, bob, carol } = await team(t, 6202);
+  const forger = await net.open(t, "bob", "Forger");
+  await forger.load();
+  const card = { n: 1, key: forger.key(), device: bob.id(), person: "bob", name: "Bob's Mac", form: "computer", called: "bob", agents: [], knows: [], gone: [] };
+  const line = JSON.stringify(card);
+  const sig = await forger.host.sign("identity", line);
+  await forger.inst.store.load(orbit.identity.devices);
+  await forger.commit(orbit.identity.devices, forger.key(), { line, signature: sig.signature });
+  const decision = await bob.commit(orbit.decision.decisions, "d:claim", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
+  await net.syncAll(bob, carol, forger);
+  const act = { ...stampOfAct({ ...decision, act: decision.act.replace(/\.\d+$/, ".9" + decision.n), n: decision.n + 900 }), v: 1, via: "window", op: "decision.vote" };
+  const change = { in: orbit.decision.decisions.id, id: "d:claim", seen: [], set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] } };
+  const body = JSON.stringify({ ...act, do: [change] }) + "\n";
+  const seal = await forger.keys.sign("orbit/log/1\n" + body);
+  const sealed = body + JSON.stringify({ seal: forger.key(), of: 1, sum: sha20(body), sig: seal }) + "\n";
+  await carol.receive([["log/" + bob.id() + "/" + act.act.split(".")[0] + "-" + act.n + "-" + act.n + "." + sha20(sealed) + ".jsonl", sealed]]);
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:claim") as any)?.ballots?.bob ?? null, null, "forger key claiming Bob's device does not count");
+});
+
+test("an act before the card or before the yes waits; after the yes it counts without restart and after restart; after removal old counts stay and new do not", async t => {
+  const { net, admin, bob, carol, all } = await team(t, 6203);
+  const bob2 = await net.open(t, "bob", "Bob-2");
+  await bob2.load();
+  await net.syncAll(admin, bob, carol, bob2);
+  const decision = await bob.commit(orbit.decision.decisions, "d:late", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
+  await net.syncAll(admin, bob, carol, bob2);
+  const before = await bob2.inst.me.get(orbit.decision.decisions, "d:late");
+  const past = carol.inst.me.past ? (carol.inst.me as any).past({ most: 200 }) : null;
+  await bob2.commit(orbit.decision.decisions, "d:late", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  await net.syncAll(admin, bob, carol, bob2);
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:late") as any)?.ballots?.bob ?? null, null, "nothing before the yes");
+  await carol.trust(bob2);
+  await net.syncAll(admin, bob, carol, bob2);
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "counts after the yes without restart");
+  assert.equal((carol.inst as any).store.unconfirmed().length, 0, "nothing is listed as unconfirmed once it counts");
+
+  await carol.close(); await carol.open(); await carol.load();
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "counts after restart");
+
+  await bob.inst.me.call(orbit.identity.removeDevice, { key: bob2.key() }, { press: bob.inst.press() });
+  await net.syncAll(admin, bob, carol, bob2);
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "what counted stays after removal");
+  await bob2.commit(orbit.decision.decisions, "d:late", { "ballots/bob": [{ at: "2026-07-07T07:07:07.000Z", wording: "w1", options: ["o2"], labels: [] }] });
+  await net.syncAll(admin, bob, carol, bob2);
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "what it writes later does not count");
+});
+
+test("a vote written by a confirmed device that a later removal did not see leaves the table and is listed as unconfirmed", async t => {
+  const { net, admin, bob, carol } = await team(t, 6208);
+  const bob2 = await net.open(t, "bob", "Bob-2");
+  await bob2.load();
+  await net.syncAll(admin, bob, carol, bob2);
+  await bob.commit(orbit.decision.decisions, "d:late-removed", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
+  await net.syncAll(admin, bob, carol, bob2);
+  await carol.trust(bob2);
+  await net.syncAll(admin, bob, carol, bob2);
+  const vote = await bob2.commit(orbit.decision.decisions, "d:late-removed", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  await carol.receive(bob2.files());
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.ballots?.bob?.[0]?.options, ["o1"], "counts while the device counts");
+  await bob.inst.me.call(orbit.identity.removeDevice, { key: bob2.key() }, { press: bob.inst.press() });
+  await net.syncAll(admin, bob, carol);
+  for (let turn = 0; turn < 40; turn += 1) {
+    if ((carol.inst.me.get(orbit.decision.decisions, "d:late-removed") as any)?.ballots?.bob == null) break;
+    await carol.rest();
+  }
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:late-removed") as any)?.ballots?.bob ?? null, null, "the vote leaves the table when a removal that did not see it arrives");
+  assert.equal(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.question, "Which?", "the rest of the decision stays");
+  const held = (carol.inst as any).store.unconfirmed().filter((one: any) => one.act.act === vote.act);
+  assert.equal(held.length, 1, "the dropped vote is listed, not dropped in silence");
+});
+
+test("a forged file with the ID of Bob's true act arriving first does not hide it; the true act counts in either order", async t => {
+  const { net, bob, carol } = await team(t, 6204);
+  await bob.commit(orbit.decision.decisions, "d:dup", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  await net.syncAll(bob, carol);
+  const trueAct = await bob.commit(orbit.decision.decisions, "d:dup", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  const [trueFile] = bob.files().filter(([name, raw]) => raw.includes(trueAct.act) && raw.includes('"sig"'));
+  const forgedChange = { in: orbit.decision.decisions.id, id: "d:dup", seen: trueAct.do[0]!.seen, set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o2"], labels: [] }] } };
+  const forged = forgedFile(bob, { v: 1, act: trueAct.act, n: trueAct.n, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.vote" }, forgedChange);
+  await carol.close(); await carol.open(); await carol.load();
+  await carol.receive([forged]);
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:dup") as any)?.ballots?.bob ?? null, null, "forged alone gives nothing");
+  await carol.receive([trueFile!]);
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:dup")?.ballots?.bob?.[0]?.options, ["o1"], "true act counts after forged copy");
+
+  await bob.commit(orbit.decision.decisions, "d:dup2", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  await net.syncAll(bob, carol);
+  const trueAct2 = await bob.commit(orbit.decision.decisions, "d:dup2", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  await net.syncAll(bob, carol);
+  const [trueFile2] = bob.files().filter(([name, raw]) => raw.includes(trueAct2.act) && raw.includes('"sig"'));
+  const forged2 = forgedFile(bob, { v: 1, act: trueAct2.act, n: trueAct2.n, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.vote" }, { ...forgedChange, id: "d:dup2" });
+  await carol.receive([forged2]);
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:dup2")?.ballots?.bob?.[0]?.options, ["o1"], "true act stays when a forged copy arrives after it");
+});
+
+test("an unsigned twin in an earlier file does not hide a waiting signed vote across a restart, nor a confirmed vote on image reload", async t => {
+  const { net, admin, bob, carol } = await team(t, 6209);
+  await bob.commit(orbit.decision.decisions, "d:find-all-wait", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  const bob2 = await net.open(t, "bob", "Bob-2");
+  await bob2.load();
+  await net.syncAll(admin, bob, carol, bob2);
+  const waiting = await bob2.commit(orbit.decision.decisions, "d:find-all-wait", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  const [waitingFile] = bob2.files().filter(([, raw]) => raw.includes(waiting.act) && raw.includes('"sig"'));
+  const forgedWaiting = forgedFile(bob2, { v: 1, act: waiting.act, n: waiting.n, at: AT, device: bob2.id(), by: { person: "bob" }, via: "window", op: "decision.vote" },
+    { in: orbit.decision.decisions.id, id: "d:find-all-wait", seen: waiting.do[0]!.seen, set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o2"], labels: [] }] } });
+  await carol.receive([forgedWaiting]);
+  await carol.receive([waitingFile!]);
+  await carol.close(); await carol.open(); await carol.load();
+  await carol.trust(bob2);
+  for (let turn = 0; turn < 40; turn += 1) {
+    if (carol.inst.me.get(orbit.decision.decisions, "d:find-all-wait")?.ballots?.bob?.[0]?.options?.[0] === "o1") break;
+    await carol.rest();
+  }
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:find-all-wait")?.ballots?.bob?.[0]?.options, ["o1"], "the waiting signed vote survives a forged earlier file and a restart");
+
+  await bob.commit(orbit.decision.decisions, "d:find-all-tail", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  await net.syncAll(bob, carol);
+  await carol.inst.store.saveNow();
+  await carol.inst.store.unload(orbit.decision.decisions);
+  const vote = await bob.commit(orbit.decision.decisions, "d:find-all-tail", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  const [voteFile] = bob.files().filter(([, raw]) => raw.includes(vote.act) && raw.includes('"sig"'));
+  const forgedVote = forgedFile(bob, { v: 1, act: vote.act, n: vote.n, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.vote" },
+    { in: orbit.decision.decisions.id, id: "d:find-all-tail", seen: vote.do[0]!.seen, set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o2"], labels: [] }] } });
+  await carol.receive([forgedVote]);
+  await carol.receive([voteFile!]);
+  await carol.inst.store.load(orbit.decision.decisions);
+  await carol.rest();
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:find-all-tail")?.ballots?.bob?.[0]?.options, ["o1"], "the confirmed vote survives a forged earlier file on image-tail reload");
+});
+
+test("an unsigned decision act with a task change leaves the task and activity alone until proven once; a task change in the same act waits", async t => {
+  const { net, bob, carol } = await team(t, 6205);
+  const decision = await bob.commit(orbit.decision.decisions, "d:steps", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
+  await net.syncAll(bob, carol);
+  const task = await bob.commit(orbit.task.tasks, "t:1", { title: "Wait for it", status: "todo" });
+  await net.syncAll(bob, carol);
+  const n = decision.n + 10;
+  const forged = await multiForged(bob, [
+    { act: { v: 1, act: decision.act.split(".")[0] + "." + n, n, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.conclude" },
+      change: { in: orbit.decision.decisions.id, id: "d:steps", seen: [], set: { outcome: { tie: false, preparedBy: { agent: null }, options: ["o1"], chosen: ["A"], wording: "w1" } } } },
+    { act: { v: 1, act: decision.act.split(".")[0] + "." + (n + 1), n: n + 1, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.conclude" },
+      change: { in: orbit.task.tasks.id, id: "t:1", seen: [], set: { status: "doing" } } },
+  ]);
+  await carol.receive([forged]);
+  assert.equal(carol.inst.me.get(orbit.task.tasks, "t:1")?.status, "todo", "unsigned task step does not happen");
+  const page = await (carol.inst.me as any).past({ most: 100 });
+  const shown = page.acts.filter((one: any) => one.act.do.some((c: any) => c.id === "d:steps" || c.id === "t:1"));
+  assert.equal(shown.some((one: any) => one.act.act === decision.act.split(".")[0] + "." + n), false, "no activity line while unproven");
+
+  const signed = await signedFile(bob, { v: 1, act: decision.act.split(".")[0] + "." + (n + 5), n: n + 5, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.conclude" },
+    { in: orbit.decision.decisions.id, id: "d:steps", seen: [], set: { outcome: { tie: false, preparedBy: { agent: null }, options: ["o1"], chosen: ["A"], wording: "w1" } } });
+  await carol.receive([signed]);
+  const after = await (carol.inst.me as any).past({ most: 100 });
+  assert.equal(after.acts.filter((one: any) => one.act.act === decision.act.split(".")[0] + "." + (n + 5)).length, 1, "once proven appears once in activity");
+});
+
+test("a device that cannot sign refuses writes to the proven collections with what to do", async t => {
+  const disk = new orbit.diskMod.Disk(), local = new orbit.diskMod.Disk();
+  const net = new Net(6207);
+  const records = orbit.kernel.contract({ id: "records", ...RECORDS, collections: [...RECORDS.collections, orbit.identityTeam.people] });
+  const inst = await orbit.kernel.Orbit.open({
+    disk, local, clock: net.clock, device: { id: "deadbeefdeadbeef", key: null }, hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
+    random: (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[net.pick(36)]).join(""),
+  }, [{ of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) }], { workspace: { kind: "team", name: "ExamTeam" }, person: "ann" });
+  t.after(() => inst.close());
+  await inst.caughtUp();
+  await inst.store.load(orbit.decision.decisions);
+  await inst.store.load(orbit.identityTeam.people);
+  await inst.store.load(orbit.review.reviews);
+  for (const col of [orbit.review.reviews, orbit.decision.decisions, orbit.identityTeam.people]) {
+    const table = inst.store.table(col);
+    assert.throws(() => inst.store.commit({ by: { person: "ann" }, op: "test.write", via: "window", do: [table.change("x", { name: "x" }, true)] }),
+      (error: any) => error.code === "not-allowed" && /cannot sign|无法签名/.test(JSON.stringify(error)));
+  }
+});

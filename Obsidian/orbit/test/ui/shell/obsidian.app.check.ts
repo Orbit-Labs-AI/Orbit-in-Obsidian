@@ -301,7 +301,7 @@ if (scenario === "detail") {
     await hand.press("on", "Switch on");
     await hand.until("the view is back", shows, "Desk tool stands here.");
     await show("orbit-pocket.view");
-    await hand.until("it says why", shows, "Pocket tool does not work on this device.");
+    await hand.until("it says why", shows, "Pocket tool works on a phone or a tablet.");
     assert.deepEqual((await pane()).buttons, []);
     await hand.picture("elsewhere");
   });
@@ -387,14 +387,14 @@ if (scenario === "detail") {
     await hand.until("the second stands", shows, "Beside the crew stands here.");
     const before = await tabs();
     assert.deepEqual(before.map(({ title, icon, head }) => [title, icon, head]), [["Beside the crew", "users", "Beside the crew"], ["Crew board", "monitor", "Crew board"]]);
-    await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.saveLayout(); await vault.adapter.rmdir("Collaboration", true); });
+    await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.saveLayout(); await vault.adapter.rmdir("Collaboration", true); await vault.adapter.remove("Orbit-Ob/team.json"); });
     await session.relaunch();
     await ready(hand);
     await hand.until("the open one is neutral", shows, NOTHING);
     const alone = await tabs(), early = await hand.run(() => (window as any).orbitEdges.early);
     await hand.picture("restarted");
     assert.deepEqual(alone.map(({ deferred }) => deferred), [false, true]);
-    assert.deepEqual(alone.map(({ title, icon, head }) => [title, icon, head]), [["Orbit", "orbit", "Orbit"], ["Orbit", "orbit", "Orbit"]]);
+    assert.deepEqual(alone.map(({ title, icon, head }) => [title, icon, head]), [["Orbit", "orbit-mark", "Orbit"], ["Orbit", "orbit-mark", "Orbit"]]);
     assert.deepEqual(alone.map(({ type, state }) => [type, state]), before.map(({ type, state }) => [type, state]));
     assert.ok(early.includes(NOTHING) && early.includes("Orbit"), JSON.stringify(early));
     assert.deepEqual(early.filter((one: string) => ours.test(one)), []);

@@ -9,7 +9,7 @@ import { documentedOperations, handledOperations } from "./helpers/agent-operati
 const { pluginIdForOperation } = await import(pathToFileURL(absolutePath("orbit-core/node/agent.mjs")).href);
 
 const OPERATIONS_RULE = "Every request operation a plugin answers is described in the agent bridge reference and routed to that plugin by the agent bridge, and every operation of the reference has a handler.";
-const REFERENCE = "../docs/agent/orbit-collab/agent-bridge-reference.md";
+const REFERENCE = "../docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md";
 
 function operationSites(handled, documented, pluginIdOf) {
   const sites = [], described = new Set(documented.map(entry => entry.operation));

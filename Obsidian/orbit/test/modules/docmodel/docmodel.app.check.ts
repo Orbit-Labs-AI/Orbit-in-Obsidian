@@ -7,7 +7,7 @@ import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
 import type { Driver } from "./keeper.ts";
 
 export const appParts = ["desk", "door", "phone"] as const;
-const [scenario = appParts[0], shots, only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
+const [scenario = appParts[0], shots, only = ""] = process.argv.slice(2), MOD = process.platform === "darwin" ? 4 : 2, WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
 const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
 const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));
@@ -16,6 +16,7 @@ const long = KEPT + Array.from({ length: 300 }, (_, i) => `\nParagraph ${i} of a
 const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Passage.md": "The river\nruns east.\n\nOther.\n", "Examples.md": "~~~orbit-example\nfirst\n~~~\n\n~~~orbit-example\nfail\n~~~\n\n~~~orbit-example\nlast\n~~~\n", "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Formats.md": "First\n\nLast\n", "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
+const undo = () => hand.key("z", "KeyZ", 90, MOD), redo = () => process.platform === "darwin" ? hand.key("Z", "KeyZ", 90, MOD | 8) : hand.key("y", "KeyY", 89, MOD);
 
 if (scenario === "door") await installWith(session.pluginDir, "../../test/modules/docmodel/keeper.ts");
 
@@ -67,7 +68,7 @@ const steps: [string, () => Promise<void>][] = [
     await saved("Delta.md", wanted);
     const now = await read("Delta.md", "retreats");
     await patch("Delta.md", now.since, [{ do: "replace", at: now.at, text: "The coast stays." }, { do: "insert", at: now.at, text: "Or does it?" }]);
-    await hand.key("z", "KeyZ", 90, META);
+    await undo();
     assert.deepEqual(await texts("Delta.md"), [wanted]);
     await saved("Delta.md", wanted);
   }],
@@ -199,7 +200,7 @@ const steps: [string, () => Promise<void>][] = [
     assert.deepEqual(await texts("Answer.md"), [whole]);
     await saved("Answer.md", whole);
     await hand.picture("written");
-    await hand.key("z", "KeyZ", 90, META);
+    await undo();
     assert.deepEqual(await texts("Answer.md"), [mine]);
     await saved("Answer.md", mine);
   }],
@@ -254,7 +255,7 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
     await hand.picture("lost");
     assert.equal((await finish()).refused[0].why, "homeless");
-    await hand.key("z", "KeyZ", 90, META);
+    await undo();
     await hand.until("it is home", async () => { await (window as any).check.call("docmodel.get-outline", { file: "Answer.md" }); return !!document.querySelector(".orbit-growing:not([data-lost])"); });
     assert.equal((await finish()).refused, undefined);
     assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
@@ -276,7 +277,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
       assert.equal((await texts("Answer.md"))[0], before);
       assert.equal((await finish()).refused[0].why, "homeless");
-      await hand.key("z", "KeyZ", 90, META);
+      await undo();
       assert.equal((await texts("Answer.md"))[0], before);
       assert.equal((await finish()).refused, undefined);
       assert.equal((await texts("Answer.md"))[0], before.replace(WHOLE, WHOLE + "\n\nSaid once it was " + how + "."));
@@ -336,7 +337,7 @@ const door: typeof steps = [
     await saved(file, wanted);
     assert.ok((await keeper.write("ao", { file, was: "4 boats", now: "5 boats" })).out);
     assert.ok((await keeper.write("me", { file, was: "never", now: "today", undo: "none" })).out);
-    await hand.key("z", "KeyZ", 90, META);
+    await undo();
     await saved(file, wanted.replace("never", "today"));
     assert.equal(await one(file), wanted.replace("never", "today"));
   }],
@@ -434,10 +435,10 @@ const door: typeof steps = [
       assert.equal(await one(path), wanted.replace(" too", " too late"));
       assert.deepEqual(await keeper.receipts(path), []);
       const seen: string[] = [];
-      for (let i = 0; i < 4; i++) { await hand.key("z", "KeyZ", 90, META); seen.push((await texts(path))[0]!); }
-      for (let i = 0; i < 4; i++) { await hand.key("Z", "KeyZ", 90, META | 8); seen.push((await texts(path))[0]!); }
+      for (let i = 0; i < 4; i++) { await undo(); seen.push((await texts(path))[0]!); }
+      for (let i = 0; i < 4; i++) { await redo(); seen.push((await texts(path))[0]!); }
       assert.deepEqual([...new Set(seen)], [wanted, start.replace("Mine", "Mine typed"), start, wanted.replace(" too", " too late")]);
-      for (let i = 0; i < 3; i++) await hand.key("z", "KeyZ", 90, META);
+      for (let i = 0; i < 3; i++) await undo();
       await saved(path, start);
       await rest(300);
     }
@@ -526,7 +527,7 @@ const door: typeof steps = [
     assert.deepEqual(await hand.run((path: string) => { const [cm] = (window as any).check.editors(path); return [...cm.contentDOM.querySelectorAll(".cm-line")].filter((line: any) => /const boats|The last line/.test(line.textContent)).map((line: any) => /codeblock/i.test(line.className)); }, path), [true, false]);
     await hand.picture("closed");
     await put(path, "The last line");
-    await hand.key("z", "KeyZ", 90, META);
+    await undo();
     assert.equal(await one(path), KEPT);
   }],
   ["Obsidian is closed and opened again: every key still finds what was written under it, and nothing is written twice", async () => {

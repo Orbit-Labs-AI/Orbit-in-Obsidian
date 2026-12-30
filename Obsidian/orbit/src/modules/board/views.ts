@@ -19,7 +19,7 @@ const BUILTINS = {
   today: { name: { zh: "今天", en: "Today" }, icon: "sun", view: { layout: "today" } },
   all: { name: { zh: "全部任务", en: "All tasks" }, icon: "layers", view: LIST },
   mine: { name: { zh: "我的任务", en: "My tasks" }, icon: "user", view: { ...LIST, filters: { concerns: [{ ref: "me" }] } }, for: "team" },
-  agents: { name: { zh: "交给了 Agent", en: "With my agents" }, icon: "orbit-agent", view: { ...LIST, filters: { assignees: [{ ref: "my-agents" }] } } },
+  agents: { name: { zh: "交给了我的 Agent", en: "With my agents" }, icon: "orbit-agent", view: { ...LIST, filters: { assignees: [{ ref: "my-agents" }] } } },
 } as const satisfies Readonly<Record<string, { readonly name: Name; readonly icon: string; readonly view: BoardView; readonly for?: "team" }>>
 export const builtins = (workspace: "solo" | "team") => Object.entries(BUILTINS).filter(([, one]) => workspace === "team" || !("for" in one)).map(([start, { name, icon, view }]) => ({ start, name, icon, view: view as BoardView }))
 

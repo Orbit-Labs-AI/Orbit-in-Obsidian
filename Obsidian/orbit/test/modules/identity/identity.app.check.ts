@@ -345,7 +345,6 @@ const steps: [string, () => Promise<void>][] = [
     async () => {
       await hand.run(async () => {
         const { app } = window as any;
-        app.vault.setConfig("settingsPopoutWindow", false);
         const { orbit } = app.plugins.plugins.orbit.running;
         await orbit.me.call(orbit.named("config.open"), { page: "identity" });
       });
@@ -475,6 +474,24 @@ const steps: [string, () => Promise<void>][] = [
       const before = await snapshot();
       assert.ok(before.saved && before.private && before.code);
       await pageHas("Identity shows the current comparison code", before.code);
+      const closeThemeOffer = async () => {
+        await hand.until(
+          "the theme-offer notice closes",
+          (offer: string, close: string) => {
+            const cards = [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")]
+              .filter(el => el.getClientRects().length && (el.textContent ?? "").includes(offer));
+            if (!cards.length) return true;
+            for (const card of cards) {
+              const button = [...card.querySelectorAll<HTMLElement>("button")]
+                .find(el => (el.getAttribute("aria-label") ?? "") === close || (el.textContent ?? "").trim() === close);
+              button?.click();
+            }
+            return false;
+          },
+          zh ? "Orbit 有一套自己的外观。" : "Orbit has a look of its own.",
+          zh ? "关闭" : "Close",
+        );
+      };
       const openRenewDialog = async () => {
         const visiblePageText = await hand.run(() =>
           [...document.querySelectorAll<HTMLElement>(".orbit-page")].find(el => el.getClientRects().length)?.innerText ?? "",
@@ -482,6 +499,7 @@ const steps: [string, () => Promise<void>][] = [
         if (!visiblePageText.includes(L.renew)) {
           await openAdvanced();
         }
+        await closeThemeOffer();
         await hand.reach(
           "start this device anew",
           label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.getClientRects().length && el.innerText === label),

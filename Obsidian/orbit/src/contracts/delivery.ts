@@ -1,12 +1,14 @@
 import { collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, settingsPart, shape, text, writes, type Of } from "../kernel/index.ts";
 import { permission, reasons, refusals as agentRefusals, requests } from "./agent.ts";
 import { below, comments, threads } from "./comment.ts";
+import { parts } from "./detail.ts";
 import { thisDevice } from "./identity.ts";
 import { asked, deviceAddress as address, remoteTerms } from "./mention.ts";
+import { messages } from "./message-records.ts";
 
 const device = text(64), publicKey = text(60), agent = text(40), person = text(80), request = key("request");
 const route = shape({
-  request, digest: text(80), until: moment(), comment: key("comment"), picked: flag(),
+  request, digest: text(80), until: moment(), comment: maybe(key("comment")), message: maybe(key("message")), picked: flag(),
   model: maybe(text(400)), thinking: maybe(text(80)),
   from: shape({ ...address.fields, person }), to: shape({ ...address.fields, person, agent }),
 });
@@ -38,7 +40,7 @@ export const evidence = collection({
   key: { id: text(100) }, fields: { letter },
 });
 const issue = one(["waiting", "untrusted", "broken"]);
-const aside = shape({ why: issue, request: maybe(request), comment: maybe(key("comment")), source: maybe(publicKey) });
+const aside = shape({ why: issue, request: maybe(request), comment: maybe(key("comment")), message: maybe(key("message")), source: maybe(publicKey) });
 export type Aside = Of<typeof aside>;
 export const setAside = collection({
   id: "delivery.set-aside", feature: "delivery.check", place: "device", name: { zh: "这台设备未接受的消息", en: "Messages not accepted here" },
@@ -56,7 +58,7 @@ export const choices = collection({
 export const send = operation({
   id: "delivery.send", feature: "delivery.send", uses: [thisDevice], does: "write", silent: true, agent: "never", shown: true,
   name: { zh: "请另一台设备上的 Agent 回答", en: "Ask an agent on another device" },
-  what: { zh: "确认接收设备和付费人后，发送一条共享评论的请求，不附带笔记内容。", en: "Confirms the device and payer, then sends a request about a shared comment, without note text." },
+  what: { zh: "确认接收设备和付费人后，发送一条共享评论或消息的请求，不附带笔记内容。", en: "Confirms the receiving device and the payer, then sends a request about a shared comment or message without note text." },
   input: shape({ ask: asked, until: moment(), to: address }),
   output: remoteTerms,
   writes: [writes(evidence, { create: true })],
@@ -70,7 +72,7 @@ export const stop = operation({
 export const allow = operation({
   id: "delivery.allow", feature: "delivery.check", does: "write", silent: true, agent: "never",
   name: { zh: "决定是否接受异地请求", en: "Decide who can ask this agent" },
-  what: { zh: "允许或拒绝这台可信设备请求 Agent 回答共享评论，或清除设备规则，改为下次再问。指定请求时，只能允许或拒绝这一次。", en: "Allows or declines requests from a trusted device. A null decision clears the device rule so the next request asks again. For a single request, choose allow or decline." },
+  what: { zh: "允许或拒绝这台可信设备请求 Agent 回答共享评论或消息，或清除设备规则，改为下次再问。指定请求时，只能允许或拒绝这一次。", en: "Allows or declines requests from a trusted device for shared comments or messages. A null decision clears the device rule so the next request asks again. For a single request, choose allow or decline." },
   input: shape({ key: publicKey, agent, allow: orNull(flag()), request: maybe(request) }),
   writes: [writes(choices, { create: true, fields: ["allow"] })],
 });
@@ -95,10 +97,15 @@ export const publish = operation({
 });
 export const deliveryModule = contract({
   id: "delivery", name: { zh: "异地请求", en: "Remote requests" }, alarms: true,
-  what: { zh: "请指定设备上的 Agent 回答一条共享评论，并查看回执。", en: "Ask an agent on one device to answer a shared comment and see its receipts." },
-  collections: [choices, evidence, letters, setAside], reads: [requests, comments, threads], uses: [thisDevice],
+  what: { zh: "请指定设备上的 Agent 回答一条共享评论或消息，并查看回执。", en: "Ask an agent on one device to answer a shared comment or message and see its receipts." },
+  collections: [choices, evidence, letters, setAside], reads: [requests, comments, threads, messages], uses: [thisDevice],
   operations: { allow, publish, remember, send, status, stop },
-  gives: [give(below, { id: "delivery.below-comment", feature: "delivery.reach", data: {} }), give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} }), problems],
+  gives: [
+    give(below, { id: "delivery.below-comment", feature: "delivery.reach", data: {} }),
+    give(parts, { id: "delivery.on-message", feature: "delivery.reach", data: { on: ["message"], name: { zh: "异地请求", en: "Remote requests" }, place: "centre", order: 150, as: "own" } }),
+    give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} }),
+    problems,
+  ],
   skill: {
     zh: "用 delivery.status 查看异地请求已核对的回执：unheard 或只有 arrived 都不能说明对方是否已开始，不要重复发送。发起、撤回异地请求和许可决定只由本人作出。",
     en: "Use delivery.status to read the verified receipts of a remote request: unheard or arrived alone does not show whether work began, so never send a duplicate. Only the person sends, withdraws or allows a remote request.",
