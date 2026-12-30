@@ -5,7 +5,7 @@ import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
   WritingField, type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
@@ -76,7 +76,7 @@ function readPrefs(raw: unknown): StoredPrefs {
   return {};
 }
 
-function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
+export function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
   const account = session.account;
   if (!account) return false;
   const ui = ctx.use(screens);
@@ -113,7 +113,7 @@ function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: st
       return [
         sentence(extra.issueConfirm, { repo: asWritten(repo), login: asWritten(account.login) }, "side"),
         err.value && h(AlertBar, { text: err.value, tone: "warn" }),
-        h(TextField, { label: extra.issueTitle, value: title, first: true }),
+        h(WritingField, { label: extra.issueTitle, value: title, lines: "one", first: true }),
         h(WritingField, { label: extra.issueBody, value: body }),
         h(Button, {
           label: extra.createBtn,

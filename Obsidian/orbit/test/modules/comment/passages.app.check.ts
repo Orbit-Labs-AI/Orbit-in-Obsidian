@@ -373,9 +373,17 @@ async function recovery(): Promise<void> {
     await session.launch({ enableOrbit: true });
     await openNote(session);
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await session.host.eval(async () => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    for (const end = Date.now() + 8_000; Date.now() < end && await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role() !== "maintainer"); ) await sleep(50);
+    assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role()), "maintainer");
     await session.host.eval(async (folder: string) => {
       const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
-      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } });
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } }, { press: orbit.press() });
       await orbit.still();
     }, NOTE.split("/")[0]!);
     await command(session);

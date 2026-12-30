@@ -131,6 +131,13 @@ test("hidden dot-items, protected paths, extension filtering, and newest-first d
   assert.equal(hiddenVisibility(".secret/a.md", showRules, ".obsidian", false).shown, false);
   assert.equal(hiddenVisibility(".secret/a.md", showRules, ".obsidian", true).shown, true);
 
+  const records = { isRoot: (path: string) => ["orbit-ob", "collaboration"].includes(path.split("/")[0]!.toLowerCase()), show: false };
+  assert.equal(hiddenVisibility("Orbit-Ob/log/a.jsonl", showRules, ".obsidian", true, records).shown, false);
+  assert.equal(hiddenVisibility("Collaboration/log/a.jsonl", showRules, ".obsidian", true, records).shown, false);
+  assert.equal(hiddenVisibility("Notes/plan.md", showRules, ".obsidian", true, records).shown, true);
+  assert.equal(hiddenVisibility("Orbit-Ob/log/a.jsonl", showRules, ".obsidian", false, { ...records, show: true }).shown, true);
+  assert.equal(hiddenVisibility("Orbit-Ob/.env", showRules, ".obsidian", false, { ...records, show: true }).shown, false);
+
   const exts = new Set(normalizeExtensions([".canvas", "JSON", ".excalidraw.md"]));
   assert.equal(hasHiddenExtension("Board.canvas", exts), true);
   assert.equal(hasHiddenExtension("data.json", exts), true);

@@ -1,5 +1,6 @@
 import { createElement } from "preact";
 import { component } from "../../component.ts";
+import { problemGate } from "../../field/field.ts";
 import { s } from "../../schema.ts";
 
 export const TextField = component({
@@ -20,13 +21,21 @@ export const TextField = component({
   role: "textbox",
   keys: [],
   states: { rest: ["平时", "At rest"], title: ["给新的一项起名，和标题一样大", "Names a new thing, as large as a title"], wrong: ["内容有误，写明原因", "Wrong, with the reason"] },
-}, ui => ({ label, value, problem, placeholder, size, first }) =>
-  createElement("div", ui.at(undefined, { size, wrong: Boolean(problem) }),
-    createElement("label", { ...ui.at("label"), for: ui.id("input"), "data-unseen": size === "title" ? "" : undefined }, ui.say(label)),
-    createElement("input", {
-      ...ui.at("input"), id: ui.id("input"), type: "text", autocomplete: "off", value: value.value,
-      placeholder: ui.say(placeholder ?? (size === "title" ? label : ["", ""])) || undefined, "data-first": first ? "" : undefined,
-      "aria-invalid": problem ? true : undefined, "aria-describedby": ui.id("problem"),
-      onInput: event => { value.value = event.currentTarget.value; },
-    }),
-    createElement("p", { ...ui.at("problem"), id: ui.id("problem"), role: "status" }, problem && ui.say(problem))));
+}, ui => {
+  const gate = problemGate();
+  return ({ label, value, problem, placeholder, size, first }) => {
+    const shown = gate.shown(problem);
+    return createElement("div", ui.at(undefined, { size, wrong: Boolean(shown) }),
+      createElement("label", { ...ui.at("label"), for: ui.id("input"), "data-unseen": size === "title" ? "" : undefined }, ui.say(label)),
+      createElement("input", {
+        ...ui.at("input"), id: ui.id("input"), type: "text", autocomplete: "off", value: value.value,
+        placeholder: ui.say(placeholder ?? (size === "title" ? label : ["", ""])) || undefined, "data-first": first ? "" : undefined,
+        "aria-invalid": shown ? true : undefined, "aria-describedby": ui.id("problem"),
+        onFocus: () => { gate.focus(); },
+        onBlur: () => { gate.leave(); },
+        onInput: event => { gate.typed(); value.value = event.currentTarget.value; },
+        onKeyDown: event => { if (event.key === "Enter") gate.press(); },
+      }),
+      createElement("p", { ...ui.at("problem"), id: ui.id("problem"), role: "status" }, shown && ui.say(shown)));
+  };
+});
