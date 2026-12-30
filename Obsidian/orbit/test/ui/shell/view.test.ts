@@ -33,6 +33,13 @@ test("a view that stands in for another ends both of its subscriptions when its 
   const root = {};
   let type = "old-sample-list", state: ViewState = { type, active: true, state: { filter: "x" } }, detached = false;
   const calls: string[] = [];
+  let duplicate = false, selected = 0;
+  const listeners = new Map<string, () => void>();
+  const extra = {
+    getRoot: () => root,
+    get parent() { return { currentTab: selected, children: [leaf, extra] }; },
+    detach: () => { duplicate = false; },
+  };
   const leaf = {
     getRoot: () => root,
     getViewState: () => state,
@@ -42,7 +49,9 @@ test("a view that stands in for another ends both of its subscriptions when its 
   let layout: () => void = () => {};
   const workspace = {
     leftSplit: root,
-    getLeavesOfType: (name: string) => type === name ? [leaf] : [],
+    getLeavesOfType: (name: string) => type === name ? [leaf] : name === "old-sample-list" && duplicate ? [extra] : [],
+    on: (name: string, change: () => void) => { listeners.set(name, change); return name; },
+    offref: (name: string) => { listeners.delete(name); },
     onLayoutReady: (ready: () => void) => { layout = ready; },
   };
   const itemShows: Array<(items: readonly { readonly id: string }[]) => void> = [], settingShows: Array<() => void> = [], ended: string[] = [], errors: unknown[] = [];
@@ -68,8 +77,21 @@ test("a view that stands in for another ends both of its subscriptions when its 
   for (const show of [...itemShows]) show([{ id: "sample.side" }]);
   await settled();
   assert.deepEqual(calls, ["orbit-sample.side"]);
-
+  duplicate = true;
+  listeners.get("layout-change")?.();
+  await settled();
+  assert.equal(duplicate, false, "an extra native tab restored by the host is removed");
+  duplicate = true;
+  selected = 1;
+  listeners.get("layout-change")?.();
+  await settled();
+  assert.equal(duplicate, true, "using the native tab keeps it open");
+  selected = 0;
+  listeners.get("active-leaf-change")?.();
+  await settled();
+  assert.equal(duplicate, false, "leaving the native tab removes it");
   await last!();
+  assert.equal(listeners.size, 0);
   assert.deepEqual(ended.sort(), ["items", "settings"]);
   assert.deepEqual([itemShows.length, settingShows.length], [0, 0]);
   assert.deepEqual(calls, ["orbit-sample.side", "old-sample-list"]);
@@ -105,6 +127,8 @@ test("a substituted view gets its own type back even when restoring the native v
   const workspace = {
     leftSplit: root,
     getLeavesOfType: (name: string) => type === name ? [leaf] : [],
+    on: () => ({}),
+    offref: () => {},
     onLayoutReady: (ready: () => void) => { layout = ready; },
   };
   const itemShows: Array<(items: readonly { readonly id: string }[]) => void> = [];

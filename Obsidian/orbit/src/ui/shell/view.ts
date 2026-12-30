@@ -164,11 +164,15 @@ export function rename({ workspace }: App, types: readonly string[], { what: { i
 type Inside = WorkspaceLeaf & { readonly activeTime?: number; readonly parent: { readonly currentTab?: number; readonly children: readonly unknown[] } };
 const splitOf = (leaf: WorkspaceLeaf, { leftSplit, rightSplit }: App["workspace"]) => { const root = leaf.getRoot(); return root === leftSplit ? leftSplit : root === rightSplit ? rightSplit : null; };
 export const isBeside = ({ workspace }: App, leaf: WorkspaceLeaf) => splitOf(leaf, workspace) !== null;
+const selected = (leaf: Inside) => {
+  const { currentTab, children } = leaf.parent;
+  return currentTab === undefined || children[currentTab] === leaf;
+};
 /** The leaf in a sidebar that shows this view and can be seen now, however it was opened or closed. */
 export function besideNow({ workspace }: App, declared: Declared) {
   for (const leaf of workspace.getLeavesOfType(typeOf(declared)) as Inside[]) {
-    const split = splitOf(leaf, workspace), { currentTab, children } = leaf.parent;
-    if (split && !split.collapsed && (currentTab === undefined || children[currentTab] === leaf)) return split;
+    const split = splitOf(leaf, workspace);
+    if (split && !split.collapsed && selected(leaf)) return split;
   }
   return null;
 }
@@ -184,9 +188,13 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
   const set = async (on: boolean) => {
     const ours = left(type);
     if (on) {
-      if (ours || stay.signal.aborted) return;
+      if (stay.signal.aborted) return;
       const native = left(instead.type);
       if (!native) return;
+      if (ours) {
+        if (!selected(native as Inside)) native.detach();
+        return;
+      }
       original = native.getViewState();
       await native.setViewState({ type, active: false, state: {} });
     } else if (ours) {
@@ -217,8 +225,14 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
   };
   const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
   const stopSettings = stay.settings([instead.when], move);
+  // Obsidian can restore its own tab after layout-ready. A native tab in use stays until another tab takes its place.
+  const changed = () => {
+    if (ready && present && stay.setting(instead.when) && left(instead.type) && left(type)) move();
+  };
+  const heard = [workspace.on("layout-change", changed), workspace.on("active-leaf-change", changed)];
   workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
   stay.leaving(() => {
+    for (const ref of heard) workspace.offref(ref);
     stopItems();
     stopSettings();
     wanted = false;

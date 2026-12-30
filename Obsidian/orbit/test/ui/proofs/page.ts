@@ -14,6 +14,29 @@ export const pages: readonly Proof[] = [
     await screen.rest(60);
     const [list, columns] = await screen.run(() => [...document.querySelectorAll(".orbit-page-bar")].map(bar => { const { left, right } = bar.getBoundingClientRect(); return [left, right]; }));
     assert.deepEqual(list, columns);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > .orbit-button")].map(button => button.dataset.tone)), ["main", "main"]);
+  } },
+  { name: "counts without views fit before the signs, move below only when needed and return on widening", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, FilterChip, state } = orbit, active = state(true);
+      orbit.stand("references", () => e(Page, {
+        title: ["文献", "References"], counts: e(FilterChip, { label: ["有待进一步核实", "Still to confirm"], on: active, count: 2 }),
+        tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
+        act: { label: ["添加文献", "Add reference"], icon: "plus", onPress: () => {} },
+      }), "width:900px;height:300px");
+    });
+    const look = async (width: number) => {
+      await screen.run(width => { document.getElementById("references")!.style.inlineSize = width + "px"; }, width);
+      await screen.rest();
+      return screen.run(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const chip = box(".orbit-filter-chip"), title = box(".orbit-page-title"), sign = box(".orbit-page-tool");
+        return chip.width && chip.top >= title.bottom ? "below" : chip.width && chip.left >= title.right && chip.right <= sign.left ? "beside" : "missing or colliding";
+      });
+    };
+    assert.equal(await look(900), "beside");
+    assert.equal(await look(320), "below");
+    assert.equal(await look(900), "beside");
   } },
   { name: "in a phone search the filter menu stays beside the focused field", async run({ screen }) {
     await screen.size(390, 844, true);
@@ -241,7 +264,7 @@ export const pages: readonly Proof[] = [
     const early = await look();
     assert.deepEqual(early, late, "with the guide from the start the page folds to the same step: " + JSON.stringify({ late, early }));
   } },
-  { name: "in a narrow place the search keeps its words through closing and opening again, Escape empties it before it closes, and what stands beside it stays where it was", async run({ screen }) {
+  { name: "the single search action clears then closes like Escape, and leaving the field keeps the filter", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");
       orbit.stand("search", () => e(Page, {
@@ -249,7 +272,7 @@ export const pages: readonly Proof[] = [
         find: { label: ["搜索笔记", "Search notes"], value: query },
         tools: [{ id: "filter", label: ["筛选", "Filter"], icon: "filter", onPress: () => {} }],
         act: { label: ["新建", "New"], icon: "plus", onPress: () => {} },
-      }), "width:900px;height:300px");
+      }, e("button", { id: "result" }, "One result")), "width:900px;height:300px");
     });
     await screen.rest();
     const fold = await screen.run(() => {
@@ -280,9 +303,21 @@ export const pages: readonly Proof[] = [
     await holds({ ...wide, says: "" }, "the magnifier opens the search over the line");
     await screen.type("ship");
     await holds({ ...wide, says: "ship" }, "the words stand in the open search");
+    const crosses = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-find button")].filter(one => one.getClientRects().length).map(one => one.getAttribute("aria-label") ?? one.innerText));
+    assert.deepEqual(await crosses(), ["清除搜索"]);
     await screen.click(await screen.at(".orbit-page-find > button"));
     await screen.rest();
-    await holds({ ...shut, says: "ship", chip: "ship", back: true }, "closing keeps the words, which the chip shows");
+    await holds({ ...wide, says: "" }, "the first press clears the field, keeping focus");
+    assert.deepEqual(await crosses(), ["关闭搜索"]);
+    await screen.click(await screen.at(".orbit-page-find > button"));
+    await screen.rest();
+    await holds({ ...shut, says: "", back: true }, "the next press returns to the magnifier");
+    await screen.click(await screen.at(".orbit-page-seek button"));
+    await screen.rest();
+    await screen.type("ship");
+    await screen.click(await screen.at("#result"));
+    await screen.rest();
+    await holds({ ...shut, says: "ship", chip: "ship", back: false }, "leaving keeps the words, which the chip shows");
     await screen.click(await screen.at(".orbit-page-seek button"));
     await screen.rest();
     await holds({ ...wide, says: "ship" }, "opening again finds the words still there");
