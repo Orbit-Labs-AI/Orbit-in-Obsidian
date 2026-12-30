@@ -17,6 +17,7 @@ import { arrange, controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
 import { authorOf } from "../../../src/shared/author.ts";
+import type { Property } from "../../../src/ui/index.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -990,10 +991,12 @@ test("an empty assignee reads as one phrase rather than assigning the task to no
   const here = await team(), [key] = await here.make({ title: "Proofread", assignees: [] });
   const view = viewOf(here, await here.open(key!));
   const row = view.factRow({ zh: "{assignees}负责。", en: "Assigned to {assignees}." }, null, null);
-  const list = (row.child as { props: { properties: { id: string; missing?: readonly string[] }[] } }[])[1]!;
-  const missing = list.props.properties.find(prop => prop.id === "assignees")!.missing;
+  ok(Array.isArray(row.child));
+  const properties: readonly Property[] = given(row.child[1]).properties;
+  const assignees = properties.find(prop => prop.id === "assignees");
+  ok(assignees && "missing" in assignees);
   const empty = taskItem.fields["assignees"]!.empty!;
-  deepStrictEqual(missing, [empty.zh, empty.en[0]!.toUpperCase() + empty.en.slice(1)]);
+  deepStrictEqual(assignees.missing, [empty.zh, empty.en[0]!.toUpperCase() + empty.en.slice(1)]);
 });
 
 test("a finished or canceled task shows when it ended instead of due or overdue in both dialog and subtask rows", async () => {
