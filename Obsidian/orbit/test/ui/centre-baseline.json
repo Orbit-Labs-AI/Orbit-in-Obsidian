@@ -1,37 +1,5 @@
 [
   {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
     "page": "board/columns",
     "size": "1100x800",
     "owner": "work",
@@ -286,22 +254,6 @@
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "gallery/dependency-graph#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/dependency-graph#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/diagram#0",

@@ -16,7 +16,7 @@ import { Time } from "../time/time.ts";
 const SEARCH_ABOVE = 8;
 const WORDS = {
   back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"], looseOne: ["1 项没有关联的任务", "1 task without relations"],
-  end: ["终点", "Goal"], some: ["日期有矛盾", "dates contradict each other"],
+  end: ["终点", "Goal"], some: ["日期有矛盾", "dates contradict each other"], contradict: ["日期矛盾 {count}", "Date conflicts {count}"],
 } as const satisfies Record<string, Words>;
 
 type Here = { readonly at: Ui<{}, {}>["at"]; readonly say: (words: Words) => string };
@@ -24,7 +24,9 @@ export const leads = ({ at, say }: Here, to: string, words: Words, press: () => 
   createElement("span", { ...at("leads", { tone }), key: to, role: "button", tabIndex: 0, "data-leads": to, "aria-expanded": expanded, onClick: press, onKeyDown: byKeys(press) },
     before && [createElement(Icon, { key: "sign", name: "chevron-left" }), createElement("span", { class: "orbit", key: "before", "data-unseen": "" }, say(before), " ")], say(words), !before && createElement(Icon, { name: "chevron-right" }));
 
-export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "life" | "at" | "say">, of: Live<Pick<DependencyGraphProps<Row>, "goals" | "loose" | "map" | "onGoal">>, nameOf: (id: string) => string): Opens {
+export interface Wrongs { readonly narrow: Live<boolean>; readonly many: Live<number>; next(): void }
+
+export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "life" | "at" | "say">, of: Live<Pick<DependencyGraphProps<Row>, "goals" | "loose" | "map" | "onGoal">>, nameOf: (id: string) => string, wrongs: Wrongs): Opens {
   const query = state(""), now = minute(host, life);
   const slip = popover({ title: WORDS.goals, head: "heard", draw: close => {
     const { goals, loose, map, onGoal } = of.value, here = map?.goal.task ?? "", options = goals.map(({ task, due, steps, late }): PickerOption => {
@@ -33,6 +35,7 @@ export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "li
     });
     return createElement("div", at("goals"),
       createElement(PickerList, { spec: { label: WORDS.goals, options, kind: "tasks", workspace: "team", wakeableOnly: false, multiple: false, selectedIds: () => [here], query, showSearch: goals.length > SEARCH_ABOVE, inline: false, onSelect: ({ id }) => { if (id !== here) onGoal(id); }, onClose: close } }),
+      wrongs.narrow.value && wrongs.many.value > 0 && leads({ at, say }, "wrong", fill(WORDS.contradict, { count: wrongs.many.value }), () => { close(); wrongs.next(); }, { tone: "warn" }),
       loose && loose.count > 0 && leads({ at, say }, "loose", loose.count === 1 ? WORDS.looseOne : fill(WORDS.loose, { count: loose.count }), () => { close(); loose.onOpen(); }));
   } });
   return Object.assign((from: Parameters<Opens>[0]) => { query.value = ""; return slip(from); }, { opens: "dialog" } as const);

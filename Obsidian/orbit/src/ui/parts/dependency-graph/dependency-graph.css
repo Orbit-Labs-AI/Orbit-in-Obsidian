@@ -49,6 +49,8 @@
 
   .orbit-dependency-graph-rows > .orbit-dependency-graph-meta {
     padding-block-end: 12px;
+    color: inherit;
+    font-size: 1em;
   }
 
   /* The caption over the first column marks what can be done now, as the lead in the head did. */

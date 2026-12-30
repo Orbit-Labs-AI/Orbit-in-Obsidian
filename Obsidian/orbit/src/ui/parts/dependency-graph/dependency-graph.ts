@@ -25,9 +25,10 @@ import { waysOf, type Way } from "./ways.ts";
 
 const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300, NAMED = 2;
 const WORDS = {
-  steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], colon: ["：", ": "], comma: ["、", ", "], back: ["回到", "Back to"],
+  steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], back: ["回到", "Back to"],
   now: ["现在可以开始", "Ready now"], hidden: ["其中有日期互相矛盾", "with dates that contradict each other"], contradict: ["日期矛盾 {count}", "Date conflicts {count}"],
 } as const satisfies Record<string, Words>;
+const COLON: Words = ["：", ": "], COMMA: Words = ["、", ", "];
 const wordsOf = ({ steps }: { readonly steps: number }): Words => steps === 0 ? WORDS.end : steps === 1 ? WORDS.step : fill(WORDS.steps, { count: steps });
 /** About how wide a word for columns is, in letters, with the space around it. */
 const wideOf = (text: string) => [...text].reduce((sum, sign) => sum + (sign > "\u2e80" ? 1 : 0.55), 0) * 0.875 + 1;
@@ -246,7 +247,7 @@ export const DependencyGraph = component({
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
   const foldedIds = (piece: Extract<Piece, { is: "word" }>) => piece.items.flatMap(item => item.is === "more" ? item.tasks : [item.task]);
   const foldedNames = (piece: Extract<Piece, { is: "word" }>) => foldedIds(piece).map(nameOf);
-  const wordLabel = (piece: Extract<Piece, { is: "word" }>) => { const names = foldedNames(piece).slice(0, NAMED); return say(wordsOf(piece)) + (names.length ? say(WORDS.colon) + names.join(say(WORDS.comma)) : ""); };
+  const wordLabel = (piece: Extract<Piece, { is: "word" }>) => { const names = foldedNames(piece).slice(0, NAMED); return say(wordsOf(piece)) + (names.length ? say(COLON) + names.join(say(COMMA)) : ""); };
   /** What lies on the way of the chosen task, by the names of the cards. */
   const beside = derived(() => { const id = chosen.value; return id === null ? null : new Set([...props.value.near.value, id, goal.value]); });
   const near = derived(() => {
@@ -279,7 +280,7 @@ export const DependencyGraph = component({
     if (next) { props.peek().chosen.value = null; asks.value = null; }
     markNow.value = next;
   };
-  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say }, props, nameOf), back: () => { props.peek().onBack(); }, now: toggleNow, wrong: nextWrong, faults: () => tell({ is: "faults" }), ended: () => { tell({ is: "ended" }); } }, faulty = derived(() => faultWords(map.value.faults)), pick = pressing(ui, () => ({ onPress: heading.goals, blocked: undefined })), voice = { at, say };
+  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say }, props, nameOf, { narrow: small, many: derived(() => wrongs.value.length), next: nextWrong }), back: () => { props.peek().onBack(); }, now: toggleNow, wrong: nextWrong, faults: () => tell({ is: "faults" }), ended: () => { tell({ is: "ended" }); } }, faulty = derived(() => faultWords(map.value.faults)), pick = pressing(ui, () => ({ onPress: heading.goals, blocked: undefined })), voice = { at, say };
   const tells: Tells = { at, rowOf: id => byId.value.get(id), nameOf, openIt, menuOf, close };
   const ended = derived(() => { const count = map.value.closed.length; return count > 0 ? { words: endedWords(count), open: telling.value?.is === "ended" } : null; });
 
@@ -291,7 +292,7 @@ export const DependencyGraph = component({
         onKeyDown: (event: KeyboardEvent) => { if (event.key !== "Enter" && event.key !== " ") return; event.preventDefault(); event.stopPropagation(); reveal(column); } },
         createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }),
           (() => { const count = say(wordsOf(piece)), last = lastWord(count); return [count.slice(0, -last.length), createElement("span", { ...at("together"), key: "count" }, last, createElement(Icon, { name: "chevron-right" }))]; })(),
-          names.length > 0 && createElement("span", { ...at("word-names"), key: "names" }, say(WORDS.colon), names.join(say(WORDS.comma))),
+          names.length > 0 && createElement("span", { ...at("word-names"), key: "names" }, say(COLON), names.join(say(COMMA))),
           late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", say("hidden"))));
     }
     const { item } = piece, id = idOf(item), { other, parent, ties } = props.value, row = byId.value.get(id);
@@ -326,12 +327,12 @@ export const DependencyGraph = component({
   const targetItem = (event: MouseEvent) => (event.target as Element).closest<HTMLElement>("[data-id]");
   return ({ map: given, empty, narrow }) => {
     const what = given ? telling.value : null, { back, goals, loose } = props.value, over = ended.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
-    const others = goals.length > 1 || loose !== undefined && loose.count > 0;
+    const others = goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0;
     const meta = [
-      given && given.goal.now > 0 && createElement("span", { ...at("now", { active: markNow.value }), key: "now", role: "button", tabIndex: 0, "aria-pressed": markNow.value, onClick: heading.now, onKeyDown: byKeys(heading.now) }, say(WORDS.now)),
+      given && !small.value && given.goal.now > 0 && createElement("span", { ...at("now", { active: markNow.value }), key: "now", role: "button", tabIndex: 0, "aria-pressed": markNow.value, onClick: heading.now, onKeyDown: byKeys(heading.now) }, say(WORDS.now)),
       back !== undefined && leads(voice, "back", asWritten(nameOf(back)), heading.back, { before: WORDS.back }),
       faulty.value !== null && createElement("span", { ...at("fault-says"), key: "faults" }, createElement(Icon, { name: "circle-alert" }), leads(voice, "faults", faulty.value, heading.faults, { expanded: what?.is === "faults" })),
-      wrongs.value.length > 0 && leads(voice, "wrong", fill(WORDS.contradict, { count: wrongs.value.length }), heading.wrong, { tone: "warn" }),
+      wrongs.value.length > 0 && !small.value && leads(voice, "wrong", fill(WORDS.contradict, { count: wrongs.value.length }), heading.wrong, { tone: "warn" }),
       over && leads(voice, "ended", over.words, heading.ended, { expanded: over.open }),
     ].filter(Boolean);
     const one = sheet.value.tracks.length === 1, lastTrack = 2 * sheet.value.tracks.length - 1;

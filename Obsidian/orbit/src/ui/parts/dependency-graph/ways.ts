@@ -33,6 +33,7 @@ const turning = (gap: number, from: Level, to: Level): Turn[] => from === to ? [
 interface Trunk { readonly turns: readonly Turn[]; readonly ways: readonly Way[]; readonly low: number; readonly high: number }
 interface Raw { readonly key: string; readonly source: Piece; readonly target: Piece; readonly lines: MapLine[]; readonly deciding: boolean; readonly late: boolean }
 interface Placed { readonly raw: Raw; readonly level: Level | null }
+type Trace = Pick<Raw, "source" | "target" | "late">
 
 /**
  * Finds the way of every line before the page is laid out. Up and down it goes only in the space after a column, across only through free places of a row
@@ -40,7 +41,7 @@ interface Placed { readonly raw: Raw; readonly level: Level | null }
  * whatever needs a fourth shares a lane with another line; pointing at a line lifts its whole way out.
  */
 export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly MapLine[]): Ways {
-  const wide = tracks.length, full = new Set(pieces.map(({ row, track }) => row * wide + track)), taken = new Map<number, Way[]>();
+  const wide = tracks.length, full = new Set(pieces.map(({ row, track }) => row * wide + track)), taken = new Map<number, Trace[]>();
   const joined = new Map<string, { readonly key: string; readonly source: Piece; readonly target: Piece; readonly lines: MapLine[] }>();
   for (const line of lines) {
     const source = places.get(line.source), target = places.get(line.target);
@@ -53,22 +54,21 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
     .sort((a, b) => Number(b.deciding) - Number(a.deciding) || a.target.track - a.source.track - (b.target.track - b.source.track));
 
   /** A late line shares no row with another one, since its sign stands on it. */
-  const free = (level: Level, { source, target, late }: Pick<Way, "source" | "target" | "late">) => {
+  const free = (level: Level, { source, target, late }: Trace) => {
     if (level % 1) return true;
     for (let track = source.track + 1; track < target.track; track += 1) { const cell = level * wide + track; if (full.has(cell) || taken.get(cell)?.some(way => way.late || late || way.source !== source && way.target !== target)) return false; }
     return true;
   };
-  const price = (level: Level, { source, target }: Pick<Way, "source" | "target">) => Math.abs(level - source.row) + Math.abs(level - target.row) + (level % 1 ? 0.6 : 0);
+  const price = (level: Level, { source, target }: Pick<Trace, "source" | "target">) => Math.abs(level - source.row) + Math.abs(level - target.row) + (level % 1 ? 0.6 : 0);
   const candidates = (sources: readonly Piece[], target: Piece): Level[] => {
     const low = Math.min(target.row, ...sources.map(source => source.row)), high = Math.max(target.row, ...sources.map(source => source.row));
     const out: Level[] = [target.row, ...sources.map(source => source.row)];
     for (let row = Math.max(0, low - DETOUR); row <= Math.min(rows.length - 1, high + DETOUR); row += 1) out.push(row + 0.5);
     return [...new Set(out)];
   };
-  const remember = (way: Way, level: Level | null) => {
+  const remember = (way: Trace, level: Level | null) => {
     if (level === null || level % 1) return;
     for (let track = way.source.track + 1; track < way.target.track; track += 1) { const cell = level * wide + track; taken.set(cell, [...taken.get(cell) ?? [], way]); }
-    return way;
   };
 
   /** Lines that lead to one card pick one height together, so that they run as one line and part only at their sources. */
@@ -81,23 +81,22 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
       groups.set(one.target.key, [...groups.get(one.target.key) ?? [], one]);
     }
     for (const group of groups.values()) {
-      const ways = group.map(raw => ({ ...raw, turns: [], run: null, sign: null } as unknown as Way));
       let best: { readonly level: Level; readonly cost: number } | null = null;
       for (const level of candidates(group.map(raw => raw.source), group[0]!.target)) {
         let cost = 0, fits = true;
-        for (const one of ways) { if (!free(level, one)) { fits = false; break; } cost += price(level, one); }
+        for (const one of group) { if (!free(level, one)) { fits = false; break; } cost += price(level, one); }
         if (fits && (best === null || cost < best.cost)) best = { level, cost };
       }
       if (best === null) { for (const raw of group) placed.push({ raw, level: choose(raw) }); continue; }
-      for (const one of ways) { remember(one, best.level); placed.push({ raw: group[ways.indexOf(one)]!, level: best.level }); }
+      for (const raw of group) { remember(raw, best.level); placed.push({ raw, level: best.level }); }
     }
     return placed;
   };
   const choose = (one: Raw): Level => {
-    const { source, target } = one, here = { ...one, turns: [], run: null, sign: null } as unknown as Way;
+    const { source, target } = one;
     let level = target.row, best = NEVER;
-    for (const at of candidates([source], target)) { const cost = price(at, here); if (cost < best && free(at, here)) { best = cost; level = at; } }
-    remember(here, level);
+    for (const at of candidates([source], target)) { const cost = price(at, one); if (cost < best && free(at, one)) { best = cost; level = at; } }
+    remember(one, level);
     return level;
   };
 
