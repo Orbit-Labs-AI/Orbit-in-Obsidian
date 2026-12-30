@@ -1,5 +1,5 @@
 import { isEntryPoint } from "./entry.ts";
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules, isBuiltin } from "node:module";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -518,6 +518,11 @@ export function buildOptions(args: string[]) {
   if (distribution !== "direct" || !values.usage || !values.receiver) {
     throw new Error("Usage reporting requires --distribution=direct --usage --receiver=HTTPS_URL");
   }
+  const output = resolve(values.out ?? join(root, "dist"));
+  const metadata = join(dirname(output), "usage");
+  if (basename(output).toLowerCase() === "usage" || [output, metadata].some(path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())) {
+    throw new Error("Keep --out and its sibling usage folder separate and free of links");
+  }
   const url = URL.parse(values.receiver);
   if (!url || url.protocol !== "https:" || !/^https:\/\/[^/]/i.test(values.receiver) || /[\s\\?#]/.test(values.receiver)
       || url.username || url.password) {
@@ -535,7 +540,7 @@ if (isEntryPoint(import.meta)) {
   } else {
     const { files, usage } = await compileBundle(root, values);
     checkOutputs(files);
-    const out = values.out ?? join(root, "dist");
+    const out = resolve(values.out ?? join(root, "dist"));
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
     if (usage) writeUsage(join(dirname(out), "usage"), usage);

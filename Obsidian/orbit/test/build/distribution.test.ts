@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { buildOptions, compileBundle } from "../../scripts/build.ts";
 import { checkDistribution } from "../../scripts/distribution.ts";
@@ -57,6 +59,18 @@ test("a receiver must be an HTTPS base without credentials, query or fragment", 
   for (const url of ["", "not a URL", "http://usage.example.invalid", "https:/usage.example.invalid", "https://name@usage.example.invalid", "https://usage.example.invalid/?v", "https://usage.example.invalid/#x"]) {
     assert.throws(() => buildOptions(["--distribution=direct", "--usage", "--receiver=" + url]), /--receiver/);
   }
+});
+
+test("direct output cannot double as its sibling usage folder", t => {
+  const dir = fixture(t, {});
+  const options = (out: string) => buildOptions(["--distribution=direct", "--usage", "--receiver=https://usage.example.invalid", "--out", out]);
+  for (const path of ["usage", "Usage", "other/../usage/."]) {
+    assert.throws(() => options(join(dir, path)), /usage folder/);
+  }
+  const plugin = join(dir, "plugin");
+  mkdirSync(plugin);
+  symlinkSync(plugin, join(dir, "usage"), "junction");
+  assert.throws(() => options(plugin), /usage folder/);
 });
 
 test("both a wired sender and a package without one are safe by default", async t => {
