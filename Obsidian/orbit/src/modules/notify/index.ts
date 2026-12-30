@@ -1,9 +1,11 @@
 import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
+import { fileRegister, registerChanged, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
 import { groupMinutes, here, limits, mobileBanners, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
+import { preference, setSubscription, subscriptionKey, subscriptionSubject, subscriptions, topic } from "../../contracts/subscriptions.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { check } from "./check.ts";
@@ -11,6 +13,7 @@ import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
 import { personalReports } from "./old.ts";
 import { pace, restUntil } from "./pace.ts";
+import { followed, following } from "./subscriptions.ts";
 import { messages, refusal, tell } from "./tell.ts";
 
 export default implement(notifyModule, context => {
@@ -22,7 +25,9 @@ export default implement(notifyModule, context => {
   let identity: IdentityReads | undefined, daily: Matter | undefined;
   let ready = false, blocked: string | undefined;
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
-  const news = followNews(context, schedule), tests = check(context, system);
+  let files: FileRegister | undefined;
+  const news = followNews(context, schedule, () => files), tests = check(context, system);
+  const current = ({ subject }: Matter) => !subject || !!subscriptionSubject(context, subject, files) && preference(context, subject)?.mode !== "mute";
   system?.changed?.(schedule, context.signal);
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
@@ -54,6 +59,10 @@ export default implement(notifyModule, context => {
     if (sign(items) !== asked || missing.size > 0) { if (ready) ask(); else ticked = true; }
   });
   context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
+  context.items(fileRegister, items => { files = items[0]?.code; schedule(); });
+  context.hear(registerChanged, schedule);
+  context.rights(schedule);
+  context.live(subscriptions, {}, schedule);
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
@@ -128,7 +137,7 @@ export default implement(notifyModule, context => {
       await caller.call(rememberTold, { told: receipts });
       if (context.signal.aborted) return;
       const source = entry && sources.find(item => item.id === entry.source);
-      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, async () => {
+      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, current, async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
       })) {
         if (!context.signal.aborted && !context.own.get(here, thisDevice)?.receipts) await caller.call(rememberTold, { told: [], receipts: true });
@@ -148,6 +157,16 @@ export default implement(notifyModule, context => {
     alarms: schedule,
     operations: {
       ...tests.operations,
+      setSubscription(tx, input) {
+        const target = topic(input);
+        if (!target || input.item && input.path !== undefined || !subscriptionSubject(tx.visible, input, files)) throw new Refusal("missing", setSubscription.refuses.missing);
+        const key = subscriptionKey(tx.by.person, target), before = tx.get(subscriptions, key);
+        if (before && (!before.$.private || topic(before) !== target)) throw new Refusal("missing", setSubscription.refuses.missing);
+        const mode = before?.choice.mode === input.mode ? "normal" : input.mode;
+        const choice = { mode, since: tx.now };
+        if (before) tx.change(subscriptions, key, { choice });
+        else tx.create(subscriptions, { choice, ...input.item ? { item: input.item } : { path: input.path! } }, { key, private: true });
+      },
       confirmTest(tx, { seen }) {
         const test = seen ? "seen" : "missed";
         if (!tx.get(here, thisDevice)?.test) throw new Refusal("not-allowed", notifyModule.name);
@@ -174,6 +193,8 @@ export default implement(notifyModule, context => {
     gives: {
       "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
+      "notify.following": following,
+      "notify.followed": followed(context),
       "notify.mobile-banners": (_, show) => show([{ kind: "row", id: "notify.mobile", name: mobileBanners.name, what: banners.missing }]),
     },
   };

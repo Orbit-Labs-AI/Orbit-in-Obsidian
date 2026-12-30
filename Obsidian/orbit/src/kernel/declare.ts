@@ -212,6 +212,7 @@ export interface Way {
   readonly hotkey?: string;
   /** Asked synchronously when a menu opens or a command runs; never cached, and says only whether the line is shown. */
   readonly fits?: (about: Json | undefined, look: Look) => boolean;
+  readonly checked?: (about: Json | undefined, look: Look) => boolean;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");

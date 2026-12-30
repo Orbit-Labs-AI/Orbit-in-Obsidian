@@ -10,6 +10,10 @@ To catch up on a project, select it under **Where**. Under **Who did it**, pick 
 
 [New marks](done.md#see-what-is-new-since-your-last-visit) belong to this device. If a change arrived late, look for it on the day it was made, even if it was marked new today.
 
+In a team workspace, open the **Orbit** menu of a note or the “…” menu of a task, project or decision. Choose **Follow** to hear about changes to an item that isn't yours. Choose **Mute** to stop ordinary updates about that item. Direct requests, such as a vote or a review, still arrive. Press the checked choice again to turn it off.
+
+In **Activity**, the line says why you received an update, and its menu lets you mute the item. **Notifications** → **Followed and muted** lists your choices. Select an item to open it, or choose **Unfollow** or **Unmute**. These choices are private to this device. If you lose access, the item disappears from this list and you stop receiving updates.
+
 ## Read the team's numbers
 
 In [statistics](numbers.md), open **Whose figures**. Choose **Everyone** for the team or **Me** for your own figures. If you turn off **Include my writing in team stats**, the word counts already in the team totals are withdrawn, and those not sent yet stay with you; your own view keeps them all. Turning it on again counts only what you write afterwards. Orbit keeps writing counts private until the team’s private folder setting is settled.

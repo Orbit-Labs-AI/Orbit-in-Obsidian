@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.

@@ -138,6 +138,7 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
       section: data.group && SECTIONS[data.group], direct: data.direct, menuGroup: data.menuGroup, menuOrder: data.menuOrder,
+      checked: data.checked?.(givenOf(offers, way, about), offers.orbit.me),
       onPress: ({ event }) => press(way, about, event),
     };
   });
@@ -177,6 +178,7 @@ export function intoMenu(menu: Menu, lines: readonly (readonly WayLine[])[], lan
       item.onClick(event => press(line, event));
       menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
       if (line.icon) item.setIcon(line.icon);
+      if (line.checked) item.setChecked(true);
       if (section !== undefined) item.setSection(section);
       if (warning) item.setWarning(true);
     });

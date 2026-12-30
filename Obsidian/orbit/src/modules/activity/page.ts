@@ -1,10 +1,12 @@
 import { groupings, happened, here, listActivity, markSeen, origins, periods, thisDevice, type Grouping, type HappenedSource, type Listed, type openActivity, type Period } from "../../contracts/activity.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { files, Refusal, type Context, type Draw, type Item, type Name, type Of } from "../../kernel/index.ts";
+import { notifyModule } from "../../contracts/notify.ts";
+import { preference, reason, setSubscription, subscriptions, subscriptionSubject, type SubscriptionSubject } from "../../contracts/subscriptions.ts";
+import { files, Refusal, undo, type Context, type Draw, type Item, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state, toast,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -61,6 +63,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     }));
     /** Whom a line names hangs on whose devices are known, and that is no act for which the list would be asked anew. */
     stay.on(identityChanged, () => { redraw(); askAgain(); });
+    if (team) life.own(stay.live(subscriptions, {}, redraw));
 
     // What is asked, and what has been read of it
 
@@ -125,15 +128,25 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : unproven(line) ? nameOf(null) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;
     const placeOf = (place: string | null): Words => { const name = place && (place.includes(":") ? stay.nameOf(place) : place); return name && name !== place || name && !name.includes(":") ? asWritten(name) : words.nowhere; };
     const name = ({ line, parts }: Row): string => { const title = line.title || words.untitled[zh() ? 0 : 1]; return line.item || line.path && !parts || !parts ? title : fill(words.many, { title, more: line.times - 1 })[zh() ? 0 : 1]; };
+    const subject = (line: Listed) => team && stay.isOn(notifyModule) ? subscriptionSubject(stay, line, things.register) : undefined;
+    const newsReason = (line: Listed) => {
+      if (line.by?.person === stay.me && !line.by.agent) return;
+      const current = subject(line);
+      return current && reason(stay, line, current);
+    };
     /** Who did what stands behind the name. Alone his own hand goes without saying. */
     const says = ({ line, parts }: Row): Words => {
       const what = parts && line.item && line.first ? fill(words.times, { says: pair(line.says), n: line.times, from: clock(line.first) }) : pair(line.says), by = !team && line.by && !line.by.agent && line.from !== "mine" ? null : who(line);
-      const did = by ? fill(words.did, { who: by, what }) : what;
+      const did = by ? fill(newsReason(line) ? ["{what} · {who}", "{what} · {who}"] : words.did, { who: by, what }) : what;
       return line.private ? fill(words.hidden, { says: did }) : did;
     };
     const facts: readonly Fact<Row>[] = [
       { id: "where", name: words.where, width: 200, draw: ({ line }) => line.under && asWritten(line.under) },
-      { id: "at", name: words.at, width: 104, end: true, draw: ({ line }) => group.value === "day" ? clock(line.at) : listed([format(line.at, { month: "short", day: "numeric" }), clock(line.at)]) },
+      { id: "at", name: words.at, width: team && stay.isOn(notifyModule) ? 192 : 104, end: true, draw: ({ line }) => {
+        const time = group.value === "day" ? clock(line.at) : listed([format(line.at, { month: "short", day: "numeric" }), clock(line.at)]);
+        const why = newsReason(line);
+        return why ? listed([time, pair(why)]) : time;
+      } },
     ];
     const idOf = (row: Row) => row.id, wholeOf = (row: Row) => row.whole, shut = (row: Row) => !row.parts ? false : row.line.item ? true : "press" as const, unread = ({ line }: Row) => line.fresh;
     const headOf = ({ line }: Row): string => group.value === "day" ? localDay(line.at) : group.value === "who" ? line.by ? whoOf(line) : line.from : line.place ?? "";
@@ -187,11 +200,25 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       ];
       return parts.length ? listed(parts) : null;
     };
+    const muteItem = (current: SubscriptionSubject): ToolbarAction => ({
+      id: "activity.mute", icon: "pause", label: ({
+        note: ["静音这篇笔记", "Mute this note"], task: ["静音这个任务", "Mute this task"],
+        project: ["静音这个项目", "Mute this project"], decision: ["静音这项决策", "Mute this decision"],
+      } as const)[current.kind],
+      onPress: ({ event }) => guarded(async () => {
+        const { act } = await stay.call(setSubscription, { ...current.input, mode: "mute" }, { press: screen.pressed(event) });
+        if (act) toast(ground, {
+          text: fill(["《{title}》已静音", "Muted “{title}”"], { title: current.title }),
+          action: { label: ["撤销", "Undo"], onPress: async from => { await stay.call(undo, { act }, { press: screen.pressed(from.event) }); } },
+        });
+      }),
+    });
     const actions = ({ line }: Row): readonly ToolbarAction[] => {
-      const by = who(line), { place } = line;
+      const by = who(line), { place } = line, current = subject(line);
       return [
         ...by && !unproven(line) ? [{ id: "only-who", icon: "user", label: line.from !== "mine" && line.by?.person === stay.me && !line.by.agent ? words.onlyMine : fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
         { id: "only-what", icon: "shapes", label: fill(words.onlyWhat, { what: pair(line.says) }), onPress: () => change({ what: [line.event] }) },
+        ...current && preference(stay, line)?.mode !== "mute" ? [muteItem(current)] : [],
         ...place ? [{ id: "only-where", icon: "folder", label: fill(words.onlyWhere, { where: placeOf(place) }), onPress: () => change({ where: place }) }] : [],
       ];
     };

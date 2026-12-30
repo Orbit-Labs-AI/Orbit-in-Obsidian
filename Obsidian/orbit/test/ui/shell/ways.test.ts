@@ -270,8 +270,8 @@ test("fits hides a menu line when false or throwing, rechecks each open, require
 
 test("a grouped menu keeps declared direct entries in order, puts the rest under one Orbit submenu in its sections, and leaves danger in danger", async () => {
   type FakeItem = {
-    label: string; icon?: string; section?: string; warning?: boolean; click?: () => void; submenu?: FakeItem[];
-    setTitle(t: string): FakeItem; setIcon(i: string): FakeItem; setSection(s: string): FakeItem; setWarning(w: boolean): FakeItem;
+    label: string; icon?: string; section?: string; warning?: boolean; checked?: boolean; click?: () => void; submenu?: FakeItem[];
+    setTitle(t: string): FakeItem; setIcon(i: string): FakeItem; setSection(s: string): FakeItem; setWarning(w: boolean): FakeItem; setChecked(value: boolean): FakeItem;
     setSubmenu(): FakeMenu; onClick(cb: (event: Event) => void): FakeItem;
   };
   type FakeMenu = { items: FakeItem[]; sections: string[]; hidden: (() => void)[]; addItem(cb: (item: FakeItem) => void): FakeMenu; addSections(s: readonly string[]): FakeMenu; onHide(cb: () => void): void };
@@ -284,6 +284,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
           label: "", section: "", submenu: ownSub,
           setTitle(t) { this.label = t; return this; }, setIcon(i) { this.icon = i; return this; },
           setSection(s) { this.section = s; return this; }, setWarning(w) { this.warning = w; return this; },
+          setChecked(value) { this.checked = value; return this; },
           setSubmenu() { const sub = makeMenu(); sub.items = ownSub; return sub; },
           onClick(cb) { this.click = cb as (() => void); return this; },
         };
@@ -307,7 +308,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
     line("s5", { menuGroup: 5, menuOrder: 10, section: "share" }),
     line("s1b", { menuGroup: 1, menuOrder: 20, section: "open" }),
     line("s2a", { menuGroup: 2, menuOrder: 10 }),
-    line("s1a", { menuGroup: 1, menuOrder: 10, section: "open" }),
+    { ...line("s1a", { menuGroup: 1, menuOrder: 10, section: "open" }), checked: true },
     line("s3a", { menuGroup: 3, order: -2, section: "open" }),
     line("s3b", { menuGroup: 3, order: -1, section: "open" }),
     line("s3c", { menuGroup: 3, section: "open" }),
@@ -320,6 +321,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
   const orbitItem = menu.items.at(-2)!;
   assert.equal(orbitItem.icon, "orbit-mark");
   const sub = orbitItem.submenu!;
+  assert.deepEqual(sub.filter(item => item.checked).map(item => item.label), ["s1a"]);
   assert.deepEqual(sub.map(item => item.label), ["s1a", "s1b", "s2a", "s3a", "s3b", "s3c", "s4a", "s5"]);
   const sections = [...new Set(sub.map(item => item.section))];
   assert.equal(sections.length, 5);

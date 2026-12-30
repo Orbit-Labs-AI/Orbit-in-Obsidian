@@ -4371,7 +4371,8 @@
       "group": "team",
       "adds": [
         "done",
-        "numbers"
+        "numbers",
+        "notices"
       ],
       "en": "See what the team did",
       "zh": "查看团队做了什么",
@@ -4390,14 +4391,16 @@
           "zh": "查看你不在时发生的事",
           "for": "team",
           "from": [
-            "activity"
+            "activity",
+            "notify"
           ],
           "owns": [
             "activity.timeline",
             "activity.filters",
-            "activity.visit"
+            "activity.visit",
+            "notify.news"
           ],
-          "says": "By person, project and time."
+          "says": "By person, project and time. How to follow or mute an item on this device and which requests still arrive."
         },
         {
           "id": "numbers",

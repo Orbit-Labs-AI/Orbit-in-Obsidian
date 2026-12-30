@@ -20,7 +20,7 @@
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
 | `invalid` | 只有团队设置可以锁定或解除锁定。 | 6 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
-| `missing` | 找不到这条记录。 | 42 |
+| `missing` | 找不到这条记录。 | 43 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
 | `not-allowed` | 这项设置已由团队锁定。 | 26 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
@@ -492,6 +492,7 @@
 | `missing` | [`message.end-waiting`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.get`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.got-it`](message.zh-CN.md) | 找不到这条消息 |
+| `missing` | [`notify.subscribe`](notify.zh-CN.md) | 现在无法读取这个条目。 |
 | `missing` | [`sync.compare-held`](sync.zh-CN.md) | 找不到这项等待核对的到达修改。 |
 | `missing` | [`sync.status`](sync.zh-CN.md) | 找不到这个文件 |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.zh-CN.md) | 找不到该设备的标签页记录。 |

@@ -219,7 +219,7 @@ export function inDays(things: Things, look: Eye, { before, until, visit, most }
       if (look.by.agent && scope !== "shared") continue;
       lines.push(noteLine(path, is, {
         line, at, from, by: elsewhere(from) ? null : { person: look.by.person, agent }, times, first: began ?? null, private: scope === "private",
-        concerns: agent !== null && made.has(path), fresh: !imported(key) && Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
+        concerns: (agent !== null || from === "away") && made.has(path), fresh: !imported(key) && Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
       }));
     }
   }

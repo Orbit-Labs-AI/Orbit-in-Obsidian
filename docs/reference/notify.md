@@ -299,6 +299,34 @@ No input.
 | --- | --- | --- | --- |
 | `state` | `enum (8)` | Yes | — |
 
+### Followed and muted (`notify.subscribe`)
+
+Follow or mute a note, task, project or decision on this device. Direct requests still arrive.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space |
+| Feature | `notify.news` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | `key(task \| decision \| project)` | No | Task, project or decision key. Give either this or a note path. |
+| `path` | `string (<= 1000)` | No | Note path in the vault. |
+| `mode` | `enum: follow \| mute \| normal` | Yes | Follow and mute are exclusive. Repeat a choice or select normal to restore the default. |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | This item cannot be read now. |
+
 ### Withdraw receipts for a refused banner (`notify.withdraw-told`)
 
 When the system refuses a banner, make those matters eligible for another try.
