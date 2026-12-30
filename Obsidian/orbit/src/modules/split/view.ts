@@ -347,17 +347,16 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
     };
     return [
       sentence(W.historyNote, {}, "side"),
-      h(ActionRow, {
-        label: W.saveSnapshot,
-        end: h(Button, {
+      h(ActionRow, { label: W.saveSnapshot },
+        h(PlainField, { label: W.snapshotName, value: snapName, kind: "words" }),
+        h(Button, {
           label: W.saveSnapshot,
           onPress: () => {
             const name = snapName.value.trim();
             snapName.value = "";
             return stay.call(createSnapshot, name ? { name } : {});
           },
-        }),
-      }, h(PlainField, { label: W.snapshotName, value: snapName, kind: "words" })),
+        })),
       entries.length === 0
         ? h(EmptyState, { reason: W.emptyHistory })
         : entries.map((entry, index) => {

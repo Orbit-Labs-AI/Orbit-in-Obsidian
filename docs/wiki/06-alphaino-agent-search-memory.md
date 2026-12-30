@@ -186,7 +186,7 @@ Settings `model.month-limit` and `model.longest-answer` require asking first; ot
 
 ## Search (`search`)
 
-Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Steps are in [Find something again](../guide/find.md).
+Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Set **Go on from the finds** in **Filter and sort** to one or two steps to add notes that share no word with the question but stand near what was found, by a link in either direction, a shared tag, a heading that names the other note or nearness in meaning; at most 30 reached notes stand behind the direct finds and each says how it was reached, such as “Linked from Ferry”. Steps are in [Find something again](../guide/find.md).
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
