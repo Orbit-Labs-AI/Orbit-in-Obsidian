@@ -555,13 +555,17 @@ test("team Git private-folder refusal explains the cause and way out for each pr
       assert.match(error.says.zh, /移除/);
       assert.doesNotMatch(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
     } else if (next === "history") {
-      assert.match(error.says.en, /once in team Git history/i);
+      assert.match(error.says.en, /once in the history of team Git/i);
+      assert.match(error.says.en, /only part of that history/i);
+      assert.match(error.says.en, /fetch all of it first/i);
       assert.match(error.says.en, /maintainer/i);
-      assert.match(error.says.en, /remove/i);
+      assert.match(error.says.en, /remove the files from the history/i);
       assert.doesNotMatch(error.says.en, /Update Orbit \.gitignore rules/);
       assert.match(error.says.zh, /曾进入团队 Git 历史/);
+      assert.match(error.says.zh, /只有部分历史/);
+      assert.match(error.says.zh, /先拉取完整历史/);
       assert.match(error.says.zh, /维护者/);
-      assert.match(error.says.zh, /移除/);
+      assert.match(error.says.zh, /从历史中移除/);
       assert.doesNotMatch(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
     } else {
       assert.match(error.says.en, /Orbit could not verify that Orbit-Ob\/private\/ and Orbit\/private\/ are excluded from team Git and its history\. Nothing private was written\./);

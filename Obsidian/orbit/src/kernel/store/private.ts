@@ -72,8 +72,8 @@ function gitPrivateRefusal(proof: string): Words {
     zh: `${privateFolder} 或 ${legacyPrivateFolder} 中已有私密文件在团队 Git 里。未写入私密内容。维护者需要先将它们从 Git 中移除。`,
   };
   if (proof === "history") return {
-    en: `Private files in ${privateFolder} or ${legacyPrivateFolder} were once in team Git history, or full history is not here. Nothing private was written. A maintainer has to remove them from Git history first.`,
-    zh: `${privateFolder} 或 ${legacyPrivateFolder} 中的私密文件曾进入团队 Git 历史，或本机缺少完整历史。未写入私密内容。维护者需要先将它们从 Git 历史中移除。`,
+    en: `Private files in ${privateFolder} or ${legacyPrivateFolder} were once in the history of team Git, or this computer has only part of that history. Nothing private was written. If the history is incomplete, fetch all of it first; otherwise a maintainer has to remove the files from the history.`,
+    zh: `${privateFolder} 或 ${legacyPrivateFolder} 中的私密文件曾进入团队 Git 历史，或这台电脑只有部分历史。未写入私密内容。如果历史不完整，请先拉取完整历史；否则需由维护者将这些文件从历史中移除。`,
   };
   return {
     en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written. Check the Git backups page.`,
