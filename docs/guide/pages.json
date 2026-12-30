@@ -1543,6 +1543,7 @@
     {
       "id": "plan",
       "group": "work",
+      "walked": "58881d5131e9",
       "en": "See what holds up what",
       "zh": "看清任务之间的先后",
       "question": {
