@@ -35,7 +35,7 @@ Keep Orbit's eight skill pairs in `Obsidian/orbit/skills/`. Run `Obsidian/orbit/
 
 ## Branches, commits, and releases
 
-- Branch from current `origin/next` and target `next`, not `orbit-collab` or `orbit-personal`. Link the relevant [milestone issue](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) with `Refs #N`. Preserve merge commits. Never rebase, reset, force-push, or amend published history. Delete topic branches after merge.
+- Branch from current `origin/main` and target `main`. Link the relevant [milestone issue](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) with `Refs #N`. Preserve merge commits. Never rebase, reset, force-push, or amend published history. Delete topic branches after merge.
 - Use explicit paths (`git add -- <paths>` or `git commit -- <paths>`). Follow [commit and pull request rules](CONTRIBUTING.md), including the `Assisted-by: <agent>:<model>` trailer. The commit-message hook enforces subject format; `range BASE HEAD` only warns about nonconforming subjects.
 - Use the [pull request template](.github/pull_request_template.md) and [CI label sequence](docs/contributing-checks.md#continuous-integration). Pull requests and GitHub Releases contain English followed by full Simplified Chinese. Record each user-visible change once in [both changelogs](docs/releases.md#changelogs). Source release notes from `docs/release-notes/<version>.md` and its pair.
 - For [protected changes](GOVERNANCE.md#protected-and-high-risk-changes), require a test that fails before the fix, independent review of the exact head (another model family for agent-written code), and explicit approval of that head. Earlier approvals do not carry over.

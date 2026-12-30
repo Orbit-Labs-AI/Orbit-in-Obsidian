@@ -45,20 +45,16 @@ export function releaseVersion(tag) {
   return version;
 }
 
-export function releaseLine(tag) {
-  return releaseVersion(tag).includes("-dev.") ? "next" : "main";
-}
-
 export function verifySource(tag, read = git) {
-  const branch = releaseLine(tag);
+  const version = releaseVersion(tag);
   const head = read("rev-parse", "HEAD");
   if (read("rev-parse", "--verify", `refs/tags/${tag}^{commit}`) !== head) throw new Error("Tag differs from checkout");
-  const history = read("rev-list", "--first-parent", "refs/remotes/origin/" + branch);
-  if (!history.split("\n").includes(head)) throw new Error(`Not on the first-parent history of ${branch}`);
-  if (branch === "main" && read("show", "-s", "--format=%P", head).split(" ").length !== 2) {
+  const history = read("rev-list", "--first-parent", "refs/remotes/origin/main");
+  if (!history.split("\n").includes(head)) throw new Error("Not on the first-parent history of main");
+  if (!version.includes("-dev.") && read("show", "-s", "--format=%P", head).split(" ").length !== 2) {
     throw new Error("A stable release requires a merge commit on main");
   }
-  validateOrbitRelease(read, head, tag, releaseVersion(tag));
+  validateOrbitRelease(read, head, tag, version);
 }
 
 const sha256Hex = data => createHash("sha256").update(data).digest("hex");

@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const permanent = new Set(["main", "orbit-collab", "orbit-personal", "next"]);
 const subject = /^(?:feat|fix|perf|refactor|docs|test|chore|build|ci|style|revert)\([a-z][a-z0-9-]*\)!?: [A-Za-z0-9][ -~]*$/;
 const credentialFile = /(?:^|\/)(?:\.env(?:\..+)?|\.npmrc|\.netrc|\.pypirc|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:p12|pfx|pem|key))$/i;
 const generated = /(?:^|\/)(?:node_modules|dist|coverage|test-results|playwright-report|\.cache|\.obsidian|\.pi|\.idea|\.DS_Store)(?:\/|$)|\.(?:log|tmp|tsbuildinfo|map|zip|tgz)$/i;
@@ -146,7 +145,7 @@ function install() {
 
 function checkStaged() {
   const branch = git(["branch", "--show-current"]).trim();
-  if (permanent.has(branch) && !isMerge()) throw new Error(`Start a topic branch instead of committing on ${branch}`);
+  if (branch === "main" && !isMerge()) throw new Error(`Start a topic branch instead of committing on ${branch}`);
   checkTree(["--cached"]);
   checkSpaces(["--cached"]);
 }

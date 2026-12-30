@@ -2,9 +2,9 @@ name: Integration checks
 
 on:
   push:
-    branches: [ci/next]
+    branches: [ci/main]
   pull_request:
-    branches: [next]
+    branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, labeled]
 
 permissions:

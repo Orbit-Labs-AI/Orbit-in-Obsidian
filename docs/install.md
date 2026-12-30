@@ -102,7 +102,7 @@ Open the vault on the device, allow community plugins under “Settings → Comm
 You need Git and Node.js `22.19.0` or later. The build makes the same three files as a release.
 
 ```sh
-git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+git clone --branch main --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
 cd Orbit-in-Obsidian
 npm ci --ignore-scripts
 npm run build

@@ -265,7 +265,7 @@ export function gitFind(rootDir: string, args: readonly string[]): string | null
   }
 }
 
-export const DEFAULT_BASE_REFS = ["core/noon-next", "next", "core/noon", "origin/next"] as const;
+export const DEFAULT_BASE_REFS = ["main", "origin/main"] as const;
 
 export function findBaseCommits(
   rootDir: string,
@@ -387,7 +387,7 @@ function checkOldOriginGrowth(
   const baselines = new Map<string, string>();
   baselines.set(head, "HEAD");
 
-  for (const [base, label] of findBaseCommits(rootDir, ["next", "core/noon", "origin/next"])) {
+  for (const [base, label] of findBaseCommits(rootDir)) {
     if (!baselines.has(base)) baselines.set(base, label);
   }
 

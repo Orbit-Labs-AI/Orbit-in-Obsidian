@@ -1,7 +1,7 @@
-<!-- Use an English type(scope): summary title (ASCII, lowercase scope, <= 120 chars). Target next.
+<!-- Use an English type(scope): summary title (ASCII, lowercase scope, <= 120 chars). Target main.
      Link the parent issue with Refs #123 so partial changes do not close it early.
      Check [CONTRIBUTING.md#before-submitting](../CONTRIBUTING.md#before-submitting) before opening.
-     标题使用英文格式 type(scope): summary（纯 ASCII，作用域小写，不超过 120 字符），目标分支为 next。
+     标题使用英文格式 type(scope): summary（纯 ASCII，作用域小写，不超过 120 字符），目标分支为 main。
      使用 Refs #123 关联上级议题，避免部分改动提前关闭议题。
      提交前请核对 [CONTRIBUTING.zh-CN.md#提交之前](../CONTRIBUTING.zh-CN.md#提交之前)。 -->
 

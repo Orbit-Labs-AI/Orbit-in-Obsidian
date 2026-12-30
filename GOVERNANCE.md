@@ -16,7 +16,7 @@ Maintainers review and merge contributions. The project owner, `@yhyfhgs`, decid
 
 ## Pull requests and design proposals
 
-Follow [Contributing](CONTRIBUTING.md) for issues, tests, bilingual documentation, and review. For changes to kernel contracts, module boundaries, record formats, migration, sync, permissions, or external agent interfaces, propose the design in a GitHub issue or a draft pull request against `next`. There is no separate RFC directory.
+Follow [Contributing](CONTRIBUTING.md) for issues, tests, bilingual documentation, and review. For changes to kernel contracts, module boundaries, record formats, migration, sync, permissions, or external agent interfaces, propose the design in a GitHub issue or a draft pull request against `main`. There is no separate RFC directory.
 
 Include:
 
@@ -65,7 +65,7 @@ Before making the repository public or applying to the Obsidian community direct
 2. Archive the JSON from `npm run check:public -- --json`. The check passed on the snapshot. It covers the ledger, forbidden references, lockfile licenses, both distribution builds, and local branch rulesets. See [release checks](docs/releases.md#release-checks).
 3. Keep usage reporting off until the person opts in (owner decision, 2026-12-30). `Obsidian/orbit/scripts/build.ts` requires an explicit HTTPS receiver for usage reporting. Before offering reporting in a public direct build, verify an HTTPS receiver and update [Privacy](docs/privacy.md). The [draft workflow](.github/workflows/draft-release.yml) builds without `--usage`. Community builds must never contain the sender.
 4. Approve a directory name without “Obsidian” before applying. Keep it in the single brand constant `PRODUCT_NAME` in `Obsidian/orbit/src/kernel/brand.ts` and verify the community build without `--usage`. Direct GitHub distribution may keep the current name, Orbit in Obsidian.
-5. Preview branch rules with `node scripts/rulesets.mjs`. On the snapshot, hosted `Verify` runs were skipped. Before public beta, require passing hosted CI and cross-platform jobs on the exact release commit. Only after the repository becomes public may an administrator run `node scripts/rulesets.mjs --apply` to require merge commits, prevent branch deletion and force pushes, and require `Verify` on `next`.
+5. Preview branch rules with `node scripts/rulesets.mjs`. On the snapshot, hosted `Verify` runs were skipped. Before public beta, require passing hosted CI and cross-platform jobs on the exact release commit. Only after the repository becomes public may an administrator run `node scripts/rulesets.mjs --apply` to require merge commits, prevent branch deletion and force pushes, and require `Verify` on `main`.
 6. Scan the active tree for secrets and local machine paths and review exposure in Git history. The snapshot had no hard-coded `/Users/` paths under `Obsidian/orbit/src`. The credential checks that `scripts/repo-check.mjs` runs on tracked changes do not replace this review.
 7. The repository was private on the snapshot. Only `@yhyfhgs` may authorize a visibility change, after reviewing written evidence for items 1 through 6.
 

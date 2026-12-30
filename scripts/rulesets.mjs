@@ -14,8 +14,7 @@ function reviewed(p) {
 
 export function validateRulesets(list) {
   if (!Array.isArray(list) || !list.length) throw new Error("Expected a non-empty ruleset list");
-  const branches = new Set(["main", "next", "orbit-collab", "orbit-personal"].map(name => "refs/heads/" + name));
-  const unreviewed = new Set(branches);
+  let hasReview = false;
   const names = new Set();
   let verified = false;
   for (const row of list) {
@@ -24,8 +23,8 @@ export function validateRulesets(list) {
     if (typeof row?.name !== "string" || !row.name.trim() || names.has(row.name) ||
         row.target !== "branch" || row.enforcement !== "active" ||
         !Array.isArray(row.bypass_actors) || row.bypass_actors.length ||
-        !Array.isArray(refs?.include) || !refs.include.length || refs.include.some(ref => !branches.has(ref)) ||
-        new Set(refs.include).size !== refs.include.length || !Array.isArray(refs.exclude) || refs.exclude.length ||
+        !Array.isArray(refs?.include) || refs.include.length !== 1 || refs.include[0] !== "refs/heads/main" ||
+        !Array.isArray(refs.exclude) || refs.exclude.length ||
         !Array.isArray(row.rules) || !row.rules.length) throw invalid();
     names.add(row.name);
     const types = new Set(row.rules.map(rule => rule?.type));
@@ -35,19 +34,18 @@ export function validateRulesets(list) {
       const { type, parameters } = rule;
       if (type === "pull_request") {
         if (!types.has("deletion") || !types.has("non_fast_forward") || !reviewed(parameters)) throw invalid();
-        for (const ref of refs.include) unreviewed.delete(ref);
+        hasReview = true;
       }
       if (type === "required_status_checks") {
         const checks = parameters?.required_status_checks;
-        if (verified || refs.include.length !== 1 || refs.include[0] !== "refs/heads/next" ||
-            parameters?.strict_required_status_checks_policy !== true || !Array.isArray(checks) || checks.length !== 1 ||
-            checks[0]?.context !== "Verify" || checks[0].integration_id !== 15368) throw new Error("Invalid required Verify check on next");
+        if (verified || parameters?.strict_required_status_checks_policy !== true || !Array.isArray(checks) || checks.length !== 1 ||
+            checks[0]?.context !== "Verify" || checks[0].integration_id !== 15368) throw new Error("Invalid required Verify check on main");
         verified = true;
       }
     }
   }
-  if (unreviewed.size) throw new Error(`Missing pull request review: ${[...unreviewed].join(", ")}`);
-  if (!verified) throw new Error("Missing required Verify check on next");
+  if (!hasReview) throw new Error("Missing pull request review on main");
+  if (!verified) throw new Error("Missing required Verify check on main");
   return list;
 }
 

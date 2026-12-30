@@ -35,7 +35,7 @@ test("the public check validates a local ledger, both rulesets and the build wit
       "| *(none yet)* | — | — | — | — | — | — |",
     ].join("\n"),
   });
-  const rules = join(root, ".github/rulesets/next.json");
+  const rules = join(root, ".github/rulesets/main.json");
   const before = readFileSync(rules, "utf8");
   const result = run("--check-public", "--ledger", "ledger.md", "--json");
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -121,7 +121,7 @@ test("a forbidden reference and a leaked Community address both block publicatio
 
 test("invalid JSON and a missing Verify check are gate failures, never an instruction to update GitHub", t => {
   const { root, run } = repository(t);
-  const rules = join(root, ".github/rulesets/next.json");
+  const rules = join(root, ".github/rulesets/main.json");
   for (const content of [readFileSync(rules, "utf8").replace("Verify", "Other"), "{"]) {
     writeFileSync(rules, content);
     const result = run("--check-public", "--json");

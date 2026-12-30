@@ -129,10 +129,10 @@ test("the release name cannot drift from the kernel name", t => {
 
 test("an invalid ruleset fails public readiness with a diagnostic and stays unchanged", t => {
   const cwd = project(t);
-  const file = join(cwd, ".github/rulesets/next.json");
+  const file = join(cwd, ".github/rulesets/main.json");
   const ruleset = JSON.parse(readFileSync(file));
   writeFileSync(file, JSON.stringify({ ...ruleset, rules: "invalid" }));
   const before = settings(cwd);
-  expectGateFailure(cwd, /ruleset|next\.json/i);
+  expectGateFailure(cwd, /ruleset|main\.json/i);
   assert.deepEqual(settings(cwd), before);
 });

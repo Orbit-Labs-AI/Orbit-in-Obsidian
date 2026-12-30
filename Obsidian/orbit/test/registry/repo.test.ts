@@ -465,7 +465,7 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     return run.stdout.trim();
   };
   try {
-    git("init", "-b", "next");
+    git("init", "-b", "main");
     git("add", ".");
     git("commit", "-m", "base");
 
@@ -499,18 +499,18 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     const missingHead = git("commit-tree", missingTree, "-m", "missing old ops blob");
     git("update-ref", "--no-deref", "HEAD", missingHead);
     await assert.rejects(() => loadRepoRegistry(root), /Git cannot read/);
-    git("symbolic-ref", "HEAD", "refs/heads/next");
+    git("symbolic-ref", "HEAD", "refs/heads/main");
 
     git("checkout", "-b", "topic-drop");
     git("add", "-A");
     git("commit", "-m", "drop ops origins");
     const committedLoss = await loadRepoRegistry(root);
-    assert.match(committedLoss.errors.join("\n"), /at merge-base with next have none here: kernel\/ops\.dispatch/);
-    git("branch", "-m", "next", "aside");
+    assert.match(committedLoss.errors.join("\n"), /at merge-base with main have none here: kernel\/ops\.dispatch/);
+    git("branch", "-m", "main", "aside");
     assert.match((await loadRepoRegistry(root)).errors.join("\n"), /at HEAD\^1 have none here: kernel\/ops\.dispatch/);
-    git("branch", "-m", "aside", "next");
+    git("branch", "-m", "aside", "main");
 
-    git("checkout", "next");
+    git("checkout", "main");
     git("checkout", "-b", "mod-events");
     mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "events"), { recursive: true });
     writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), 'export const features = [{ id: "events.push", zh: "事件推送", en: "Event push", what: "Push events.", code: "src/fixture.ts#events" }];\n');
@@ -518,7 +518,7 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     git("add", ".");
     git("commit", "-m", "add events");
 
-    git("checkout", "next");
+    git("checkout", "main");
     git("checkout", "-b", "mod-jobs");
     mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs"), { recursive: true });
     writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs", "features.ts"), 'export const features = [{ id: "jobs.run", zh: "运行任务队列", en: "Run jobs", what: "Run jobs.", code: "src/fixture.ts#jobs" }];\n');
@@ -576,7 +576,7 @@ test("removing a row for a released key in a follow-up commit is not treated as 
     return run.stdout.trim();
   };
   try {
-    git("init", "-b", "next");
+    git("init", "-b", "main");
     git("add", ".");
     git("commit", "-m", "base with released row");
     assert.deepEqual((await loadRepoRegistry(root)).errors, []);

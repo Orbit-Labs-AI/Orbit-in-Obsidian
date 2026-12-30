@@ -147,7 +147,7 @@ export function desktopInstaller(platform, arch) {
 }
 
 export async function extractPackage(stageDir, artifact, workDir) {
-  if (!/^orbit-next-[a-f0-9]{9}$/.test(artifact)) throw new Error("Invalid next package artifact");
+  if (!/^orbit-main-[a-f0-9]{9}$/.test(artifact)) throw new Error("Invalid main package artifact");
   const name = artifact + ".zip";
   const archive = join(stageDir, name);
   const sums = await readFile(join(stageDir, "SHA256SUMS"), "utf8");
@@ -191,7 +191,7 @@ export async function unpackLinuxInstaller(installer, dir) {
 if (import.meta.main) {
   const { RUNNER_TEMP: work, GITHUB_ENV: env, STAGE_ARTIFACT: artifact } = process.env;
   if (!work || !env || !artifact) throw new Error("Expected a hosted package job");
-  await extractPackage(join(work, "orbit-next"), artifact, work);
+  await extractPackage(join(work, "orbit-main"), artifact, work);
   if (!process.env.ORBIT_PACKAGE_ONLY) {
     const installer = desktopInstaller(process.platform, process.arch);
     const destFile = join(work, basename(installer.url));

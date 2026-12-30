@@ -205,7 +205,7 @@ Orbit is developed on macOS, and the checks in the real Obsidian run there. On W
 
 ## Take part
 
-Report a problem with the [bug report form](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml) and suggest something with the [feature request form](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml). Report security problems privately as the [security policy](.github/SECURITY.md) describes, not in a public issue. Before you change code or documents, read the [contributing guide](CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md); pull requests go to `next`. Coding agents also follow [AGENTS](AGENTS.md). [Governance](GOVERNANCE.md) says how the project decides.
+Report a problem with the [bug report form](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml) and suggest something with the [feature request form](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml). Report security problems privately as the [security policy](.github/SECURITY.md) describes, not in a public issue. Before you change code or documents, read the [contributing guide](CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md); pull requests go to `main`. Coding agents also follow [AGENTS](AGENTS.md). [Governance](GOVERNANCE.md) says how the project decides.
 
 ## License and credits
 

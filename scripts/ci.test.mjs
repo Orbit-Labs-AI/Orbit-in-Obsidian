@@ -27,7 +27,7 @@ import {
   testAnnotations,
   verify
 } from "./ci.mjs";
-import { stageNextPackage } from "./stage-next-package.mjs";
+import { stageMainPackage } from "./stage-main-package.mjs";
 
 const linuxParts = Array.from({ length: 18 }, (_, i) => String(i + 1));
 
@@ -413,8 +413,8 @@ test("a requested Windows job selects platform tests for platform, installer, sc
     "package.json",
     ".gitattributes",
     ".github/workflows/verify.yml",
-    ".github/workflows/next-daily.yml",
-    ".github/workflows/next-package.yml",
+    ".github/workflows/main-daily.yml",
+    ".github/workflows/main-package.yml",
     ".github/labels.json",
     "Obsidian/install.sh",
     "Obsidian/installer/install.ps1",
@@ -438,10 +438,10 @@ test("a requested Windows job selects platform tests for platform, installer, sc
     "Obsidian/installer/package-release.mjs",
     "Obsidian/install.sh",
     "scripts/ci.mjs",
-    "scripts/stage-next-package.mjs",
+    "scripts/stage-main-package.mjs",
     ".gitattributes",
     ".github/workflows/verify.yml",
-    ".github/workflows/next-daily.yml"
+    ".github/workflows/main-daily.yml"
   ]) {
     assert.equal(plan(repo, [file]).windowsChecks, true, `expected windowsChecks for ${file}`);
   }
@@ -454,7 +454,7 @@ test("a requested Windows job selects platform tests for platform, installer, sc
     "Obsidian/orbit/src/kernel/store.ts",
     "Obsidian/orbit/test/ui/page-actions.test.ts",
     ".github/labels.json",
-    ".github/workflows/next-package.yml"
+    ".github/workflows/main-package.yml"
   ]) {
     assert.equal(plan(repo, [file]).windowsChecks, false, `expected no windowsChecks for ${file}`);
   }
@@ -462,22 +462,22 @@ test("a requested Windows job selects platform tests for platform, installer, sc
 });
 
 test("parseCli supports default, fast, changed, windows, daily, group:<name>, CI_TEST_GROUP and CI_TEST_MODE and rejects invalid flags", () => {
-  assert.deepEqual(parseCli([], {}), { ref: "origin/next", phase: "all", group: null, mode: null });
+  assert.deepEqual(parseCli([], {}), { ref: "origin/main", phase: "all", group: null, mode: null });
   assert.deepEqual(parseCli(["HEAD~1"], { PR_BASE: "base1" }), { ref: "HEAD~1", phase: "all", group: null, mode: null });
   assert.deepEqual(parseCli([], { PR_BASE: "base1" }), { ref: "base1", phase: "all", group: null, mode: null });
-  assert.deepEqual(parseCli(["--phase", "fast", "next"], {}), { ref: "next", phase: "fast", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "fast", "main"], {}), { ref: "main", phase: "fast", group: null, mode: null });
   assert.deepEqual(parseCli(["--phase=changed"], { PR_BASE: "base1" }), { ref: "base1", phase: "changed", group: null, mode: null });
   assert.deepEqual(parseCli(["--phase", "windows"], { PR_BASE: "base1" }), { ref: "base1", phase: "windows", group: null, mode: null });
-  assert.deepEqual(parseCli(["--phase", "daily"], {}), { ref: "origin/next", phase: "daily", group: null, mode: null });
-  assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/next", phase: "group", group: "kernel", mode: "full" });
-  assert.deepEqual(parseCli(["--phase", "group:ui-1", "--mode", "changed"], {}), { ref: "origin/next", phase: "group", group: "ui-1", mode: "changed" });
+  assert.deepEqual(parseCli(["--phase", "daily"], {}), { ref: "origin/main", phase: "daily", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/main", phase: "group", group: "kernel", mode: "full" });
+  assert.deepEqual(parseCli(["--phase", "group:ui-1", "--mode", "changed"], {}), { ref: "origin/main", phase: "group", group: "ui-1", mode: "changed" });
   assert.deepEqual(
     parseCli(["--phase", "group"], { CI_TEST_GROUP: "ui-2", CI_TEST_MODE: "changed" }),
-    { ref: "origin/next", phase: "group", group: "ui-2", mode: "changed" }
+    { ref: "origin/main", phase: "group", group: "ui-2", mode: "changed" }
   );
   assert.deepEqual(
     parseCli(["--phase", "group"], { CI_TEST_GROUP: "rest" }),
-    { ref: "origin/next", phase: "group", group: "rest", mode: "full" }
+    { ref: "origin/main", phase: "group", group: "rest", mode: "full" }
   );
   assert.throws(() => parseCli(["--phase", "windows", "--mode", "changed"], {}), /--mode is only valid/);
   assert.throws(() => parseCli(["--phase", "unknown"], {}), /Unknown phase/);
@@ -485,10 +485,10 @@ test("parseCli supports default, fast, changed, windows, daily, group:<name>, CI
   assert.throws(() => parseCli(["--phase", "group"], {}), /Unknown package test group/);
   assert.throws(() => parseCli(["--phase", "group:ui-1", "--mode", "bogus"], {}), /Unknown package test mode/);
   assert.throws(() => parseCli(["--phase", "fast", "--mode", "changed"], {}), /--mode is only valid/);
-  assert.deepEqual(parseCli(["--ledger", "ledger.md"], {}), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "ledger.md" });
-  assert.deepEqual(parseCli(["--ledger=ledger.md", "--phase", "fast"], {}), { ref: "origin/next", phase: "fast", group: null, mode: null, ledgerPath: "ledger.md" });
-  assert.deepEqual(parseCli([], { ORBIT_PROVENANCE_LEDGER: "env-ledger.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "env-ledger.md" });
-  assert.deepEqual(parseCli(["--ledger", "cli.md"], { ORBIT_PROVENANCE_LEDGER: "env.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "cli.md" });
+  assert.deepEqual(parseCli(["--ledger", "ledger.md"], {}), { ref: "origin/main", phase: "all", group: null, mode: null, ledgerPath: "ledger.md" });
+  assert.deepEqual(parseCli(["--ledger=ledger.md", "--phase", "fast"], {}), { ref: "origin/main", phase: "fast", group: null, mode: null, ledgerPath: "ledger.md" });
+  assert.deepEqual(parseCli([], { ORBIT_PROVENANCE_LEDGER: "env-ledger.md" }), { ref: "origin/main", phase: "all", group: null, mode: null, ledgerPath: "env-ledger.md" });
+  assert.deepEqual(parseCli(["--ledger", "cli.md"], { ORBIT_PROVENANCE_LEDGER: "env.md" }), { ref: "origin/main", phase: "all", group: null, mode: null, ledgerPath: "cli.md" });
   assert.throws(() => parseCli(["--ledger", ""], { ORBIT_PROVENANCE_LEDGER: "env.md" }), /--ledger/);
   assert.throws(() => parseCli(["--ledger="], { ORBIT_PROVENANCE_LEDGER: "env.md" }), /--ledger/);
   for (const phase of ["changed", "windows", "daily", "coverage", "group:kernel"]) {
@@ -538,7 +538,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     const steps = [];
     const outputs = [];
     const env = options.env ?? { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): keep check order" };
-    verify(env.PR_BASE ?? "origin/next", {
+    verify(env.PR_BASE ?? "origin/main", {
       env,
       phase: options.phase,
       group: options.group,
@@ -683,7 +683,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   assert.equal(pushed.steps[0], "checkRange:before99..HEAD");
   assert.ok(!pushed.steps.some(step => step.startsWith("checkTitle:")));
   assert.ok(pushed.outputs.includes("test_mode=full"));
-  const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: "0".repeat(40) };
+  const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/main", PR_BASE: "0".repeat(40) };
   const bootstrap = runRecorded(["README.md"], { phase: "fast", env: marker });
   assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
   const roundOutputs = [`test_groups=${JSON.stringify(linuxParts)}`, "test_mode=full"];
@@ -1054,8 +1054,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     npm: () => {},
     reproduce: () => {}
   });
-  assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "MIT" }, "bad title")), /type\(scope\)/);
-  assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "GPL-3.0" }, "docs(repo): note")), /Check license/);
+  assert.throws(() => verify("origin/main", baseIo({ name: "orbit", license: "MIT" }, "bad title")), /type\(scope\)/);
+  assert.throws(() => verify("origin/main", baseIo({ name: "orbit", license: "GPL-3.0" }, "docs(repo): note")), /Check license/);
 });
 
 test("daily phase runs the 2000-seed race histories sweep while fast and group keep the default seeds", () => {
@@ -1072,7 +1072,7 @@ test("daily phase runs the 2000-seed race histories sweep while fast and group k
   const record = (phase, extra = {}) => {
     const calls = [];
     const env = { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): race sweep" };
-    verify("origin/next", {
+    verify("origin/main", {
       env,
       phase,
       group: extra.group ?? null,
@@ -1131,7 +1131,7 @@ test("policy-only changes run scripts/ci.test.mjs with zero third-party dependen
     "./ci.test.mjs",
     "./repo-check.mjs",
     "./provenance-guard.mjs",
-    "./stage-next-package.mjs",
+    "./stage-main-package.mjs",
     "./package-budget.mjs",
     "../Obsidian/orbit/scripts/licenses.ts",
     "../Obsidian/orbit/scripts/test-files.ts"
@@ -1157,7 +1157,7 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
     git("commit", "-qm", message);
   };
 
-  git("init", "-q", "-b", "next");
+  git("init", "-q", "-b", "main");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
   commitFile("package.json", JSON.stringify({ name: "orbit", license: "MIT" }) + "\n", "chore(repo): base");
@@ -1167,11 +1167,11 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   commitFile("README.md", "# Topic change\n", "docs(repo): update readme on old base");
   const prHead = git("rev-parse", "HEAD");
 
-  git("switch", "-q", "next");
-  commitFile("scripts/from-next.mjs", "export const onNext = 1;\n", "ci(repo): add ci script on next");
-  const nextHead = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  commitFile("scripts/from-main.mjs", "export const onMain = 1;\n", "ci(repo): add ci script on main");
+  const mainHead = git("rev-parse", "HEAD");
 
-  git("checkout", "-q", "--detach", nextHead);
+  git("checkout", "-q", "--detach", mainHead);
   git("merge", "--no-ff", "-m", "Merge pull request", prHead);
 
   const runVerify = verifyEnv => {
@@ -1179,7 +1179,7 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
     const prevCwd = process.cwd();
     process.chdir(dir);
     try {
-      verify(nextHead, {
+      verify(mainHead, {
         phase: "fast",
         env: verifyEnv,
         selectPackageTests: () => [],
@@ -1196,23 +1196,23 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
     return calls;
   };
 
-  const localCalls = runVerify({ PR_BASE: nextHead, PR_HEAD: prHead, PR_TITLE: "docs(repo): update readme" });
+  const localCalls = runVerify({ PR_BASE: mainHead, PR_HEAD: prHead, PR_TITLE: "docs(repo): update readme" });
   const hostedCalls = runVerify({
     GITHUB_ACTIONS: "true",
-    PR_BASE: nextHead,
+    PR_BASE: mainHead,
     PR_HEAD: prHead,
     PR_TITLE: "docs(repo): update readme"
   });
 
-  assert.notEqual(forkBase, nextHead);
-  const newer = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "chore(repo): advance next during checkout");
-  git("update-ref", "refs/remotes/origin/next", newer);
-  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
+  assert.notEqual(forkBase, mainHead);
+  const newer = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "chore(repo): advance main during checkout");
+  git("update-ref", "refs/remotes/origin/main", newer);
+  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/main", PR_BASE: mainHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
     "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:settings", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
     `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full"
-  ], "a docs-only marker checks its own commit and schedules every Linux share even after next advances");
+  ], "a docs-only marker checks its own commit and schedules every Linux share even after main advances");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -1330,7 +1330,7 @@ test("gitattributes enforces LF on source/markdown/jsonl fixtures while preservi
   Object.assign(gitEnv, { GIT_CONFIG_GLOBAL: join(dir, "empty"), GIT_CONFIG_NOSYSTEM: "1" });
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: gitEnv, timeout: 20000 });
 
-  git("init", "-q", "-b", "next");
+  git("init", "-q", "-b", "main");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
   git("config", "core.autocrlf", "true");
@@ -1382,7 +1382,7 @@ test("gitattributes enforces LF on source/markdown/jsonl fixtures while preservi
   }
 });
 
-test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", async t => {
+test("stageMainPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", async t => {
   const root = mkdtempSync(join(tmpdir(), "orbit-stage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dist = join(root, "dist");
@@ -1396,7 +1396,7 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
   writeFileSync(notices, "MIT Notice\n");
 
   const outputs = [];
-  const res1 = stageNextPackage({
+  const res1 = stageMainPackage({
     out: out1,
     from: dist,
     notices,
@@ -1405,7 +1405,7 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
     writeOutput: (k, v) => outputs.push(`${k}=${v}`),
     log: () => {}
   });
-  const res2 = stageNextPackage({
+  const res2 = stageMainPackage({
     out: out2,
     from: dist,
     notices,
@@ -1416,13 +1416,13 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
   });
 
   assert.equal(res1.shortSha, "a9fef3178");
-  assert.equal(res1.artifactName, "orbit-next-a9fef3178");
-  assert.deepEqual(outputs, ["short_sha=a9fef3178", "artifact_name=orbit-next-a9fef3178"]);
+  assert.equal(res1.artifactName, "orbit-main-a9fef3178");
+  assert.deepEqual(outputs, ["short_sha=a9fef3178", "artifact_name=orbit-main-a9fef3178"]);
   assert.deepEqual(res1.files, [
     "THIRD_PARTY_NOTICES.txt",
     "main.js",
     "manifest.json",
-    "orbit-next-a9fef3178.zip",
+    "orbit-main-a9fef3178.zip",
     "styles.css",
     "SHA256SUMS"
   ]);
@@ -1441,18 +1441,18 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
   await assert.rejects(extractPackage(out2, res2.artifactName, join(root, "bad")), /SHA-256 mismatch/);
 
   assert.throws(
-    () => stageNextPackage({ out: out1, from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    () => stageMainPackage({ out: out1, from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
     /Expected an empty staging folder/
   );
   writeFileSync(join(dist, "styles.css"), "");
   assert.throws(
-    () => stageNextPackage({ out: join(root, "empty-css"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    () => stageMainPackage({ out: join(root, "empty-css"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
     /Empty built package file/
   );
   writeFileSync(join(dist, "styles.css"), ".orbit{}\n");
   writeFileSync(join(dist, "manifest.json"), JSON.stringify({ id: "wrong", version: "0.1.0" }));
   assert.throws(
-    () => stageNextPackage({ out: join(root, "bad-id"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    () => stageMainPackage({ out: join(root, "bad-id"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
     /Unexpected manifest metadata/
   );
 });
@@ -1460,9 +1460,9 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
 test("workflows enforce read-only permissions, pinned actions, full-history checkouts, safe run steps, Windows/daily/artifact jobs, no-op names and Verify gate", () => {
   const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
   const appWorkflow = readFileSync(new URL("../.github/workflows/windows-app.yml", import.meta.url), "utf8");
-  const dailyWorkflow = readFileSync(new URL("../.github/workflows/next-daily.yml", import.meta.url), "utf8");
-  const packageWorkflow = readFileSync(new URL("../.github/workflows/next-package.yml", import.meta.url), "utf8");
-  const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/next.json", import.meta.url), "utf8"));
+  const dailyWorkflow = readFileSync(new URL("../.github/workflows/main-daily.yml", import.meta.url), "utf8");
+  const packageWorkflow = readFileSync(new URL("../.github/workflows/main-package.yml", import.meta.url), "utf8");
+  const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"));
   const requiredContexts = ruleset.rules
     .filter(rule => rule.type === "required_status_checks")
     .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
@@ -1533,7 +1533,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   assert.equal(
     workflow.match(/^on:\n(?:  .*\n)+/m)?.[0],
-    "on:\n  push:\n    branches: [ci/next]\n  pull_request:\n    branches: [next]\n    types: [opened, reopened, synchronize, ready_for_review, labeled]\n"
+    "on:\n  push:\n    branches: [ci/main]\n  pull_request:\n    branches: [main]\n    types: [opened, reopened, synchronize, ready_for_review, labeled]\n"
   );
   assert.match(workflow, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha \|\| github\.event\.before\s*\}\}/);
   assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
@@ -1588,7 +1588,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
   assert.doesNotMatch(linuxOnly, /windows-latest|macos-latest/);
 
-  const daily = auditWorkflow("next-daily.yml", dailyWorkflow, 2, 2, 10);
+  const daily = auditWorkflow("main-daily.yml", dailyWorkflow, 2, 2, 10);
   assert.deepEqual(Object.keys(daily.jobBlocks), ["checks", "package-tests"]);
   assert.match(dailyWorkflow, /on:\n  workflow_dispatch:/);
   assert.doesNotMatch(dailyWorkflow, /schedule:|push:|pull_request:/);
@@ -1653,22 +1653,23 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.doesNotMatch(appWorkflow, /^  (?:workflow_dispatch|push|schedule|pull_request):/m);
   assert.doesNotMatch(workflow, /^\s*actions:\s*read\b/m);
   assert.doesNotMatch(dailyWorkflow, /^\s*actions:\s*read\b/m);
-  const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1, 6, 0, ["actions: read", "contents: read"]);
+  const pkg = auditWorkflow("main-package.yml", packageWorkflow, 1, 1, 6, 0, ["actions: read", "contents: read"]);
   assert.deepEqual(Object.keys(pkg.jobBlocks), ["package", "app"]);
   assert.match(packageWorkflow, /push:\n\s+branches:\s*\[ci\/package, ci\/package-try, ci\/package-all\]/);
   assert.doesNotMatch(packageWorkflow, /workflow_dispatch:|schedule:|pull_request:/);
   assert.match(packageWorkflow, /cancel-in-progress:\s*false/);
-  assert.match(packageWorkflow, /group: next-package-\$\{\{ github\.ref_name \}\}-\$\{\{ github\.sha \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(packageWorkflow, /group: main-package-\$\{\{ github\.ref_name \}\}-\$\{\{ github\.sha \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(pkg.jobBlocks.app, /needs: \[package\]\n    uses: \.\/\.github\/workflows\/windows-app\.yml/);
   assert.match(pkg.jobBlocks.package, /!github\.event\.deleted && !github\.event\.forced/);
   assert.match(packageWorkflow, /npm ci --ignore-scripts --no-audit --no-fund/);
   assert.match(packageWorkflow, /npm run build/);
   assert.match(packageWorkflow, /npm run check:budgets/);
-  assert.match(packageWorkflow, /node scripts\/stage-next-package\.mjs --out "\$STAGE_DIR"/);
+  assert.match(packageWorkflow, /node scripts\/stage-main-package\.mjs --out "\$STAGE_DIR"/);
   assert.ok(pkg.actions.some(ref => /^actions\/upload-artifact@[a-f0-9]{40}$/.test(ref)));
   assert.match(packageWorkflow, /retention-days:\s*7/);
   assert.match(packageWorkflow, /if-no-files-found:\s*error/);
-  assert.doesNotMatch(packageWorkflow, /gh release|git tag|git push|\bmain\b|orbit-collab|orbit-personal/);
+  const withoutArtifactNames = packageWorkflow.replaceAll(/\b(?:main-package|orbit-main|main package)\b/g, "");
+  assert.doesNotMatch(withoutArtifactNames, /gh release|git tag|git push|\bmain\b|orbit-collab|orbit-personal/);
 
   const readYamlField = (block, key, indent) => {
     const blockLines = block.split(/\r?\n/);
@@ -1861,7 +1862,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   }) => {
     const github = {
       event_name: eventName,
-      ref: ref ?? (eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge"),
+      ref: ref ?? (eventName === "push" ? "refs/heads/ci/main" : "refs/pull/42/merge"),
       run_id: runId,
       event: {
         deleted,
@@ -1929,7 +1930,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   };
   const pushed = {
     ...normal,
-    group: "verify-refs/heads/ci/next"
+    group: "verify-refs/heads/ci/main"
   };
   const wide = {
     ...normal,

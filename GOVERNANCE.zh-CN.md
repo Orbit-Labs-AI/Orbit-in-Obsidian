@@ -16,7 +16,7 @@
 
 ## 拉取请求与设计提案流程
 
-提交议题、编写测试和双语文档、请求审阅时，请遵循[贡献指南](CONTRIBUTING.zh-CN.md)。修改内核契约、模块边界、记录格式、迁移、同步、权限或外部 Agent 接口前，在 GitHub 议题或面向 `next` 的草稿拉取请求中提出设计方案。项目不单设 RFC 目录。
+提交议题、编写测试和双语文档、请求审阅时，请遵循[贡献指南](CONTRIBUTING.zh-CN.md)。修改内核契约、模块边界、记录格式、迁移、同步、权限或外部 Agent 接口前，在 GitHub 议题或面向 `main` 的草稿拉取请求中提出设计方案。项目不单设 RFC 目录。
 
 提案须写明：
 
@@ -65,7 +65,7 @@ Agent 可以起草代码、测试和文档，但没有决策权。[发起拉取�
 2. 保存 `npm run check:public -- --json` 输出的 JSON。这项检查在上述提交上通过，涵盖来源台账、禁用引用、锁文件中的许可证、两种分发包和本地分支规则集。详见[发布检查](docs/releases.zh-CN.md#发布检查)。
 3. 使用数据默认不发送，只有本人主动开启后才能发送（项目负责人于 2026-12-30 决定）。构建时如需加入使用数据发送功能，`Obsidian/orbit/scripts/build.ts` 要求明确指定 HTTPS 接收地址。公开直发包提供上报功能前，要验证 HTTPS 接收地址并更新[隐私说明](docs/privacy.zh-CN.md)。[发布草稿工作流](.github/workflows/draft-release.yml)构建时不带 `--usage`。社区目录的安装包不得包含发送模块。
 4. 申请上架前，须批准一个不含“Obsidian”的名称。只在 `Obsidian/orbit/src/kernel/brand.ts` 的 `PRODUCT_NAME` 中维护名称，并验证不带 `--usage` 的社区构建。通过 GitHub 直接分发时可沿用现名 Orbit in Obsidian。
-5. 用 `node scripts/rulesets.mjs` 预览分支规则。在上述提交上，托管的 `Verify` 运行被跳过。公开测试版发布前，托管持续集成与跨平台检查必须在发布提交上实际运行并通过。只有在 Git 仓库公开后，管理员才能执行 `node scripts/rulesets.mjs --apply`，要求使用合并提交、禁止删除分支和强制推送，并要求 `next` 通过 `Verify`。
+5. 用 `node scripts/rulesets.mjs` 预览分支规则。在上述提交上，托管的 `Verify` 运行被跳过。公开测试版发布前，托管持续集成与跨平台检查必须在发布提交上实际运行并通过。只有在 Git 仓库公开后，管理员才能执行 `node scripts/rulesets.mjs --apply`，要求使用合并提交、禁止删除分支和强制推送，并要求 `main` 通过 `Verify`。
 6. 扫描现有文件中的密钥和本机路径，并检查 Git 历史中是否有泄露。上述提交的 `Obsidian/orbit/src` 下没有写死的 `/Users/` 路径。`scripts/repo-check.mjs` 会对已跟踪的修改检查密钥，但不能替代这次核查。
 7. 核查时 Git 仓库还没有公开。只有 `@yhyfhgs` 在审阅第 1 至 6 项的书面证据后，才可批准更改可见性。
 

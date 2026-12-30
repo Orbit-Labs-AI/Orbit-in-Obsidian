@@ -561,7 +561,7 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
     const dir = mkdtempSync(join(tmpdir(), "orbit-docs-git-"));
     try {
       const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-      git("init", "-b", "next");
+      git("init", "-b", "main");
       git("config", "user.name", "Test");
       git("config", "user.email", "test@example.invalid");
       mkdirSync(join(dir, "docs", "guide"), { recursive: true });
