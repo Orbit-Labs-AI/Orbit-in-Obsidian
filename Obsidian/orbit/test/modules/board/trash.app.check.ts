@@ -71,7 +71,7 @@ step("in the dialog Delete stands among all actions and happens at once; the pag
   const { tasks } = await call("task.list", { search: SEND })
   await call("detail.open", { item: tasks[0].key })
   await hand.until("the dialog", () => document.querySelector(".orbit-dialog"))
-  await hand.press("all actions", say("全部操作", "All actions"))
+  await hand.press("all actions", say("更多", "More"))
   await hand.press("delete", say("删除", "Delete"))
   await here(SEND, false)
   await asksNothing()

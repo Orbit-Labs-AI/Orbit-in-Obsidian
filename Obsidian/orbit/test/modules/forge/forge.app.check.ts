@@ -117,7 +117,7 @@ try {
     const detail = document.querySelector(".orbit-dialog");
     return !!detail?.querySelector("time") && !detail.querySelector('.orbit-alert-bar:not([data-tone="ink"]), .orbit-alert-bar[role="alert"]');
   }));
-  await hand.press("open item actions", "全部操作");
+  await hand.press("open item actions", "更多");
   await hand.until("the verified item offers its GitHub actions", () =>
     ["刷新", "在浏览器中打开", "复制链接"].every(word => document.body.innerText.includes(word)));
   await hand.key("Escape", "Escape", 27);
