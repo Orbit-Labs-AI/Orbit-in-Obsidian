@@ -12,13 +12,13 @@
   <path d="M428 85H640" fill="none" stroke="#2f6fae" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M-14 -10.08 7.7 0 -14 10.08z" fill="#2f6fae" transform="translate(646 85) rotate(0)"/>
   <text x="684" y="92" font-size="21" fill="#1b1d21">Density fell by a third.</text>
-  <text x="1180" y="92" font-size="20" fill="#555b65" text-anchor="end">Letter by letter</text>
+  <text x="1180" y="92" font-size="20" fill="#555b65" text-anchor="end">Word for word</text>
   <text x="24" y="160" font-size="20" fill="#555b65">Chart</text>
   <text x="136" y="160" font-size="21" fill="#1b1d21">Follows the table</text>
   <path d="M428 153H640" fill="none" stroke="#2f6fae" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M-14 -10.08 7.7 0 -14 10.08z" fill="#2f6fae" transform="translate(646 153) rotate(0)"/>
-  <text x="684" y="160" font-size="21" fill="#1b1d21">The result of now</text>
-  <text x="1180" y="160" font-size="20" fill="#555b65" text-anchor="end">Kept as it is</text>
+  <text x="684" y="160" font-size="21" fill="#1b1d21">The result at export</text>
+  <text x="1180" y="160" font-size="20" fill="#555b65" text-anchor="end">No longer changes</text>
   <text x="24" y="228" font-size="20" fill="#555b65">Link</text>
   <text x="136" y="228" font-size="21" fill="#1b1d21">[[Sampling rules]]</text>
   <path d="M428 221H640" fill="none" stroke="#2f6fae" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
