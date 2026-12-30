@@ -19,25 +19,30 @@ function calledIn({ method, title, placeholder }: Fields): Fields {
 }
 const DIALOGS = new Set(["select", "confirm", "input", "editor"]);
 /** What isn't one of its tools is a question for a person at Pi, and nobody sits there. */
-async function reply(line: Line, asked: Fields, tools: PiTools | null, signal: AbortSignal): Promise<void> {
+async function reply(line: Line, asked: Fields, tools: PiTools | null, signal: AbortSignal, stop: (why: Why) => void): Promise<void> {
   if (!DIALOGS.has(textOf(asked.method))) return;
   const { name, input } = calledIn(asked), tool = tools?.offered.find(one => one.name === name), to = { type: "extension_ui_response", id: asked.id };
   if (!tools || !tool) return line.tell({ ...to, cancelled: true });
   const said = await tools.invoke({ name: tool.name, input: fieldsOf(input) }, signal)
     .catch((error: unknown) => ({ text: error instanceof Error ? error.message : String(error), isError: true }));
-  if (!signal.aborted) await line.tell({ ...to, value: JSON.stringify(said) });
+  if (signal.aborted) return;
+  if ("why" in said) { stop(said.why); return; }
+  await line.tell({ ...to, value: JSON.stringify(said) });
 }
 
 /** Pi goes on by itself after a failed attempt, so only `agent_settled` says that its last message is the answer. */
-async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools: PiTools | null, isPlan: boolean, signal: AbortSignal): AsyncGenerator<Said, void> {
+async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools: PiTools | null, isPlan: boolean, over: AbortController): AsyncGenerator<Said, void> {
   const used = { read: 0, written: 0, reread: 0, dollars: 0 };
-  let text = "", last: Fields = {};
+  let text = "", last: Fields = {}, stopped: Why | null = null;
+  const stop = (why: Why): void => { stopped ??= why; over.abort(); line.farewell = []; line.close(); };
+  try {
   for await (const said of records) {
+    if (stopped) return yield { kind: "failed", why: stopped };
     const message = fieldsOf(said.message), event = fieldsOf(said.assistantMessageEvent), data = fieldsOf(said.data);
     if (said.type === "response" && said.command === "prompt") {
       if (said.success !== true) return yield { kind: "failed", why: whyOf(textOf(said.error)) };
       if (data.disposition === "handled") return yield lastWord("");
-    } else if (said.type === "extension_ui_request") void reply(line, said, tools, signal).catch(() => { line.close(); });
+    } else if (said.type === "extension_ui_request") void reply(line, said, tools, over.signal, stop).catch(() => { line.close(); });
     else if (said.type === "message_start" && message.role === "assistant") text = "";
     else if (said.type === "message_update" && event.type === "text_delta") yield { kind: "text", text: text += textOf(event.delta) };
     else if (said.type === "message_end" && message.role === "assistant") {
@@ -48,6 +53,7 @@ async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools:
       used.reread += Number(cacheRead ?? 0);
       used.dollars += Number(total ?? 0);
     } else if (said.type === "agent_settled") {
+      if (stopped) return yield { kind: "failed", why: stopped };
       line.farewell = [];
       // Pi counts nothing for a model whose price it doesn't know, nor for a subscription plan.
       yield costOf({ ...used, dollars: isPlan ? null : used.dollars || null });
@@ -56,6 +62,11 @@ async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools:
       return yield ends[stop] ? { kind: "failed", why: ends[stop] } : lastWord(wordsOf(last));
     }
   }
+  } catch (error) {
+    if (stopped) return yield { kind: "failed", why: stopped };
+    throw error;
+  }
+  if (stopped) return yield { kind: "failed", why: stopped };
 }
 
 async function modelOf(line: Line, records: AsyncGenerator<Fields, void>): Promise<string | null> {
@@ -93,7 +104,7 @@ export const rpc: Harness = {
     const images = asked.pictures?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })), over = new AbortController();
     try {
       await line.tell({ id: "ask", type: "prompt", message: asked.text, ...images?.length && { images } });
-      yield* answer(line, records, voice?.tools ?? null, Boolean(voice), over.signal);
+      yield* answer(line, records, voice?.tools ?? null, Boolean(voice), over);
     } finally { over.abort(); }
   },
 };

@@ -88,5 +88,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (act === "signed-out") { answer({ success: false, error: "No API key found for the selected model.\n\nUse /login to log into a provider." }); continue; }
     answer({ data: { disposition: act === "handled" ? "handled" : "started" } });
     if (act !== "handled") void work();
-  } else { note({ command: type }); answer({}); }
+  } else {
+    note({ command: type });
+    answer({});
+    if (type === "abort" && act === "hangs") {
+      say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Begun" }], stopReason: "aborted", usage: usage(40, 2) } });
+      say({ type: "agent_end", messages: [], willRetry: false });
+      say({ type: "agent_settled", aborted: true });
+    }
+  }
 }

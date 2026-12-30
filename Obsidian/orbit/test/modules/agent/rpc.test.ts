@@ -12,7 +12,9 @@ import { contract, give, implement, type Module, type Speaker } from "../../../s
 import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { Line, type Launch, type Said } from "../../../src/modules/agent/harness.ts";
 import { programLines } from "../../../src/modules/agent/programs-view.ts";
+import { converse } from "../../../src/modules/agent/converse.ts";
 import { rpc } from "../../../src/modules/agent/rpc.ts";
+import { Starts } from "../../../src/modules/agent/starts.ts";
 import { LINE } from "../alphaino/harbour.ts";
 import { begun, desk, gone, type Desk } from "./program-lab.ts";
 
@@ -269,6 +271,65 @@ test("tools of the agent that asks come back over Pi's own line, wait for as lon
   assert.deepEqual(result, { content: [{ type: "text", text: "North" }], details: {} });
   assert.deepEqual(told.find(one => one.type === "prompt")?.images, [{ type: "image", data: "AAAA", mimeType: "image/png" }]);
   assert.deepEqual(heard.at(-1), { kind: "answered", text: "The north quay." });
+});
+
+test("mid-run stands() change ends as changed even when Pi answers farewell abort with stopReason aborted", { tags: ["agent.programs"] }, async () => {
+  const records = new TransformStream<Uint8Array, Uint8Array>(), out = records.writable.getWriter();
+  const say = (record: object) => { void out.write(new TextEncoder().encode(JSON.stringify(record) + "\n")); };
+  const commands: string[] = [];
+  let onPrograms: (() => void) | undefined, standing = true, prompted!: () => void;
+  const promptSent = new Promise<void>(resolve => { prompted = resolve; });
+  const fakeContext = {
+    signal: new AbortController().signal,
+    live: (_table: unknown, _q: unknown, cb: () => void) => { onPrograms = cb; return () => { onPrograms = undefined; }; },
+    use: () => ({
+      open: () => ({
+        out: records.readable, err: Promise.resolve(""), ended: Promise.resolve(0), folder: Promise.resolve("/tmp/empty"),
+        write: async (text: string) => {
+          for (const line of String(text).split("\n").filter(Boolean)) {
+            const record = JSON.parse(line) as { id?: string; type: string };
+            if (record.type === "get_state") say({ type: "response", id: "state", data: { model: { provider: "openai-codex", id: "pro" } } });
+            else if (record.type === "prompt") {
+              say({ type: "response", id: record.id, command: "prompt", success: true, data: { disposition: "started" } });
+              say({ type: "message_start", message: { role: "assistant" } });
+              say({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Begun" } });
+              prompted();
+            } else {
+              commands.push(record.type);
+              say({ type: "response", id: record.id, command: record.type, success: true });
+              if (record.type === "abort") {
+                say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Begun" }], stopReason: "aborted" } });
+                say({ type: "agent_settled", aborted: true });
+                void out.close();
+              }
+            }
+          }
+        },
+      }),
+    }),
+    work: {
+      after: () => {},
+      once: () => {},
+      run: async (_opts: unknown, fn: (me: unknown) => Promise<unknown>) => fn({ call: async () => { await starts.begin("run:cut"); return {}; } }),
+    },
+  } as unknown as Parameters<typeof converse>[0];
+  const starts = new Starts();
+  const run = converse(fakeContext, {
+    handoff: { request: "request:cut", run: "run:cut", signal: new AbortController().signal, used: () => {} },
+    launch: { kind: "pi", executable: "/opt/bin/pi", folder: "~/.orbit-pi-abcdefghij0123456789", model: "openai-codex/pro", thinking: null, voice: { says: "You are AlphainO.", tools: null } },
+    harness: rpc,
+    starts,
+    may: () => true,
+    stands: () => standing,
+    question: async () => ({ text: "How many boats?" }),
+    say: () => {},
+  });
+  await promptSent;
+  standing = false;
+  onPrograms?.();
+  const heard = await run;
+  assert.deepEqual(commands, ["clear_queue", "abort"]);
+  assert.deepEqual(heard, { kind: "failed", why: "changed" });
 });
 
 test("Stop empties what waits before it breaks off what Pi is at", { tags: ["agent.programs", "agent.stop"] }, async t => {

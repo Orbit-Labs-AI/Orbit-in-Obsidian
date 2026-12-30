@@ -502,7 +502,7 @@ export interface Handoff {
 export interface Driver {
   workers?(): ReadonlyMap<string, PartWorker>;
   participants?(ask: Ask): ReadonlyMap<string, PartWorker>;
-  terms(request: NewRequest, as: Reader): Promise<Terms>;
+  terms(request: NewRequest, as: Reader, remote?: boolean): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
 /** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */

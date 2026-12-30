@@ -15,7 +15,7 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
-const SWARM_NEEDS_API = new Refusal("not-allowed", {
+export const SWARM_NEEDS_API = new Refusal("not-allowed", {
   zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
   en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
 });

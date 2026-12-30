@@ -639,7 +639,7 @@ export interface PiCall { readonly name: string; readonly input: Readonly<Record
 /** What Pi gets instead of a door: the tools of the agent that asks. Each call comes back to it, and Pi waits for as long as that takes. */
 export interface PiTools {
   readonly offered: readonly PiTool[];
-  invoke(call: PiCall, signal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }>;
+  invoke(call: PiCall, signal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean } | { readonly why: Why }>;
 }
 /** `question` is asked when Pi is ready to take it, so that nothing leaves that was withdrawn while Pi started. */
 export interface PiErrand {
@@ -658,7 +658,7 @@ export interface OwnPi {
   accounts(seen: Pick<Look, "get" | "all">): readonly PiAccount[];
   /** Why a chosen Pi model can't answer now, or null when it can. */
   whyNot(seen: Pick<Look, "get" | "all">, wanted: { readonly model: string; readonly level?: string | null | undefined; readonly pictures?: number | undefined }): { readonly why: string; readonly says: Words } | null;
-  terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }): Terms;
+  terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }, remote?: boolean): Terms;
   answer(errand: PiErrand): Promise<{ readonly text: string } | { readonly why: Why }>;
 }
 export const ownPi = point<Record<never, never>, OwnPi>({

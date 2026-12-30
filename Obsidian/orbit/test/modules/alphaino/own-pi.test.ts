@@ -6,14 +6,15 @@ import { BUILT_IN, permission, receiveRequest, requests, stopRequest, type Permi
 import { authModule } from "../../../src/contracts/auth.ts";
 import { choose, exchanges, listModels, listUsage, modelModule, status } from "../../../src/contracts/model.ts";
 import { createQuestion, turns } from "../../../src/contracts/alphaino.ts";
-import { disconnectProgram, ownPi, piModel, programs, scanPrograms, type OwnPi, type PiSelection } from "../../../src/contracts/crew.ts";
+import { disconnectProgram, listParts, ownPi, piModel, programs, scanPrograms, type OwnPi, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { toolModule } from "../../../src/contracts/tool.ts";
 import { privateFiles, type PrivateFiles } from "../../../src/contracts/services.ts";
 import { modelHost } from "../../kit/models.ts";
-import { contract, give, implement, offer, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, flag, give, implement, key, offer, operation, Refusal, shape, text, updateSettings, writes, type Item, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
 import { folderFor, piAccount, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { begun, desk, gone, type Desk } from "../agent/program-lab.ts";
+import { piece } from "./door.ts";
 import { about, aboutLine, type Harbour } from "./harbour.ts";
 
 const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
@@ -155,16 +156,19 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   assert.equal(at.starts(), before);
   assert.deepEqual(at.door.opened, []);
 
-  // Reconnect, start a run, and disconnect mid-run -> cuts the process and ends as changed
+  // Reconnect, start a run, and disconnect mid-run -> cuts the process and ends as changed (even when Pi answers abort with stopReason=aborted)
   await at.connect("pi");
   at.acts("hangs");
+  const midSeenBefore = at.seen().length;
   const midRun = await askBuiltIn(at, "pi-mid-disconnect");
   assert.equal(await at.sends(midRun), null);
   const midPid = await begun(at);
+  for (const end = Date.now() + 3_000; !at.seen().slice(midSeenBefore).some(one => "input" in one) && Date.now() < end;) { await at.pass(20); await wait(10); }
   await at.real(at.orbit.me.call(disconnectProgram, { kind: "pi" }, { press: at.orbit.press() }));
-  await at.pass(1_000);
   assert.deepEqual(await at.over(midRun), ["failed", "changed"]);
+  await at.pass(1_000);
   assert.equal(await gone(midPid), true);
+  assert.ok(at.seen().slice(midSeenBefore).some(one => "input" in one), "Pi was mid-run before disconnect");
 
   // Switch to a second slot (changes notice id & slot) -> slot 1 model is rejected with slot-changed sentence
   at.acts("plan");
@@ -317,4 +321,159 @@ test("end-to-end with real model and auth modules: choose Pi model, answer via P
   const usage = (await at.real(at.orbit.me.call(listUsage, {}))).out;
   assert.equal(usage.cost, 0);
   assert.deepEqual(usage.lines, []);
+});
+
+test("an own question delivered from the person's phone is refused on a Pi sign-in without falling back to API", { tags: ["agent.programs", "alphaino.program"] }, async t => {
+  const permitFromOwnPhone: Permit = { from: { person: "ada", device: "ada-iphone", key: "k-phone", letter: "letter:phone" }, signal: new AbortController().signal, valid: () => true };
+  const phonePermit: Module = {
+    of: deliveryOf,
+    load: async () => ({ default: implement(deliveryOf, () => ({ gives: { "delivery.permit": () => permitFromOwnPhone } })) }),
+  };
+  const { at, model } = await setupPlan(t, { more: [phonePermit] });
+  await at.real(at.orbit.part("delivery").start());
+  const before = at.starts();
+
+  for (const [keyName, wish] of [["phone-default", null], ["phone-explicit", { model, thinking: "high" }]] as const) {
+    const req = await askBuiltIn(at, keyName, { wish });
+    await assert.rejects(
+      at.real(at.orbit.me.call(receiveRequest, req)),
+      (error: unknown) => error instanceof Refusal && error.code === "not-trusted"
+        && /on this computer.*API model/i.test(error.says.en) && /这台电脑.*API 模型/.test(error.says.zh),
+    );
+  }
+  assert.equal(at.starts(), before, "no Pi process starts for a phone-delivered request");
+  assert.deepEqual(at.door.opened, [], "no API account steps in for a refused phone-delivered request");
+});
+
+test("Swarm part with agent pi is refused on a Pi plan, while standalone @Pi on slot 0 stays usable as on trunk", { tags: ["agent.swarm", "agent.programs", "alphaino.program"] }, async t => {
+  const { at } = await setupPlan(t);
+  writeFileSync(join(at.dir, "tool"), JSON.stringify({
+    name: "orbit_swarm",
+    input: { key: "sub-pi", title: "Count boats via pi", prompt: "Count boats in harbour.", agent: "pi" },
+  }));
+  const before = at.starts();
+  const request = await askBuiltIn(at, "pi-swarm-agent-pi");
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  assert.equal(at.starts() - before, 1, "only the parent AlphainO turn ran; no Swarm Pi process started");
+  const err = found(at, "toolError") as string;
+  assert.match(err ?? "", /subscription signed in to Pi/i);
+  const partsRows = (await at.real(at.orbit.me.call(listParts, { root: request.ask.request }))).out.parts;
+  assert.equal(partsRows.length, 0, "no Swarm part created on a Pi plan");
+
+  // Standalone @Pi on slot 0 (not a plan) stays allowed as a Swarm participant just like origin/next
+  const standalone = await desk(t, { more: [toolPart] });
+  await standalone.install("pi");
+  await select(standalone, { slot: 0 });
+  await standalone.connect("pi");
+  const apiModel = "openai/gpt-5";
+  standalone.door.choice = { model: apiModel, level: "high" };
+  let rootTurns = 0;
+  standalone.door.play = sent => {
+    rootTurns += 1;
+    if (rootTurns === 1) {
+      sent.bytes(piece([{ functionCall: { name: "swarm", args: { key: "p0", title: "Count via @Pi", prompt: "Count boats.", agent: "pi" } } }]));
+      return sent.end();
+    }
+    sent.say("Joined answer.");
+    sent.end();
+  };
+  const standaloneBefore = standalone.starts();
+  const standaloneReq = await askBuiltIn(standalone, "pi-slot0-swarm");
+  assert.equal(await standalone.sends(standaloneReq), null);
+  assert.deepEqual(await standalone.over(standaloneReq), ["answered", null]);
+  await standalone.pass(2_000);
+  assert.equal(standalone.starts() - standaloneBefore, 1, "standalone @Pi on slot 0 ran the Swarm part");
+  const standaloneParts = (await standalone.real(standalone.orbit.me.call(listParts, { root: standaloneReq.ask.request }))).out.parts;
+  assert.equal(standaloneParts.length, 1);
+  assert.equal(standaloneParts[0]!.state, "answered");
+});
+
+test("in a team, Pi follows team-private-chat rules: own private chat answers, shared destination refuses after private read via tool", { tags: ["agent.programs", "alphaino.program", "context.privacy"] }, async t => {
+  const SECRET = "PRIVATE_HARBOUR_LEDGER_991";
+  const lentEntries = collection({
+    id: "lentpi.entries", feature: "lentpi.entry", key: { id: key("lent-pi") }, shownAs: "title",
+    fields: { title: text(120), lent: flag() }, lends: "lent",
+  });
+  const createLent = operation({
+    id: "lentpi.create", feature: "lentpi.entry", does: "write", agent: "may",
+    name: { zh: "创建借出记录", en: "Create lent entry" }, what: { zh: "创建私密借出记录。", en: "Creates a private lent entry." },
+    input: shape({ title: text(120), lent: flag() }), output: shape({ id: key("lent-pi") }),
+    writes: [writes(lentEntries, { create: true })], says: () => "Create lent entry",
+  });
+  const setLent = operation({
+    id: "lentpi.lend", feature: "lentpi.entry", does: "write", agent: "may",
+    name: { zh: "修改借出状态", en: "Change lent state" }, what: { zh: "修改借出状态。", en: "Changes lent state." },
+    input: shape({ id: key("lent-pi"), lent: flag() }), output: shape({}),
+    writes: [writes(lentEntries, { fields: ["lent"] })], says: () => "Change lent state",
+  });
+  const readLent = operation({
+    id: "lentpi.read", feature: "lentpi.entry", does: "read", agent: "may",
+    name: { zh: "读取借出记录", en: "Read lent entries" }, what: { zh: "读取借出记录。", en: "Reads lent entries." },
+    input: shape({}), output: shape({ titles: text(1_000) }),
+  });
+  const lentContract = contract({ id: "lentpi", collections: [lentEntries], operations: { createLent, setLent, readLent } });
+  let onRead: (() => Promise<void>) | undefined;
+  const lentPart: Module = {
+    of: lentContract,
+    load: async () => ({
+      default: implement(lentContract, () => ({
+        operations: {
+          createLent: (tx: Tx, { title, lent }: { title: string; lent: boolean }) => ({ id: tx.create(lentEntries, { title, lent }, { private: true }) }),
+          setLent: (tx: Tx, { id, lent }: { id: Key<"lent-pi">; lent: boolean }) => { tx.change(lentEntries, id, { lent }); return {}; },
+          readLent: async (_: unknown, eye: { all(of: typeof lentEntries): Iterable<{ title: string }> }) => {
+            const titles = [...eye.all(lentEntries)].map(row => row.title).join(",");
+            await onRead?.();
+            return { titles };
+          },
+        },
+      })),
+    }),
+  };
+
+  const at = await desk(t, { isTeam: true, more: [toolPart, lentPart] });
+  const baseHost = at.device.host.bind(at.device);
+  at.device.host = () => ({ ...baseHost(), privacy: { tell() {} } });
+  await at.again();
+  await at.real(at.orbit.part("lentpi").start());
+  await at.install("pi");
+  at.acts("plan");
+  await select(at, { slot: 1, add: "openai-codex" });
+  await at.connect("pi");
+  at.door.choice = { model: piModel(1, "openai-codex/pro"), level: "high" };
+  at.orbit.me.live(turns, {}, () => undefined);
+  await at.real(at.orbit.me.call(updateSettings, { for: "person", set: { "alphaino.instructions": "PRIVATE_STYLE_MARKER" } }));
+
+  // 1. Team own private chat (1st and 2nd turn reading private history + personal instructions) answers cleanly through Pi
+  const q1 = (await at.real(at.orbit.me.call(createQuestion, { words: "Private first via Pi" }))).out;
+  const req1 = at.request({ key: q1.turn, words: "Private first via Pi", about: [about(q1.turn)] });
+  assert.equal(await at.sends(req1), null);
+  assert.deepEqual(await at.over(req1), ["answered", null]);
+  assert.match(String(found(at, "input")), /PRIVATE_STYLE_MARKER/);
+
+  const q2 = (await at.real(at.orbit.me.call(createQuestion, { chat: q1.chat, words: "Private second via Pi" }))).out;
+  const req2 = at.request({ key: q2.turn, words: "Private second via Pi", about: [about(q2.turn)] });
+  assert.equal(await at.sends(req2), null);
+  assert.deepEqual(await at.over(req2), ["answered", null]);
+  assert.match(String(found(at, "input")), /Private first via Pi/);
+  assert.match(String(found(at, "input")), /PRIVATE_STYLE_MARKER/);
+
+  // 2. Team shared note where Pi calls orbit_read and reads a lent-then-unlent private record -> refused with rule, secret never reaches Pi
+  const { id: lentId } = (await at.real(at.orbit.me.call(createLent, { title: SECRET, lent: true }, { press: at.orbit.press() }))).out;
+  let unlent = false;
+  onRead = async () => {
+    if (!unlent) {
+      unlent = true;
+      await at.orbit.me.call(setLent, { id: lentId, lent: false }, { press: at.orbit.press() });
+    }
+  };
+  writeFileSync(join(at.dir, "tool"), JSON.stringify({ name: "orbit_read", input: { operation: readLent.id, input: {} } }));
+  const beforeSeen = at.seen().length;
+  const sharedReq = await askBuiltIn(at, "pi-shared-private-read");
+  assert.equal(await at.sends(sharedReq), null);
+  assert.deepEqual(await at.over(sharedReq), ["failed", "rule"]);
+  assert.equal(unlent, true, "private lent read occurred and was unlent");
+  const afterSeen = JSON.stringify(at.seen().slice(beforeSeen));
+  assert.equal(afterSeen.includes(SECRET), false, "private tool result never reached Pi after private read on shared destination");
+  assert.doesNotMatch(at.note, /Nine boats pay./, "refused shared reply never wrote into the shared note");
 });

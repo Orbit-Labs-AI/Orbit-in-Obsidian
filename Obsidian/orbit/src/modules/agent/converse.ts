@@ -45,7 +45,7 @@ export async function converse(context: Context, { handoff, launch, harness, sta
       if (said.kind === "text") say(said.text);
       else if (said.kind === "usage") handoff.used(said.cost);
       else if (said.kind === "offers") await offers?.(said.models);
-      else return said;
+      else return said.kind === "failed" && cut.signal.aborted && !signal.aborted ? { kind: "failed", why: "changed" } : said;
     }
     return { kind: "failed", why: cut.signal.aborted ? "changed" : await line.ending() };
   } catch (error) {

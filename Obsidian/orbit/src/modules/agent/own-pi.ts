@@ -1,4 +1,4 @@
-import { cannot, type Terms, type Why } from "../../contracts/agent.ts";
+import { cannot, requests, type Terms, type Why } from "../../contracts/agent.ts";
 import { OWN_MODEL, piModel, piModelOf, type OwnPi, type PiAccount, type PiErrand, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
 import type { Ask } from "../../contracts/mention.ts";
 import { digest, type Context, type Look, type Words } from "../../kernel/index.ts";
@@ -15,6 +15,10 @@ const DESKTOP_ONLY: Words = {
 const OWN_ONLY: Words = {
   zh: "Pi 中的订阅只能回答你自己的提问，不能替同事回答；请改选 API 模型。",
   en: "A sign-in in Pi answers only your own questions, not a colleague’s. Choose an API model instead.",
+};
+const THIS_COMPUTER_ONLY: Words = {
+  zh: "Pi 中的订阅只能回答在这台电脑上发起的本人提问，不能处理手机或其他设备发来的请求；请改选 API 模型。",
+  en: "A sign-in in Pi answers only your own questions asked on this computer, not requests delivered from a phone or another device. Choose an API model instead.",
 };
 const SLOT_CHANGED: Words = {
   zh: "Pi 当前已切换到另一个登录，原来选定的模型不再属于这个登录；请在设置中重新选择模型或切回原来的登录。",
@@ -101,9 +105,10 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
 
     whyNot,
 
-    terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }): Terms {
+    terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }, remote = false): Terms {
       if (!known.canRunHere) throw cannot("no-home", DESKTOP_ONLY);
       if (ask.asker !== context.me || ask.to.person !== context.me) throw cannot("not-trusted", OWN_ONLY);
+      if (remote || ask.wish.at || context.get(requests, ask.request)?.from) throw cannot("not-trusted", THIS_COMPUTER_ONLY);
       const parsed = piModelOf(wish.model);
       if (!parsed) throw cannot("unavailable", MODEL_GONE);
       const blocked = whyNot(context, { model: wish.model, level: wish.thinking });
@@ -124,6 +129,7 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
       const { ask, terms, signal } = handoff;
       if (!known.canRunHere) return { why: "rule" };
       if (ask.asker !== context.me || ask.to.person !== context.me) return { why: "rule" };
+      if (ask.wish.at || context.get(requests, handoff.request)?.from) return { why: "rule" };
       const parsed = piModelOf(terms.model);
       if (!parsed) return { why: "changed" };
       const program = known.about("pi", context), details = known.piDetails(context);

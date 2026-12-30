@@ -18,7 +18,7 @@ import { screens, toast, type Words } from "../../ui/index.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
-import { partWorker, startPart, SWARM_TOOL } from "./part.ts";
+import { partWorker, startPart, SWARM_NEEDS_API, SWARM_TOOL } from "./part.ts";
 import { pictures, type Attached } from "./pictures.ts";
 import { questionFor, withQuestion, type Reading } from "./question.ts";
 import { talk, truncateToolOutput, whyOf, type Ended, type Errand, type Talk, type ToolInvoke } from "./talk.ts";
@@ -89,7 +89,7 @@ function recordOwnChanges(stepsInput: readonly AgentStepChange[], outcome: Agent
 }
 
 /** `leaves`: asked at once before the text goes out, whether it may go as it is. */
-interface Question { readonly text: string; readonly leaves: () => boolean }
+interface Question { readonly text: string; readonly shared: boolean; readonly leaves: () => boolean }
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;
 function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
@@ -161,7 +161,7 @@ export class Program implements Driver {
     return one && !more ? one.load() : undefined;
   }
 
-  async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
+  async terms({ ask }: NewRequest, as: Reader, remote = false): Promise<Terms> {
     const { wish } = ask, door = await this.#door(), may = as.may(sendQuestion);
     if (!may.yes) throw cannot("rule", may.says);
     try {
@@ -170,7 +170,8 @@ export class Program implements Driver {
         ? await (async () => {
             const pi = await this.#ownPi();
             if (!pi) throw cannot("unavailable");
-            return pi.terms(ask, { model: selected.model, thinking: wish.model ? wish.thinking : (wish.thinking ?? selected.level) });
+            const isRemote = remote || Boolean(ask.wish.at) || Boolean(this.#context.get(requests, ask.request)?.from);
+            return pi.terms(ask, { model: selected.model, thinking: wish.model ? wish.thinking : (wish.thinking ?? selected.level) }, isRemote);
           })()
         : await (async () => {
             const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
@@ -223,6 +224,7 @@ export class Program implements Driver {
       const personal = !this.#sharedAnswer(handoff, readingShared) && this.#context.look(as.speaker ?? as).readPrivate() ? this.#context.setting(instructions) : "";
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
+        shared: readingShared,
         leaves: () => {
           if (!this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;
           if (!remote && sent.hasPrivate) shared = undefined;
@@ -366,7 +368,13 @@ export class Program implements Driver {
           recordOwnChanges(parsed.steps, outcome, ownChanged);
           return { text: JSON.stringify(outcome), isError: outcome.state === "failed" || outcome.state === "declined" };
         }
-        case "swarm": return startPart(handoff.crew, call.input);
+        case "swarm": {
+          const target = typeof call.input["agent"] === "string" ? call.input["agent"].trim() : "";
+          if (piModelOf(handoff.terms.model) && (!target || target === BUILT_IN || target === "pi")) {
+            return { text: JSON.stringify({ error: SWARM_NEEDS_API.code, message: SWARM_NEEDS_API.says.en }), isError: true };
+          }
+          return startPart(handoff.crew, call.input);
+        }
         case "ask": {
           const raw = call.input;
           const question = typeof raw["question"] === "string" ? raw["question"].trim() : "";
@@ -426,6 +434,11 @@ export class Program implements Driver {
         invoke: async (call, toolSignal) => {
           const taskId = ++calls;
           const result = await invoke({ operation: call.name, input: call.input, exchangeId: `pi:${taskId}`, taskId }, toolSignal);
+          const allowed = await work.run({ lane: "now", signal }, me => this.#may(me, handoff, first.shared)).catch(() => false);
+          if (!allowed) return { why: "rule" };
+          const check = await compose();
+          if ("why" in check) return check;
+          if (!check.leaves()) return { why: "changed" };
           return { text: truncateToolOutput(result.text), isError: result.isError };
         },
       } : null;
@@ -434,7 +447,7 @@ export class Program implements Driver {
         says: PI_SYSTEM,
         tools,
         ...attached.length && { pictures: attached.length },
-        may: me => this.#may(me, handoff) && me.may(askProgram, { request, run }).yes,
+        may: me => this.#may(me, handoff, first.shared) && me.may(askProgram, { request, run }).yes,
         question: async () => {
           const next = await compose();
           if ("why" in next) return next;
