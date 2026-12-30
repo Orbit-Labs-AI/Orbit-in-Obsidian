@@ -8,7 +8,7 @@ Run **Open the calendar** from the command palette to see tasks and decisions by
 
 Switch between **Month** and **Week**. On a narrow screen, pick a day in the strip to read its list. Select the extra count on a crowded day to see all its items. Choose a project under **Filter**, or select **All projects** to clear it. On a phone, the projects are under **More**. Select **Overdue** to show overdue items; on narrow screens, look under **More**. Expand the count below the calendar to see tasks without a date.
 
-To add a task, press the date in the month grid. On a narrow screen, select the day first and then choose **New task**. Check the due date, write the title and [create the task](tasks.md).
+To add a task, press the date in the month grid. On a narrow screen, select the day first, then choose **New task**. On a phone, look under **More**. Check the due date, write the title and [create the task](tasks.md).
 
 You can also [ask your agent from a note](ask-agent.md), “What tasks and decisions do I have from today through Friday? Include open tasks with no date.” A question can also cover a single day or one project.
 

@@ -6,7 +6,7 @@ Each time you create a task, AlphainO can look through your notes and leave a co
 
 ## Make a rule
 
-1. In Orbit settings, open **Agents** and find **Automations**. Press **Add** beside it.
+1. Open **Agents** in Orbit settings. First [connect an API account or your own model server and choose a model](models.md). A Pi subscription can’t run automations. Choose **Add** beside **Automations**.
 2. Keep the example or replace it with a request such as “Find my notes about this task and suggest a first step.”
 3. Check the model and the account that will pay for the requests, then choose **Turn on**.
 4. [Create a task](tasks.md) such as “Plan the next reading session”. Look in its comments for the answer.
@@ -19,7 +19,7 @@ Private tasks, undoing a change, and tasks made by an agent or another automatio
 
 ### Set up project approvals
 
-In **Automations and flows**, choose **New** beside **Flow templates**. Name each step and choose what counts: a direct approval, an approved review or a concluded decision. **Add stage** puts work in sequence. **Add parallel step** requires a different person for each approval in the same stage.
+In **Agents**, choose **New** beside **Flow templates**. Name the template and each step. For each step, choose what counts: a direct approval, an approved review or a concluded decision. Use **Add stage** for steps that run in order. In a team workspace, **Add parallel step** puts steps in the same stage. Each approval in that stage needs a different person. Choose **Save template**.
 
 Open **Project approvals** from the list or the project itself. Choose a template and press **Use template**. Editing the template leaves this project on its current version until you choose to upgrade.
 
@@ -27,7 +27,7 @@ For a direct approval, eligible people can select **Approve** or **Send back**. 
 
 ### Post a project message
 
-Choose **New message rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one message. You can also set a reminder. It never approves a step.
+First [create a project](projects.md) if you have none. Choose **New message rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one message. You can also set a reminder. It never approves a step.
 
 ## Keep a yes for yourself
 

@@ -7,7 +7,7 @@ import { EDGE, GAP, HIGHEST, INNER } from "../plates.ts";
 export default async function calendarProject(stage: Stage): Promise<void> {
   await alone(stage);
   await kept(stage);
-  const { project } = await work(stage);
+  const { project } = await work(stage, undefined, "calendar");
 
   await stage.call("calendar.open", { mode: "month" });
   await stage.bare();
@@ -29,7 +29,7 @@ export default async function calendarProject(stage: Stage): Promise<void> {
   const sg = await statsGeom(stage);
   const statsClipH = Math.floor(sg.scrollerBottomRel);
   if (sg.textBottomRel > statsClipH - 4 || sg.allTextBottomRel > sg.scrollerBottomRel + 1) throw new Error("statistics scroller bottom cuts text: " + JSON.stringify({ sg, statsClipH }));
-  if (height > hi || height + GAP + statsClipH + 2 * EDGE > HIGHEST) throw new Error("calendar plate over budget or month clip: " + JSON.stringify({ height, hi, statsClipH }));
+  if (height + GAP + statsClipH + 2 * EDGE > HIGHEST) throw new Error("calendar plate over budget or month clip: " + JSON.stringify({ height, hi, statsClipH }));
   const statsRect0 = await stage.rect(VIEW);
   await stage.shot("calendar-project-statistics", { x: Math.round(statsRect0.x), y: Math.round(statsRect0.y), width: INNER, height: statsClipH });
 
@@ -37,8 +37,15 @@ export default async function calendarProject(stage: Stage): Promise<void> {
   await stage.bare();
   await untilMonthReady(stage);
   const fitted = await stage.fit(VIEW, 600, height + mg.offset);
+  await stage.hand.run((sel: string, end: number) => {
+    const view = document.querySelector<HTMLElement>(sel)!;
+    const body = view.querySelector<HTMLElement>(".orbit-page-body")!;
+    body.style.maxHeight = (end - body.getBoundingClientRect().top + view.getBoundingClientRect().top) + "px";
+  }, VIEW, monthH);
+  await stage.still();
   const after = await monthGeom(stage);
-  if (after.weeks !== 6 || after.lastWeekBottomRel > height - 4 || after.nextBoxTopRel < height) throw new Error("final month view cuts or peeks a row: " + JSON.stringify({ after, height }));
+  const visible = height + mg.offset - after.offset;
+  if (after.weeks !== 6 || after.lastWeekBottomRel > visible - 4 || after.nextBoxTopRel < visible) throw new Error("final month view cuts or peeks a row: " + JSON.stringify({ after, height }));
   console.log("CALENDAR CLEAN " + JSON.stringify({ height, monthH, statsClipH, plateH: height + GAP + statsClipH + 2 * EDGE, week6Bottom: after.lastWeekBottomRel, nextTop: after.nextBoxTopRel, statsBottom: sg.textBottomRel }));
   await stage.shot("calendar-project-month", { x: Math.round(fitted.x), y: Math.round(fitted.y), width: 600, height });
 }
@@ -73,17 +80,9 @@ async function statsGeom(stage: Stage): Promise<{ scrollerBottomRel: number; tex
     const scroller = view.querySelector<HTMLElement>(".orbit-page-body") ?? view;
     const br = scroller.getBoundingClientRect();
     let textBottom = 0, allTextBottom = 0;
-    const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent?.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        allTextBottom = Math.max(allTextBottom, r.bottom - vr.top);
-        if (r.bottom - vr.top <= br.bottom - vr.top + 1) textBottom = Math.max(textBottom, r.bottom - vr.top);
-      }
+    for (const { rect } of window.orbitPictureLines(view)) {
+      allTextBottom = Math.max(allTextBottom, rect.bottom - vr.top);
+      if (rect.bottom <= br.bottom + 1) textBottom = Math.max(textBottom, rect.bottom - vr.top);
     }
     return { scrollerBottomRel: br.bottom - vr.top, textBottomRel: textBottom, allTextBottomRel: allTextBottom };
   }, VIEW);

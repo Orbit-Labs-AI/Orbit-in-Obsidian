@@ -128,6 +128,7 @@ export interface DiskFileState {
 
 export interface OrbitAppOptions {
   name?: string;
+  vaultName?: string;
   tmp?: string;
   deadlineMs?: number;
   seedFiles?: Record<string, string | Buffer>;
@@ -904,12 +905,14 @@ export class OrbitAppSession {
 export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<OrbitAppSession> {
   const deadlineMs = options.deadlineMs ?? defaultDeadlineMs;
   const deadlineAt = Date.now() + deadlineMs;
+  const vaultName = options.vaultName ?? "vault-orbit";
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u.test(vaultName)) throw new Error("Expected a synthetic vault folder name");
   const baseTmp = options.tmp ?? process.env["ORBIT_E2E_TMP"] ?? tmpdir();
   const isolatedBase = await assertIsolated(baseTmp);
   const root = await mkdtemp(join(isolatedBase, "orbit-app-"));
   const home = join(root, "home");
   const userdata = join(root, "userdata");
-  const vault = join(root, "vault-orbit");
+  const vault = join(root, vaultName);
   const pluginDir = join(vault, ".obsidian", "plugins", "orbit");
   const runId = randomUUID();
   let lease: ProfileLease | null = null;

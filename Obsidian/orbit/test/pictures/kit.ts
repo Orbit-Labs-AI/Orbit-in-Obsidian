@@ -40,6 +40,33 @@ export const CHAT = '.workspace-leaf-content[data-type="orbit-alphaino.chat"]';
 
 const CLOCK = "orbit-pictures-clock", PROFILE = "orbit:profile", QUIET_MS = 200, DIALOG_EDGE = 8, GROUND = 16;
 
+declare global {
+  interface Window { orbitPictureLines: typeof pictureLines }
+}
+
+function* pictureLines(root: Element, clip?: Rect) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent?.trim(), parent = node.parentElement;
+    if (!text || !parent || parent.closest("script, style, [hidden]")) continue;
+    const style = getComputedStyle(parent);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+    if (style.clipPath === "inset(50%)" || /^inset\([^)]*\b100%/.test(style.clipPath)) continue;
+    const body = clip && parent.closest(".orbit-page-body")?.getBoundingClientRect();
+    const top = Math.max(clip?.y ?? -Infinity, body?.top ?? -Infinity);
+    const bottom = Math.min(clip ? clip.y + clip.height : Infinity, body?.bottom ?? Infinity);
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height || rect.bottom <= top + 0.5 || rect.top >= bottom - 0.5) continue;
+      if (clip && (rect.right <= clip.x || rect.left >= clip.x + clip.width)) continue;
+      const cutY = rect.top < top - 1 || rect.bottom > bottom + 1;
+      const cutX = !!clip && (rect.left < clip.x - 1 || rect.right > clip.x + clip.width + 1);
+      yield { rect, text, style, cutX, cutY };
+    }
+  }
+}
+
 /** Runs in the window before anything else: the story has a day of its own, so a picture taken again next month shows the same week. */
 const storyClock = (key: string) => {
   const Real = Date, begun = Real.now(), stored = Number(localStorage.getItem(key));
@@ -73,13 +100,14 @@ export class Stage {
 
   static async open(options: StageOptions): Promise<Stage> {
     const session = await openOrbitApp({
-      name: "pictures-" + options.language, deadlineMs: options.deadlineMs ?? 420_000,
+      name: "pictures-" + options.language,
+      vaultName: options.language === "zh" ? "笔记" : "Notes", deadlineMs: options.deadlineMs ?? 420_000,
       seedFiles: { ".obsidian/appearance.json": JSON.stringify({ showRibbon: false, theme: "moonstone" }) },
     });
     const stage = new Stage(session, options);
     try {
       await session.launch({ enableOrbit: true });
-      await stage.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${storyClock})(${JSON.stringify(CLOCK)})` });
+      await stage.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${storyClock})(${JSON.stringify(CLOCK)}); window.orbitPictureLines = ${pictureLines};` });
       await stage.send("Emulation.setScrollbarsHidden", { hidden: true });
       return stage;
     } catch (error) { await session.close(); throw error; }
@@ -89,7 +117,7 @@ export class Stage {
   say<T>(zh: T, en: T): T { return this.language === "zh" ? zh : en; }
 
   /** A new vault with these files, seen for the first time at this moment, in local time. The first start of Orbit happens in the language and on the day of the story, so nothing that it writes comes from another day. */
-  async begin(now: string, files: Files): Promise<void> {
+  async begin(now: string, files: Files, firstWindow = false): Promise<void> {
     await this.hand.run(async (profile: string) => {
       const { plugins, workspace } = (window as any).app, plugin = plugins.plugins.orbit;
       workspace.iterateAllLeaves((leaf: any) => { if (leaf.getRoot() === workspace.rootSplit || /^orbit/.test(leaf.view.getViewType())) leaf.detach(); });
@@ -113,16 +141,16 @@ export class Stage {
       localStorage.setItem(key, String(at));
       (window as any).app.vault.setConfig("settingsPopoutWindow", false);
     }, this.language, CLOCK, Date.parse(now));
-    await this.reload();
+    await this.reload(firstWindow);
   }
 
   /** Obsidian itself takes its language only when its window loads. */
-  async reload(): Promise<void> {
+  async reload(firstWindow = false): Promise<void> {
     const before = await this.hand.run(() => performance.timeOrigin);
     await this.hand.run(() => { setTimeout(() => location.reload(), 0); });
     await this.#until("the window has loaded again", (before: number) => performance.timeOrigin !== before && !!(window as any).app?.workspace?.layoutReady, before);
     await this.hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
-    await this.#runs();
+    if (!firstWindow) await this.#runs();
   }
   async #runs(): Promise<void> {
     await this.#until("Orbit runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && "orbit:board.open" in (window as any).app.commands.commands);
@@ -367,8 +395,7 @@ export class Stage {
       const ink: DOMRect[] = [];
       for (const page of document.querySelectorAll<HTMLElement>(".markdown-source-view .cm-content, .markdown-preview-view")) {
         ink.push(...[...page.querySelectorAll("tr, img, svg, .orbit-card-box")].map(one => one.getBoundingClientRect()));
-        const words = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), range = document.createRange();
-        while (words.nextNode()) if (words.currentNode.textContent!.trim()) { range.selectNodeContents(words.currentNode); ink.push(...range.getClientRects()); }
+        for (const { rect } of window.orbitPictureLines(page)) ink.push(rect);
       }
       let edge = height;
       for (const { top, bottom } of ink.filter(one => one.width && one.height).sort((a, b) => a.top - b.top)) if (top < edge && bottom + ground > edge) edge = Math.ceil(bottom + ground);
@@ -393,20 +420,6 @@ export class Stage {
       high += hidden;
     }
     throw new Error(selector + " goes on scrolling");
-  }
-
-  /** At most this high, and ending with a whole row: no line of a list is cut by the edge below it. */
-  async whole(selector: string, width: number, height: number): Promise<Rect> {
-    await this.fit(selector, width, height);
-    const cut = await this.hand.run((selector: string) => {
-      const page = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).at(-1)!, rows = [...page.querySelectorAll<HTMLElement>("[role=row], .orbit-list-line, .orbit-card")].filter(one => one.getClientRects().length);
-      let scroller = rows[0]?.parentElement ?? null;
-      while (scroller && scroller !== page && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-      if (!scroller) return 0;
-      const edge = scroller.getBoundingClientRect().bottom, first = rows.map(one => one.getBoundingClientRect()).filter(({ top, bottom }) => top < edge && bottom > edge + 1).sort((a, b) => a.top - b.top)[0];
-      return first ? Math.ceil(edge - first.top) : 0;
-    }, selector);
-    return cut ? this.fit(selector, width, height - cut) : this.rect(selector);
   }
 
   /** `open`: a list that is open at the cursor stays there. */
@@ -478,6 +491,31 @@ export class Stage {
   }
 }
 
+export async function pageRows(stage: Stage, selector: string) {
+  await quietNotices(stage);
+  return stage.hand.run((selector: string) => {
+    const view = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.getClientRects().length);
+    const body = view?.querySelector<HTMLElement>(".orbit-page-body");
+    if (!view || !body || body.scrollTop) throw new Error("expected the top of the page at " + selector);
+    const page = view.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+    const rows = [...body.querySelectorAll<HTMLElement>('[role="row"][data-id]')].filter(row => row.getClientRects().length).map(row => {
+      const box = row.getBoundingClientRect();
+      return { id: row.dataset["id"]!, top: box.top - page.top, bottom: box.bottom - page.top, padding: parseFloat(getComputedStyle(row).paddingTop) };
+    });
+    if (!rows.length) throw new Error("no rows at " + selector);
+    return { rows, top: viewport.top - page.top, end: viewport.bottom - page.top, inset: page.bottom - viewport.bottom };
+  }, selector);
+}
+
+export async function checkPageEnd(stage: Stage, selector: string, through?: string): Promise<void> {
+  const { rows, top, end } = await pageRows(stage, selector);
+  const last = through ?? rows.at(-1)!.id;
+  const shown = rows.filter(row => row.top + row.padding < end - 0.5);
+  if (shown.at(-1)?.id !== last || shown.some(row => row.top < top - 0.5 || row.bottom > end + 0.5)) {
+    throw new Error(`${selector} must end after the whole row ${last}; saw ${JSON.stringify(shown.at(-1))} at ${end}`);
+  }
+}
+
 export async function openSettingsPage(stage: Stage, pagePath: readonly string[] = []): Promise<void> {
   await stage.hand.run((pagePath: readonly string[]) => {
     const { app } = window as any;
@@ -529,6 +567,20 @@ export const COACH = ".orbit-layer[data-kind='popover'] .orbit-popover";
 export const COACH_ASIDE = COACH + " .orbit-popover-aside";
 
 export const COACH_NEXT = COACH + " .orbit-button[data-tone='main']";
+
+export async function boardGuide(stage: Stage, view: { layout: "today" | "list"; filters?: { project: string[] } }): Promise<void> {
+  await stopCoach(stage);
+  await stage.call("config.update", { for: "device", set: { "system.module-guides": true } });
+  await stage.call("system.reset-module-guides", {});
+  await stage.hand.run(() => {
+    const ws = (window as any).app.workspace;
+    for (const leaf of [...ws.getLeavesOfType("orbit-board.main")]) leaf.detach();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await stage.call("board.open", { view });
+  await stage.hand.until("coach card over the board", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length > 0 && e.innerText.trim().length > 0), COACH);
+  await stage.still();
+}
 
 export async function stopCoach(stage: Stage): Promise<void> {
   await stage.call("system.reset-module-guides", {}).catch(() => {});
@@ -616,21 +668,7 @@ async function snap(
     }
     const notices = [...document.querySelectorAll<HTMLElement>(".notice, .orbit-toast-card")].filter(e => within(e.getBoundingClientRect())).length;
     let cutY = 0;
-    const walker = document.createTreeWalker(scopeEl, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const parent = node.parentElement;
-      if (!parent || !parent.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(parent.tagName)) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom <= clip.y + 0.5 || r.top >= clip.y + clip.height - 0.5) continue;
-        if (r.right <= clip.x || r.left >= clip.x + clip.width) continue;
-        if (r.top < clip.y - 1 || r.bottom > clip.y + clip.height + 1) cutY++;
-      }
-    }
+    for (const line of window.orbitPictureLines(scopeEl, clip)) if (line.cutY) cutY++;
     const joined = texts.join(" ").replace(/\s+/g, " ").trim();
     return {
       day: new Date().toISOString().slice(0, 10),
@@ -673,24 +711,10 @@ async function auditShot(stage: Stage, clip: Rect): Promise<{ cutY: number; cutX
   return stage.hand.run((clip: Rect) => {
     const fonts: number[] = [];
     let cutY = 0, cutX = 0;
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || /^(?:SCRIPT|STYLE)$/.test(p.tagName) || p.closest("[hidden]")) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom <= clip.y + 0.5 || r.top >= clip.y + clip.height - 0.5) continue;
-        if (r.right <= clip.x || r.left >= clip.x + clip.width) continue;
-        if (r.top < clip.y - 1 || r.bottom > clip.y + clip.height + 1) cutY++;
-        if (r.left < clip.x - 1 || r.right > clip.x + clip.width + 1) cutX++;
-        fonts.push(parseFloat(cs.fontSize));
-      }
+    for (const line of window.orbitPictureLines(document.body, clip)) {
+      if (line.cutY) cutY++;
+      if (line.cutX) cutX++;
+      fonts.push(parseFloat(line.style.fontSize));
     }
     const notices = [...document.querySelectorAll<HTMLElement>(".notice, .orbit-toast-card")].filter(e => {
       const r = e.getBoundingClientRect();
@@ -725,18 +749,7 @@ export async function measureIntervals(stage: Stage, scope: string, boxSel = "")
     const root = [...document.querySelectorAll<HTMLElement>(scope)].filter(e => e.getClientRects().length).at(-1);
     if (!root) throw new Error("nothing visible at " + scope);
     const rr = root.getBoundingClientRect(), intervals: { t: number; b: number }[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || /^(?:SCRIPT|STYLE)$/.test(p.tagName) || p.closest("[hidden]")) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) intervals.push({ t: r.top, b: r.bottom });
-    }
+    for (const { rect } of window.orbitPictureLines(root)) intervals.push({ t: rect.top, b: rect.bottom });
     if (boxSel) for (const el of root.querySelectorAll<HTMLElement>(boxSel)) {
       if (!el.getClientRects().length) continue;
       const cs = getComputedStyle(el);
@@ -781,7 +794,7 @@ export async function snapBox(
   await stage.size(width + 200, Math.ceil(r.y + r.height) + 120);
   await stage.still();
   const r2 = await stage.rect(selector);
-  return snap(stage, plate + "-" + paneName, { x: Math.round(r2.x), y: Math.round(r2.y), width, height: Math.round(r2.height) });
+  return snap(stage, plate + "-" + paneName, { x: Math.round(r2.x), y: Math.round(r2.y), width, height: Math.round(r2.height) }, { rootSelector: selector });
 }
 
 export async function fitRect(stage: Stage, selector: string, width: number, height: number, side: "left" | "right" | "main" = "main"): Promise<Rect> {
