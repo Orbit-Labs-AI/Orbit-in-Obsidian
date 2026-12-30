@@ -4,7 +4,7 @@ English | [简体中文](earlier.zh-CN.md)
 
 Switch plugins on a computer. Phones and tablets can show the checks but cannot change the plugin list. Back up the test vault outside sync and plan to switch all its devices on the same day.
 
-The steps below are for somebody who worked alone. A team that used the earlier plugins cannot be taken over yet. It sets itself up anew and installs Orbit freshly on every computer.
+The steps below are for a vault that only you used. A vault that several people shared through the earlier plugins cannot be taken over yet: install Orbit freshly on every computer and begin anew.
 
 ## Before you change over
 
