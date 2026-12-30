@@ -379,11 +379,22 @@ export interface InstalledGuide {
   readonly files: BuildRecord["files"];
 }
 
+export async function installInto(root: string, vault: string) {
+  const release = await buildRelease(root);
+  const installed = runInstaller(root, release.extracted, vault);
+  assert.equal(installed.code, 0, "the installer failed: " + installed.stdout + installed.stderr);
+  assert.match(installed.stdout + installed.stderr, /Installed Orbit/, "the installer did not report success");
+  assert.deepEqual(JSON.parse(readFileSync(join(vault, ".obsidian", "community-plugins.json"), "utf8")), ["orbit"], "the installer enables only orbit");
+  assert.equal(existsSync(installed.curlMarker) || existsSync(installed.ghMarker), false, "the offline installer touched the network");
+  const pluginDir = join(vault, ".obsidian", "plugins", "orbit");
+  for (const file of release.files) assert.equal(sha256(readFileSync(join(pluginDir, file.name))), file.sha256, file.name + " installed by the installer differs from the build");
+  return { release, pluginDir };
+}
+
 export async function installGuide(options: { name: string; shots?: string | undefined; deadlineMs?: number; seedFiles?: Record<string, string | Buffer> }): Promise<InstalledGuide> {
   const baseTmp = process.env["ORBIT_E2E_TMP"] ?? tmpdir();
   const isolated = await assertIsolated(baseTmp);
   const root = await mkdtemp(join(isolated, "orbit-walk-" + options.name + "-"));
-  const release = await buildRelease(root);
   const vault = join(root, "vault-orbit-walk");
   mkdirSync(join(vault, ".obsidian"), { recursive: true });
   for (const [rel, content] of Object.entries(options.seedFiles ?? {})) {
@@ -392,13 +403,7 @@ export async function installGuide(options: { name: string; shots?: string | und
     writeFileSync(target, content);
   }
   writeFileSync(join(vault, ".obsidian", "app.json"), JSON.stringify({ readableLineLength: true, promptDelete: false, nativeMenus: false, settingsPopoutWindow: false, trashOption: "local" }, null, 2) + "\n");
-  const installed = runInstaller(root, release.extracted, vault);
-  assert.equal(installed.code, 0, "the installer failed: " + installed.stdout + installed.stderr);
-  assert.match(installed.stdout + installed.stderr, /Installed Orbit/, "the installer did not report success");
-  assert.deepEqual(JSON.parse(readFileSync(join(vault, ".obsidian", "community-plugins.json"), "utf8")), ["orbit"], "the installer enables only orbit");
-  assert.equal(existsSync(installed.curlMarker) || existsSync(installed.ghMarker), false, "the offline installer touched the network");
-  const pluginDir = join(vault, ".obsidian", "plugins", "orbit");
-  for (const file of release.files) assert.equal(sha256(readFileSync(join(pluginDir, file.name))), file.sha256, file.name + " installed by the installer differs from the build");
+  const { release, pluginDir } = await installInto(root, vault);
   const userdata = join(root, "userdata");
   await prepareProfile(userdata);
   const lease = await acquireProfileLease(userdata, randomUUID());

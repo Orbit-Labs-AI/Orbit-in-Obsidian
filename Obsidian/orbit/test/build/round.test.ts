@@ -18,6 +18,8 @@ async function round(t: TestContext, files: Record<string, string>, ...args: str
   const dir = join(root, "Obsidian/orbit");
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
   if (args.includes("--all")) {
+    symlinkSync(own("../orbit-collab-core"), join(root, "Obsidian/orbit-collab-core"), "junction");
+    cpSync(own("test/e2e/cleanup.ts"), join(dir, "test/e2e/cleanup.ts"));
     writeFileSync(join(dir, "scripts/registry.ts"), 'import {readFileSync} from "node:fs"; const round = JSON.parse(readFileSync(process.argv.at(-1))); if (!round.files[0].tagged.length) throw Error("missing tags"); console.log("read the tagged round")');
     writeFileSync(join(dir, "scripts/build.ts"), 'import {mkdirSync} from "node:fs"; export const bundleInputs = () => []; if (import.meta.main) mkdirSync(process.argv.at(-1), {recursive:true})');
   }

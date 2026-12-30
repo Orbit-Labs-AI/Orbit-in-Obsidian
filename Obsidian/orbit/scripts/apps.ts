@@ -10,7 +10,7 @@ import { paths } from "./imports.ts";
 import { limits, type Measurement } from "./test-run.ts";
 
 type Attempt = {
-  peakMiB?: number;
+  peakMiB?: number; memoryError?: string;
   seconds: number; exit: number | null; signal: NodeJS.Signals | null; timedOut: boolean; log: string; pictures: string[];
 };
 export type AppCase = { file: string; part: string | null };
@@ -384,21 +384,21 @@ export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv
         force = setTimeout(() => kill(-child.pid!, "SIGKILL"), 2000);
       }
     }
-    let peakMiB = 0, measuring = false, measurementError: unknown;
+    let peakMiB = 0, measuring = false, memoryError = "";
     const watch = mib && child.pid ? setInterval(async () => {
-      if (measuring) return;
+      if (measuring || memoryError) return;
       measuring = true;
       try {
         const rows = await listProcesses();
         if (child.exitCode !== null || child.signalCode !== null) return;
         peakMiB = Math.max(peakMiB, treeMiB(child.pid!, rows));
-        if (peakMiB > mib) terminate();
+        if (peakMiB > mib) memoryError = `Used ${peakMiB} MiB (limit ${mib} MiB)`;
       } catch (error) {
-        measurementError = error;
-        terminate();
+        memoryError = "Could not measure app memory: " + String(error);
       } finally {
         measuring = false;
       }
+      if (memoryError && child.exitCode === null && child.signalCode === null) terminate();
     }, 1000) : undefined;
     const timer = setTimeout(() => { timedOut = true; terminate(); }, timeout);
     stop.addEventListener("abort", terminate, { once: true });
@@ -413,9 +413,8 @@ export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv
       const lines = bytes.toString().trim().split("\n");
       const failures = lines.slice(0, -50).filter((line, index) => /^(?:✔|ORBIT_(?:RED|SWEEP) |SKIP )/.test(line) || failureLine.test(line) || (index > 0 && failureLine.test(lines[index - 1]!)));
       const tail = [...failures, ...lines.slice(-50)].join("\n");
-      if (measurementError) throw measurementError;
-      if (mib && peakMiB > mib) throw new Error(`${args.join(" ")} used ${peakMiB} MiB (limit ${mib} MiB)`);
-      return { ...result, seconds: elapsed(start), timedOut, tail, ...peakMiB ? { peakMiB } : {} };
+      return { ...result, seconds: elapsed(start), timedOut, tail,
+        ...peakMiB ? { peakMiB } : {}, ...memoryError ? { memoryError } : {} };
     } finally {
       clearInterval(watch);
       clearTimeout(timer);
@@ -472,7 +471,7 @@ export function appLimits(history: readonly Check[]) {
   const previous = new Map<string, Measurement>();
   for (const check of history) {
     const last = check.tries.at(-1);
-    if (!last || last.exit !== 0 || last.timedOut) continue;
+    if (!last || last.exit !== 0 || last.timedOut || last.memoryError) continue;
     previous.set(caseKey(check), { durationMs: last.seconds * 1000, ...last.peakMiB ? { peakMiB: last.peakMiB } : {} });
   }
   return (check: AppCase) => limits(previous.get(caseKey(check)), 320_000, 8192);
@@ -521,8 +520,11 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
       const record: Attempt = { ...result, log, pictures: [] };
       check.tries.push(record);
       writeFileSync(join(output, log), tail + "\n");
-      const red = !stop.aborted && !record.timedOut && record.exit !== null && record.exit !== 0;
-      if (!stop.aborted && !record.timedOut && record.exit === 0 && tail) {
+      const red = !stop.aborted && !record.timedOut && !record.memoryError && record.exit !== null && record.exit !== 0;
+      if (record.memoryError) {
+        check.state = "failed";
+        check.why = record.memoryError;
+      } else if (!stop.aborted && !record.timedOut && record.exit === 0 && tail) {
         check.state = check.tries.length === 1 ? "passed" : "moody";
       } else {
         check.why = stop.aborted ? stop.reason.message : diagnosis(tail, record);
