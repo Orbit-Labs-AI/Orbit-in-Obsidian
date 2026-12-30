@@ -19,7 +19,7 @@ export interface RegisterSetting {
   readonly waits?: string;
   readonly type: {
     readonly nullable?: boolean;
-    readonly kind: "flag" | "whole" | "text" | "one" | "list";
+    readonly kind: "flag" | "whole" | "text" | "one" | "list" | "folder-templates";
     readonly min?: number;
     readonly max?: number;
     readonly step?: number;
@@ -28,6 +28,7 @@ export interface RegisterSetting {
     readonly multiline?: boolean;
     readonly options?: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
     readonly of?: RegisterSetting["type"];
+    readonly names?: RegisterSetting["type"];
   };
   readonly normal: unknown;
   readonly name: { readonly zh: string; readonly en: string };
@@ -94,7 +95,7 @@ const NEVER_TEAM_LOCKED = new Set([
   "ui.language", "notify.system-banners", "notify.banner-preview", "notify.kinds",
   "calendar.reminders", "notify.open-in", "layout.text-width-default", "layout.text-width-slider",
   "config.keep-own-appearance", "card.fetch-online", "export.replace-builtin-pdf",
-  "comment.show-in-margin", "comment.auto-collapse-margin", "comment.margin-width",
+  "comment.show-in-margin", "comment.collapse-margin", "comment.margin-width",
 ]);
 
 const LONG = "团队/进展汇报/周报/{name}/2026 年第四季度的完整记录与附件";
@@ -119,9 +120,9 @@ const NAMES = /^(Orbit|Obsidian|Git|GitHub|English|Simplified|Live|Reading|Agent
 const VALID_REASON_RE = /^(?:dead|decided-by-program|state-not-setting|view-or-dialog-memory|remembered-instead|record-not-setting|merged-into:[a-z0-9.-]+)$/;
 
 export function writeSentence(text: string, value: unknown, mod = "⌘"): string {
-  const items = Array.isArray(value) ? value : [value];
+  const items = Array.isArray(value) ? value : value && typeof value === "object" ? Object.keys(value) : [value];
   return text.replaceAll("<mod>", mod).replace(/<(n|more|first|text)(?:\|([^|>]*)\|([^>]*))?>/g, (_, part, one, many) => {
-    const said = part === "first" ? items[0] : part === "more" ? items.length - 1 : Array.isArray(value) ? value.length : value;
+    const said = part === "first" ? items[0] : part === "more" ? items.length - 1 : value && typeof value === "object" ? items.length : value;
     return one === undefined ? String(said) : `${said} ${said === 1 ? one : many}`;
   });
 }
@@ -313,6 +314,7 @@ export function valuesOf(s: RegisterSetting): [string, unknown][] {
   if (t.kind === "one") return Object.keys(t.options ?? {}).map(key => [key, key]);
   if (t.kind === "whole") return [...new Set([t.min ?? 0, s.normal as number, t.max ?? 0])].map(n => [n === 0 && s.says.none ? "none" : "some", n]);
   if (t.kind === "text") return [...(t.nullable ? [["undecided", null]] as [string, unknown][] : []), ...(s.says.none ? [["none", ""]] as [string, unknown][] : []), ...(TEXTS[s.id] ?? ["Archive", LONG]).map(x => ["some", x] as [string, unknown])];
+  if (t.kind === "folder-templates") return [["none", {}], ["one", { Daily: "Day" }], ["some", { Daily: "Day", Meetings: "Meeting" }]];
   const items = ITEMS[s.id] ?? FOLDERS;
   return [["none", []], ["one", items.slice(0, 1)], ["some", items.slice(0, 2)], ["some", items]];
 }
@@ -452,6 +454,13 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
             checkForbidden(label.zh, `${ctx} option[${optKey}].zh`);
             checkForbidden(label.en, `${ctx} option[${optKey}].en`);
           }
+        }
+        break;
+      case "folder-templates":
+        if (!val || typeof val !== "object" || Array.isArray(val) || Object.keys(val).length > (type.max ?? Infinity)) fail(`${ctx}: invalid folder mappings`);
+        else for (const [folder, entry] of Object.entries(val)) {
+          checkValueMatchesType(folder, type.names, `${ctx} folder`);
+          checkValueMatchesType(entry, type.of, `${ctx}.${folder}`);
         }
         break;
       case "list":

@@ -9,7 +9,7 @@ Keep files private and check unexpected deletions.
 | Module | `guard` |
 | Needs | `host`, [`ops`](ops.md) |
 | Availability | Always on |
-| Platforms | 9 all, 9 different ([details](platforms.md)) |
+| Platforms | 8 all, 10 different ([details](platforms.md)) |
 
 ## Settings
 

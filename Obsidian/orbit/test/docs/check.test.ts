@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -720,6 +721,32 @@ describe("three entry pages, preview handout, and value markers", () => {
     assert.ok(sites(en, zh.replace('B --> C["完成"]', 'B --> D["完成"]\n  C --> D["完成"]')).some(site => site.key.startsWith("code:")));
     const plain = (text: string) => `# Page\n\n\`\`\`text\n${text}\n\`\`\`\n`;
     assert.ok(pairSites(["a.md", "a.zh-CN.md"], f => f.endsWith(".zh-CN.md") ? plain("中文") : plain("English")).some(site => site.key.startsWith("code:")));
+  });
+
+  it("keeps the original Orbit Brand day and night icons in the README mark row and guide", () => {
+    const assets = join(repoRoot, "docs/assets/readme");
+    const orbit = ["orbit-o-icon-night.svg", "orbit-o-icon.svg"];
+    const openingIcons = (file: string) => {
+      const first = readFileSync(join(repoRoot, file), "utf8").split("</p>")[0]!;
+      return [...first.matchAll(/(?:src|srcset)="[^"]*assets\/readme\/([^"]+)"/g)].map(match => match[1]);
+    };
+    for (const name of ["README.md", "README.zh-CN.md"]) {
+      assert.deepEqual(openingIcons(name), [...orbit, "alphaino-mark.svg", "obsidian-logo-gradient.svg"]);
+      assert.deepEqual(openingIcons(join("docs", name)), orbit);
+    }
+    const digest = (name: string) => createHash("sha256").update(readFileSync(join(assets, name))).digest("hex");
+    assert.equal(digest("orbit-o-icon.svg"), "dee9c9d34a7fbc1405d2a35873a3a3a348e736904c8f13ee6f57b12967daf8c5");
+    assert.equal(digest("orbit-o-icon-night.svg"), "c6b45da51a026fafaff5f7d81eb5b41642d5f71467ac302fbb9cc49b0865c24a");
+  });
+
+  it("paints a full opaque canvas behind every README diagram, including light fallbacks", () => {
+    const assets = join(repoRoot, "docs/assets/readme");
+    for (const name of readdirSync(assets).filter(file => /-(en|zh)-(light|dark)\.svg$/.test(file))) {
+      const svg = readFileSync(join(assets, name), "utf8");
+      const firstShape = svg.match(/<(?:rect|path|text|circle|g)\b[^>]*>/)?.[0];
+      const paper = name.endsWith("-dark.svg") ? "#0d1117" : "#ffffff";
+      assert.equal(firstShape, `<rect width="100%" height="100%" fill="${paper}"/>`, name);
+    }
   });
 
   it("checks shown pictures exist, carry alt text and their other-language partner, and reports unused assets", () => {
