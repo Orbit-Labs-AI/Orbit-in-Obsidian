@@ -13,7 +13,7 @@ const beside = (...parts: readonly Part[]): Row => ({ beside: parts });
 const above = (...parts: readonly Part[]): Stack => ({ above: parts });
 
 export const plates = {
-  overview: beside(pane("note", 660), above(pane("tasks", 480), pane("comment", 480))),
+  overview: beside(pane("note", 680), above(pane("tasks", 460), pane("comment", 460))),
   tasks: above(pane("columns", INNER), beside(pane("task", 440), pane("graph", 700))),
   writing: pane("note", INNER),
   discuss: beside(pane("note", 740), pane("decision", 400)),
