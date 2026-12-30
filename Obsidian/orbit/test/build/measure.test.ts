@@ -7,18 +7,27 @@ import { measured, type TraceEntry } from "../../scripts/measure/trace.ts";
 import { taskPage, titles } from "../../scripts/measure/tasks.ts";
 import { compileBundle } from "../../scripts/build.ts";
 import { fixture } from "./fixture.ts";
-import { productSource, sourceLines } from "../../scripts/measure/size.ts";
+import { largestInputs, productSource, sourceLines } from "../../scripts/measure/size.ts";
 import { range, Quiet } from "../../scripts/measure/sample.ts";
-import { BusySample, competitors, untilBusy } from "../../scripts/measure/machine.ts";
+import { Background, BusySample, untilBusy } from "../../scripts/measure/machine.ts";
 
 test("a competing app, suite or burst of work invalidates the sample, not our profile or the gate", () => {
   const row = (pid: number, ppid: number, command: string, cpuSeconds = 0) => ({ pid, ppid, command, cpuSeconds, rssBytes: 0 });
   const ours = [row(5, 1, "node gate"), row(6, 5, "node measure"), row(7, 1, "/MacOS/Obsidian --user-data-dir=/tmp/one"), row(8, 7, "git")];
   const other = [row(9, 1, "/MacOS/Obsidian --user-data-dir=/tmp/one-more"), row(10, 5, "node --test"), row(11, 1, "python", 1)];
-  assert.deepEqual(competitors([...ours, ...other], [row(11, 1, "python", 0.8)], "/tmp/one", 6), [9, 10, 11]);
+  assert.deepEqual(new Background([row(11, 1, "python", 0.8)], "/tmp/one", 6).observe([...ours, ...other]), [9, 10, 11]);
+  const hosts = [row(20, 1, "node permanent", 102), row(21, 1, "npm", 22), row(22, 1, "/MacOS/Obsidian --user-data-dir=/tmp/two", 3)];
+  const idle = hosts.map(host => ({ ...host, cpuSeconds: host.cpuSeconds + 0.04 }));
+  const background = new Background(hosts, "/tmp/one", 6);
+  assert.deepEqual(background.observe([...idle, ...ours, row(30, 1, "/usr/bin/tool", 1)]), []);
+  assert.deepEqual(background.usage, { samples: 1, cpuMs: 120, peakMs: 40, systemMs: 1000 });
+  assert.deepEqual(background.observe(idle.map(host => ({ ...host, cpuSeconds: host.cpuSeconds + 0.18 }))), [20, 21, 22]);
+  assert.deepEqual(background.observe([]), []);
+  assert.deepEqual(background.observe(idle), [20, 21, 22]);
   const check = row(12, 1, "/bin/node -e console.log(JSON.stringify((function probe(available, countProcesses) {", 0.02);
-  assert.deepEqual(competitors([...ours, check], ours, "/tmp/one", 6), []);
-  assert.deepEqual(competitors([...ours, check], [...ours, check], "/tmp/one", 6), [12]);
+  const probe = new Background(ours, "/tmp/one", 6);
+  assert.deepEqual(probe.observe([...ours, check]), []);
+  assert.deepEqual(probe.observe([...ours, check]), [12]);
 });
 
 test("count source once, including authored style sheets but not generated copies or test tools", () => {
@@ -84,11 +93,18 @@ test("budgets compare the worst paired increase, not the difference of medians, 
 });
 
 test("bundle byte attribution describes exactly the production file, not unreachable source", async t => {
-  const root = fixture(t, { "manifest.json": "{}", "src/main.ts": "export const key = 'visible'", "src/other.ts": "export const key = 'absent'" });
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": "export const key = 'visible'",
+    "src/other.ts": "export const key = 'absent'",
+    "src/workers/offline.ts": "postMessage('raw worker code')",
+  });
   const { files, metafiles } = await compileBundle(root);
   const output = metafiles[0]!.outputs["dist/main.js"]!;
   assert.equal(files.get("main.js")!.length, output.bytes);
   assert.deepEqual(Object.keys(output.inputs), ["src/main.ts"]);
+  assert.ok(metafiles[1]!.outputs["workers/offline.js"]!.bytes > 0);
+  assert.deepEqual(largestInputs(metafiles), [{ path: "src/main.ts", bytes: output.inputs["src/main.ts"]!.bytesInOutput }]);
 });
 
 test("idle counters ignore setup, catch a previously scheduled callback, and count programs and reads without logging paths", () => {
