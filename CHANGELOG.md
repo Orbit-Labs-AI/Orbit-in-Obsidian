@@ -82,6 +82,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
 - The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
+- Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
 - With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
@@ -101,6 +102,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
+- On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

@@ -376,6 +376,7 @@ test("semantic search and ranking have distinct settings and switching one off l
   const action = (id: string) => {
     const line = it.lines().find(one => one.id === id);
     ok(line?.kind === "row" && line.control && "act" in line.control && line.control.act);
+    if (id === "model.vectors") deepStrictEqual(line.name, { zh: "语义搜索", en: "Semantic search" });
     return line.control.act;
   };
   for (const work of ["vectors", "ranking"]) {

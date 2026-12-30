@@ -2,7 +2,7 @@
 
 English | [简体中文](settings.zh-CN.md)
 
-Open Settings → Orbit in Obsidian to browse by topic. If you know what you want to change but not its name, search for the problem.
+Open Settings → Orbit in Obsidian to browse by topic. In a narrow desktop window, each page fills the settings pane. Use the back button to return to the list. If you don’t know the name of a setting, describe the problem in the search field.
 
 ## Say what is wrong, or find a setting
 

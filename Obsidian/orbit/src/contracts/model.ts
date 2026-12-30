@@ -169,7 +169,7 @@ const selection = shape({ work: maybe(work), model: orNull(modelName), level: ma
 export const choose = operation({
   id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
-  what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义检索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
+  what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义搜索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
   input: selection, output: shape({ back: selection }),
   says: ({ work = "answers", model }, language) => {
     const what = works[work ?? "answers"][language];

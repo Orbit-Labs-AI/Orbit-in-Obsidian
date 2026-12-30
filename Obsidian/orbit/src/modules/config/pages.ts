@@ -1,6 +1,6 @@
 import type { Page, PageId } from "../../contracts/config.ts";
 import { collaborationPages } from "./collaboration-pages.ts";
-import { advanced, archiveList, comments, diagrams, topic, words } from "./page-topics.ts";
+import { advanced, archiveTopics, comments, diagrams, foldersToScan, topic, words } from "./page-topics.ts";
 
 declare const ORBIT_USAGE: unknown;
 
@@ -11,10 +11,10 @@ export const PAGES: readonly Page[] = [
     "name": { zh: "通用", en: "General" },
     "what": [
       topic(["ui.language"], "界面语言", "Orbit's language"),
-      topic(["ui.look"], "窗口的外观", "the look of the window"),
-      topic(["identity.workspace"], "这个仓库给谁用", "whom this vault is for"),
-      topic(["layout.text-width-default"], "笔记正文的宽度", "how wide note text is"),
-      topic(["task.default-due"], "新任务的默认截止日期", "when new tasks are due"),
+      topic(["ui.look"], "窗口外观", "window appearance"),
+      topic(["identity.workspace"], "空间类型", "workspace type"),
+      topic(["layout.text-width-default"], "笔记正文的宽度", "note text width"),
+      topic(["task.default-due"], "新任务的默认截止日期", "default due dates for new tasks"),
       topic(["system.guide"], "指南", "the guide")
     ],
     "tells": "identity.workspace",
@@ -39,12 +39,12 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      topic(["layout.window"], "窗口布局和标签页", "window layout and tabs"),
+      topic(["layout.window"], "窗口布局与标签页", "window layout and tabs"),
       topic(["layout.status-bar-entries"], "状态栏条目", "status bar items"),
-      topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
+      topic(["config.keep-own-appearance"], "本机外观", "device appearance"),
       topic(["calendar.holidays"], "法定节假日标记", "public holiday markers"),
-      topic(["compose.leave"], "移走内容后原处留下什么", "what stays after moving text"),
-      topic(["metrics.share-writing"], "写作字数是否计入团队统计", "whether writing counts towards team statistics"),
+      topic(["compose.leave"], "移出内容后原处保留的信息", "information retained after moving content"),
+      topic(["metrics.share-writing"], "团队写作统计", "team writing statistics"),
       topic(["system.module-guides"], "模块操作引导", "module guides")
     ],
     "lead": words("设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。", "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes.")
@@ -54,7 +54,7 @@ export const PAGES: readonly Page[] = [
     "icon": "blocks",
     "name": { zh: "功能", en: "Features" },
     "what": [
-      words("停用功能不会删除笔记和记录", "Switch off what you don't use; notes and records stay")
+      words("功能模块的启用与停用", "enabled and disabled modules")
     ],
     "parts": [
       "config.modules"
@@ -68,8 +68,8 @@ export const PAGES: readonly Page[] = [
     "icon": "refresh-cw",
     "name": { zh: "同步与备份", en: "Sync and backup" },
     "what": [
-      topic(["sync.", "obsidian-sync.", "git.backup"], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
-      topic(["guard.", "sync.state"], "哪些文件保持私有、何时确认删除", "which files stay private and when to confirm deletions")
+      topic(["sync.", "obsidian-sync.", "git.backup"], "设备间的同步方式", "device sync methods"),
+      topic(["guard.", "sync.state"], "私有文件与批量删除确认", "safeguards for private files and bulk deletions")
     ],
     "tells": "sync.method",
     "module": "sync",
@@ -95,9 +95,9 @@ export const PAGES: readonly Page[] = [
         })
     ],
     "advanced": [
-      topic(["guard.private-sort"], "是否在这台设备上整理 Git 忽略文件", "whether to sort Git-ignored files on this device"),
+      topic(["guard.private-sort"], "本机 Git 忽略文件的整理", "local handling of Git-ignored files"),
       topic(["guard."], "批量删除限额", "the mass-deletion limit"),
-      topic(["git."], "Git 的检查间隔、分支和程序", "how often Git looks, its branch and program")
+      topic(["git."], "Git 检查间隔、同步分支与程序路径", "Git check interval, branch and executable path")
     ],
     "lead": words("配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会影响已保存的笔记。", "Configure how this device stays in sync with your other devices, and the protection rules for mass deletions. Changing these settings does not alter saved notes.")
   },
@@ -106,10 +106,11 @@ export const PAGES: readonly Page[] = [
     "icon": "folder-tree",
     "name": { zh: "文件", en: "Files" },
     "what": [
-      topic(["split."], "文件怎样列出", "how files are listed"),
-      topic(["search."], "怎样搜索", "how to search"),
-      archiveList,
-      topic(["document.", "property."], "Orbit 读取和写入什么", "what Orbit reads and writes")
+      topic(["split."], "文件列表的样式", "file list layout"),
+      topic(["search."], "搜索方式", "search options"),
+      ...archiveTopics,
+      foldersToScan,
+      topic(["property.", "document.write-page-id"], "笔记属性", "note properties")
     ],
     "tells": "split.layout",
     "groups": [
@@ -120,7 +121,7 @@ export const PAGES: readonly Page[] = [
         "scope": "device"
       },
       advanced("file-list-more", { zh: "文件列表与分区", en: "File list and sections" },
-        words("控制隐藏文件后缀、点开头隐藏项与分区规则，仅影响文件在列表中的显示方式。", "Control hidden extensions, dot-prefixed items, and section rules; affects how files are listed only."), {
+        words("设置文件隐藏规则与分区方式。隐藏文件不会删除或移动文件。", "Set visibility and section rules for the file list. Hiding a file does not delete or move it."), {
           "module": "split"
         }),
       {
@@ -142,22 +143,22 @@ export const PAGES: readonly Page[] = [
         ]
       },
       advanced("folders", { zh: "文件夹", en: "Folders" },
-        words("指定 Orbit 扫描任务和提及的目录范围，以及归档笔记的存放位置和保留期限。", "Choose which folders Orbit scans for tasks and mentions, and where archived notes are stored and retained."), {
+        words("指定 Orbit 扫描任务和提及的文件夹，并设置归档文件夹与保留期限。", "Choose which folders Orbit scans for tasks and mentions, where to archive notes and how long to keep them."), {
           "scope": "team"
         }),
       advanced("into-notes", { zh: "写入笔记的属性", en: "Note properties" },
-        words("控制 Orbit 自动写入笔记属性的信息；停用后不影响其他功能。", "Control which properties Orbit writes into notes; disabling them leaves all other features working."), {
+        words("选择 Orbit 自动写入笔记的属性。", "Choose which properties Orbit writes to notes automatically."), {
           "scope": "team"
         })
     ],
     "advanced": [
-      topic(["split.hidden-", "split.show-"], "不显示哪些文件", "which files stay hidden"),
+      topic(["split.hidden-", "split.show-"], "隐藏的文件", "hidden files"),
       topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
       topic(["split.member-folders"], "成员文件夹", "member folders"),
-      topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
-      archiveList,
-      topic(["property.", "document.write-page-id"], "写进笔记的内容", "what is written into notes"),
-      topic(["search."], "最近的搜索和索引", "recent searches and the index")
+      foldersToScan,
+      ...archiveTopics,
+      topic(["property.", "document.write-page-id"], "自动写入笔记的属性", "properties written to notes automatically"),
+      topic(["search."], "搜索记录与索引", "search history and indexing")
     ],
     "lead": words("配置文件列表的分栏与隐藏规则、扫描与归档文件夹，以及写入笔记的属性。更改列表或显示规则不会移动或删除实际文件。", "Configure file list panes and visibility rules, scanned and archive folders, and properties written into notes. Changing list or visibility rules never moves or deletes files.")
   },
@@ -180,7 +181,7 @@ export const PAGES: readonly Page[] = [
         "level": "main"
       },
       advanced("comments", { zh: "评论", en: "Comments" },
-        words("调整页边评论的自动收起方式、宽度及已解决讨论的显示。", "Adjust how margin comments collapse, how wide the margin is, and whether resolved threads appear."), {
+        words("设置页边评论栏的宽度与已解决讨论的显示方式。", "Set the width of the comment margin and the visibility of resolved discussions."), {
           "module": "comment",
           "scope": "device"
         }),
@@ -200,11 +201,11 @@ export const PAGES: readonly Page[] = [
         "name": { zh: "文献引用", en: "Citations" }
       },
       advanced("card-look", { zh: "链接卡片外观", en: "Link card appearance" },
-        words("设置链接卡片的显示视图、尺寸与配色。", "Set where link cards appear, their size and color scheme."), {
+        words("设置链接卡片的显示位置、尺寸与配色。", "Set the position, size and color scheme of link cards."), {
           "as": "lines",
           "module": "card"
         }),
-      advanced("card-x", { zh: "X 帖子卡片显示的内容", en: "What cards of X posts show" },
+      advanced("card-x", { zh: "X 帖子卡片的内容", en: "Content of X post cards" },
         words("选择是否显示视频、引用和互动数据。", "Choose whether to show videos, quotes and engagement counts."), {
           "as": "checks",
           "module": "card"
@@ -226,19 +227,19 @@ export const PAGES: readonly Page[] = [
         "name": { zh: "模板", en: "Templates" }
       },
       advanced("export", { zh: "导出", en: "Export" },
-        words("为导出为 PDF 添加自定义 CSS，不影响编辑器内的显示。", "Add custom CSS applied only when exporting to PDF, leaving the editor unchanged."), {
+        words("为 PDF 导出设置自定义 CSS。样式仅用于导出的文件，不影响编辑器中的显示。", "Set custom CSS for PDF export. These styles apply only to exported files, not to the editor."), {
           "module": "export",
           "scope": "person"
         })
     ],
     "advanced": [
       comments,
-      topic(["review.free-properties"], "哪些属性不影响审阅", "properties that can change after approval"),
+      topic(["review.free-properties"], "豁免重审的笔记属性", "note properties exempt from repeat review"),
       topic(["card."], "链接卡片外观", "link card appearance"),
       topic(["cite."], "文献引用", "citations"),
       diagrams,
       topic(["template.for-folders"], "文件夹的默认模板", "default templates for folders"),
-      topic(["export."], "PDF 的 CSS", "CSS for PDFs")
+      topic(["export."], "PDF 导出样式", "PDF export styles")
     ],
     "lead": words("配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。", "Configure margin comments, link card appearance and caching, diagram styling and scaling, and PDF export options. Display settings never alter note content.")
   },
@@ -247,7 +248,7 @@ export const PAGES: readonly Page[] = [
     "icon": "bell",
     "name": { zh: "通知", en: "Notifications" },
     "what": [
-      topic(["notify.", "calendar.", "forge.pull-news"], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
+      topic(["notify.", "calendar.", "forge.pull-news"], "通知的事项与方式", "notification events and delivery methods")
     ],
     "tells": "notify.system-banners",
     "module": "notify",
@@ -262,16 +263,16 @@ export const PAGES: readonly Page[] = [
         "level": "main",
         "as": "checks",
         "name": { zh: "通知事件", en: "Notification events" },
-        "says": words("选择需要发送通知的事件类型；启用后会在收件箱和系统横幅中提醒。", "Choose which events trigger notifications in your Inbox and system banners."),
+        "says": words("选择需要通知的事件类型。是否弹出系统横幅取决于这台设备的横幅设置。", "Choose which events trigger notifications. System banners follow this device’s banner settings."),
         "scope": "person"
       },
       advanced("tuning", { zh: "合并与提醒", en: "Grouping and reminders" },
-        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒铃铛。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder bell in the status bar."), {
+        words("设置同类通知的合并间隔与免打扰时段。", "Set the grouping interval for similar notifications and choose quiet hours."), {
           "scope": "person"
         })
     ],
     "advanced": [
-      topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours")
+      topic(["notify.group-minutes", "notify.quiet-hours"], "同类通知的合并间隔与免打扰时段", "notification grouping and quiet hours")
     ],
     "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型与通知合并间隔。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, and how repeated notifications are grouped. Changing these settings never deletes Inbox items.")
   },
@@ -281,10 +282,10 @@ export const PAGES: readonly Page[] = [
     "icon": "wrench",
     "name": { zh: "维护", en: "Maintenance" },
     "what": [
-      topic(["property.maintenance"], "整理笔记属性", "tidying note properties"),
+      topic(["property.maintenance"], "笔记属性整理", "note property maintenance"),
       topic(["system.", "store.", "guard.kept-files"], "Orbit 版本、记录、存储、本机文件副本与诊断", "Orbit's version, records, storage, local file copies and diagnostics"),
-      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : []),
-      topic(["forge.maintenance"], "GitHub 本机副本", "GitHub device copies")
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "使用数据共享", "usage data sharing")] : []),
+      topic(["forge.maintenance"], "GitHub 本机副本", "local GitHub copies")
     ],
     "parts": [
       "system.state",

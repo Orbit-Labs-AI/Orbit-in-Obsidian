@@ -20,6 +20,8 @@ In [statistics](numbers.md), choose **Everyone** or **Me** under **Whose figures
 
 Under the advanced work settings in **General**, **Include my writing in team stats** is on by default. It shares daily word counts without paths, titles, text or exact times. Turning it off withdraws existing and pending counts from the team total. You keep your own counts. Turning it back on counts only new writing. It doesn’t hide shared notes or activity.
 
+If you started the team, tasks you created or finished beforehand still count under your name on other devices when Orbit can confirm you did the work.
+
 A question raised, a decision made and a vote cast count separately. A changed vote counts once on the latest date. A withdrawn vote no longer counts.
 
 If a maintainer enables **Statistics by member**, select a name under **Whose figures** or in the **Member activity** chart. To add the chart, open **All numbers**, then **Customize**. Clear the selected name to return to the team total.

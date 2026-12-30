@@ -113,6 +113,51 @@ test("a recent page and an old record seek only their own files among 100,000 ac
   await d.close();
 });
 
+test("record history bounds each read and covers late, overwritten changes without reading unrelated files", { tags: ["store.parsed-index"] }, async t => {
+  const writer = await open(1), reader = await open(2);
+  t.after(async () => { await Promise.all([writer.close(), reader.close()]); });
+  const { out: { id }, act } = await writer.create("First");
+  const other = await writer.create("Unrelated");
+  const edited = await writer.store.commit({ via: "window", op: "tasks.change", by: writer.me.by, do: [
+    writer.store.table(tasks).change(id, { title: "Late" }),
+    writer.store.table(tasks).change(other.out.id, { title: "Not requested" }),
+  ] });
+  const late = writer.file(edited.act);
+  const expected = new Map([[act!, "First"], [edited.act, "Late"]]);
+  for (let i = 0; i < 103; i++) {
+    const title = "Revision " + i;
+    expected.set((await writer.edit(id, { title })).act!, title);
+  }
+  await reader.receive(writer.files().reverse().filter(([path]) => path !== late[0]));
+  const read = async () => {
+    const pages = [];
+    for await (const page of reader.me.recordHistory(tasks, id)) pages.push(page);
+    return pages;
+  };
+  assert.equal((await read()).at(-1)?.coverage, "incomplete");
+  await reader.receive([late]);
+  reader.disk.reset();
+  const pages = await read();
+  assert.deepEqual(pages.map(page => page.coverage), ["more", "complete"]);
+  assert.ok(pages.every(page => page.changes.length <= 100));
+  const changes = pages.flatMap(page => page.changes);
+  assert.equal(changes.length, expected.size);
+  assert.ok(changes.every(({ change }) => change.in === tasks.id && change.id === id));
+  assert.deepEqual(new Map(changes.map(({ stamp, change }) => [stamp.act, change.set.title])), expected);
+  assert.equal(reader.disk.counts.read, expected.size, "read each matching file once and skip the other task");
+
+  reader.disk.reset();
+  const interrupted = [];
+  for await (const page of reader.me.recordHistory(tasks, id)) {
+    interrupted.push(page.coverage);
+    if (interrupted.length !== 1) continue;
+    assert.equal(reader.disk.counts.read, 100, "no read ahead into the next batch");
+    const concurrent = await writer.edit(id, { title: "Arrived during the read" });
+    await reader.receive([writer.file(concurrent.act!)]);
+  }
+  assert.deepEqual(interrupted, ["more", "incomplete"]);
+});
+
 test("a gap between two known acts is reported even before an item is opened", async () => {
   const { files } = await dataset(3, 1);
   const reader = await open(3, {}, false);
