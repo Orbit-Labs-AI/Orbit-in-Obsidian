@@ -10,7 +10,7 @@ import { MOBILE_PAPER_CHOICES } from "./options.ts";
 import { fontChoices } from "./pdf/fonts.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
-import { notMade, sentToPdf, wasSaved, type Format } from "./session.ts";
+import { notMade, pdfOmissionToast, sentToPdf, wasSaved, type Format } from "./session.ts";
 
 export interface MarkdownRuntime {
   readonly bundle: MakeBundle;
@@ -99,6 +99,8 @@ export class ExportModule {
       await pdf.rememberSettings(null, desktop.dirnamePath(target));
       if (pdf.unloaded) return;
       this.say(wasSaved(target));
+      const notice = pdfOmissionToast(job.omissions ?? []);
+      if (notice) this.say(notice, "warn");
       if (settings.openAfterExport) desktop.openPath(target);
     } catch (error) {
       if (pdf.unloaded) return;

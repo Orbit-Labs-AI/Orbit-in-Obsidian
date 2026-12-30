@@ -7,11 +7,13 @@ import { exportFolderPath } from "./markdown/look.ts";
 import type { MarkdownChoices } from "./markdown/parts.ts";
 import type { ExportModule } from "./module.ts";
 import { MOBILE_PAPER_CHOICES, Options } from "./options.ts";
+import type { ExportOmission } from "./note/omissions.ts";
 import type { PrintDocument } from "./pdf/engine.ts";
 import { inWords } from "./pdf/i18n.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
 import { settingsKey } from "./pdf/settings.ts";
+import { mergeOmissions } from "./prepare-word.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
@@ -33,11 +35,27 @@ const words = {
   notExported: ["没有导出{notes}：{why}", "Not exported: {notes}. {why}"],
   notMade: ["无法生成文件：{why}", "Could not create the file: {why}"],
   lookAt: ["请留意 Word 文件中的以下内容：{list}", "Check these items in the Word file: {list}"],
+  pdfChanges: ["这份 PDF 有 {count} 处不同：{list}", "{things} in this PDF: {list}"],
+  pdfLookAt: ["请留意这份 PDF 中的以下内容：{list}", "Check these items in this PDF: {list}"],
 } satisfies Record<string, Words>;
 const holds = (ranges: readonly (readonly [number, number])[]) => (page: number) => !ranges.length || ranges.some(([from, to]) => page >= from && page <= to);
 const filesOf = (count: number) => counted(count, "个文件", "file", "files");
 const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "") || path;
 const listed = (all: readonly Words[]): Words => [all.map(([zh]) => zh).join("；"), all.map(([, en]) => en).join("; ")];
+const omissionList = (omissions: readonly ExportOmission[]): Words => listed(omissions.map(({ message: { zh, en } }) => [zh, en] as Words));
+
+export function pdfOmissionsText(omissions: readonly ExportOmission[]): Words | null {
+  if (!omissions.length) return null;
+  return fill(words.pdfChanges, {
+    count: omissions.length,
+    things: counted(omissions.length, "处不同", "difference", "differences"),
+    list: omissionList(omissions),
+  });
+}
+
+export function pdfOmissionToast(omissions: readonly ExportOmission[]): Words | null {
+  return omissions.length ? fill(words.pdfLookAt, { list: omissionList(omissions) }) : null;
+}
 
 /** One export, from the open window to the written file. It holds no element but the place of the preview. */
 export class ExportSession {
@@ -55,6 +73,7 @@ export class ExportSession {
   asksRange = false;
   #onFocus: ((selector: string) => void) | null = null;
   readonly look = state<Look | null>(null);
+  readonly pdfOmissions = state<readonly ExportOmission[]>([]);
   readonly mdReader: State<string>;
   readonly mdAs: State<string>;
   readonly mdProperties = state<readonly string[]>([]);
@@ -313,6 +332,7 @@ export class ExportSession {
         }
         const { print } = this.#job;
         await print.apply(now);
+        this.pdfOmissions.value = print.omissions ?? [];
         if (this.isMobilePdf) {
           const native = await print.prepareNativeRequest(now);
           const { geometry } = print.preparedPage();
@@ -336,7 +356,7 @@ export class ExportSession {
     }
   }
 
-  #drop() { this.#job?.print.destroy(); this.#job = null; }
+  #drop() { this.#job?.print.destroy(); this.#job = null; this.pdfOmissions.value = []; }
 
   async #saveWord() {
     const { signal } = this.#life, { multiMode, openAfterExport } = this.options.now.peek();
@@ -359,8 +379,10 @@ export class ExportSession {
     if (!folder) return false;
     if (this.files.some(file => this.#module.adapter.privateNote?.(file.path))) await desktop.checkPrivatePlace?.(folder, "folder");
     await pdf.rememberSettings(now, folder);
-    const { count, failed } = await pdf.exportSeparately(this.files, now, folder, { stopped: () => this.#life.ended, onProgress: (at, all) => { this.#count(at, all); } });
+    const { count, failed, omissions } = await pdf.exportSeparately(this.files, now, folder, { stopped: () => this.#life.ended, onProgress: (at, all) => { this.#count(at, all); } });
     if (count) this.#told(count, folder);
+    const notice = pdfOmissionToast(count ? mergeOmissions([omissions]) : []);
+    if (notice) this.#module.say(notice, "warn");
     if (!failed.length) { if (now.openAfterExport && count && !this.#life.ended) desktop.openPath(folder); return true; }
     if (!count) throw failed[0]!.error;
     this.#module.say(fill(words.notExported, { notes: listed(failed.map(({ file }) => asWritten(file.basename))), why: inWords(failed[0]!.error) }), "warn");
@@ -408,6 +430,8 @@ export class ExportSession {
     printed.check?.();
     await desktop.writeFile(path, bytes);
     this.#told(1, path);
+    const notice = pdfOmissionToast(print.omissions ?? []);
+    if (notice) this.#module.say(notice, "warn");
     if (now.openAfterExport) desktop.openPath(path);
     return true;
   }
