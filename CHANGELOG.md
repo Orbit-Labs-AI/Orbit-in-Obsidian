@@ -13,6 +13,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Changed
+
+- Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+
 ### Fixed
 
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
