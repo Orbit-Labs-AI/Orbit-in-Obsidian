@@ -159,10 +159,10 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
 
       assert.equal(actionRow.querySelectorAll(".orbit-button").length, 0, "no purple Button controls in the thread action row");
       const visible = [...actionRow.querySelectorAll<HTMLElement>("button")].filter(one => one.dataset.words !== "folded");
-      assert.deepEqual(visible.map(one => one.textContent?.trim()), ["Resolve", "More actions"]);
+      assert.deepEqual(visible.map(one => one.textContent?.trim()), ["Resolve", "More"]);
       assert.equal(view.root.querySelectorAll('[data-tone="main"]').length, 1, "only Answer/Reply carries the main accent tone");
 
-      const more = visible.find(el => el.textContent?.trim() === "More actions")!;
+      const more = visible.find(el => el.textContent?.trim() === "More")!;
       more.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
       await settle(world, dom);
       const menuItems = [...dom.win.document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];

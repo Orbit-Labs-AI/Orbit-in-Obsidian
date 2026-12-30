@@ -680,7 +680,7 @@ describe("reference generator and stale/name checks", () => {
     const split = declared(splitModule as DeclaredContract);
     assert.equal(split.ops.length, 37);
     assert.equal(split.cmds.length, 13);
-    assert.equal(split.sets.length, 11);
+    assert.equal(split.sets.length, 12);
     const layout = declared(layoutModule as DeclaredContract);
     assert.ok(layout.cmds.includes("layout.open-offers"));
     const decision = declared(decisionModule as DeclaredContract);

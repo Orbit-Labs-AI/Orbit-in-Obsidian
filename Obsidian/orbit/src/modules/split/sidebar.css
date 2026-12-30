@@ -11,11 +11,11 @@
     --orbit-share: 1;
     flex: var(--orbit-share) 1 0 !important;
     min-height: 48px;
-    padding-block: 0;
+    padding-block: 0 !important;
   }
 
   .orbit-split > [data-orbit-pane] > .nav-files-container {
-    padding-block: 0;
+    padding-block: 0 !important;
   }
 
   .orbit-split > :is([data-folded], [hidden]) {

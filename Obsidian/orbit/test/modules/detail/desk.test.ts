@@ -837,7 +837,7 @@ test("Undo that takes back only a part says so, from the message and from the ke
   }
 });
 
-test("the word for the state offers only states; Delete stands in All actions alone, apart from the rest", async () => {
+test("the word for the state offers only states; Delete stands in More alone, apart from the rest", async () => {
   const one = await alone(), [key] = await one.make({ title: "One" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page), of = (lines: readonly { readonly id: string; readonly section?: string }[]) => lines.filter(line => line.id === "detail.delete").map(line => line.section);
   deepStrictEqual([of(view.states() as never), of(view.rare() as never)], [[], ["danger"]]);
   ok(view.states().length > 2);

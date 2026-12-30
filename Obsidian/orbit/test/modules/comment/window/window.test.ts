@@ -206,7 +206,7 @@ test("returned thread shows quiet KeptAfterDelete line with Delete press, deleti
       await settle(world, dom);
       forceChanged = false;
 
-      await win2.clickButton("More actions", win2.root.querySelector(".orbit-action-row")!);
+      await win2.clickButton("More", win2.root.querySelector(".orbit-action-row")!);
       await win2.clickButton("Delete thread");
       assert.equal(dom.win.document.querySelector('[role="alertdialog"]'), null, "deleting a whole thread asks no confirmation");
       assert.match(dom.win.document.body.textContent!, /Undo/);
@@ -308,7 +308,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     const standalone = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      await standalone.clickButton("More actions", standalone.root.querySelector(".orbit-thread-foot-extra")!);
+      await standalone.clickButton("More", standalone.root.querySelector(".orbit-thread-foot-extra")!);
       await standalone.clickButton("All threads", dom.win.document);
       await settle(world, dom);
       assert.equal(standalone.root.querySelector(".orbit-thread-foot-extra"), null, "All threads in the foot menu returns to the list");
@@ -320,7 +320,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     try {
       (dom.host.language as ReturnType<typeof state<string>>).value = "zh";
       await settle(world, dom);
-      await standaloneZh.clickButton("更多操作", standaloneZh.root.querySelector(".orbit-thread-foot-extra")!);
+      await standaloneZh.clickButton("更多", standaloneZh.root.querySelector(".orbit-thread-foot-extra")!);
       assert.ok([...dom.win.document.querySelectorAll('[role="menuitem"]')].some(b => b.textContent?.trim() === "全部讨论"), "Back named 全部讨论 in the foot menu in Chinese");
       await standaloneZh.clickButton("全部讨论", dom.win.document);
       (dom.host.language as ReturnType<typeof state<string>>).value = "en";
@@ -332,7 +332,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     const embedded = mountWindow(world, dom, device, { on: item, thread: tLive.thread, embedded: true });
     try {
       await settle(world, dom);
-      await embedded.clickButton("More actions", embedded.root.querySelector(".orbit-thread-foot-extra")!);
+      await embedded.clickButton("More", embedded.root.querySelector(".orbit-thread-foot-extra")!);
       assert.ok([...dom.win.document.querySelectorAll('[role="menuitem"]')].some(b => b.textContent?.trim() === "All threads"));
       await embedded.clickButton("All threads", dom.win.document);
     } finally {
@@ -345,7 +345,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     const deletedLive = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      await deletedLive.clickButton("More actions", deletedLive.root.querySelector(".orbit-thread-foot-extra")!);
+      await deletedLive.clickButton("More", deletedLive.root.querySelector(".orbit-thread-foot-extra")!);
       const menuLabels = [...dom.win.document.querySelectorAll('[role="menuitem"]')].map(b => b.textContent?.trim() || b.getAttribute("aria-label"));
       assert.ok(menuLabels.includes("All threads"), "the way to all threads says the same for a task as for a note");
       const labels = [...deletedLive.root.querySelectorAll("button")].map(b => b.textContent?.trim() || b.getAttribute("aria-label")), allLabels = [...labels, ...menuLabels];
@@ -402,7 +402,7 @@ test("the back sign stands in the foot menu instead of beside the facts, and lon
       const headTools = win.root.querySelector(".orbit-thread-head-tools")!;
       assert.ok(headTools, "thread head tools exist");
       assert.equal([...headTools.querySelectorAll("button")].some(b => /All threads|全部讨论/.test(b.textContent ?? "")), false, "no back sign beside 2 条评论 · 关于整篇笔记");
-      await win.clickButton("More actions", win.root.querySelector(".orbit-thread-foot-extra")!);
+      await win.clickButton("More", win.root.querySelector(".orbit-thread-foot-extra")!);
       await win.clickButton("All threads", dom.win.document);
       await settle(world, dom);
       assert.equal(win.root.querySelector(".orbit-thread-foot-extra"), null, "choosing All threads in the foot menu leaves the thread view");

@@ -90,7 +90,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(a!, [a!, b!]);
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" twice");
-    await press("All actions"); await press("Next");
+    await press("More"); await press("Next");
     await until((shown: string) => JSON.stringify((0, eval)(`(${shown})`)()) === '["Second","Of the second"]', String(shown));
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type("!");
@@ -143,7 +143,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Undo");
     await are("todo");
     await screen.run((key: TaskKey) => detail.hide(key), secret!);
-    await press("All actions");
+    await press("More");
     await press("Delete");
     await until((key: TaskKey) => detail.get(key) === undefined, report!);
     strictEqual(await screen.run(() => document.querySelector("[role=alertdialog]")), null);
@@ -281,7 +281,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     });
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" half");
-    for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("All actions"); await press("Next"); }, () => press("Close")]) {
+    for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("More"); await press("Next"); }, () => press("Close")]) {
       await leave();
       await until(asked);
       await press("Cancel");
@@ -313,7 +313,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       const inlineSubtaskAdd = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure-body .orbit-action-row")].some(r => ((r.textContent ?? "") + (r.innerText ?? "")).includes("Add a subtask"));
       return { rows, lastTabRight, addLeft: addAtEnd?.getBoundingClientRect().left ?? 0, addRight: addAtEnd?.getBoundingClientRect().right ?? 0, factTops, inlineSubtaskAdd };
     });
-    deepStrictEqual(layout.rows, ["Done", "All actions"].map(words => ({ words, big: true })), "no 添加子任务 ActionRow line stands apart from the tabs");
+    deepStrictEqual(layout.rows, ["Done", "More"].map(words => ({ words, big: true })), "no 添加子任务 ActionRow line stands apart from the tabs");
     ok(layout.addLeft >= layout.lastTabRight - 1 && layout.addRight > 0, "the + for a subtask stands at the end of the line of tabs: " + JSON.stringify(layout));
     ok(layout.factTops <= 2, "the facts keep to two lines at most, got " + layout.factTops);
     strictEqual(layout.inlineSubtaskAdd, false, "no inline subtask add row in the open tab body");

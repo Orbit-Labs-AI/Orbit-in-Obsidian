@@ -139,7 +139,8 @@ for (const zh of [false, true]) {
       return new Date(row.at).toTimeString().slice(0, 8);
     });
     await hand.until("the log uses local time", dialogSays, local);
-    await hand.reach("search", () => document.querySelector(".orbit-dialog input"));
+    await hand.reach("search", () => document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-page-seek button"));
+    await hand.until("the magnifier opened the search", () => document.querySelector(".orbit-dialog .orbit-page-field input"));
     await hand.type("not-a-match");
     await hand.until("empty search", dialogSays, zh ? "没有匹配的记录" : "No matching entries");
     await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")!.select());
@@ -154,6 +155,8 @@ for (const zh of [false, true]) {
     await hand.picture(lang + "-filtered");
     await hand.key("Escape", "Escape", 27);
     await hand.until("Escape clears the search", () => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value === "");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("Escape folds the search to its magnifier", () => !document.querySelector(".orbit-dialog .orbit-page-field") && Boolean(document.querySelector(".orbit-dialog .orbit-page-seek button")));
     await hand.key("Escape", "Escape", 27);
     await hand.until("the log has closed", () => !document.querySelector(".orbit-dialog"));
     if (zh) {

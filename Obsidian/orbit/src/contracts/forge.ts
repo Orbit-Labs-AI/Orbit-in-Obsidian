@@ -154,7 +154,7 @@ export const forgeModule = contract({
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     command(openConnect, { icon: "github" }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
-    way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
+    way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload", menuGroup: 1, menuOrder: 40 }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
     { ...touching(publishNote, ({ path }) => [{ does: "edit", path }]), id: "forge.publish-scope" },
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),

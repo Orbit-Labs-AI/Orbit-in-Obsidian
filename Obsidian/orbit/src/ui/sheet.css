@@ -58,6 +58,10 @@
     padding: 0 20px;
   }
 
+  [data-stands="sheet"] :is(.orbit-picker-slip, .orbit-date-field-slip) {
+    inline-size: auto;
+  }
+
   [data-stands="sheet"] > :is(.orbit-popover, .orbit-menu) {
     max-inline-size: none;
   }

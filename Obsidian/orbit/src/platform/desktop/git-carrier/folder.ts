@@ -23,6 +23,8 @@ const absent = (error: unknown) => { if ((error as NodeJS.ErrnoException).code =
 const stat = (file: string) => lstat(file, { bigint: true }).catch(absent);
 const stamp = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
 const inode = (s: BigIntStats) => s.dev + ":" + s.ino;
+const MAX_EXCLUDE_BYTES = 1_048_576;
+const contentHash = (bytes: Uint8Array) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const clone = (from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
 export function fileIssue(error: unknown): HeldWhy {
   const code = (error as NodeJS.ErrnoException).code;
@@ -51,9 +53,13 @@ export class Folder {
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
+  readonly #exclude: string;
   readonly #rules: string[];
   readonly #marks = new Map<string, string>();
   readonly #blobs = new Map<string, string>();
+  #excludeToken: string | null | undefined;
+  #excludeRevision = 0;
+  #ownPolicy: { readonly from: string; readonly to: string } | undefined;
   policy = "";
   readonly #frozen = new Map<string, Buffer>();
   #staged = false;
@@ -64,7 +70,8 @@ export class Folder {
     this.#format = format;
     this.#landing = join(gitDir, ".orbit-landing");
     const git = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git");
-    this.#rules = [join(common, "info/exclude"), join(common, "info/attributes"), join(git, "attributes"),
+    this.#exclude = join(common, "info/exclude");
+    this.#rules = [this.#exclude, join(common, "info/attributes"), join(git, "attributes"),
       excludes ? resolve(root, excludes.replace(/^~(?=[/\\])/, homedir())) : join(git, "ignore")];
   }
 
@@ -254,6 +261,7 @@ export class Folder {
 
   async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""], rules = [...this.#rules];
+    const excludeRevision = this.#excludeRevision;
     this.blocked.clear();
     this.copies.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
@@ -272,21 +280,108 @@ export class Folder {
         else found.add(path);
       }
     }
-    const marks: string[] = [];
-    this.#marks.clear();
-    this.#blobs.clear();
+    const nextMarks = new Map<string, string>(), nextBlobs = new Map<string, string>();
     for (const file of rules) {
-      const status = await stat(file);
-      if (!status) continue;
-      this.#marks.set(file, stamp(status));
-      marks.push(file, stamp(status));
-      if (file.endsWith(".gitignore") && status.isFile() && status.size < 1_048_576) {
+      const { mark, status } = await this.#ruleMark(file);
+      if (!mark) continue;
+      nextMarks.set(file, mark);
+      if (status && file.endsWith(".gitignore") && status.isFile() && status.size < 1_048_576) {
         const bytes = await readFile(file).catch(error => { fileIssue(error); return null; });
-        if (bytes) this.#blobs.set(file, blobId(this.#format, bytes));
+        if (bytes) nextBlobs.set(file, blobId(this.#format, bytes));
       }
     }
+    if (this.#excludeRevision !== excludeRevision) {
+      let seen: number;
+      do {
+        seen = this.#excludeRevision;
+        const mark = await this.#excludeDigest();
+        if (mark === null) nextMarks.delete(this.#exclude); else nextMarks.set(this.#exclude, mark);
+      } while (seen !== this.#excludeRevision);
+    }
+    const marks: string[] = [];
+    for (const file of rules) {
+      const mark = nextMarks.get(file);
+      if (mark !== undefined) marks.push(file, mark);
+    }
+    this.#marks.clear();
+    for (const [file, mark] of nextMarks) this.#marks.set(file, mark);
+    this.#blobs.clear();
+    for (const [file, oid] of nextBlobs) this.#blobs.set(file, oid);
+    this.#excludeToken = nextMarks.get(this.#exclude) ?? null;
     this.policy = JSON.stringify(marks);
     return found;
+  }
+
+  async #excludeDigest(): Promise<string | null> {
+    const status = await stat(this.#exclude);
+    if (!status) return null;
+    if (!status.isFile() || status.nlink !== 1n || status.size > BigInt(MAX_EXCLUDE_BYTES)) return "stat:" + stamp(status);
+    try {
+      const handle = await open(this.#exclude, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const opened = await handle.stat({ bigint: true });
+        if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== status.dev || opened.ino !== status.ino || opened.size > BigInt(MAX_EXCLUDE_BYTES)) {
+          return "stat:" + stamp(status);
+        }
+        return contentHash(await handle.readFile());
+      } finally { await handle.close(); }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      return "stat:" + stamp(status);
+    }
+  }
+
+  async #ruleMark(file: string): Promise<{ readonly mark: string | null; readonly status?: BigIntStats }> {
+    if (file === this.#exclude) return { mark: await this.#excludeDigest() };
+    const status = await stat(file);
+    return status ? { mark: stamp(status), status } : { mark: null };
+  }
+
+  async initExclude(): Promise<void> {
+    this.#excludeToken = await this.#excludeDigest();
+  }
+
+  async excludeMatches(expected: Buffer): Promise<boolean> {
+    const mark = contentHash(expected);
+    return this.#excludeToken === mark && await this.#excludeDigest() === mark;
+  }
+
+  async acceptOwnExclude(before: Buffer | null, after: Buffer): Promise<boolean> {
+    const beforeMark = before === null ? null : contentHash(before);
+    const afterMark = contentHash(after);
+    if (this.#excludeToken === undefined || this.#excludeToken !== beforeMark) return false;
+    if (await this.#excludeDigest() !== afterMark) return false;
+    if (this.#excludeToken !== beforeMark) return false;
+    this.#excludeToken = afterMark;
+    this.#excludeRevision++;
+    this.#marks.set(this.#exclude, afterMark);
+    if (this.policy) {
+      const previous = this.policy;
+      const marks = JSON.parse(previous) as string[];
+      let updated = false;
+      for (let i = 0; i < marks.length; i += 2) {
+        if (marks[i] === this.#exclude) {
+          marks[i + 1] = afterMark;
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) marks.unshift(this.#exclude, afterMark);
+      this.policy = JSON.stringify(marks);
+      this.#ownPolicy = { from: previous, to: this.policy };
+    }
+    return true;
+  }
+
+  policyChanged(before: string): boolean {
+    const transition = this.#ownPolicy;
+    this.#ownPolicy = undefined;
+    if (before === this.policy) return false;
+    return !(transition && before === transition.from && this.policy === transition.to);
+  }
+
+  clearOwnPolicy(): void {
+    this.#ownPolicy = undefined;
   }
 
   matches(rules: ReadonlyMap<string, string>) {
@@ -306,15 +401,16 @@ export class Folder {
   async rememberRules(paths: string[]) {
     this.#marks.clear();
     for (const path of this.#ruleFiles(paths)) {
-      const info = await stat(path);
-      if (info) this.#marks.set(path, stamp(info));
+      const { mark } = await this.#ruleMark(path);
+      if (path === this.#exclude) this.#excludeToken = mark;
+      if (mark) this.#marks.set(path, mark);
     }
   }
 
   async unchangedRules(paths: string[]) {
     for (const path of this.#ruleFiles(paths)) {
-      const now = await stat(path);
-      if ((now && stamp(now)) !== (this.#marks.get(path) ?? null)) return false;
+      const { mark } = await this.#ruleMark(path);
+      if (mark !== (this.#marks.get(path) ?? null)) return false;
     }
     return true;
   }

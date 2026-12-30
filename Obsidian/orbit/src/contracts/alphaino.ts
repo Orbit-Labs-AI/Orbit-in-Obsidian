@@ -356,7 +356,7 @@ export const alphainoModule = contract({
   },
   settings: [answerLength, enterSends, instructions],
   gives: [
-    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent" }),
+    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent", direct: true, menuOrder: 30 }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent", direct: true, menuOrder: 30 }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
     chatView, driverGift,
     give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
