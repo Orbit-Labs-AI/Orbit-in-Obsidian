@@ -1,10 +1,10 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
-import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, spending, status } from "../../../src/contracts/model.ts";
+import { accountsPart, checkServer, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, spending, status } from "../../../src/contracts/model.ts";
 import { modelDoor, type ModelDoor } from "../../../src/contracts/door.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
-import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
+import { dialogs, offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
 import { linesOf, localRemoveName, searchAction } from "../../../src/modules/model/page.ts";
@@ -13,6 +13,8 @@ import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { openOwn } from "./own.ts";
 import { neon } from "./pi.ts";
 
 test("the monthly usage row, button and dialog carry one name in both languages", { tags: ["model.usage"] }, () => {
@@ -67,7 +69,7 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
     lines: () => lines,
     says: () => { const now = next(); return now ? `${now.name.en}. ${now.says!.en}` : null; },
     names: () => ways().map(({ name }) => name?.en),
-    settings: () => lines.filter(one => one.kind === "row" && !["model.connect", "model.vectors", "model.ranking"].includes(one.id)).map(({ id }) => id),
+    settings: () => lines.filter(one => one.kind === "row" && !["model.connect", "model.add-server", "model.vectors", "model.ranking"].includes(one.id)).map(({ id }) => id),
     blocked: async () => (await world.finish(orbit.me.call(status, {}))).out.blocked,
     payers: async () => (await world.finish(orbit.me.call(listAccounts, {}))).out.accounts,
     rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
@@ -83,12 +85,129 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
   };
 }
 
+test("a desktop server survives reopening, edits and failed saves, and only Check asks for models", { tags: ["model.own-server", "auth.ways"] }, async t => {
+  const it = await openOwn(t), orbit = it.here.orbit, dom = domHost(), end = new AbortController();
+  t.after(() => { end.abort(); dom.dispose(); });
+  const page = async () => {
+    const life = new AbortController(), stay = orbit.stay(orbit.me, AbortSignal.any([end.signal, life.signal]));
+    let lines: readonly Line[] = [];
+    stay.items(settingsParts, items => { void items.find(one => one.id === accountsPart.id)!.load().then(draw => draw(stay, next => { lines = next; })); });
+    await it.settle();
+    return {
+      close: () => life.abort(),
+      row: () => lines.find((one): one is Extract<Line, { kind: "item" }> => one.kind === "item" && one.id.startsWith("server:")),
+      add: () => {
+        const line = lines.find(one => one.id === "model.add-server");
+        ok(line?.kind === "row" && line.control && "act" in line.control, "Add a model server without a hosted account");
+        return line.control.act;
+      },
+      first: () => lines.find(one => one.kind === "state")?.act,
+    };
+  };
+  const dialog = async (act: Press | undefined) => {
+    ok(act && "opens" in act);
+    const closed = new AbortController(), signal = AbortSignal.any([closed.signal, end.signal]), stay = orbit.stay(orbit.me, signal);
+    const el = dom.win.document.createElement("div");
+    dom.win.document.body.append(el);
+    const screen = { el, signal, host: dom.host, input: act.input, title() {}, close: () => { closed.abort(); el.remove(); }, pressed: () => orbit.press() };
+    stay.items(dialogs, items => { void items.find(one => one.id === act.opens.id)!.load().then(draw => draw(screen, stay)); });
+    await it.settle();
+    const input = (type: string) => el.querySelector<HTMLInputElement>(`input[type="${type}"]`)!;
+    return {
+      el, signal, input, close: screen.close,
+      type(type: string, value: string) {
+        const field = input(type);
+        field.value = value;
+        field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+        field.blur();
+      },
+      async click(label: string) {
+        const button = [...el.querySelectorAll("button")].find(one => one.textContent?.trim() === label);
+        ok(button, `Missing ${label}`);
+        button.click();
+        await it.settle();
+      },
+    };
+  };
+  let settings = await page();
+  const create = await dialog(settings.add());
+  create.type("text", "Desk");
+  create.type("url", "http://models.example.org");
+  await create.click("Save");
+  match(create.el.textContent!, /must begin with https/);
+  strictEqual(create.input("text").value, "Desk");
+  strictEqual(create.input("url").value, "http://models.example.org");
+  strictEqual(settings.row()?.id, undefined);
+  create.type("url", it.server.origin);
+  await create.click("Save");
+  ok(create.signal.aborted);
+  settings.close();
+  settings = await page();
+  const row = settings.row();
+  ok(row?.kind === "item");
+  deepStrictEqual(row.acts?.map(act => act.name?.en), ["Check", "Edit", "Remove"]);
+  const [check, edit, remove] = row.acts!;
+  const cancel = await dialog(edit);
+  strictEqual(cancel.input("text").value, "Desk");
+  strictEqual(cancel.input("url").value, it.server.origin + "/v1");
+  cancel.type("text", "Discard");
+  await cancel.click("Cancel");
+  strictEqual(settings.row()?.name.en, "Desk");
+  const stale = await dialog(edit);
+  stale.type("text", "My unsaved draft");
+  const change = await dialog(edit);
+  change.type("text", "Google");
+  change.type("url", "https://models.example.org");
+  change.el.querySelector<HTMLElement>('[role="switch"]')!.click();
+  await change.click("Save");
+  await stale.click("Save");
+  strictEqual(stale.input("text").value, "My unsaved draft");
+  ok(stale.el.querySelector(".orbit-alert-bar")?.textContent);
+  strictEqual(settings.row()?.name.en, "Google");
+  await stale.click("Cancel");
+  const connect = await dialog(settings.first());
+  const choices = [...connect.el.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const own = choices.find(one => one.textContent?.includes("https://models.example.org/v1"));
+  ok(own?.textContent?.includes("Google"));
+  ok(choices.some(one => one.textContent === "Google"));
+  ok(!connect.el.querySelector('[role="radio"][aria-checked="true"]'));
+  own.click();
+  await it.settle();
+  strictEqual(connect.el.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute("data-orbit-option"), row.id);
+  connect.close();
+  ok(check && "by" in check && check.by === checkServer);
+  const ask = () => it.world.finish(orbit.me.call(check.by, check.input, { press: orbit.press() }));
+  await rejects(ask(), { code: "no-key" });
+  const local = await dialog(edit);
+  local.type("url", it.server.origin);
+  local.el.querySelector<HTMLElement>('[role="switch"]')!.click();
+  await local.click("Save");
+  const withoutKey = await dialog(settings.first());
+  ok(!withoutKey.el.querySelector(`[data-orbit-option="${row.id}"]`));
+  withoutKey.close();
+  strictEqual(it.web.requests.length, 0);
+  await ask();
+  await it.settle();
+  deepStrictEqual(it.server.asked.map(({ path, body }) => [path, body]), [["/models", undefined]]);
+  match(settings.row()?.beside?.en ?? "", /3 models/);
+  const pick = settings.first();
+  ok(pick && "opens" in pick && pick.opens === choosing);
+  const keep = await dialog(remove);
+  await keep.click("Cancel");
+  strictEqual(settings.row()?.id, row.id);
+  const erase = await dialog(remove);
+  await erase.click("Remove");
+  strictEqual(settings.row()?.id, undefined);
+  deepStrictEqual(it.web.requests.map(request => request.url), [it.server.origin + "/v1/models"]);
+  deepStrictEqual(dom.errors, []);
+});
+
 for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
   const it = await open(form);
   match(it.says()!, /No model account connected yet/);
   const [first] = it.ways();
   ok(first && "opens" in first && first.opens === connecting);
-  strictEqual(it.lines().length, 1);
+  deepStrictEqual(it.lines().map(line => line.id), form === "computer" ? ["model.state", "model.add-server"] : ["model.state"]);
   await it.connect("Work");
   if (form !== "computer") {
     for (const [work, model] of [["vectors", "google/gemini-embedding-2"], ["ranking", "google/gemini-decision-1"]] as const) {
@@ -214,11 +333,13 @@ test("a refused key and a check without a network each say what to do next", { t
   match(blind.says()!, /You have to agree first/);
 });
 
-test("no line of the page holds a key, and without secure storage the only line explains why", { tags: ["auth.api-key"] }, async () => {
+test("no line holds a key; without secure storage only a computer still offers a model server", { tags: ["auth.api-key"] }, async () => {
   const it = await open();
   await it.connect("Work");
   strictEqual(it.orbit.me.all(accounts)[Symbol.iterator]().next().done, false);
   ok(!JSON.stringify(it.lines()).includes(google));
+  const computer = await open("computer", false);
+  ok(computer.lines().some(line => line.id === "model.add-server"));
   const phone = await open("phone", false);
   match(phone.says()!, /can't keep a key safely/);
   deepStrictEqual([phone.lines().length, phone.names(), phone.providers.asked.length], [1, [], 0]);

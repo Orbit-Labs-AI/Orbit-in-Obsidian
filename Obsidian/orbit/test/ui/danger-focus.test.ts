@@ -10,6 +10,7 @@ import { imports } from "../../scripts/imports.ts";
 import { deleteAccount, listAccounts, type AccountKey } from "../../src/contracts/auth.ts";
 import { ensureFile } from "../../src/contracts/document.ts";
 import { deleteNote, impact, lifecycleModule, listFinds, settle } from "../../src/contracts/lifecycle.ts";
+import { createServer, deleteServer, servers } from "../../src/contracts/model.ts";
 import { createTask, deleteTask, type TaskKey } from "../../src/contracts/task.ts";
 import { approvals, chooseSteps, planDialog, plans, type Approval, type Plan, type Step } from "../../src/contracts/tool.ts";
 import { type AnyOperation, type Context, type Draw, type Screen, type Stay } from "../../src/kernel/index.ts";
@@ -17,6 +18,7 @@ import { drawRemove } from "../../src/modules/auth/dialogs.ts";
 import { ChosenBar } from "../../src/modules/board/view/chosen.ts";
 import { show } from "../../src/modules/lifecycle/dialog.ts";
 import { showFinds } from "../../src/modules/lifecycle/finds-dialog.ts";
+import { serverView } from "../../src/modules/model/dialogs.ts";
 import { mountPaneManager } from "../../src/modules/split/view.ts";
 import { drawPlanDialog } from "../../src/modules/tool/view/question.ts";
 import { Standing, state } from "../../src/ui/component.ts";
@@ -24,6 +26,7 @@ import { Button, confirm, h, Native, openDialog, screens } from "../../src/ui/in
 import { focusDialog, type Layer } from "../../src/ui/layers.ts";
 import { World } from "../kit/world/world.ts";
 import { VaultDevice } from "../modules/document/harness.ts";
+import { openOwn } from "../modules/model/own.ts";
 import { taskModules } from "../modules/task/fixture.ts";
 import { domHost } from "./dom-host.ts";
 
@@ -410,6 +413,39 @@ test("every dialog in the codebase with a red button never focuses it on open, a
         }
       } finally {
         env.dispose();
+      }
+    },
+
+    "src/modules/model/dialogs.ts": async () => {
+      const it = await openOwn(t), env = domHost(), { orbit } = it.here;
+      try {
+        const { out: { server } } = await it.press(createServer, { address: it.server.origin });
+        const draw = serverView(look => [...look.all(servers)]);
+        for (const key of ["Enter", " "] as const) {
+          const end = new AbortController();
+          let removed = 0;
+          const stay = orbit.stay(orbit.me, end.signal);
+          const opened = openScreenDialog(env, draw, {
+            ...stay,
+            call(op, input, options) {
+              if (op === deleteServer) removed++;
+              return stay.call(op, input, options);
+            },
+          }, { key: `model.server:${key}`, input: { server, remove: true }, pressed: () => orbit.press() });
+          await flush(env, it.world);
+          await opened.ready();
+          await flush(env, it.world);
+          await assertInitialFocusSafeAndKeysHarmless(`Remove server [${key}]`, env, opened.layer, () => removed);
+          pressKey(env, key);
+          await flush(env, it.world);
+          assert.equal(removed, 0);
+          opened.close();
+          end.abort();
+          await flush(env, it.world);
+        }
+      } finally {
+        env.dispose();
+        await it.here.close();
       }
     },
 

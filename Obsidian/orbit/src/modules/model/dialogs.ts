@@ -1,12 +1,13 @@
 import { piCompany, piModelOf, piProvider } from "../../contracts/crew.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, spending, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, createServer, deleteConsent, deleteServer, listAccounts, listModels, listUsage, localInfo, manageLocal, serverSetup, spending, status, updateServer, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
+  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, PlainField, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, Switch, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { onlyPayer } from "./next.ts";
 import { localId, storageBlocked } from "./local.ts";
+import type { Server } from "./own.ts";
 import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
@@ -212,6 +213,49 @@ export const localPanel = (person: () => Stay) => ({
 export type LocalPanel = ReturnType<typeof localPanel>;
 export const modelSize = (n: number) => n < 1_000_000 ? `${count(n)} B` : `${(n / 1_000_000).toFixed(1)} MB`;
 
+const ServerForm = component({
+  id: "model-server", name: ["模型服务", "Model server"], purpose: ["保存或移除这台设备上的模型服务地址。", "Save or remove a model server address on this device."],
+  props: { ...parts, ownServers: s.own<(look: Look) => readonly Server[]>() }, ...quiet,
+}, ui => {
+  const { screen, stay, ownServers } = ui.props.peek(), { server, remove } = screen.input as Of<typeof serverSetup.input>;
+  const row = server && ownServers(stay).find(one => one.key === server);
+  if ((server || remove) && !row) return () => h(AlertBar, { tone: "crit", text: pair(updateServer.refuses.gone) });
+  const address = state(row?.address ?? ""), name = state(row?.name ?? ""), keyed = state(row?.keyed ?? false), { act, trouble } = trying(ui);
+  const title = remove ? { zh: "移除模型服务", en: "Remove model server" }
+    : row ? { zh: "编辑模型服务", en: "Edit model server" } : { zh: "添加模型服务", en: "Add model server" };
+  ui.life.effect(() => { screen.title(title[ui.ground.host.language.value]); });
+  const submit = (event: Event) => act(async () => {
+    const press = screen.pressed(event);
+    if (remove && row) await stay.call(deleteServer, { server: row.key }, { press, expect: row.$.revision });
+    else {
+      const input = { address: address.peek().trim(), name: name.peek().trim(), keyed: keyed.peek() };
+      if (!input.address) throw new Refusal("address", createServer.refuses.address);
+      if (row) await stay.call(updateServer, { server: row.key, ...input }, { press, expect: row.$.revision });
+      else await stay.call(createServer, input, { press });
+    }
+    screen.close();
+  });
+  return () => h(SettingSheet, {
+    act: h(Button, { label: remove ? ["移除", "Remove"] : ["保存", "Save"], tone: remove ? "danger" : "main", onPress: ({ event }) => submit(event) }),
+    beside: h(Button, { label: ["取消", "Cancel"], onPress: () => screen.close() }),
+  },
+  remove && row ? h(SettingIntro, { text: [
+    `从这台设备上的 Orbit 移除“${row.name}”（${row.address}）？服务本身仍会运行。`,
+    `Remove “${row.name}” (${row.address}) from Orbit on this device? The server itself will keep running.`,
+  ] }) : [
+    h(PlainField, { key: "address", label: ["服务地址", "Server address"], kind: "url", value: address, first: true,
+      placeholder: asWritten("http://localhost:11434"), note: row
+        ? ["更改地址后，需要重新同意才能发送内容。原密钥不能用于新地址。", "Changing the address requires new consent to send content. The old key stays tied to the original address."]
+        : ["请填写兼容 OpenAI 的服务地址，不要填写密钥。", "Use an OpenAI-compatible server address without an API key."],
+    }),
+    h(PlainField, { key: "name", label: ["名称（可选）", "Name (optional)"], kind: "words", value: name }),
+    h(Switch, { key: "keyed", label: ["需要 API 密钥", "Requires an API key"], on: keyed,
+      ...keyed.value && { note: ["保存后，在连接账号时选择此服务并填写密钥。", "After saving, select this server when connecting an account to enter the key."] },
+    }),
+  ],
+  trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
+});
+
 const LocalSearch = component({
   id: "model-local-search", name: ["本地按意思查找", "Find by meaning on this device"], purpose: ["查看模型许可和所需空间，再决定是否下载。", "Review the licence and space before downloading."], props: { ...parts, panel: s.own<LocalPanel>() }, ...quiet,
 }, ui => {
@@ -284,6 +328,10 @@ const LocalSearch = component({
   };
 });
 
+export const serverView = (ownServers: (look: Look) => readonly Server[]): Draw => (screen, stay) => {
+  if (stay.deviceKind !== "computer" || stay.by.agent || stay.by.person !== stay.me) return screen.close();
+  mount(screen, stay, () => h(ServerForm, { screen, stay, ownServers }));
+};
 export const localView = (panel: LocalPanel): Draw => (screen, stay) => { mount(screen, stay, () => h(LocalSearch, { screen, stay, panel })); };
 export const picker = (goOn: Continue, approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, approvals })); };
 export const reader = (approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, approvals })); };
