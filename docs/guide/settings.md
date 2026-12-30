@@ -6,7 +6,7 @@ Open Settings → Orbit in Obsidian to browse by topic. In a narrow desktop wind
 
 ## Say what is wrong, or find a setting
 
-Open the command palette (Cmd+P on macOS, Ctrl+P on Windows or Linux), run **Find in settings** and type in **Find**. The same terms work in Obsidian’s settings search.
+Open the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), run **Find in settings** and type in **Find**. The same terms work in Obsidian’s settings search.
 
 Try an English or Chinese name, pinyin, a former name or a few words about the problem. Small typos are fine. If a problem matches best, its likely cause and fix appear first. Results also include pages, features and available commands. You can change a setting right in the results.
 

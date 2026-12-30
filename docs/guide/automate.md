@@ -13,7 +13,7 @@ Each time you create a task, AlphainO can look through your notes and leave a co
 
 ## Let work go through fixed steps
 
-The sequence is fixed: creating a task starts one request per rule. AlphainO reads and replies. If you asked for a first step, you decide whether to take it. The reply doesn’t set off another rule.
+Each rule runs in the same order: you create a task, one request starts, AlphainO reads and replies. If you asked for a first step, you decide whether to take it. The reply doesn’t set off another rule.
 
 Private tasks, undoing a change, and tasks made by an agent or another automation don’t start a request. Each rule can start at most 20 requests in 24 hours. A request that can’t start within a day is skipped.
 
@@ -35,6 +35,6 @@ An agent can draft a rule, but only you can turn it on. That gives permission fo
 
 ## Stop it, and see what it did
 
-The list shows why a rule skipped its last run. To pause a rule that is on, choose **Change** and then **Turn off**, leaving the request text unchanged. Editing the text changes the button to **Turn on** (for approving the new request); keep the original text if you want to switch it off. This prevents pending requests from starting. It doesn’t cancel work already handed to AlphainO.
+The list shows why a rule skipped its last run. To pause a rule, choose **Change**, leave the text as it is and choose **Turn off**. If you edit the text, the button reads **Turn on** and approves the new request instead. Turning a rule off keeps pending requests from starting. It doesn’t cancel work already handed to AlphainO.
 
 **Delete automation** removes the rule but leaves earlier answers in place. **Undo** brings the rule back turned off.

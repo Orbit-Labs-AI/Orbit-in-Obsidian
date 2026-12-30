@@ -1144,7 +1144,7 @@
         },
         {
           "id": "mend",
-          "en": "Mend it, or leave it so",
+          "en": "Repair it, or leave it",
           "zh": "修正，或者保持原样",
           "for": "everybody",
           "from": [
@@ -1757,10 +1757,19 @@
           "for": "everybody",
           "from": [],
           "owns": [
-            "task.hand-edit",
-            "task.follows-page"
+            "task.hand-edit"
           ],
           "says": "What Orbit takes over and what it asks."
+        },
+        {
+          "id": "with-note",
+          "en": "Archive or delete a note with its tasks",
+          "zh": "连同任务归档或删除笔记",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "task.follows-page"
+          ]
         },
         {
           "id": "tie",
@@ -1789,7 +1798,7 @@
       "id": "projects",
       "group": "work",
       "en": "Keep a project together",
-      "zh": "把一个项目放在一起",
+      "zh": "管理项目",
       "question": {
         "en": "How do I gather the notes, folders and tasks of one goal?",
         "zh": "怎样把同一个目标的笔记、文件夹和任务归到一起？"
@@ -2627,8 +2636,8 @@
         },
         {
           "id": "sort",
-          "en": "Add a dimension of your own",
-          "zh": "添加自己的维度",
+          "en": "Add a subject of your own",
+          "zh": "添加自己的归类",
           "for": "everybody",
           "from": [
             "memory"
@@ -4478,8 +4487,8 @@
         },
         {
           "id": "make",
-          "en": "Make the space",
-          "zh": "建立空间",
+          "en": "How Orbit recognizes a team space",
+          "zh": "Orbit 怎样识别团队空间",
           "for": "maintainer",
           "from": [
             "identity",

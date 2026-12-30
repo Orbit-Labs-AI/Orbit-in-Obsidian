@@ -6,11 +6,11 @@ A task is one thing that has to be done. It has a state and, if you like, a day,
 
 ## Write a task down
 
-Open the command palette with Cmd+P (Ctrl+P on Windows and Linux) and choose **Open the board**. On a phone, press the last sign in the bar at the bottom and choose it there; on a tablet it stands in the left sidebar. On an empty board, type the title into the first line and press Enter: that is a complete task.
+Open the command palette with Cmd+P (Ctrl+P on Windows and Linux) and choose **Open the board**. On a phone, press the last sign in the bar at the bottom and choose it there; on a tablet it is in the left sidebar. On an empty board, type the title into the first line and press Enter. The task is there at once.
 
 Later you press **New task** and get a page with more room:
 
-1. Type the title; on a phone or tablet press its line first. The sentence below it says the state and the day. A new task is due seven days ahead by default: press that day to choose another, such as **Tomorrow**, or clear it. In General settings the default can be set from 0 to 365 days; 0 sets no due date, and a subtask never takes the default.
+1. Type the title; on a phone or tablet press its line first. The sentence below it says the state and the day. A new task is due seven days ahead by default: press that day to choose another, such as **Tomorrow**, or clear it. The number of days can be changed in General settings; 0 means no due date. A subtask never takes the default.
 2. Say in the large box what exactly has to be done and how you will know that it is. It takes the same Markdown as a note, so `- [ ] fold them` becomes a box to tick.
 3. Press **Create**. Only now is there a task.
 
@@ -18,7 +18,7 @@ If you close the page before that, your words are kept. The next time you press 
 
 ## See what comes next
 
-The board shows the same tasks in several ways. **Today** answers what to do now: what waits for you to accept it, what is overdue, what you have begun and what is ready to begin, and apart from these what still waits. **List** shows how the tasks belong together, by project and with each subtask below its parent. **Columns** has one column for each state. Drag a card into another column to change its state. By finger, hold the task in **List** and choose **Change the state**.
+The board shows the same tasks in several ways. **Today** answers what to do now: what waits for you to accept it, what is overdue, what you have begun and what is ready to begin. What still waits is listed apart from these. **List** shows how the tasks belong together, by project and with each subtask below its parent. **Columns** has one column for each state: drag a card into another column to change its state. On a touch screen, hold the task in **List** and choose **Change the state**.
 
 ![A task goes from Backlog over Todo and In progress to Done. When an agent hands it in, it stands in Awaiting acceptance first and is done when you accept it.](task-states.svg)
 
@@ -34,9 +34,11 @@ After a step a message offers **Undo** for a moment.
 
 ## Divide a task, or let it wait
 
-Two things look alike and are not the same. A *subtask* is a part of the task. A *prerequisite* is something else that has to be done first: until then the task waits.
+A *subtask* is a part of the task. A *prerequisite* is something else that has to be done first: until then the task waits.
 
-- Open **Subtasks** and choose **Add a subtask** to type a title and press Enter or pick an existing task. To create several at once, choose **Split into subtasks** beside the plus. Type one title per line, select unchecked steps from the description, or do both. Check the count and confirm. Completed steps and anything you did not select stay in the description. When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If parts are still open, pressing **Done** finishes the subtasks in the same privacy scope together with the task in one step, without asking first; the notice then says how many went along, such as “with 3 subtasks”, and offers **Undo**. If some open parts cannot be finished along with it, Orbit stops and asks you to review the open subtasks first.
+- To add a part, open **Subtasks** and choose **Add a subtask**. Type a title and press Enter, or pick an existing task.
+- To create several parts at once, choose **Split into subtasks** beside the plus. Type one title per line, select unchecked steps from the description, or do both. Check the count and confirm. Completed steps and anything you did not select stay in the description.
+- When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If parts are still open, **Done** finishes them too, without asking first. The notice says how many went along, such as “with 3 subtasks”, and offers **Undo**. If some parts can’t be finished along with the task, for example because they aren’t shared or private in the same way, Orbit stops and asks you to look at them first.
 - To let it wait, press **Add** and choose **It waits for**, then pick a task that is there already. This one then says what it waits for, and is ready by itself when that is done.
 
 Tasks for the same goal belong to one project. Press **Put it in a project or task** at the top of the task, choose **Project** and type the name. For a new project, pick the line that offers to create it, or press Enter on it; typing alone makes none.

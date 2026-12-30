@@ -14,7 +14,7 @@ To find an agent’s work, choose the agent under **Who did it**. Filter by **Wh
 
 Under **Time**, choose **Since your last visit**. An older change can be marked new if it reached this device late. Your own edits on this device aren’t marked new.
 
-Choose **Mark everything as seen** to clear the marks immediately. They also clear when you leave after viewing the full list or the new entries for at least 5 seconds without further filtering.
+Choose **Mark everything as seen** to clear the marks immediately. They also clear when you leave the page after looking through the full list or the new entries.
 
 ## Where the entries come from
 
