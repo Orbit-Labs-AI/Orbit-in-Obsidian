@@ -9,6 +9,8 @@ type Check = readonly [file: string, name: string | null, sources: readonly stri
 const checks: readonly Check[] = [
   ["test/modules/access/window.app.check.ts", null,
     ["contract:access.window"]],
+  ["test/modules/guard/versions.app.check.ts", "solo",
+    ["contract:guard.copy-browser"]],
   ["test/modules/guard/found-team.app.check.ts", "en",
     ["contract:guard.begin-team-dialog"]],
   ["test/modules/guard/found-ui.test.ts", "the founding dialog shows every Git state, blocks until it is ready and sends the wish",
