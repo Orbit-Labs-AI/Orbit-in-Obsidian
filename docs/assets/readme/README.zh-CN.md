@@ -25,7 +25,7 @@
 | inbox-messages | 收件箱、消息板和提及列表 |
 | sync | 同步页面、冲突卡片和修改记录 |
 | people-access | 成员和文件夹规则 |
-| vault-care | 回收站与归档、检查旧插件和诊断 |
+| vault-care | 回收站、检查旧插件、维护页和归档前的预览 |
 | models-tools | 账号与费用上限、已连接程序和日志 |
 | layout | 分栏文件列表、保存的窗口布局和外观 |
 | first-steps | 指南页面和进行到一半的模块引导 |

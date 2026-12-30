@@ -289,8 +289,8 @@ flowchart LR
 <!-- markdownlint-disable MD033 -->
 <!-- picture: vault-care -->
 <p align="center">
-  <img src="../assets/readme/plate-vault-care-zh.png" alt="回收站列出已删除任务的日期和状态。切换 Orbit 插件弹窗显示旧插件仍保留但已停用。维护页显示存储状态，日志列出每次修改的作者和时间。" width="100%"><br>
-  <em>在回收站找已删除的任务，在日志里查谁做过修改。</em>
+  <img src="../assets/readme/plate-vault-care-zh.png" alt="回收站列出已删除任务的日期和状态。切换 Orbit 插件弹窗显示旧插件仍保留但已停用。维护页显示存储状态。归档秋季报告的预览写明新位置，列出会一起归档的 5 个任务，每个都有复选框。" width="100%"><br>
+  <em>移动任何内容之前，预览会先写明笔记移到哪里、哪些内容会一起移走。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
