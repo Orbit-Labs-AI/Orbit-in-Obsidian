@@ -27,6 +27,7 @@ import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor,
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
 import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
 import { commentDraftPlace } from "./draft-place.ts";
+import { createCommentEraseDependents } from "./erase-dependents.ts";
 import { commentReferences } from "./reference.ts";
 import { commentVersionMarks } from "./versions.ts";
 
@@ -395,6 +396,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         registerNow: () => options.registerNow?.() ?? fileRegisterPoint.peek(),
         items, chosen: options.chosen,
       }),
+      "comment.erase-dependents": createCommentEraseDependents(context, readEnv.identity),
       "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
       "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },

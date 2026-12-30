@@ -662,13 +662,5 @@
     "metric": "columns",
     "count": 3,
     "limit": 1
-  },
-  {
-    "page": "settings/agents",
-    "size": "1100x800",
-    "owner": "agent",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
   }
 ]

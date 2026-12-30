@@ -114,7 +114,7 @@ export const fields: readonly Proof[] = [
       assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-popover input")?.value), "not stored");
       await screen.key("Escape");
       await screen.rest();
-      await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+      await screen.click(await screen.at(".orbit-confirm-foot button"));
       await screen.rest();
       assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-popover, .orbit-confirm").length, (window as unknown as { writes: string[] }).writes]), [0, []]);
     }

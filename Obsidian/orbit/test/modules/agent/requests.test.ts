@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { agentModule, BUILT_IN, cannot, createRequest, desk, moveRequest, requests, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
+import { agentModule, BUILT_IN, cannot, createRequest, desk, drivers, moveRequest, requests, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
+import { packer } from "../../../src/contracts/context.ts";
+import { askProgram, OWN_MODEL, type ProgramSummary } from "../../../src/contracts/crew.ts";
+import { incidentDays, logsModule } from "../../../src/contracts/logs.ts";
 import { isWhole, type NewRequest } from "../../../src/contracts/mention.ts";
-import { Refusal, switchModule } from "../../../src/kernel/index.ts";
+import { processes } from "../../../src/contracts/services.ts";
+import { contract, give, implement, offer, Refusal, switchModule, type Context, type Module } from "../../../src/kernel/index.ts";
+import { ProgramDriver, Starts } from "../../../src/modules/agent/program-driver.ts";
 import { Bench, TASK } from "./bench.ts";
 
 setFlagsFromString("--expose-gc");
@@ -751,4 +756,111 @@ test("an approved question survives a long save while other views preview the sa
     await bench.pass();
     assert.deepEqual([bench.program.runs.map(run => run.ask), bench.row(request.ask.request)!.state], [[request.ask], "answered"], says);
   }
+});
+
+test("a refusal that ends a run as unavailable reaches the device log with its code only, without its words or private text", { tags: ["agent.request", "agent.progress"] }, async () => {
+  const SECRET = "TOP-SECRET-NOTE-PHRASE";
+  const bench = new Bench({ more: [{ of: logsModule, load: () => import("../../../src/modules/logs/index.ts") }] });
+  bench.program.work = async () => {
+    throw new Refusal("private", { en: "Refusal wording mentioning " + SECRET, zh: "拒绝说明 " + SECRET }, { note: SECRET });
+  };
+  await bench.open();
+  await bench.soon(bench.orbit.part("logs").start());
+  bench.orbit.me.live(incidentDays, {}, () => undefined);
+  const sent = await bench.send(bench.request({ words: "@{AlphainO} Question with " + SECRET + "?" }));
+  await bench.pass();
+
+  assert.deepEqual([bench.row(sent.ask.request)?.state, bench.row(sent.ask.request)?.why], ["failed", "unavailable"]);
+  const logged = bench.orbit.problems.find(({ error }) => error instanceof Refusal && error.code === "private");
+  assert.ok(logged && logged.error instanceof Refusal, "refusal code reaches orbit.problems");
+  assert.equal(logged.error.code, "private");
+  assert.equal(logged.error.message, "private");
+  assert.deepEqual(logged.error.says, { en: "private", zh: "private" });
+  assert.equal(logged.error.detail, null);
+  const raw = JSON.stringify(bench.orbit.problems.map(({ where, error }) => ({
+    where,
+    message: error instanceof Error ? error.message : String(error),
+    says: error instanceof Refusal ? error.says : undefined,
+    detail: error instanceof Refusal ? error.detail : undefined,
+  })));
+  assert.equal(raw.includes(SECRET), false);
+  assert.equal(raw.includes("Refusal wording"), false);
+  const incidents = [...bench.orbit.me.all(incidentDays)].flatMap(day => Object.values(day.entries));
+  assert.ok(incidents.some(entry => entry.kind === "refused" && entry.code === "private" && entry.message === "private"));
+  assert.equal(JSON.stringify(incidents).includes(SECRET), false);
+});
+
+test("an external program refusal during preparation reaches the device log with its code only", { tags: ["agent.programs", "agent.progress"] }, async () => {
+  const SECRET = "EXTERNAL-SECRET-LINE";
+  let packs = 0;
+  const fakePacker = contract({
+    id: "fake-packer",
+    points: [packer],
+    gives: [give(packer, { id: "fake-packer.pack", feature: "context.pack", data: {} })],
+  });
+  const packerMod: Module = {
+    of: fakePacker,
+    load: async () => ({
+      default: implement(fakePacker, () => ({
+        gives: {
+          "fake-packer.pack": {
+            pack: async (_as, ask) => {
+              packs++;
+              if (packs > 3) throw new Refusal("private", { en: "Hidden " + SECRET, zh: "隐藏 " + SECRET }, { text: SECRET });
+              return {
+                request: ask.request, words: ask.words, limit: 60_000, used: ask.words.length, hasPrivate: false, omitted: [],
+                sources: [{ id: "S1", address: TASK, kind: "task", revision: "r1", seen: "r1", changed: false, private: false, why: "here", title: "Labels", text: "Order the labels", chars: 16 }],
+              };
+            },
+            isCurrent: () => true,
+          },
+        },
+      })),
+    }),
+  };
+  const program: ProgramSummary = {
+    kind: "claude", agent: "claude", name: "Claude Code", status: "ready", connected: true, executable: "/bin/claude", version: "1.0.0",
+    provider: "anthropic", bounds: "orbit-tools", models: [{ model: OWN_MODEL, name: "Default", levels: [], blocked: null }],
+    notice: { id: "n1", says: { en: "Notice", zh: "说明" } }, signIn: "in", says: { en: "Ready", zh: "就绪" },
+    act: null, checkedAt: null, why: null,
+  };
+  const fakeExt = contract({
+    id: "fake-ext",
+    gives: [give(drivers, { id: "fake-ext.claude", feature: "agent.programs", data: { agent: BUILT_IN, sends: askProgram } })],
+  });
+  const extMod: Module = {
+    of: fakeExt,
+    load: async () => ({
+      default: implement(fakeExt, (context: Context) => ({
+        gives: {
+          "fake-ext.claude": new ProgramDriver(context, "claude", {
+            programs: { canRunHere: true, about: () => program, models: () => program.models, preparePi: async () => undefined, door: async () => undefined } as never,
+            answers: { begin: () => { throw new Error("unexpected"); } },
+            starts: new Starts(),
+            harness: { command: () => ({ args: [] }), async *talk() {} } as never,
+          }),
+        },
+      })),
+    }),
+  };
+
+  const bench = new Bench({ programs: 0, more: [packerMod, extMod] });
+  const baseSetup = bench.device.setup.bind(bench.device);
+  bench.device.setup = () => {
+    const base = baseSetup();
+    return { ...base, services: [...base.services ?? [], offer(processes, { open: () => { throw new Error("unexpected"); } } as never)] };
+  };
+  await bench.open();
+  const request = bench.request({ words: "@{AlphainO} Check " + SECRET });
+  await bench.send(request);
+  await bench.pass();
+
+  assert.deepEqual([bench.row(request.ask.request)?.state, bench.row(request.ask.request)?.why], ["failed", "changed"]);
+  const logged = bench.orbit.problems.find(({ error }) => error instanceof Refusal && error.code === "private");
+  assert.ok(logged && logged.error instanceof Refusal, "external program refusal reaches orbit.problems");
+  assert.equal(logged.error.code, "private");
+  assert.equal(logged.error.message, "private");
+  assert.deepEqual(logged.error.says, { en: "private", zh: "private" });
+  assert.equal(logged.error.detail, null);
+  assert.equal(JSON.stringify(bench.orbit.problems.map(({ error }) => error instanceof Refusal ? [error.code, error.message, error.says, error.detail] : String(error))).includes(SECRET), false);
 });

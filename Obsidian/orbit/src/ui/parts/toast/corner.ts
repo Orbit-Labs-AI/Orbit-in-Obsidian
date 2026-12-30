@@ -36,7 +36,7 @@ function bottomFeet(ground: Ground, { left, top, width, height }: Box): readonly
     const rect = foot.getBoundingClientRect();
     return rect.height > 0 && rect.right > left && rect.left < left + width && rect.top > top + height / 2 && (!nearEnd || rect.bottom > win.innerHeight - 120);
   };
-  const fields = [...win.document.querySelectorAll(".orbit-composer")].map(field => field.getClientRects().length ? field : field.parentElement!);
+  const fields = [...win.document.querySelectorAll(".orbit-composer")].filter(field => !field.closest(OPEN_CARD)).map(field => field.getClientRects().length ? field : field.parentElement!);
   return [...[...win.document.querySelectorAll(".orbit-foot-line")].filter(foot => last(foot, true)), ...fields.filter(field => last(field, false))];
 }
 

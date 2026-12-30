@@ -367,10 +367,12 @@ export const dialog: readonly Proof[] = [
         const actions = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row")!.getBoundingClientRect();
         return {
           ownScroll: places.includes(stream), count: places.length, opened, clear, pinned: pinned(),
+          edge: Math.round(linked.querySelector(".orbit-thread-entry-body")!.getBoundingClientRect().left - document.querySelector(".orbit-thread-composer")!.getBoundingClientRect().left),
+          line: linked.querySelector(".orbit-thread-entry-head")!.getBoundingClientRect().height <= 44,
           actions: actions.top >= page.getBoundingClientRect().top - 1 && actions.bottom <= page.getBoundingClientRect().bottom + 1,
         };
       });
-      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, clear: true, pinned: true, actions: true }, label);
+      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, clear: true, pinned: true, edge: 0, line: true, actions: true }, label);
     };
     for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
       await screen.size(width, height, touch);

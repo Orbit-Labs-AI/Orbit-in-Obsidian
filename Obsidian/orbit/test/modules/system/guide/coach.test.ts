@@ -9,6 +9,15 @@ import { moduleTours } from "../../../../src/modules/system/guide/module-tours.t
 import { showFirstSteps } from "../../../../src/modules/system/guide/view.ts";
 import { screens, state, type Screens } from "../../../../src/ui/index.ts";
 import { openLayer } from "../../../../src/ui/layers.ts";
+import { anchorModule } from "../../../../src/contracts/anchor.ts";
+import { detailModule } from "../../../../src/contracts/detail.ts";
+import { editorModule } from "../../../../src/contracts/editor.ts";
+import { projectModule } from "../../../../src/contracts/project.ts";
+import { createTask, taskModule } from "../../../../src/contracts/task.ts";
+import { Desk } from "../../../../src/modules/detail/desk.ts";
+import { Pair } from "../../../../src/modules/detail/pair.ts";
+import { Screen as DetailScreen } from "../../../../src/modules/detail/screen.ts";
+import { Device, World } from "../../../kit/world/world.ts";
 import { domHost } from "../../../ui/dom-host.ts";
 import { guideDevice, solo, team, type Workspace } from "./fixture.ts";
 
@@ -601,6 +610,20 @@ test("Settings General omits the missing search step and rings only the real Adv
   assert.ok(fold.classList.contains("orbit-guide-pointed"), "the ring stands on the Advanced fold");
   assert.ok(!intro.classList.contains("orbit-guide-pointed"), "the ring never falls onto the page description");
   assert.ok(settings.contains(card(doc)!), "the popover mounts inside .modal.mod-settings");
+  coach.stop();
+
+  const phoneEnv = domHost(), phoneDoc = phoneEnv.win.document;
+  (phoneEnv.host.hands as { value: { form: "phone" | "desktop"; keyboard: "screen" | "keys" } }).value = { form: "phone", keyboard: "screen" };
+  const pModal = phoneDoc.createElement("div"); pModal.className = "modal-container";
+  const pSettings = phoneDoc.createElement("div"); pSettings.className = "modal mod-settings";
+  const pFold = phoneDoc.createElement("button"); pFold.className = "orbit-setting-fold"; pFold.textContent = "Advanced";
+  pSettings.append(pFold); pModal.append(pSettings); phoneDoc.body.append(pModal);
+  const phoneCoach = coachOn(phoneEnv, { tours: [settingsDef] });
+  t.after(() => { phoneCoach.coach.destroy(); phoneEnv.dispose(); });
+  phoneCoach.coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  await settle(phoneEnv);
+  assert.equal(card(phoneDoc), null, "on phone, Settings General does not open Advanced settings sheet over Guide");
+  assert.equal(phoneCoach.seen.has(moduleSeenKey("settings")), false, "settings stays unseen on phone until Settings Home opens");
 });
 
 test("settings surface waits for page transitions and transient modal focus before snapshotting steps, and still blocks when typing", async t => {
@@ -853,5 +876,119 @@ test("startModuleGuide opens detail with task.create and passes lastNote to expo
   } finally {
     await device.close();
     env.dispose();
+  }
+});
+
+test("no guide card starts while the phone keyboard is open, even when focus is not in an input", async t => {
+  const { env, doc } = page(["target-one", "target-two"]);
+  (env.host.hands as { value: { form: "phone" | "desktop"; keyboard: "screen" | "keys" } }).value = { form: "phone", keyboard: "screen" };
+  const { coach } = coachOn(env);
+  t.after(() => { coach.destroy(); env.dispose(); });
+
+  doc.body.style.setProperty("--keyboard-height", "336px");
+  openView(coach);
+  await settle(env);
+  assert.equal(card(doc), null, "automatic card does not start while phone --keyboard-height > 0");
+  assert.equal(coach.start("board"), false, "direct start does not open a card while phone keyboard is open");
+  await settle(env);
+  assert.equal(card(doc), null);
+  doc.body.style.removeProperty("--keyboard-height");
+
+  const origInner = Object.getOwnPropertyDescriptor(env.win, "innerHeight");
+  const origVv = Object.getOwnPropertyDescriptor(env.win, "visualViewport");
+  Object.defineProperty(env.win, "innerHeight", { value: 844, configurable: true });
+  const vv = (height: number) => ({ width: 390, height, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} });
+  Object.defineProperty(env.win, "visualViewport", { value: vv(508), configurable: true });
+  t.after(() => {
+    if (origInner) Object.defineProperty(env.win, "innerHeight", origInner);
+    if (origVv) Object.defineProperty(env.win, "visualViewport", origVv); else delete (env.win as unknown as Record<string, unknown>)["visualViewport"];
+  });
+  openView(coach);
+  await settle(env);
+  assert.equal(card(doc), null, "automatic card does not start while phone visualViewport is shrunk by the keyboard");
+
+  Object.defineProperty(env.win, "visualViewport", { value: vv(844), configurable: true });
+  openView(coach);
+  await settle(env);
+  assert.ok(card(doc), "once the phone keyboard closes, the guide card opens normally");
+});
+
+test("detail guide card stays off while creating a new item on desktop, tablet (820x1180) and phone, and opens once on an existing item", { tags: ["system.module-onboarding"] }, async t => {
+  const detailDef = moduleTours.find(def => def.module === "detail")!;
+  for (const { form, width, height } of [
+    { form: "desktop" as const, width: 1280, height: 800 },
+    { form: "tablet" as const, width: 820, height: 1180 },
+    { form: "phone" as const, width: 390, height: 844 },
+  ]) {
+    const env = domHost(), doc = env.win.document;
+    Object.defineProperty(env.win, "innerWidth", { value: width, configurable: true });
+    Object.defineProperty(env.win, "innerHeight", { value: height, configurable: true });
+    Object.defineProperty(env.win, "visualViewport", { value: { width, height, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} }, configurable: true });
+    (env.host.hands as { value: { form: "phone" | "tablet" | "desktop"; keyboard: "screen" | "keys" } }).value = { form, keyboard: form === "desktop" ? "keys" : "screen" };
+    const { coach, calls } = coachOn(env, { tours: [detailDef] });
+    (env.host as { dialogSurface?: (change: { readonly id: string; readonly open: boolean }) => void }).dialogSurface = change => {
+      coach.surface({ kind: "dialog", id: change.id, module: "", open: change.open });
+    };
+    const world = new World(7);
+    const device = new Device(world, [
+      { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") },
+      { of: anchorModule, load: () => import("../../../../src/modules/anchor/index.ts") },
+      { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") },
+      { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+      { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
+    ], "ada");
+    const orbit = await device.open();
+    t.after(async () => { coach.destroy(); await device.close(); env.dispose(); });
+    for (const name of ["project", "task", "detail"]) await world.finish(orbit.part(name).start());
+    const end = new AbortController();
+    t.after(() => end.abort());
+    const ui = { host: env.host, here: env.ground, pressed: () => orbit.press(), stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), lines: () => [], open: async () => {} } as unknown as Screens;
+    const writing = () => ({
+      field(element: HTMLElement, opts: { text?: string; onInput?: () => void }) {
+        const input = doc.createElement("textarea");
+        input.value = opts.text ?? "";
+        element.appendChild(input);
+        return { get text() { return input.value; }, focus() {}, end() {} };
+      },
+      show(element: HTMLElement, opts: { text?: string }) { element.textContent = opts.text ?? ""; },
+    });
+    let screen!: DetailScreen;
+    const pairState = new Pair(() => screen);
+    screen = new DetailScreen(ui, writing as never, pairState, () => null);
+    const desk = new Desk({
+      stay: orbit.stay(orbit.me, end.signal), during: signal => orbit.stay(orbit.me, AbortSignal.any([end.signal, signal])),
+      pressed: () => orbit.press(), tell() {}, report(error) { throw error; }, say() {},
+      wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
+    }, screen);
+    screen.desk = desk;
+
+    await world.finish(desk.openNew("task.create", {}));
+    await world.run();
+    (doc.activeElement as HTMLElement | null)?.blur?.();
+    await settle(env);
+    assert.equal(card(doc), null, `${form}: creating a new item must not start the detail guide card`);
+    screen.close();
+    await world.run();
+    await settle(env);
+
+    const { out: { tasks: [taskKey] } } = await world.finish(orbit.me.call(createTask, { title: "First task" }));
+    await world.finish(desk.open({ item: taskKey! }));
+    await world.run();
+    (doc.activeElement as HTMLElement | null)?.blur?.();
+    await settle(env);
+    assert.ok(card(doc), `${form}: opening an existing item starts the detail guide card`);
+    coach.finish();
+    await settle(env);
+    assert.deepEqual(calls.seen, ["detail"]);
+    screen.close();
+    await world.run();
+    await settle(env);
+
+    await world.finish(desk.open({ item: taskKey! }));
+    await world.run();
+    await settle(env);
+    assert.equal(card(doc), null, `${form}: re-opening an existing item does not show the card a second time`);
+    screen.close();
+    await world.run();
   }
 });

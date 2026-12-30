@@ -23,10 +23,24 @@ export async function beforeFirstStore(sync: ObsidianSyncRuntime, signal: AbortS
 
 type RecordCarrier = NonNullable<Host["carrier"]>;
 
-export function forRecords(carrier: RecordCarrier, sync?: ObsidianSyncRuntime): RecordCarrier {
-  const current = () => sync?.active ? sync : carrier;
+export function forRecords(
+  carrier: RecordCarrier,
+  sync?: ObsidianSyncRuntime,
+  options?: { readonly syncCarries?: boolean },
+): RecordCarrier {
+  const useSync = options?.syncCarries !== false;
+  const current = () => useSync && sync?.active ? sync : carrier;
   return {
-    get kind() { return sync?.active ? "obsidian-sync" : carrier.kind ?? "folder"; },
+    get kind() { return useSync && sync?.active ? "obsidian-sync" : carrier.kind ?? "folder"; },
+    get configured(): boolean | "unknown" {
+      if (carrier.kind === "git" || carrier.kind === "obsidian-sync") return true;
+      if (!sync) return "unknown";
+      if (sync.active) return true;
+      const phase = sync.inspect().phase;
+      if (phase !== "not-set-up") return phase === "unknown" || phase === "stopped" ? "unknown" : true;
+      if (carrier.kind === "none") return false;
+      return carrier.configured ?? "unknown";
+    },
     get most() { return carrier.most; },
     carries: (path, bytes) => current().carries(orbitFolder + path, bytes),
     arrived: ({ path, ...piece }) => current().arrived({ ...piece, path: orbitFolder + path }),

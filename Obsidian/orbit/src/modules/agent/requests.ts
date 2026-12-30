@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, isResumable, moveRequest, requestEnded, requests, runJournal, tryAgain,
+  brokeOff, BUILT_IN, cannot, codeOnly, drivers, isActive, isResumable, moveRequest, requestEnded, requests, runJournal, tryAgain,
   type AgentChangeRequest, type AskBackInput, type Driver, type DriverData, type Handoff, type Permit, type RecordedRun, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
@@ -271,7 +271,7 @@ export class Runs {
   }
   #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
   #late(run: Run, now = this.#context.now()): boolean { if (run.restStarted !== null || now < run.deadline) return false; this.#break(run, "time"); return true; }
-  #report(error: unknown): void { this.#context.work.once("failed", "now", () => { throw error; }); }
+  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw codeOnly(error); }); }
   #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
 
   async #tryAutoRetry(live: Run, until: string, asked: Asked | undefined, why: Why): Promise<boolean> {
@@ -418,8 +418,9 @@ export class Runs {
       live.why ??= why;
     } catch (error) {
       live.ended = true;
+      const becameUnavailable = live.why === null && !signal.aborted;
       live.why ??= "unavailable";
-      if (!(error instanceof Refusal) && !this.#context.signal.aborted) this.#report(error);
+      if (!(error instanceof Refusal) || becameUnavailable) this.#report(error);
     }
   }
 

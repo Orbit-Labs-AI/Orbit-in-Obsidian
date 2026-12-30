@@ -189,19 +189,6 @@ export class Draft<V extends Values> {
     batch(() => { for (const name of this.#names) this.fields[name].hear(next[name]); });
   }
 
-  /** The member's words with what they began from, so that giving them up can be taken back. */
-  typed(): Held {
-    const held: Held = { values: {}, since: {}, sent: {} };
-    for (const name of this.#names) put(held, name, this.fields[name].edit.peek());
-    return held;
-  }
-
-  /** Takes back that he gave them up. What others have stored since is a conflict, as after any other pause. */
-  retype(held: Held) {
-    batch(() => { for (const name of this.#names) { const edit = editIn(held, name); if (edit) (this.fields[name].edit as Signal<Edit | null>).value = edit; } });
-    this.flush();
-  }
-
   discard() {
     batch(() => { for (const name of this.#names) this.fields[name].yield(); });
     this.flush();

@@ -197,7 +197,7 @@ export const SettingSheet = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => ({ act, beside, children }) => createElement("div", ui.at(), children,
-  createElement("div", ui.at("act"), createElement("div", ui.at("main"), act), beside)));
+  createElement("div", ui.at("act"), act, beside)));
 
 const RESULTS = ".orbit-setting-find-results :is(button, [role=button], a, input):not([disabled])";
 export const SettingFind = component({

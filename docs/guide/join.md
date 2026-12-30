@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. If a first-start window opens because a setting needs your choice, its title names the vault and it closes when you press **Start**. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 

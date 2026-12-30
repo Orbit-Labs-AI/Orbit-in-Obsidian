@@ -9,6 +9,7 @@
 | 错误码 | 说明 | 同时声明的操作数 |
 | --- | --- | ---: |
 | `ask-first` | 请先在 Orbit 中确认要执行的操作。 | 0 |
+| `busy` | 有多项任务正在运行，请在其中一项结束后重试。 | 18 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
 | `changed` | 记录或所选版本在你查看后发生了变化。 | 40 |
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 2 |
@@ -1226,9 +1227,9 @@
 | `too-many` | [`review.reopen`](review.zh-CN.md) | 请减少审阅人数。 |
 | `too-many` | [`review.submit`](review.zh-CN.md) | 请减少审阅人数。 |
 | `too-many` | [`review.update`](review.zh-CN.md) | 请减少审阅人数。 |
-| `too-many` | [`store.erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
-| `too-many` | [`store.erase-preview`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
-| `too-many` | [`store.open-erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
+| `too-many` | [`store.erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。请先分批彻底抹除评论，再彻底抹除这项内容。 |
+| `too-many` | [`store.erase-preview`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。请先分批彻底抹除评论，再彻底抹除这项内容。 |
+| `too-many` | [`store.open-erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。请先分批彻底抹除评论，再彻底抹除这项内容。 |
 | `too-many` | [`tool.create-access`](tool.zh-CN.md) | 最多连接 20 个程序，请先断开不用的 |
 | `too-many-senders` | [`message.create`](message.zh-CN.md) | 一条消息最多添加 9 位共同发送者（含发件人共 10 位） |
 | `too-much` | [`memory.merge`](memory.zh-CN.md) | 合起来超过了一条记忆能放下的归类、来源或说明，请少合几条，或先用 memory.get 读完再把说明写短 |

@@ -1549,6 +1549,7 @@ export class Store {
   }
 
   has(of: AnyCollection): boolean { return this.#tables.has(of.id); }
+  unavailable(name: string): boolean { return this.#unavailable.has(name); }
   knows(id: ActId): boolean { return this.#order.seen.has(id); }
   get known(): string { return this.#order.seen.toString(); }
 
