@@ -6,7 +6,7 @@ English | [简体中文](cite.zh-CN.md)
 
 Place the cursor after the claim, run **Cite…** and type part of a title or author. You can also type `[^` in the note. If Obsidian offers only a new footnote, remove the unfinished marker and use **Cite…**. Choose a source to insert both the footnote mark and its entry. Undo once to remove both. Repeated citations share one entry.
 
-When you paste a DOI, ISBN, PubMed or arXiv identifier or a BibTeX entry, choose **Cite this work** to replace it. For BibTeX, check the title and press **Add BibTeX entry**. Until you choose, the pasted text stays in the note.
+When you paste a DOI, ISBN, PubMed or arXiv identifier or a BibTeX entry, choose **Cite this work** to replace it. For BibTeX, check the title on the button and press it to add the entry. Until you choose, the pasted text stays in the note.
 
 Search starts offline. **Look a work up** always searches **Reference files in the vault** and Zotero when **Search in Zotero** is on. To query online registers, turn on **Online reference lookup** under **Writing and export** on this device and enter an identifier or title. If the field is empty, the cursor moves there and no request is sent. Press **Look a work up** to send it to Crossref, DataCite, Europe PMC or Open Library. Typing and pasting send nothing.
 
