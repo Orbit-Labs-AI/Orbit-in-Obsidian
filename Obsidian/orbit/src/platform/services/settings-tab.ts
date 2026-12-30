@@ -80,6 +80,8 @@ export function createObsidianSettingsTab(
     readonly device: SettingsTab["device"];
     readonly guide?: GuideHelp | undefined;
     readonly language?: (() => "zh" | "en") | undefined;
+    /** The interface's own unfolding hint for a control that stands outside its tree; its stop is called when the tab is drawn again. */
+    readonly hint?: ((element: HTMLElement, text: () => string) => () => void) | undefined;
     readonly whenShown?: ((open: boolean) => void) | undefined;
   },
 ): SettingsTabController {
@@ -93,13 +95,19 @@ export function createObsidianSettingsTab(
     options.whenShown?.(next);
   };
   type Standing = { readonly draw: TabRow["draw"]; readonly nodes: readonly Node[]; readonly stop: () => void };
-  const active = new Map<HTMLElement, Standing>();
+  const active = new Map<HTMLElement, Standing>(), hints = new Set<() => void>();
+  let signNumber = 0;
   /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
   let left: Map<HTMLElement, Standing> | null = null;
   const defsById = new Map<string, ExtendedPageDef | ExtendedRenderDef>();
 
   const end = (stop: () => void) => {
     try { stop(); } catch (error) { console.error(error); }
+  };
+
+  const dropHints = () => {
+    for (const stop of hints) end(stop);
+    hints.clear();
   };
 
   const drainActive = () => {
@@ -110,6 +118,7 @@ export function createObsidianSettingsTab(
 
   const update = () => {
     if (left) return;
+    dropHints();
     const doc = tab.containerEl.ownerDocument, focused = doc.activeElement;
     const open = (manager()?.pageStack ?? []).flatMap(({ page }) => page?.tab === tab ? [page] : []);
     const positions = [tab.containerEl, ...open.map(page => page.containerEl)].map(el => ({ el, top: el.scrollTop }));
@@ -232,12 +241,19 @@ export function createObsidianSettingsTab(
             btn.extraSettingsEl.remove();
             return;
           }
-          const button = btn.extraSettingsEl.ownerDocument.createElement("button");
+          const view = btn.extraSettingsEl.ownerDocument, button = view.createElement("button");
           button.type = "button";
           button.className = "clickable-icon orbit-guide-help";
-          button.setAttribute("aria-label", (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works");
           setIcon(button, "circle-help");
+          const word = view.createElement("span"), id = `orbit-guide-help-${++signNumber}`;
+          word.id = id;
+          word.className = "orbit";
+          word.hidden = true;
+          word.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.setAttribute("aria-labelledby", id);
+          button.append(word);
           btn.extraSettingsEl.replaceWith(button);
+          if (options.hint) hints.add(options.hint(button, () => (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works"));
           button.addEventListener("click", event => {
             event.preventDefault();
             event.stopPropagation();
@@ -275,6 +291,7 @@ export function createObsidianSettingsTab(
     }
 
     renderTab(): void {
+      dropHints();
       const proto = Object.getPrototypeOf(OrbitSettingsTab.prototype) as { renderTab?: () => void };
       if (typeof proto.renderTab === "function") proto.renderTab.call(this);
       else super.display();
@@ -283,6 +300,7 @@ export function createObsidianSettingsTab(
     }
 
     override display(): void {
+      dropHints();
       super.display();
       paintIcons();
       tellShown(true);
@@ -290,6 +308,7 @@ export function createObsidianSettingsTab(
 
     override hide(): void {
       tellShown(false);
+      dropHints();
       drainActive();
       super.hide();
     }
@@ -362,6 +381,7 @@ export function createObsidianSettingsTab(
       if (disposed) return;
       disposed = true;
       tellShown(false);
+      dropHints();
       drainActive();
       if (registered) {
         registered = false;

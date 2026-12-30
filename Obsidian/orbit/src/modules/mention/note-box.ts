@@ -1,6 +1,6 @@
 import type { FileKey } from "../../contracts/document.ts";
 import {
-  askBoxDialog, noWish, openAskBox, type AnswerPlace, type Asker, type Handle, type Recipient,
+  askBoxDialog, noWish, openAskBox, type AnswerPlace, type Asker, type Handle, type Recipient, type Wish,
 } from "../../contracts/mention.ts";
 import { whyNot } from "../../contracts/agent.ts";
 import { Refusal, type Context, type Draw, type Eye, type Gesture, type Of } from "../../kernel/index.ts";
@@ -8,7 +8,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { shorten } from "../../shared/old.ts";
 import { find, placeOf, read as readPlace, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, h, mount, pair, Picker, screens, Segmented, sentence, state, toast,
+  ActionRow, asWritten, Button, h, mount, pair, Picker, screens, Segmented, sentence, state, toast,
   WritingField, type Child, type Live, type PickerOption, type Screens, type Words,
 } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
@@ -39,7 +39,7 @@ export interface NoteBoxAround {
   now(): number;
   asker(): Pick<Asker, "terms" | "send"> | undefined;
   fileOf(path: string): Promise<FileKey>;
-  lines(going: readonly Going[], change: null, label?: Words): Child;
+  wishLine(one: Going, change: (next: Wish) => void): Child;
   look(going: readonly Going[]): void;
 }
 
@@ -108,6 +108,12 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
     const initial = eligible().find(row => !input.agent || row.agent.person === input.agent.person && row.agent.agent === input.agent.agent);
     const chosenId = state(initial ? agentId(initial) : "");
     const selectedAgent = () => eligible().find(row => agentId(row) === chosenId.value);
+    const pickedWish = state<{ readonly of: string; readonly wish: Wish }>({ of: "", wish: noWish });
+    const wishOf = (row: AgentRow): Wish => {
+      const held = pickedWish.value;
+      const base = held.of === agentId(row) ? held.wish : noWish;
+      return row.place ? { ...base, at: { device: row.place.device, key: row.place.key } } : base;
+    };
     const loaded = (text: string | null) => {
       if (life.ended) return;
       selected.value = text && path ? pickPassage(text, caret, picked, input.at) : null;
@@ -140,7 +146,7 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
         }
         if (life.ended || screen.signal.aborted) return;
         const handle: Handle = { on: { to: "place", place: file + shown.place }, seen: null, words: shown.passage, why: "here" };
-        const recipient: Recipient = { agent: { person: row.agent.person, agent: row.agent.agent }, wish: row.place ? { ...noWish, at: { device: row.place.device, key: row.place.key } } : noWish };
+        const recipient: Recipient = { agent: { person: row.agent.person, agent: row.agent.agent }, wish: wishOf(row) };
         const result = await asker.send({
           key: `box:${crypto.randomUUID()}`,
           asker: around.me,
@@ -179,8 +185,9 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
     return () => {
       const list = eligible();
       const current = selectedAgent();
+      const wish = current ? wishOf(current) : noWish;
       const going: readonly Going[] = current
-        ? [{ agent: current.agent, how: "asked", choice: { target: current.agent, wish: current.place ? { ...noWish, at: { device: current.place.device, key: current.place.key } } : noWish, ask: true }, picks: [] }]
+        ? [{ agent: current.agent, how: "asked", choice: { target: current.agent, wish, ask: true }, picks: [] }]
         : [];
       if (going.length) around.look(going);
       const options: readonly PickerOption[] = list.map(row => ({
@@ -195,18 +202,16 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
         : !question.value.trim()
         ? ["请写下问题", "Write a question"]
         : undefined;
+      const told = blocked ?? trouble.value ?? undefined;
       return [
         selected.value ? sentence(words.passage, { passage: asWritten(shortPassage(selected.value.passage)) }, "side") : null,
         h(WritingField, { label: ["问题", "Question"], value: question, first: true }),
-        list.length && (!current || list.length > 1) ? h(Picker, { label: ["Agent", "Agent"], options, value: chosenId }) : null,
         h(Segmented, { label: ["回答位置", "Answer place"], options: placeOptions, value: answer }),
-        going.length ? around.lines(going, null, words.asked) : null,
-        !list.length ? h(AlertBar, { tone: "warn", text: words.noAgent }) : null,
-        trouble.value ? h(AlertBar, { tone: "warn", text: trouble.value }) : null,
-        h(ActionRow, {
-          label: words.askHere,
-          end: h(Button, { tone: "main", label: words.askHere, blocked, onPress: from => submit(screen.pressed(from.event)) }),
-        }),
+        list.length && (!current || list.length > 1) ? h(Picker, { label: ["Agent", "Agent"], options, value: chosenId }) : null,
+        going.length ? around.wishLine(going[0]!, next => { pickedWish.value = { of: agentId(current!), wish: next }; }) : null,
+        h(ActionRow, { label: words.askHere },
+          h(Button, { tone: "main", label: words.askHere, blocked, onPress: from => submit(screen.pressed(from.event)) }),
+          told ? sentence(words.why, { why: told }, "side") : null),
       ];
     };
   });

@@ -143,8 +143,8 @@ const icon = "file-down", entry = { zh: "导出…", en: "Export…" }, computer
 export const markdownOperations = { copyMarkdown, getMarkdown };
 export const markdownWays = [
   command(copyMarkdown, { icon: "clipboard-copy", needs: "note" }),
-  way("menu", copyMarkdown, { id: "export.copy-markdown-editor", at: "editor", icon: "clipboard-copy", group: "copy" }),
-  way("menu", copyMarkdown, { id: "export.copy-markdown-file", at: "file", only: ["note"], icon: "clipboard-copy", group: "copy" }),
+  way("menu", copyMarkdown, { id: "export.copy-markdown-editor", at: "editor", icon: "clipboard-copy", group: "copy", menuGroup: 5, menuOrder: 10 }),
+  way("menu", copyMarkdown, { id: "export.copy-markdown-file", at: "file", only: ["note"], icon: "clipboard-copy", group: "copy", menuGroup: 5, menuOrder: 10 }),
   command(openExport, { id: "export.run-markdown", name: { zh: "将这篇笔记导出为 Markdown", en: "Export this note to Markdown" }, input: { format: "md" }, icon, needs: "note" }),
 ] as const;
 export type ExportNotes = (path: string, text: string) => string | Promise<string>;
@@ -165,8 +165,8 @@ export const exportModule = contract({
     markdownWays[0],
     markdownWays[1],
     markdownWays[2],
-    way("menu", openExport, { id: "export.file", name: entry, at: "file", only: ["note", "folder"], icon, group: "copy" }),
-    way("menu", openExport, { id: "export.files", name: entry, at: "files", only: ["note", "folder"], icon, group: "copy" }),
+    way("menu", openExport, { id: "export.file", name: entry, at: "file", only: ["note", "folder"], icon, group: "copy", direct: true, menuOrder: 40 }),
+    way("menu", openExport, { id: "export.files", name: entry, at: "files", only: ["note", "folder"], icon, group: "copy", direct: true, menuOrder: 40 }),
     command(openExport, { icon, needs: "note", replaces: ["personal/orbit-pdf/command/export"] }),
     command(openExport, { id: "export.run", name: { zh: "按上次的选项导出这篇笔记", en: "Export this note as last time" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
     markdownWays[3],

@@ -3,12 +3,14 @@ import test from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  archiveNote, copied, copies, deleteNote, impact, lifecycleModule, moves, outcomes, ownWays, restoreNote, retryMove,
+  archiveDialog, archiveNote, copied, copies, deleteDialog, deleteNote, impact, lifecycleModule, moves, outcomes, ownWays, restoreDialog, restoreNote, retryMove,
   type Copies, type OwnWay, type OwnWays,
 } from "../../../src/contracts/lifecycle.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { createTask, finishTask, restoreTask, tasks } from "../../../src/contracts/task.ts";
-import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, ways as waysPoint, type Module, type Rec, type Setup } from "../../../src/kernel/index.ts";
+import { canBringBack } from "../../../src/modules/lifecycle/back.ts";
+import { linesOf, type AnyWay } from "../../../src/ui/shell/ways.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -467,4 +469,95 @@ test("Undo after a failed delete move of a renamed note does not bring a copy ba
   await world.run();
   assert.equal(vault.textOf(renamed), body);
   assert.equal(vault.has(path), false, "Undo must not create a new note at the old path of a renamed note");
+});
+
+test("canBringBack: the archive and the place a move went to, and the old place only while the move isn't finished", { tags: ["lifecycle.restore"] }, () => {
+  const moveRec = (fields: Record<string, unknown>) => ({ ticket: "t1", folder: false, along: [], taken: [], path: "Notes/a.md", destination: "Archive/Notes/a.md", ...fields }) as unknown as Rec<typeof moves>;
+  const outcomeRec = (fields: Record<string, unknown>) => ({ state: "applied", destination: "Archive/Notes/a.md", left: [], back: [], ...fields }) as unknown as Rec<typeof outcomes>;
+  const decide = (path: string, archive: string, row?: Rec<typeof moves>, outcome?: Rec<typeof outcomes>) =>
+    canBringBack(path, archive, row ? [row] : [], () => outcome);
+  assert.equal(decide("Notes/a.md", "Archive"), false);
+  assert.equal(decide("Archive/Notes/a.md", "Archive"), true);
+  assert.equal(decide("archive/notes/A.md", "Archive"), true);
+  assert.equal(decide("Archive-2/Notes/a.md", "Archive"), false);
+  const open = moveRec({}), applied = outcomeRec({});
+  assert.equal(decide("Notes/a.md", "Archive", open, applied), false, "a new note at the old place of an archived one can still be archived");
+  assert.equal(decide("Archive/Notes/a.md", "Archive", open, applied), true);
+  for (const state of ["pending", "retrying"] as const) {
+    assert.equal(decide("Notes/a.md", "Archive", open, outcomeRec({ state })), true, state + " move still holds its old place");
+  }
+  assert.equal(decide("Notes/a.md", "Archive", open, undefined), true, "a move without an outcome yet still holds its old place");
+  assert.equal(decide("Notes/a.md", "Archive", open, outcomeRec({ state: "returned", back: ["Notes/a.md"] })), false);
+  assert.equal(decide("Notes/a.md", "Archive", open, outcomeRec({ back: ["Notes/a.md"] })), false);
+  const deleted = moveRec({ action: "delete", destination: "" });
+  assert.equal(decide("Notes/a.md", "Archive", deleted, outcomeRec({ destination: "" })), false, "a new note at the old place of a deleted one can still be archived");
+  assert.equal(decide("Notes/a.md", "Archive", deleted, outcomeRec({ destination: "", state: "pending" })), true);
+  const folder = moveRec({ folder: true, path: "Notes/dir", destination: "Archive/Notes/dir", along: [{ path: "Notes/dir/a.md", to: "Archive/Notes/dir/a.md" }, { path: "Notes/dir/b.md", to: "Archive/Notes/dir/b.md" }] });
+  const partial = outcomeRec({ destination: "Archive/Notes/dir", back: ["Notes/dir/a.md"] });
+  assert.equal(decide("Notes/dir", "Archive", folder, partial), false, "a new folder at the old place of an archived folder can still be archived");
+  assert.equal(decide("Archive/Notes/dir", "Archive", folder, partial), true);
+  assert.equal(decide("Notes/dir/a.md", "Archive", folder, partial), false);
+  assert.equal(decide("Notes/dir/b.md", "Archive", folder, partial), false, "a new note at an old member path of a finished folder move can still be archived");
+  assert.equal(decide("Archive/Notes/dir/b.md", "Archive", folder, partial), true);
+  const pendingFolder = outcomeRec({ destination: "Archive/Notes/dir", state: "pending" });
+  assert.equal(decide("Notes/dir", "Archive", folder, pendingFolder), true);
+  assert.equal(decide("Notes/dir/b.md", "Archive", folder, pendingFolder), true);
+  const bothBack = outcomeRec({ destination: "Archive/Notes/dir", back: ["Notes/dir/a.md", "Notes/dir/b.md"] });
+  assert.equal(decide("Notes/dir", "Archive", folder, bothBack), false);
+  assert.equal(decide("Archive/Notes/dir", "Archive", folder, bothBack), true);
+});
+
+test("the file menu offers archive or restore by what there is to bring back: new notes at old paths and a pending move", { tags: ["lifecycle.archive", "lifecycle.restore"] }, async t => {
+  const world = new World(778), installed = [...taskModules, ...modules.filter(m => m.of.id === "lifecycle")];
+  const device = new LifecycleDevice(world, installed, { setup: { person: "me" } });
+  const pathA = "Notes/a.md", archiveA = "Archive/" + pathA, pathD = "Notes/draft.md", pathP = "Notes/pending.md";
+  device.vault.seed(pathA, "# Old\n");
+  device.vault.seed(pathD, "# Draft\n");
+  device.vault.seed(pathP, "# Pending\n");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.me.call(ensureFile, { path: pathA }));
+  await world.finish(orbit.me.call(ensureFile, { path: pathD }));
+  await world.finish(orbit.me.call(ensureFile, { path: pathP }));
+  let entries: readonly AnyWay[] = [];
+  const stop = orbit.me.items(waysPoint, items => { entries = items.filter(one => one.id === "lifecycle.archive-menu" || one.id === "lifecycle.restore-file"); });
+  stop();
+  const offers = { orbit, dialogs: [archiveDialog, deleteDialog, restoreDialog].map(what => ({ module: "lifecycle", what })), open: async () => {} };
+  const shown = (target: string) => linesOf(offers, entries, "file", { path: target }, async () => {}).map(line => line.id);
+
+  const pa = (await world.finish(orbit.me.call(impact, { action: "archive", path: pathA }))).out;
+  const { out: { tickets: [ticketA] } } = await world.finish(orbit.me.call(archiveNote, { path: pathA, stamp: pa.stamp }, { expect: pa.expect }));
+  await world.run();
+  assert.equal(orbit.me.get(outcomes, ticketA!)?.state, "applied");
+  device.vault.create(pathA, "# New note at old path\n");
+  await world.run();
+  assert.deepEqual(shown(pathA), ["lifecycle.archive-menu"]);
+  assert.deepEqual(shown(archiveA), ["lifecycle.restore-file"]);
+
+  const pd = (await world.finish(orbit.me.call(impact, { action: "delete", path: pathD }))).out;
+  const { out: { tickets: [ticketD] } } = await world.finish(orbit.me.call(deleteNote, { path: pathD, stamp: pd.stamp }, { expect: pd.expect }));
+  await world.run();
+  assert.equal(orbit.me.get(outcomes, ticketD!)?.state, "applied");
+  assert.equal(device.vault.has(pathD), false);
+  device.vault.create(pathD, "# New draft at old path\n");
+  await world.run();
+  assert.deepEqual(shown(pathD), ["lifecycle.archive-menu"]);
+
+  const pp = (await world.finish(orbit.me.call(impact, { action: "archive", path: pathP }))).out;
+  let movedOnce = false;
+  const hold = Promise.withResolvers<void>(), move = device.vault.service.move;
+  device.vault.service.move = async (from, to, options) => { await hold.promise; movedOnce = true; return move(from, to, options); };
+  const pending = orbit.me.call(archiveNote, { path: pathP, stamp: pp.stamp }, { expect: pp.expect });
+  await world.run(world.now + 1000);
+  const { out: { tickets: [ticketP] } } = await pending;
+  assert.equal(movedOnce, false);
+  assert.equal(device.vault.has(pathP), true, "the move waits before touching the file");
+  assert.equal(orbit.me.get(outcomes, ticketP!), undefined, "the move has no outcome yet");
+  assert.deepEqual(shown(pathP), ["lifecycle.restore-file"], "the old place of a move that has not finished is still restored");
+  hold.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  await world.run(world.now + 1000);
+  assert.equal(movedOnce, true);
+  assert.equal(orbit.me.get(outcomes, ticketP!)?.state, "applied");
+  assert.equal(device.vault.has(pathP), false);
 });

@@ -63,7 +63,7 @@ export const EmptyState = component({
       : baseQuiet;
     const hasActions = Boolean(primary) || quiet.length > 0;
     return createElement("div", {
-      ...ui.at(undefined, { kind, density }),
+      ...ui.at(undefined, { kind, density }), ...help ? { "data-guide-word": "" } : {},
       role: announce ? "status" : "region",
       "aria-live": announce ? "polite" : undefined,
       "aria-labelledby": ui.id("reason"),

@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, state, type Child, type Live } from "../../component.ts";
 import { isDraftField, type Keep } from "../../draft.ts";
-import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
+import { describedOf, Field, fieldIds, problemGate, type ForeignEdit } from "../../field/field.ts";
 import { modOf } from "../../host.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, composing, holdClose } from "../../layers.ts";
@@ -153,6 +153,7 @@ export const PlainField = component({
   const wrapBox = createRef<HTMLDivElement>();
   const revealed = state(false);
   const wrapped = state(true);
+  const gate = problemGate();
   /** A field of a draft is stored with its dialog, and sentences in a form are the form's own; every other value has its writer. */
   const isDrafted = () => { const { onCommit, value, editor, keep } = ui.props.peek(); return !onCommit && (isDraftField(value) || editor !== undefined && !keep); };
 
@@ -214,6 +215,7 @@ export const PlainField = component({
 
   const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
   const type = (next: string, event: Event, composing = false) => {
+    gate.typed();
     const { value, debounceMs } = ui.props.peek();
     did = event;
     if (composing) composes ??= "now"; else composes = null;
@@ -227,6 +229,7 @@ export const PlainField = component({
       if (!ui.props.peek().onCommit) return false;
       did = event;
       composes = null;
+      gate.press();
       writer?.ask(true, event);
       return true;
     },
@@ -262,6 +265,7 @@ export const PlainField = component({
     }
     if (ui.life.ended || decidingLoss || next && (wrapBox.current?.contains(next) || deciding(next))) return;
     if (revealed.peek()) revealed.value = false;
+    gate.leave();
     did = event;
     whole();
     writer?.ask(false, event);
@@ -333,6 +337,7 @@ export const PlainField = component({
       event.preventDefault();
       did = event;
       composes = null;
+      gate.press();
       writer?.ask(true, event);
       return;
     }
@@ -362,14 +367,16 @@ export const PlainField = component({
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const warning = kind === "secret" ? ui.words("forgets") : writer?.restored.value ? ui.words("restored") : undefined;
     const note: Words | undefined = hint && warning ? [hint[0] + " " + warning[0], hint[1] + " " + warning[1]] : warning ?? hint;
-    const err = writer?.unkept.value ? ui.words("noRoom") : localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
+    const local = gate.shown(localCheck(raw));
+    const err = writer?.unkept.value ? ui.words("noRoom") : local ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
+    const shownNote = (place === "dialog" || place === "settings") && err ? undefined : note;
     const back = () => { wrapBox.current?.ownerDocument.getElementById(ids.control)?.focus(); };
     const shownChanged: ForeignEdit | undefined = changed
       ? { ...changed, keep: () => { writer?.insist(own); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
       : writer?.words.overtaken.value
         ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(own); back(); }, take: () => { writer?.giveUp(); back(); } }
         : undefined;
-    const described = describedOf(ids, { note, locked, problem: err });
+    const described = describedOf(ids, { note: shownNote, locked, problem: err });
     drawnText = { text: raw, locked: Boolean(locked), described, wrong: Boolean(err) };
     const isNum = kind === "number" || kind === "slider";
     const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
@@ -507,12 +514,13 @@ export const PlainField = component({
     return createElement("div", {
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
+      onFocusIn: () => { gate.focus(); },
       onFocusOut,
       onCompositionStart: () => { composes = "now"; writer?.compose(own); },
       onCompositionEnd: () => { if (composes === "now") whole(); },
     },
     createElement(Field, {
-      label, place, note, problem: err, locked, scope, changed: shownChanged,
+      label, place, note: shownNote, problem: err, locked, scope, changed: shownChanged,
       onReset: onReset && (() => {
         writer?.giveUp();
         const work = onReset();

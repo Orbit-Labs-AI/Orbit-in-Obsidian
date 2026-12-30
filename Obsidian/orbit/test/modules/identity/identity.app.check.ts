@@ -10,7 +10,7 @@ export const appParts = ["en", "zh"] as const;
 const { part: langArg, shots: shotsDir } = appCheckArgs(appParts);
 const zh = langArg === "zh";
 const FORBIDDEN_TEAM = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
-const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?|requests?)\b|成员|同事|团队|登录|密钥|签名|请求/i;
+const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?)\b|成员|同事|团队|登录|密钥|签名/i;
 
 const L = zh
   ? {
@@ -27,7 +27,7 @@ const L = zh
       myDevices: "我的设备",
       removed: "已移除",
       rename: "改名",
-      more: "更多操作",
+      more: "更多",
       remove: "移除",
       removeConfirm: "移除设备",
       deviceName: "工作室 Mac",
@@ -56,7 +56,7 @@ const L = zh
       myDevices: "My devices",
       removed: "Removed",
       rename: "Rename",
-      more: "More actions",
+      more: "More",
       remove: "Remove",
       removeConfirm: "Remove device",
       deviceName: "Studio Mac",

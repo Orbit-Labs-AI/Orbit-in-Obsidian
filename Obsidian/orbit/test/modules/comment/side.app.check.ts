@@ -1,6 +1,6 @@
 import { walk } from "../../e2e/hand.ts";
 import { sideWalk, VIEW } from "./side-walk.ts";
-import { chooseStatus, pressCommentAction } from "./surfaces.ts";
+import { chooseStatus, pressCommentAction, pressThreadBack } from "./surfaces.ts";
 
 const A = "Notes/Harbour.md", B = "Notes/Tide.md", C = "Notes/Quay.md";
 const paragraph = (name: string, at: number) => `Paragraph ${at} about the ${name}, long enough to fill a line or two in the window of the note.`;
@@ -70,7 +70,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     same("no dialog", await hand.run(() => document.querySelector(".orbit-dialog") === null), true);
   }],
   ["a word from another note is found in three steps, and what hides it is said", async () => {
-    await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
+    await pressThreadBack(session, VIEW);
     await shows("the list", "Resolved 1");
     await until("the list has the keyboard", view => document.activeElement?.closest(view + " [role=row]"), VIEW);
     await hand.key("/", "Slash", 191);
@@ -152,7 +152,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
         .some(one => [box, send].some(under => one.left < under.right - 1 && one.right > under.left + 1 && one.top < under.bottom - 1 && one.bottom > under.top + 1));
     }, VIEW);
     same("an action lies over the words or the button", await covered(), false);
-    await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
+    await pressThreadBack(session, VIEW);
     await shows("the list", "Harbour", "Open 2");
     await chooseStatus(session, VIEW, ["Open 2"]);
     await shows("open threads", "Who checks the cargo?");

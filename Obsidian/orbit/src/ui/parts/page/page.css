@@ -9,7 +9,7 @@
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     block-size: 100%;
     /* What Obsidian's own views leave free for its floating bar on a phone, or the measured bar obstruction. */
-    padding-block-end: var(--orbit-page-bottom);
+    padding-block-end: calc(var(--orbit-page-bottom) + var(--orbit-toast-room, 0px));
   }
 
   .orbit-page[data-wide] {
@@ -105,6 +105,20 @@
     margin-inline-start: 8px;
   }
 
+  .orbit-page-guide {
+    display: inline-flex;
+  }
+
+  /* Where the head is folded the sign stands in More, as the tools do. */
+  .orbit-page-top:not([data-fold="0"]) .orbit-page-guide {
+    display: none;
+  }
+
+  /* Where a page is empty its one word leads to the guide; the head says nothing more. */
+  .orbit-page:has(.orbit-empty-state[data-guide-word]) .orbit-page-guide {
+    display: none;
+  }
+
   .orbit-page-top[data-fold="0"] .orbit-page-actions:has(> .orbit-page-find)::before {
     content: "";
     inline-size: var(--orbit-page-search-width);
@@ -119,6 +133,31 @@
     flex: 1;
     min-inline-size: 0;
     pointer-events: auto;
+  }
+
+  /* In a dialog the same search is the first line of the body: its magnifier at rest, the field over the whole line once opened. */
+  .orbit-page-findbar {
+    display: flex;
+    justify-content: flex-end;
+    min-block-size: var(--orbit-control);
+  }
+
+  .orbit-page-findbar .orbit-page-find {
+    position: relative;
+    display: flex;
+    justify-content: flex-end;
+    inline-size: var(--orbit-target);
+    min-block-size: var(--orbit-control);
+    pointer-events: none;
+  }
+
+  .orbit-page-findbar[data-finding] .orbit-page-find {
+    inline-size: 100%;
+    pointer-events: auto;
+  }
+
+  .orbit-page-findbar .orbit-page-seek {
+    display: inline-flex;
   }
 
   .orbit-page-field .orbit-plain-field-input {
