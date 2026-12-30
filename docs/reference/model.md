@@ -313,7 +313,7 @@ The model accounts on this device, which one is in use at each provider, and why
 }
 ```
 
-### See what models used this month (`model.list-usage`)
+### View this month’s usage (`model.list-usage`)
 
 What this device used this month, by model and account, at a cost that Orbit estimates from published prices.
 

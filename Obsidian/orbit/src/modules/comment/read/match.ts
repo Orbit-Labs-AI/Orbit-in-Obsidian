@@ -4,9 +4,9 @@ import {
   type Comment, type CommentKey, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../../shared/author.ts";
-import { choicesOf, projectWas } from "../../../shared/passage/report.ts";
-import { creditsProof } from "../proof.ts";
+import { authorOf } from "../../../shared/author.ts";
+import { choicesOf, projectWas, type NameOf } from "../../../shared/passage/report.ts";
+import { creditsProof } from "../../../shared/record-credit.ts";
 import { standingOf, unsettled } from "../rules.ts";
 import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
 import type { ResolvedTarget } from "./targets.ts";
@@ -64,6 +64,7 @@ export function fallbackPassageReports(
   whereIs: ResolvedTarget["is"],
   eye: Eye,
   gate: PrivateGate,
+  nameOf: NameOf,
 ): PassageReport[] {
   return anchorKeys.map(anchor => {
     const row = eye.get(passages, anchor);
@@ -74,8 +75,8 @@ export function fallbackPassageReports(
     return {
       anchor,
       file: row!.file ?? null,
-      was: projectWas(row!),
-      choices: choicesOf(row!, eye.wrote(passages, anchor, "chosen"), rivalChoices(row!)).slice(0, 20),
+      was: projectWas(row!, nameOf),
+      choices: choicesOf(row!, eye.wrote(passages, anchor, "chosen"), rivalChoices(row!), nameOf).slice(0, 20),
       now: { is: whereIs === "here" ? "unknown" : whereIs },
     };
   });

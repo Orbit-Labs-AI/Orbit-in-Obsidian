@@ -118,7 +118,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 The read-only `build` job runs on `ubuntu-latest` with Node.js 26:
 
 1. Verify the tag and source before installing dependencies.
-2. Run `npm ci --ignore-scripts --no-audit --no-fund`, then the public-readiness, notices, type, boundary, craft, and build-output checks.
+2. Run `npm ci --ignore-scripts --no-audit --no-fund`, then the public-readiness, notices, type, boundary, registry, craft, and build-output checks.
 3. Build in a temporary directory, package with `package-release.mjs --edition orbit`, verify the files, and upload the artifact on a public repository.
 
 The `draft` job has `contents: write`, `id-token: write`, and `attestations: write` permissions. It:

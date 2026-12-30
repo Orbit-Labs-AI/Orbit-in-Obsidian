@@ -2,15 +2,13 @@
 
 English | [简体中文](06-alphaino-agent-search-memory.zh-CN.md)
 
-Your notes stay in the vault until you send them. Before the first send, Orbit shows what goes to whom and what it costs. Changes an agent makes can be taken back, while voting, approving and deciding stay with people.
-
-After this chapter you can ask beside a note, check what leaves this device and to whom, read what an answer cites, take back what it changed, and see what it remembered and what it cost.
+Use a private chat to ask AlphainO about a passage or file. Use a team chat for a text question and answer everyone in the team may read. Before using a hosted model, check who receives the material and which account pays. [Remote search](#search-search) has separate permissions and can send excerpts even when you aren’t asking a question.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: assistant -->
 <p align="center">
-  <img src="../assets/readme/plate-assistant-en.png" alt="Four windows of AlphainO for one person. Top left: who receives what you ask, with the model, its prices, the address and the monthly limit, and the button “Agree”. Top right: the search for “severe weather” finds notes by meaning that don’t contain these words. Bottom left: the answer to why B2 lost so many mussels; it names the gale of 26–27 October, links two field logs and says what is not proven yet. Bottom right: the memory with short facts about the survey, its equipment and methods." width="100%"><br>
-  <em>AlphainO answers from your notes and names its sources; before anything is sent, you see where it goes and what it may cost.</em>
+  <img src="../assets/readme/plate-assistant-en.png" alt="The consent dialog names the receiver, prices and limits. A local search finds field logs about a storm. AlphainO cites two logs and explains why the cause of the mussel loss at B2 is uncertain. Memory lists survey facts." width="100%"><br>
+  <em>The field logs support the storm hypothesis, but there was no count immediately after the gale. Open the cited notes to check the evidence.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -18,161 +16,182 @@ After this chapter you can ask beside a note, check what leaves this device and 
 
 | Module | What it does | Can it be switched off | Read more |
 | --- | --- | --- | --- |
-| [AlphainO (`alphaino`)](#alphaino-alphaino) | Orbit's built-in agent: holds private or team chats and writes answers from what it read. | Yes | [Talk with AlphainO](../guide/chat.md) |
-| [Agent (`agent`)](#agent-agent) | Carries a confirmed request to an agent and follows it to a placed or kept answer. | Yes | [Decide what agents may do](../guide/agents.md) |
-| [Models (`model`)](#models-model) | Chooses which model and account answer, within consent and spending limits. | Yes | [Choose models and limit the cost](../guide/models.md) |
-| [Search (`search`)](#search-search) | Finds notes, attachments and items by words or meaning on this device. | Yes | [Find something again](../guide/find.md) |
-| [Memory (`memory`)](#memory-memory) | Keeps facts worth knowing with their sources and lends fitting ones to a question. | Yes | [See what agents remember](../guide/memory.md) |
-| [Context (`context`)](#context-context) | Packs a citable, version-checked packet for a request under the caller's rights. | Yes | [Ask an agent from a note](../guide/ask-agent.md) |
-| [Logs and state (`logs`)](#logs-and-state-logs) | Shows what happened, how one agent run went and what stands still now. | Yes | [See what was done](../guide/done.md) |
-| [Tools (`tool`)](#tools-tool) | Lets agents read how to work and make reversible changes with one combined ask. | Yes | [Decide what agents may do](../guide/agents.md) |
-| [Remote requests (`delivery`)](#remote-requests-delivery) | Carries a signed request from a shared comment or a message to another device and tracks receipts. | Yes | [Ask somebody else's agent](../guide/others-agents.md) |
+| [AlphainO (`alphaino`)](#alphaino-alphaino) | Answers questions in private or team chats and cites sources. | Yes | [Talk with AlphainO](../guide/chat.md) |
+| [Agent (`agent`)](#agent-agent) | Tracks a request until the answer is placed or held for your decision. | Yes | [Decide what agents may do](../guide/agents.md) |
+| [Models (`model`)](#models-model) | Checks the model, paying account, consent and limits. | Yes | [Choose models and limit the cost](../guide/models.md) |
+| [Search (`search`)](#search-search) | Finds notes, attachments and items by words or meaning. | Yes | [Find something again](../guide/find.md) |
+| [Memory (`memory`)](#memory-memory) | Keeps facts for later questions. | Yes | [See what agents remember](../guide/memory.md) |
+| [Context (`context`)](#context-context) | Checks which sources the agent may read and whether they changed. | Yes | [Ask an agent from a note](../guide/ask-agent.md) |
+| [Logs and state (`logs`)](#logs-and-state-logs) | Shows what a run did, what failed and what still needs attention. | Yes | [See what was done](../guide/done.md) |
+| [Tools (`tool`)](#tools-tool) | Lets agents look up instructions and request changes. | Yes | [Decide what agents may do](../guide/agents.md) |
+| [Remote requests (`delivery`)](#remote-requests-delivery) | Delivers a signed request to another device and tracks its receipts. | Yes | [Ask somebody else's agent](../guide/others-agents.md) |
 
-Switches live in **Features** in settings. Switching a module off hides its views and commands and stops modules that need it, while notes and records stay. Context and Remote requests have no page of their own. You meet context when a question is prepared, and remote requests under shared comments.
+Use **Features** in settings to switch modules off. Dependent modules stop too. [Chapter 1](01-architecture-kernel-store.md) explains what happens to views, commands and records.
 
 ## How they work together
 
-Beside an autumn survey report, you open **AlphainO** and select the paragraph on tidal gauges. You add last November's field sheet with **Attach** and ask which measurements to repeat. Nothing is packed or sent before you press **Send**, and the passage stays marked across open panes without changing the note.
+Why did the mussel count fall? Use [Search](#search-search) to find the field logs. In a private chat, select the passage in the autumn report and attach the logs you want AlphainO to compare. [Context](#context-context) checks the sources you chose and may add relevant [memories](#memory-memory). Drafting the question does not call the model.
 
-On this device, [Search](#search-search) finds earlier station notes by words and meaning, [Memory](#memory-memory) adds fitting memories you allow, and [Context](#context-context) gathers the passage, headings, nearby rows and visible threads under your current rights. Private sources enter only your own private question. Excluded folders and unreadable pictures stay out and are named beforehand.
+Before sending, check the agent, model, thinking level, paying account and destination above **Send**. If consent is missing, choose **Set up** beside the request or **Read and decide** in Agents settings. [Approving a model](#models-model) saves permission. You still need to send the question. [Models](#models-model) reserves the highest estimated cost against your monthly limit before sending.
 
-Above **Send**, the terms line names the agent, model, thinking level, paying account and destination. [Models](#models-model) checks consent and reserves the highest estimated cost against your monthly limit. If you have not approved this receiver, **Who receives what you ask** opens first, and nothing leaves until you agree.
-
-Before writing, AlphainO records which sources and versions went to the model. **What was read** links each cited passage and flags any that changed (**Changed since it was read**), vanished or lost your access. Press **Put into the note** to reuse the answer without asking again. A question in a note goes through [Agent](#agent-agent), landing below an unchanged passage or waiting under **Waits for your decision**. Further edits follow [Tools](#tools-tool), **Undo the answer** reverts unchanged work, [Memory](#memory-memory) may save one sourced private fact, and [Logs and state](#logs-and-state-logs) keeps the run and settled cost in **What models used this month**.
+Open **What was read** to check the answer against the logs before you use it. [Logs and state](#logs-and-state-logs) shows what happened during that run. For an estimate across runs, open **This month’s usage** in the model settings.
 
 ```mermaid
 sequenceDiagram
     participant You as You
-    participant Alpha as AlphainO
-    participant Local as Local search and context
-    participant Model as Model and account
-    participant Note as Note and changes
-    participant Mem as Memory and logs
-
-    You->>Alpha: Ask beside the report and press Send
-    Alpha->>Local: Search and pack with your rights
-    Local-->>Alpha: Give sources, versions and omissions
-    Alpha->>Model: Check consent, receiver and cost limit
-    Model-->>You: Ask first if terms changed
-    You->>Model: Confirm sending question and sources
-    Model-->>Alpha: Stream the answer
-    Alpha->>Alpha: Record sources and versions read
-    Alpha-->>You: Show answer and what was read
-    You->>Note: Put into note or check and write
-    Note-->>You: Undo while unchanged
-    Alpha->>Mem: Keep sourced memory and run cost
+    participant Chat as Private chat
+    participant Sources as Context
+    participant Account as Model account
+    participant Note as Report
+    You->>Chat: Select the passage and attach field logs
+    Chat-->>You: Show the destination and account
+    You->>Chat: Send after granting permission
+    Chat->>Sources: Check access and source versions
+    Sources-->>Chat: Return available passages and omissions
+    Chat->>Account: Check consent and reserve estimated API cost
+    Account-->>Chat: Return the answer
+    Chat-->>You: Show sources and any changes
+    You->>Note: Insert the answer after checking the evidence
 ```
 
 ## AlphainO (`alphaino`)
 
-AlphainO is Orbit's built-in agent, running inside Orbit on its own worker through the model chosen in [Models](#models-model). Meet it in the **AlphainO** view, via **Open AlphainO**, or via **Ask AlphainO about this** on a selection or note (which only drafts a question after any existing draft). Steps are in [Talk with AlphainO](../guide/chat.md).
+AlphainO is Orbit’s built-in agent. Run **Open AlphainO** to chat. **Ask AlphainO about this** adds a question about the selection or note to the end of your draft without sending it. For API models, a background worker handles the call.
 
-### Ask and read the answer
+### Private and team chats
 
-Select a passage, start **New chat**, **New private chat** or **New team chat** (or mention notes with `@`), and add files with **Attach**, drag or paste. The passage stays underlined across open panes without changing the note. The preview keeps out and lists unreadable pictures, oversized, locked or damaged files, image-only scans, unsupported types, excluded folders and files not yet here.
+In **New chat** or **New private chat**, select a passage, name a note with `@`, or add a file with **Attach**, drag or paste. A selection stays underlined across panes without changing the note. On a phone, **Attach** opens the system picker and the passage appears above the input field.
 
-AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context). The line below the answer also names the notes AlphainO read by itself while answering, each with the version it read; a private note read that way stays out of an answer others can see.
+Check the preview for omissions: oversized, locked, damaged, unsupported or unavailable files, excluded folders, unreadable pictures and image-only scans. Search may recognize text in a scan that chat cannot read.
 
-Reuse an answer once with **Put into the note**, **As a comment**, **New note** or **Copy**, without calling the model again. New questions wait while busy (press **Stop** first to redirect). Stopped or interrupted runs keep partial words with **Go on** (same question only) and **Undo** unless place or sharing needs review. While an answer for a place in a note is being made, its text grows at that place over the editor and not in the file; the note changes once, when the finished answer is put in. Undo reverts only unchanged edits, names what stayed and why, and can redo once more.
+In **New team chat**, type a text-only question and choose **Send to team chat**. There are no attachments, selected passages, source picks or per-question model choices. Do not enter secrets. Orbit blocks detected secrets.
 
-### Save chats and set how it answers
+In a team workspace, the starter’s AlphainO answers on their device. Git syncs new team questions and complete replies. Other members can read them and see who started the chat. Private chats and attachments, stopped runs and answers containing detected secrets stay local. A reply that hasn’t synced is marked accordingly. A run that reads private material cannot post a shared answer.
 
-Chats sort by latest exchange and search by letters or pinyin; each tab's open chat stays on this device, outside the vault layout file. **Rename the chat**, **Delete chat** (hides across devices while keeping record files) and **Restore** apply to private chats; team chats group by member. Each private chat remembers its own model and thinking level for next questions.
+In a personal workspace, chats follow private records over Obsidian Sync, or Git if included. See [Sync and backup](02-sync-history-security.md#sync-and-backup-sync).
 
-Under **Agents** settings and **Answers and spending**, **Answer length** offers **As needed**, **Short** or **Thorough** (your question wins). **Instructions for AlphainO** stays private and never goes to team chats; re-enter any earlier text that reached shared history. Advanced **Enter key sends message** defaults on (Shift+Enter adds a line; Mod+Enter sends when off; touch Enter adds a line).
+### Check and reuse the answer
 
-In a personal workspace, private chats follow your private records via Obsidian Sync, and via Git only when included. In a team, Git carries new team questions and complete replies while private chats and attachments stay local. A private chat in a team is answered on your own device and stays in your private records; an answer meant for others is refused once the run has read something private. Team replies run on the starter's local AlphainO, keeping stopped runs and answers with keys local; replies from another device show as not yet arrived ([Sync](02-sync-history-security.md#sync-and-backup-sync)). On a phone, **Attach** opens the system picker and shows the passage above the field.
+Context has a 60,000-character limit. Chat history has a separate 60,000-character allowance. After counting the current question and any continuation, AlphainO includes the newest complete exchanges that fit and reports omissions. With [Tools](#tools-tool) on, it can look up instructions, search, read more, request changes or ask for clarification. Otherwise it answers from the supplied material. It checks access, consent and keys again before calling the model. A change stops the call.
+
+**What was read** records the sources and versions, including notes the agent found while answering. Check for **Changed since it was read**, **No longer there** or **Not on this device yet**. Orbit hides titles and addresses you can no longer access.
+
+**Put into the note**, **As a comment**, **New note** and **Copy** reuse the answer without calling the model again. New questions queue while it answers. Press **Stop** to change direction. An interrupted answer keeps its partial text. **Go on** continues the same question; **Undo** reverses unchanged edits and explains what remains. You can redo an undo. If the destination or sharing changed, check it first.
+
+### Chat history and preferences
+
+Chats group by activity and date, with deleted private chats listed separately. Search by text or pinyin. This device remembers the chat open in each tab outside the vault layout file. Each private chat remembers its model and thinking level for future questions. **Rename the chat**, **Delete chat** and **Restore** apply to private chats. Deleting hides a chat across synced devices but keeps its records. Permanent erasure, where available, is a separate action.
+
+In **Agents**, under **Answers and spending**, set **Answer length** to **As needed**, **Short** or **Thorough**. Instructions in the question take priority. **Instructions for AlphainO** applies only to private chats. Re-enter earlier instructions that reached shared history.
+
+**Enter key sends message** is on by default. Shift+Enter adds a line. If you turn the setting off, use Mod+Enter to send. Touch keyboards use Enter for a new line.
 
 ### What an agent can do
 
-Agents read chats under your rights and cannot start team chats (only you supply a team sending key; others read). `alphaino.create-question` writes a question without calling a model; opening requests wait for **Open the chat** or **Look at it**.
+Agents read chats with your permissions but cannot start team chats. Creating a question does not call a model. To accept an agent’s suggestion to open a conversation or question, choose **Open the chat** or **Look at it**.
 
 | Purpose | Operations |
 | --- | --- |
-| Open or find and read chats and their sources | `alphaino.open`, `alphaino.open-new`, `alphaino.list-chats`, `alphaino.get-chat`, `alphaino.get-sources` |
-| Write a question into a chat without calling the model | `alphaino.create-question` |
-| Rename a chat or set model and thinking level for next questions | `alphaino.update-chat` |
-| Keep or clear passages, files and choices for the next question here | `alphaino.set-next`, `alphaino.clear-next` |
+| Find chats and check sources | `alphaino.list-chats`, `alphaino.get-chat`, `alphaino.get-sources` |
+| Draft a question | `alphaino.create-question` |
+| Rename a chat or change future model choices | `alphaino.update-chat` |
+| Prepare or clear the next question’s sources | `alphaino.set-next`, `alphaino.clear-next` |
 | Delete or restore a private chat | `alphaino.delete-chat`, `alphaino.restore-chat` |
-| Take back changes of an answer, after your yes | `alphaino.undo-run` |
+| Undo an answer’s edits with your permission | `alphaino.undo-run` |
 
-Fields, results, refusals and run-only operations are in the [AlphainO reference](../reference/alphaino.md).
+See the [AlphainO reference](../reference/alphaino.md) for access rules and operations available only during a run.
 
 ## Agent (`agent`)
 
-Agent carries one confirmed request on this device to an answer, below a note paragraph, in a comment or reply thread, or on a task or decision page. [Mention](05-collaboration-comments-messages.md#mention-mention) handles the `@` list; typing or pasting a name asks nobody. **Who is asked when you send** (or **Who is asked**) shows agent, model, thinking level, payer and destination. Steps live in [Ask an agent from a note](../guide/ask-agent.md) and [Decide what agents may do](../guide/agents.md).
+To get an answer in a note, comment, task or decision, [choose an agent](05-collaboration-comments-messages.md#mention-mention) there. Check **Who is asked** or **Who is asked when you send**. The preview shows the wording, destination, model, paying account, limits and latest start time.
 
-A dry preview seals words, place, model, account, limit and latest start time before sending. Local requests start only after saving and your click here, rejecting requests addressed elsewhere. One request key prevents duplicate runs across copies, crashes or devices, and outbound calls never resend without a fresh yes. One request runs at a time, with up to 5 waiting and rechecking terms.
+A local request starts after you confirm and Orbit saves it on the intended device. A unique request ID prevents duplicate runs. One request runs at a time, with up to 5 waiting. Orbit checks the terms again when each starts.
 
 ### Follow, stop or recover a run
 
-If you close a pane mid-stream, the run continues. Every view shares **Waiting in line**, **Working**, **Writing the answer**, **Answered**, **Stopped** or **Not finished**, with reason, next step and unread reply count. **Stop** ends running or unarrived requests until writing begins; **Ask again** replaces an expired, failed or off-target run.
+Closing a pane does not stop a run. Each view shows the same status, reason, next step and unread reply count. **Stop** works until writing begins, even if a request hasn’t arrived. Use **Ask again** for an expired request, a failure or an answer that missed the point.
 
-**Longest run** under **Run limits** defaults to 60 minutes (1 to 240). After a crash or closing Obsidian, nothing restarts alone: unfinished runs read interrupted (writing reads uncertain), previews stay here, and only **Resume** continues (`agent.resume-request` rechecks rights and allowance). **Try again after an interruption** defaults off because retries cost another call; agents ask before changing these advanced settings. For a clarifying question (one per request, clock paused, no model call), edit **Your answer** or keep the suggestion and press **Answer and continue** (rules and daily caps are rechecked).
+Under **Run limits**, **Longest run** defaults to 60 minutes (1 to 240). An agent can have one unanswered clarification at a time. The timer pauses while it waits, without a model call. Edit **Your answer** or keep the suggestion and choose **Answer and continue**.
+
+After a restart, unfinished work is marked interrupted and a write in progress may have an uncertain outcome. Local previews remain. **Resume** rechecks access and allowance. **Try again after an interruption** is off by default: if enabled, Orbit can retry an interrupted local request once before any action or answer was written. This can cost another model call. Agents need permission to change these settings.
 
 ### Place, undo or propose changes
 
-An agent writes only where asked; votes, approvals, conclusions and acceptance stay with people ([Decisions](03-tasks-board-workflow.md#decisions-decision)). Previews save locally first, and complete answers write once under the run key. Unchanged note passages get the answer below; replacement, private sources, missing sources, uncertain places or unshared remote sources hold under **Waits for your decision**. Placement, diff, copy and discard buttons are listed in [Ask an agent from a note](../guide/ask-agent.md).
+An answer appears over the editor as it streams, without changing the file. Orbit saves a local preview, then writes the finished answer once below the unchanged passage. Replacements, private or missing sources, uncertain locations and remote sources no longer shared require a decision under **Waits for your decision**. See [how to compare, insert, copy or discard an answer](../guide/ask-agent.md).
 
-**Undo the answer** reverts unchanged text, even after headings move elsewhere when the place stays provable. For interrupted writes or undos, **Check the note** records state without editing; matching text alone is no receipt, restarts recheck the original receipt, deleted destinations receive nothing, and one decision applies. **Proposed changes** (**Apply changes**, **Dismiss**, **Undo**) recheck rights and revisions per step (skipping newly shared notes). In a team, private reads propose only private changes, and acting for another proposes nothing private; work is credited once with agent, model and team owner ([Activity](05-collaboration-comments-messages.md#activity-activity)).
+**Undo the answer** removes unchanged text if Orbit can still identify it, even after a heading moves. After an interrupted write or undo, **Check the note** checks the result without editing. Orbit verifies the original write record rather than relying on identical text. It won’t write to a deleted destination or apply the same decision twice.
+
+For **Proposed changes**, choose **Apply changes**, **Dismiss** or **Undo**. Orbit rechecks access and versions at each step and skips newly shared notes. A team run that read private material proposes only private changes. Work for another member cannot propose private changes. [Activity](05-collaboration-comments-messages.md#activity-activity) credits the agent, model and agent owner once. Only people can vote, approve, reach a final decision or accept a task result.
 
 ### Outside programs and Swarm
 
-Under **Other agent programs**, Claude Code, Codex, Antigravity and Pi answer as agents (the reverse of [Tools](#tools-tool)). Nothing runs before **Check again** and **Connect** (**Disconnect** stops active work; changed notices ask again; custom paths live here). Each gets only its agent's readable context on standard input in a temporary empty folder deleted afterward, ending on finish, Stop, limit or Orbit close.
+Under **Other agent programs**, use **Check again** and **Connect** to let a desktop program answer questions from Orbit. [Tools](#tools-tool) works in the other direction: an outside program asks Orbit to read or change something.
 
-| Program | Tool controls and key differences |
+Orbit passes permitted context through standard input in a temporary empty folder. This folder does not prevent a program from accessing other files. Orbit removes it when the program finishes, stops, times out or closes with Orbit. **Disconnect** stops active work. Custom paths stay on this device. A changed notice requires fresh consent.
+
+| Program | What to check |
 | --- | --- |
-| Claude Code | All tools off; stops if it reports one. |
-| Pi | No tools of its own. Separate folder per member, account and device; log in and out in a terminal while Orbit only checks status without refreshing secrets. Switching profiles re-asks consent; signed-out stops with no fallback. |
-| Codex | Tools close by name (extra tools in new versions cannot be guaranteed off); team answers for others wait for you. |
-| Antigravity | Own permission settings; Orbit refuses every request and stops it if it acts unasked; team answers for others wait for you. |
+| Claude Code | Orbit disables tools and stops the run if the program reports tool use. |
+| Pi | Its own tools are off. It can use permitted Orbit tools. Each member, account and device has a separate profile. Sign in or out in a terminal. Orbit checks status without refreshing credentials. Switching profiles requires consent. Signing out stops work without switching accounts. |
+| Codex | Orbit disables tools by name. New tools may remain available. Check replies for other members before sharing. |
+| Antigravity | Orbit refuses its permission requests, but the program’s own permissions may still let it read other files. Check replies for other members before sharing. |
 
-An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices). After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
+Swarm can split your own running request into up to 12 parts across 2 levels. **Parallel Swarm subtasks** accepts 1 to 8 (default 2), but at most 4 run at once across this device. A Pi subscription cannot power Swarm subtasks. Choose an API model for AlphainO instead.
+
+**Swarm progress** combines results and costs without counting a part twice. After a restart, queued parts for connected programs can continue; running parts are marked interrupted. **Daily remote requests** allows up to 20 automatic replies to other members per day by default and resets at local midnight. At 0, each request needs your approval. Your own devices don’t count.
 
 ### What an agent can do
 
-Agents stop runs and parts, read Swarm and kept answers, and split active own requests. Only you create or resume requests, answer clarifying questions, handle proposals, connect programs or place kept answers.
+Agents can inspect and stop runs or subtasks, read held answers and split your active requests. Only you can initiate or resume a request, answer a clarification, decide on proposals, connect a program or place a held answer.
 
 | Purpose | Operations |
 | --- | --- |
-| List connected and available programs, list parts, or read a kept answer | `agent.list-programs`, `agent.list-parts`, `agent.view-answer` |
+| List programs or parts, or read a held answer | `agent.list-programs`, `agent.list-parts`, `agent.view-answer` |
 | Stop a request, or one part together with its children | `agent.stop-request`, `agent.stop-part` |
 | Split an active own request or record a part run's progress | `agent.start-part`, `agent.update-part` |
-| Discard a kept answer on this device, after your yes | `agent.drop-answer` |
+| Discard a local answer with your permission | `agent.drop-answer` |
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-Alone, only you and your devices ask your agents, without other names. In a team, **What agents may do** trusts a device for shared comment replies (withdrawal stops runs); finer per-member rules are not yet offered. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm runs AlphainO locally or asks your computer. Run-only operations and refusal codes are in the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents; other people’s names aren’t shown. **What agents may do** controls when local agents with tools can make reversible changes without asking. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including 0, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 
-Models decides which model, account and limits apply. Every call passes through its single door (a service, not an operation, uncallable by agents or tools). Meet it in **Model and accounts** at the top of **Agents** settings, where one sentence names any blocker beside actions like **Connect an account**, **Check again**, **Change the limit**, **Read and decide** or **Choose a model**. Steps are in [Choose models and limit the cost](../guide/models.md).
+In **Agents** settings, **Model and accounts** shows what needs attention and offers the next action. [Choose a model and account](../guide/models.md) before sending. Orbit’s estimated monthly limit covers hosted API calls on this device. A Pi subscription uses its own account outside that limit and only answers questions you ask directly on the signed-in computer. Connected programs use their own accounts. Model settings also show **This month’s usage** and **Change limit**.
 
-Choices, payers, consents, usage and servers stay separate per member (hidden on switch; pre-claim records join your team identity on claim). **Choose a model** lists bundled-worker models (Anthropic, Google and OpenAI first), lets you pick one missing only an account, and shows why unusable ones fail first. **Thinking level** lists only supported levels, and **Account that pays** never falls back. API keys live in the system keychain via [Accounts](02-sync-history-security.md#accounts-auth), read only at send; removing an active account stops its requests.
+**Choose a model** lists supported models, starting with Anthropic, Google and OpenAI. You can select a model before adding its account. Unavailable models say why. **Thinking level** offers only supported choices. Orbit never substitutes another **Account that pays**.
+
+Model choices, accounts, permissions, usage and servers are separate for each member. Earlier settings follow you when you claim a team identity. [Accounts](02-sync-history-security.md#accounts-auth) stores API keys outside the vault in Obsidian Secret Storage. Orbit reads them at send time. Removing an active account stops its requests.
 
 ### Approve sending and cap the cost
 
-Before your first hosted call, **Read and decide** opens **Who receives what you ask**: provider, model, exact address, payer, price per million tokens (or unknown), limits and routing or quota. OpenRouter picks the first receiver with fallback off; Google warns free-tier input may improve products and your tier is unknown.
+**Read and decide** opens **Who receives what you ask**. Check the provider, model, address, payer, price per million tokens (or unknown), limits, routing and quota. OpenRouter chooses the first receiver with fallback disabled. Google may use free-tier inputs to improve products. Orbit cannot tell which tier applies.
 
-Press **Agree** to send; any change to account, key, model, address, price or wording ends consent beside **What you read last time**. Checking a server grants no consent, and **Stop sending** withdraws it (switching payers stops streams; Undo never restores). The door follows no redirects, workers never pick address, account or key, storage is rechecked before body bytes leave (stopping on repeated change or oversize), and provider errors map to local reasons.
+**Agree** saves permission without sending the question. Changes to the account, key, model, address, price or notice invalidate consent. Compare **What you read last time** before agreeing again. **Stop sending** revokes consent. Switching payers stops streaming answers. Undo does not restore permission.
+
+For hosted API calls, Orbit controls the address, account and key. It follows no redirects, rechecks stored choices before sending content and stops on repeated changes or oversized requests. Provider errors appear as local explanations.
 
 | Limit or report | Rule |
 | --- | --- |
-| **Monthly cost limit (estimated)** | In **Answers and spending**: 20 US dollars default, 0 unlimited (agents ask first). Reserves highest published estimate before send; interrupted or incomplete runs keep highest, unsent count 0, and restarts keep reservations. Unknown prices add 0 yet stop at the cap; own servers are exempt. Without a device limit, a stricter historical team limit applies. |
-| **What models used this month** | Breaks this device's estimate down by model and account (not the provider's bill). Balance or rate refusals mark an account used up until a request succeeds; Orbit cannot read remaining balance. |
-| **Maximum tokens per answer** | In advanced **Run limits**: 16,000 tokens default including thinking, 0 model decides. Nothing sends if a model cannot enforce it; `model.status` refuses caps too low for thinking with the smallest workable value. |
+| **Monthly cost limit (estimated)** | Under **Answers and spending**, the default is 20 US dollars. Set 0 for no limit. Without a device setting, a stricter limit from an earlier team setup applies. |
+| **This month’s usage** | This device’s estimates by model and account, not a provider bill. A balance or rate refusal marks the account exhausted until a request succeeds. Orbit cannot see the remaining balance. |
+| **Maximum tokens per answer** | Under **Run limits**, the default is 16,000 including thinking, tool calls and retries. Set 0 to let the model decide. If a model cannot enforce the limit, nothing is sent. `model.status` gives the minimum if thinking needs more. |
+
+Before sending, Orbit reserves the highest estimate based on published prices. Sent calls without complete usage counts keep that estimate even after restart. Unsent calls and unknown prices add 0 to the estimate, but unknown-price calls stop at the limit. This cannot cap the provider’s bill across devices or cover unknown charges. Your own servers are exempt.
 
 ### Use your own server or search models
 
-On a computer, **Own model server** adds Ollama, LM Studio, vLLM or llama.cpp (https across the internet; http local or private). Keyless servers get a no-key account; keyed ones bind keys to the address. Only you check the model list (no note text, free, no consent). Removing leaves the server running; changing address, key setting or model list ends consent even if restored.
+On a computer, **Own model server** supports Ollama, LM Studio, vLLM and llama.cpp. Use HTTPS over the internet. HTTP is allowed locally or on private networks. Keys are bound to the address; keyless servers use an account without a key. Only you can check the model list. The check is free, sends no note text and grants no consent. Changing the address, key setting or list invalidates consent even if you undo the change. Removing the server from Orbit leaves it running.
 
-For local meaning search with llama.cpp's embedding program, **Check the local search model** opens **Find by meaning on this device** for EmbeddingGemma 2. **Check size on Hugging Face** fetches metadata only. Where the computer has no llama.cpp, Orbit downloads the official build llama.cpp b13805 (MIT) together with the model, checks its SHA-256 and keeps it in its cache outside the vault; the build never updates itself, and a computer with no build for its system is told that the local model cannot run. **Agree and download** checks licence, size, free space and SHA-256, runs a two-text test and saves outside the vault (no bundled weights; vault caches and symlinks are refused). While another member uses the model, **Turn off** or **Remove the local model** only clears your choice and keeps the model file and the build; otherwise removing the local model deletes the model file and any llama.cpp build Orbit downloaded on this computer.
+For local search, **Check the local search model** opens **Find by meaning on this device**. **Check size on Hugging Face** fetches metadata only. Check the size on **Agree and download**. Orbit checks the license and free space, verifies SHA-256 and tests EmbeddingGemma 2 with two sample texts. The model is downloaded separately and cached outside the vault. Orbit refuses vault caches and symbolic links.
 
-You can instead pick own-server or Google vector or ranking models on a computer. Local runs need no account or network. Remote vectors send permitted non-private, non-excluded passages and query; ranking sends query and up to 20 summaries. Each member approves each use and account; switching payers stops searches, and changing or disabling a model revokes consent without auto-restore ([Search](#search-search)).
+If llama.cpp is missing, Orbit downloads and verifies the official b13805 build (MIT). It does not update itself. If there is no compatible build, Orbit reports that the model cannot run. **Turn off** clears your choice. **Remove the local model** deletes the model and any llama.cpp build Orbit downloaded unless another member still uses them. In that case, only your choice is cleared.
+
+A computer can also use a vector or ranking model from your server or Google. Each member approves the account separately for each use. Changing payers stops searches. Changing or disabling a search model revokes permission until you grant it again. See [what a search sends](#search-search).
 
 ### What an agent can do
 
-Agents inspect models, accounts, usage and local search status, choose models (`model.choose` returns `back` for Undo; changing a search model revokes consent), and withdraw consent. Only you pick payers, grant consent, manage servers, check own-server lists, or install and remove the local model; guidance tells AlphainO not to switch proactively.
+Agents can inspect usage and readiness, select a model or thinking level and revoke consent. `model.choose` returns the old choice in `back` for undo. AlphainO is instructed not to switch on its own. Only you can grant consent, select the payer, manage servers and install or remove a local model.
 
 | Purpose | Operations |
 | --- | --- |
@@ -180,34 +199,41 @@ Agents inspect models, accounts, usage and local search status, choose models (`
 | Read this month's usage estimate and local search model status | `model.list-usage`, `model.local-info` |
 | Choose a model or thinking level and keep the previous value for Undo | `model.choose` |
 | Withdraw permission to send through an account for one use or all | `model.delete-consent` |
-| Reserve highest usage before send and settle reported usage (run and Orbit only) | `model.reserve-request`, `model.settle-request` |
 
-Settings `model.month-limit` and `model.longest-answer` require asking first; other operations and refusal codes are in the [Models reference](../reference/model.md). In a team, remote replies bill the owner's account. Phones use hosted models via the keychain; own servers, vector or ranking models and Pi sign-in need a computer.
+Changing `model.month-limit` or `model.longest-answer` requires your permission. Phones can use hosted models. Pi sign-in, your own servers and search models require a computer. See the [Models reference](../reference/model.md) for all operations, including cost reservation and settlement.
 
 ## Search (`search`)
 
-Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Set **Go on from the finds** in **Filter and sort** to one or two steps to add notes that share no word with the question but stand near what was found, by a link in either direction, a shared tag, a heading that names the other note or nearness in meaning; at most 30 reached notes stand behind the direct finds and each says how it was reached, such as “Linked from Ferry”. Steps are in [Find something again](../guide/find.md).
+Run **Open search** or enable **Orbit search in the magnifier**. Search covers notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions. It recognizes exact phrases, Obsidian syntax, spelling variants, initials and pinyin. Try `heading:` to limit matches to headings, or `links:` and `linked-from:` for links. **Saved searches** and **Search in Obsidian** offer other starting points.
+
+In **Filter and sort**, **Go on from the finds** extends results by one or two steps. It follows links in either direction, common tags, headings naming another note and similarities in meaning. Up to 30 related notes follow direct matches, each with a reason such as “Linked from Ferry”.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/search-pipeline-en-dark.svg">
-    <img src="../assets/readme/search-pipeline-en-light.svg" alt="Somebody types how salty is it. By words nothing is found, by meaning a field log appears that says salinity 31.2. Both ways run on this device. Another model may reorder the top 20 results; it gets only titles and excerpts, and only if you agree." width="100%">
+    <img src="../assets/readme/search-pipeline-en-light.svg" alt="With a local model, “how salty is it” finds a field log that says “salinity 31.2”. With consent, the ranking model receives the query, titles, headings and excerpts for up to 20 results." width="100%">
   </picture><br>
-  <em>The log says salinity, and asking how salty it is still finds it; the search runs on this device.</em>
+  <em>The local model matches “salty” to “salinity”. Sending results to a ranking model requires separate consent.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
 ### Index and meaning search
 
-Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. On macOS and Windows computers, pictures and PDF pages without text of their own first go through the system's text recognition (Apple Vision on macOS, or Windows OCR where matching language packs and WebP/HEIC codecs are installed) on the computer itself; Linux, phones and tablets match such files by name only and report what could not be read. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
+The local index updates as files change. It covers notes, aliases, visible items and PDF, Word, Canvas and text attachments. On a computer, preloading starts 30 seconds after startup. On mobile, Orbit reads on demand and frees memory after 2 minutes. Use the count at the bottom for **What was searched**. **Build the index again** under **Search index** refreshes the cache without editing notes.
 
-On supported computers after your approval, meaning search defaults to local EmbeddingGemma 2. For example, asking how salty the water is finds a log recording salinity. An allowed reranking model reorders the top 20 results from titles and excerpts alone; word, name and pinyin search work with no model.
+Before typing, choose **What can I find in attachments?** to check what this device reads. Orbit matches words or filenames, not visual similarity.
 
-### Privacy, alone and on a phone
+For PNG, JPEG, WebP, HEIC and BMP images and PDF pages without text, macOS uses Apple Vision. Windows uses Windows OCR with matching language packs and, for WebP or HEIC, the required codecs. Recognition runs on the computer. Linux, phones and tablets match these files by name only and report what they cannot read.
 
-**Folders left out of search** hides chosen folders, hidden paths and Obsidian-excluded files from people and agents alike, across case or Unicode differences. Shared agent searches skip private items and never count as private reads. Alone, team filters stay hidden. On a phone or tablet, vectors and local reranking stay off; attachments match by name, and Orbit reads inside one file up to 20 MB on demand.
+Word, name and pinyin search need no model. On supported computers, meaning search defaults to local EmbeddingGemma 2 after you approve the download. Once installed, it needs neither an account nor a network connection.
+
+### What can leave this device
+
+After you approve a remote vector model, indexing can send eligible passages and a search can send your query. Private and excluded passages stay out. An agent’s own query goes only to a local model. Shared agent searches skip private items and don’t count as private reads.
+
+For both people and agents, **Folders left out of search**, hidden paths and Obsidian exclusions apply even across differences in case or Unicode. Personal workspaces omit team filters. Phones and tablets use no vector or ranking models. They match attachments by name and can read one file of up to 20 MB on demand.
 
 ### What an agent can do
 
@@ -218,25 +244,29 @@ On supported computers after your approval, meaning search defaults to local Emb
 | Check or rebuild the local index | `search.status`, `search.rebuild` |
 | Save or delete a saved search | `search.save`, `search.delete` |
 
-Input, results and refusals are in the [search reference](../reference/search.md).
+See the [search reference](../reference/search.md).
 
 ## Memory (`memory`)
 
-Memory keeps facts useful beyond one chat—about people, projects, times or custom subjects such as `Suppliers/North Press`—each tied to its source quote. Run **Open Memory** for **Current** or **Timeline** views filtered by **Subject**, **New from agents** or **Needs a look**, select text and run **Remember this**, or click **Add memory** on a project or task. Steps are in [See what agents remember](../guide/memory.md).
+Memory keeps facts beyond one chat. Use **Remember this** on a selection or **Add memory** on a task or project. You may write an entry without a source. An agent must give the source and quote the exact words.
 
-### Check sources, record changes and auto-save
+Run **Open Memory** for **Current** or **Timeline**. Filter by **Subject**, **New from agents** or **Needs a look**. Subjects can be people, projects, dates or your own categories such as `Suppliers/North Press`.
 
-When quoted words change or vanish, **Sources** flags **Needs a look** until you check and press **Still true**, edit or remove. Use **Correct** to fix mistakes while keeping history. When reality changes—for example, a lab moves its sampling day—use **It has changed** and **Record change** so the old entry ends the day before. You can also **Merge** entries keeping every source, **Sum up** selected entries into a private draft question, or **Forget** entries with their derived summaries.
+### Correct a mistake or record a change
 
-With **Automatic memories of agents** on, an answering agent saves up to 5 private memories per answer and 20 per day. One line shows what it saved with **Undo** and **Change**, and it never recreates undone or forgotten entries. **Memories sent with questions** and **Most memories per question** (default 12, up to 40) limit what travels with a question.
+If a quote changes or disappears, **Sources** marks the entry **Needs a look**. Check it and select **Still true**, edit it or remove it. If the sampling day was entered incorrectly, **Correct** fixes the entry and keeps its history. If the lab moved sampling to another day, choose **It has changed** and **Record change**. The old entry ends the day before the change.
+
+**Merge** keeps all sources. **Sum up** drafts a private question from selected entries. **Forget** removes entries and summaries derived from them.
+
+**Automatic memories of agents** and **Memories sent with questions** start on. An agent can save up to 5 private entries per answer and 20 per day. Those limits don’t apply to entries you write. **Undo** and **Change** appear below the answer. The agent won’t recreate undone or forgotten entries. **Most memories per question** defaults to 12 and allows up to 40.
 
 ### Alone, in a team and on a phone
 
-New memories start private and stay with your private records; personal workspaces hide sharing controls. In a team, share after review without exposing private sources (anyone can correct; only the author removes). You can also lend one private sentence to a shared answer without letting the agent see its sources or details; only you see that it was used. Memory behaves the same on computers, tablets and phones.
+New entries are private. Personal workspaces hide sharing controls. In a team, you can check and share an entry without its private sources. Anyone in the team may correct it; only its author can remove it. You may also lend a single private sentence to a shared answer. The agent sees no details or sources, and only you see the usage notice. The same rules apply on mobile.
 
 ### What an agent can do
 
-Agents reading only a short sentence cannot overwrite unread details, write into another person's memory, or recreate a forgotten entry.
+An agent that has read only a short sentence cannot overwrite unseen details or write into another person’s memory.
 
 | Purpose | Operations |
 | --- | --- |
@@ -244,21 +274,19 @@ Agents reading only a short sentence cannot overwrite unread details, write into
 | Save, correct, replace or merge | `memory.create`, `memory.update`, `memory.replace`, `memory.merge` |
 | Confirm a changed source or forget | `memory.confirm`, `memory.forget` |
 
-Input, results and refusals are in the [memory reference](../reference/memory.md).
+See the [memory reference](../reference/memory.md).
 
 ## Context (`context`)
 
-Whenever you ask about a note, passage, comment or task, Context assembles what the agent should read. It has no page of its own; you see it in the source list and omission remark beside an answer.
+When you ask about a passage, note, comment or task, Context gathers what the agent can read, including nearby headings, table rows and visible discussions. It has no separate page. Check the sources and omissions beside the answer.
 
-### Rules for every packet
+| Check | Why it matters |
+| --- | --- |
+| Length | Orbit keeps complete passages nearest your selection first and counts the omission summary toward the limit. |
+| Version | Orbit checks notes, unsaved edits, records and threads before sending. Moving or deleting a file or changing its privacy invalidates the earlier selection. |
+| Access | Orbit checks each passage against the caller’s rights. Only your own private question to your agent can include private sources or selected private memories. |
 
-| Rule | What would go wrong without it | What Orbit does |
-| --- | --- | --- |
-| One character budget | A long note would crowd out the selected passage or hide drops | Counts the whole packet including the omission summary and keeps complete units nearest the chosen passage first |
-| Live freshness | An agent could answer from stale text or a newly private note | Checks live notes (including unsaved edits), records and threads before sending and invalidates the packet if files move, disappear or change privacy mid-run |
-| Strict visibility | A shared answer could leak a private quote or hidden record title | Checks access and sharing scope per passage as the caller; only the owner asking their own agent includes private sources |
-
-Replies hide parent titles a caller cannot view, and missing and hidden records return the same result. Alone, a private chat can include selected memories; in a team, another member's request skips private passages even inside a shared note. Rules match across computers, tablets and phones.
+A request from another member skips private passages even inside shared notes. Replies omit inaccessible parent titles. A hidden record and a missing one produce the same result on all devices.
 
 ### What an agent can do
 
@@ -268,17 +296,17 @@ Replies hide parent titles a caller cannot view, and missing and hidden records 
 | Read visible threads for a task or comment | `context.discussion` |
 | Check privacy status of record keys | `context.record-privacy` |
 
-Input, results and refusals are in the [context reference](../reference/context.md).
+See the [context reference](../reference/context.md).
 
 ## Logs and state (`logs`)
 
-Logs and state shows what you, your agents and modules did, what failed, and what waits now. Run **Open Logs and state** or **Open current state** to browse by day (filtering by day, person, agent, item or kind), jump to touched items, and press **Undo** on unchanged work. Open a run for its question, sources, edits, duration, cost and ending, or check **Current state** for waiting jobs, confirmations and blocked sync items.
+Run **Open Logs and state** to filter by date, person, agent, item or event. Open a run to check its question, sources, edits, duration, cost and outcome. Follow an item link or use **Undo** on reversible edits that haven’t changed. **Open current state** shows jobs, pending confirmations and blocked sync items.
 
-### Retention and safe problem reports
+### What a report can contain
 
-Workspace acts come from shared or private record logs. On this device, error logs (module faults, refusals, failed jobs, sync failures) keep 14 days and up to 200 entries per day, while run traces keep 30 days and up to 1,000 traces. Neither stores note text or secrets.
+Workspace history comes from shared or private records. This device keeps errors, refusals, failed jobs and sync failures for 14 days, up to 200 per day. It keeps up to 1,000 run traces for 30 days. A trace can contain source titles and up to 400 characters of the question, including any quoted text.
 
-For example, press **Copy a report** to share a troubleshooting slice. Orbit strips secrets, shortens home paths and omits names, paths, titles and contents unless you tick them in. Agents cannot export unredacted details, and clearing local logs or traces requires your click without touching workspace acts. Alone, other-member filters stay hidden; mobile opens options in a bottom sheet where you can select text directly without clipboard access.
+Check **Copy a report** before sharing. Orbit filters recognized secrets, shortens home directory paths and omits names, paths, titles and content unless you include them. Agents can export only a redacted report. Personal workspaces omit member filters. On mobile, use the bottom sheet to select text if the clipboard is unavailable.
 
 ### What an agent can do
 
@@ -287,7 +315,7 @@ For example, press **Copy a report** to share a troubleshooting slice. Orbit str
 | Read log entries, one run or current state | `logs.list`, `logs.get-run`, `logs.state` |
 | Export a redacted troubleshooting slice | `logs.export-report` |
 
-Clearing device logs (`logs.clear-incidents`, `logs.clear-runs`) is person-only. Input, results and refusals are in the [logs reference](../reference/logs.md).
+Only you can clear device logs or traces. This leaves workspace history intact. See the [logs reference](../reference/logs.md).
 
 ## Tools (`tool`)
 
@@ -295,23 +323,27 @@ Clearing device logs (`logs.clear-incidents`, `logs.clear-runs`) is person-only.
 <!-- picture: models-tools -->
 <p align="center">
   <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, set up and waiting for their first call, and the agent programs on this computer. Bottom right: the log of today with the runs of AlphainO, finished or stopped, and their times." width="100%"><br>
-  <em>You choose the account and the monthly limit, connect other programs, and see in the log what ran.</em>
+  <em>A program can call Orbit’s tools or answer a question from Orbit. These connections have separate controls.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Tools connects declared Orbit operations to AlphainO and desktop external programs (Claude Code, Codex, Pi and scripts), keeping edits grouped, visible and reversible. Meet it in change lists below answers, confirmation cards (**Allow** / **Don’t**), and **Agents** settings under **When agents ask me first** and **Other programs**.
+Tools lets AlphainO and connected desktop programs such as Claude Code, Codex, Pi and scripts use declared Orbit operations. Below each answer, check the changes and any steps that need your permission.
 
-### Reversible changes first, ask once
+### Which changes need permission
 
-An agent groups one answer's edits into a single `tool.run-steps` call. Independent reversible steps run together, dependent steps wait in order, and **Stop** halts cleanly between steps. Below the answer, links lead to each item with **Take back this change** or **Undo**, and interrupted runs report what ran and what did not. The `read` tool calls only operations that change nothing: operations that act, and operations that open a page, a note or a setting, are refused.
+An agent groups changes from one answer in `tool.run-steps`. Independent reversible steps run together; dependent steps wait their turn. **Stop** takes effect between steps. The result lists completed and skipped steps, with links to items and **Take back this change** or **Undo** where available. The `read` tool refuses changes and requests to open pages, notes or settings.
 
-Permanent deletions, outbound sends, permission or cost-limit changes, shared writes after reading private records, and non-reversible steps merge into one confirmation card. Allow the group, pick individual steps, decline with instructions, or set exceptions in **When agents ask me first**. Edits removing a quarter of a 600-character or longer note, or keeping under 60% of its lines, are flagged as substantial rewrites.
+Orbit groups requests for outbound sends, permission or cost-limit changes, shared writes after private reads and irreversible actions on one card. Use **Allow** for all or selected steps, or **Don’t** to decline and suggest another approach. Set exceptions in **When agents ask me first**. Approval never lets an agent perform a person-only action such as permanent erasure.
 
-### Outside programs, skills and phone
+For a note of at least 600 characters, Orbit flags a major rewrite if the text shrinks by at least 25% overall or fewer than 60% of the original nonblank lines remain.
 
-On a computer, **Other programs** and **Connect a program** start a loopback-only `127.0.0.1` MCP server with a keychain key and setup command (**How to connect**, **Show connection command**). External programs see nothing private and stop immediately on **Disconnect**. Built-in skills load via `tool.get-help` (omitting switched-off modules) or export via **Instructions for outside agents**; schemas, CLI flags and dry runs are in [Calling Orbit from agents and scripts](api-operations-index.md).
+### Connect an outside program
 
-Personal workspaces omit team actions; in teams, consent to write shared records after private reads lasts for that chat only. Phones and tablets omit local MCP and CLI while keeping AlphainO change lists, confirmations and Undo.
+On a computer, **Connect a program** under **Other programs** starts an MCP server reachable only at `127.0.0.1`. Its key stays outside the vault in Obsidian Secret Storage. Find the setup command under **How to connect** and **Show connection command**. This connection exposes no private records. **Disconnect** revokes access immediately.
+
+Built-in skills omit disabled modules. Read them through `tool.get-help` or export **Instructions for outside agents**. For schemas, CLI options and dry runs, see [Calling Orbit from agents and scripts](api-operations-index.md).
+
+Personal workspaces omit team actions. In teams, permission to write shared records after reading private material lasts only for the current chat. Phones and tablets retain change lists, confirmations and undo but have no local MCP or CLI.
 
 ### What an agent can do
 
@@ -321,44 +353,48 @@ Personal workspaces omit team actions; in teams, consent to write shared records
 | Run a batch of changes and check its status | `tool.run-steps`, `tool.get-steps` |
 | Take back changes made by an answer | `tool.undo-steps` |
 
-Input, results and refusals are in the [tool reference](../reference/tool.md).
+See the [tool reference](../reference/tool.md).
 
 ## Remote requests (`delivery`)
 
-Remote requests carry a signed request from a shared comment or a message to an agent on a chosen device and return signed receipts over the vault's sync carriers ([Sync](02-sync-history-security.md#sync-and-backup-sync)). It has no page of its own. Meet it under shared comments and in **Agents** settings under **Run limits** and **Remote messages not accepted**, which lists rejections and counts signature mismatches without naming unverified senders or sending receipts. Steps are in [Ask somebody else's agent](../guide/others-agents.md).
+When you [ask another member’s agent](../guide/others-agents.md), the agent owner’s account pays. Only the built-in AlphainO can answer another member. An outside program can answer on another verified device of your own. A phone can request help from your computer or use a hosted model where sync and device identity are available.
 
-For example, comment in a shared note ([Comments](05-collaboration-comments-messages.md#comments-comment)), pick a member's agent and device with `@`, confirm question and payer, and press **Send request**. Only built-in AlphainO answers other members; outside programs answer only on another verified device of yours. The signed record holds only comment reference, approved digest, sender device and key, time and signature—no note or comment text—and duplicates over Git or Obsidian Sync count once. Requests wait for the chosen device, keys belong to one vault, and unconfirmed devices (**Confirm device** / **Check device**) wait for [Identity](02-sync-history-security.md#identity-identity).
+A signed request identifies the shared comment or message, sender, destination device and agent, latest start time and any model or thinking level you chose. It includes a public key and a digest for checking the content, without copying the note, comment or message text. Keys belong to one vault. Duplicate requests count once.
+
+The chosen device checks [identity](02-sync-history-security.md#identity-identity) and compares the synced content with the digest. Unconfirmed devices need **Confirm device** or **Check device**. A deleted destination or mismatched digest prevents the run. In **Agents** under **Run limits**, **Remote messages not accepted** counts invalid signatures without naming unverified senders or issuing receipts. For team Git and personal sync options, see [Chapter 2](02-sync-history-security.md#sync-and-backup-sync).
 
 ### Approve, track and withdraw
 
-On the receiving device, **Your approval is needed** offers **Allow once** or **Decline** (one request) and **Always allow this device** or **Always decline this device** (saved rule). **Stop allowing this device** and **Ask me again** clear the saved rule so future requests ask again rather than blocking forever; a single **Decline** never becomes a permanent rule. Use **Withdraw approval** before start or remove device permission mid-run to stop work; rule changes never restart ended requests. The daily remote limit applies to always-allowed devices too, returning a signed receipt noting local midnight.
+Under the shared comment or message, **Your approval is needed** offers **Allow once** or **Decline** for this request. **Always allow this device** and **Always decline this device** set ongoing rules. **Stop allowing this device** and **Ask me again** clear a rule. **Withdraw approval** before work begins or revoke device permission mid-run to stop it. Changing a rule never restarts finished work.
+
+**Daily remote requests** defaults to 20 requests from others per device and resets at local midnight. Your own devices don’t count. At the limit, requests wait for **Allow once** or **Decline**, even if you set the limit to 0 or previously trusted the device.
 
 | Receipt state | Meaning |
 | --- | --- |
-| **Sent. Nothing heard yet** | No receipt back; the other device may be asleep or offline. Silence never proves whether work started. |
-| **Received on the other device** | Arrival confirmed, not work started. |
-| **Working** | Start was reported by the receiving device. |
-| **Answered** | Earned only by a reply from this run, by the addressed agent, in the original thread. |
-| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). It also ends a run that failed, was stopped or was refused on the other device and gives its reason, so the sender can ask again; an answer that arrived wins over a refusal. |
+| **Sent. Nothing heard yet** | No receipt. The device may be offline or asleep. Work may or may not have started. |
+| **Received on the other device** | Delivery confirmed. No confirmation of work yet. |
+| **Working** | The receiving device reported a start. |
+| **Answered** | The selected agent replied in the original thread during this run. |
+| **Couldn’t answer** | The signed reason distinguishes withdrawal, an owner stop, refusal, a model limit or failure. You can ask again. A verified answer takes precedence. |
 
-On finish, the owner's device rechecks the request and permission and records the final receipt before starting the next item. Before start is reported, you or another verified device can press **Withdraw** (**Withdrawal sent. Waiting for a reply**; still no proof work never ran). After sleep or offline time, arrivals check before old work, oldest eligible first up to its latest start time; interrupted requests do not auto-restart. Status cannot yet separate unsent from taken-by-sync or show when a device was last heard from.
+Before a start is reported you can **Withdraw**, including from another verified device. **Withdrawal sent. Waiting for a reply** does not prove the request never ran. Status cannot distinguish a request awaiting sync from one already picked up, or show when a device was last online.
+
+After waking or reconnecting, Orbit checks arrivals first, then handles eligible requests in the order sent. A request expires after its latest start time. Interrupted requests do not restart automatically. The receiving device rechecks the request and permission and records a final receipt before starting the next one.
 
 ### What an agent can do
 
-Sending, withdrawing and allow/decline choices are person-only; agents read verified receipts and never resend on silence or arrival alone.
+Only people can send, withdraw, allow or decline requests. An agent can read verified receipts, but must not resend just because a receipt is missing or only confirms arrival. Orbit itself records and publishes signed messages.
 
 | Purpose | Operations |
 | --- | --- |
 | Read signature-checked receipts and reasons for a remote request | `delivery.status` |
-| Record a message Orbit has just verified or authorized (Orbit's bookkeeping) | `delivery.remember` |
-| Save a signed message into the vault from the issuing device | `delivery.publish` |
 
-Alone, only your confirmed devices participate, excluded from the daily cap for others. In a team, deleted destinations or mismatched digests stop start. On a phone, delivery moves signed records wherever sync and identity work, letting you ask your computer or answer via hosted models without local external programs or servers. Refusal codes are in the [Remote requests reference](../reference/delivery.md).
+See the [remote requests reference](../reference/delivery.md) for receipt details and refusal codes.
 
 ## Related pages
 
 - [Chapter 5: Comments and messages](05-collaboration-comments-messages.md): mentions, comments and threads where a question starts and its reply lands.
-- [Chapter 2: Sync, history, identity and security](02-sync-history-security.md): sync carriers, keychain keys and device identity behind private records and remote requests.
-- [Chapter 3: Tasks, board and workflow](03-tasks-board-workflow.md): decisions and reviews whose final approval stays with people.
+- [Chapter 2: Devices, history and access](02-sync-history-security.md): how devices sync and establish trust.
+- [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): which decisions and approvals require a person.
 - [Privacy and data in Orbit in Obsidian](../privacy.md): what Orbit stores, what it sends and what stays out of sync and logs.
 - [Platform support](../reference/platforms.md): generated per-feature platform support and mobile differences.

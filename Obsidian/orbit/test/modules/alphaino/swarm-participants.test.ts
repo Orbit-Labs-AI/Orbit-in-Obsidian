@@ -8,7 +8,7 @@ import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
-import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
+import { atOnce, crewLimits, listParts, piModel, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
 import type { Handle, RequestKey } from "../../../src/contracts/mention.ts";
 import type { WorkerChannel } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
@@ -134,6 +134,24 @@ test("the built-in agent hands a part to a worker of its own, joins its answer o
   assert.ok(kept(lab, one!.request).length > 2, "the part has a storage of its own");
   assert.doesNotMatch(kept(lab, one!.request), /How many buoys float/, "the storage of the part's worker never holds its brief");
   closedAll(lab);
+});
+
+test("each refused Swarm part gets a fresh error with the same subscription explanation", async t => {
+  const lab = await openLab(t), program = await driverOf(lab);
+  const worker = program.participants!(lab.request().ask).get(BUILT_IN)!;
+  const refused = () => {
+    try { worker.permits({ ...part("one"), model: piModel(0, "local/model") }, { shared: false }); }
+    catch (error) {
+      assert.ok(error instanceof Refusal);
+      assert.equal(error.code, "not-allowed");
+      assert.match(error.says.en, /subscription signed in to Pi.*API model/i);
+      return error;
+    }
+    assert.fail("expected a subscription refusal");
+  };
+  const one = refused(), two = refused();
+  assert.deepEqual(one.says, two.says);
+  assert.ok(one !== two, "a refusal cannot retain the load-time stack");
 });
 
 test("a part answers with the model and the effort the person confirmed for the request, and may name no other", { tags: ["agent.swarm", "alphaino.program"] }, async t => {

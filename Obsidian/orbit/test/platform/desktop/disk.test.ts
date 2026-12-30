@@ -115,6 +115,22 @@ test("when Word releases an export only the rename is retried, not its staged wr
   assert.equal(await readFile(file, "utf8"), "新稿");
 });
 
+test("a staged save rechecks the destination after waiting for the workspace", { tags: ["store.atomic-staging"] }, async t => {
+  const { root } = await vault(t), file = join(root, "first.jsonl");
+  await writeFile(file, "before");
+  let staged = false, waited = false;
+  await assert.rejects(replaceFile(file, Uint8Array.of(42), fs, {
+    async beforeCommit() { staged = true; },
+    confirm() {
+      if (!staged || waited) return;
+      waited = true;
+      return { wait: writeFile(file, "another writer") };
+    },
+  }), { code: "destination-changed" });
+  assert.equal(await readFile(file, "utf8"), "another writer");
+  assert.deepEqual(await readdir(root), ["first.jsonl"]);
+});
+
 test("an edit in another program wins while the export is waiting", { tags: ["host.atomic-write"] }, async t => {
   const { root } = await vault(t), file = join(root, "kept.pdf");
   await writeFile(file, "previous");

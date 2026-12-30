@@ -283,6 +283,12 @@ export class Triggers extends EditorSuggest<Row> {
     );
   }
 
+  dispose(): void {
+    if (fallbackTriggers.get(this.app) === this) fallbackTriggers.delete(this.app);
+    this.close();
+    this.all.clear();
+  }
+
   hasOpenList(): boolean {
     return this.#open !== null;
   }

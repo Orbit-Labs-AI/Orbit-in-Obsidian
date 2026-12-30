@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { copyFile, cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -37,6 +38,34 @@ async function builtPlugins(target: string) {
 
 async function objects(repository: string, names: string[]): Promise<string> {
   return (await run("git", ["-C", repository, "rev-parse", ...names])).stdout;
+}
+
+export type PeerBuild = { folder: string; digest: string };
+
+export async function buildDigest(folder: string) {
+  const entries = await readdir(folder, { withFileTypes: true });
+  if (!(await lstat(folder)).isDirectory() || entries.length !== ORBIT_PLUGIN_FILES.length || entries.some(item => !item.isFile())) {
+    throw Error("Expected just three regular plugin files");
+  }
+  const hash = createHash("sha256");
+  for (const file of ORBIT_PLUGIN_FILES.toSorted()) {
+    hash.update(createHash("sha256").update(await readFile(join(folder, file))).digest());
+  }
+  return hash.digest("hex");
+}
+
+export async function stagePeerBuild(source: string, target: string): Promise<PeerBuild> {
+  const digest = await buildDigest(source);
+  for (const file of ORBIT_PLUGIN_FILES) await copyFile(join(source, file), join(target, file));
+  return { folder: basename(target), digest };
+}
+
+export async function peerBuildPath(root: string, build: PeerBuild) {
+  const folder = resolve(root, build.folder);
+  if (dirname(folder) !== resolve(root) || await buildDigest(folder) !== build.digest) {
+    throw Error("Peer plugin bytes differ from the supplied package");
+  }
+  return folder;
 }
 
 export async function validateOrbitPackage(

@@ -564,8 +564,27 @@
     inline-size: var(--orbit-column, 208px);
   }
 
+  .orbit-setting-row[data-wide] > .orbit-setting-row-control:has(> .orbit-action-row > .orbit-plain-field + .orbit-plain-field) {
+    inline-size: auto;
+  }
+
+  .orbit-setting-row-control > .orbit-action-row:has(> .orbit-plain-field + .orbit-plain-field) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px 12px;
+  }
+
+  .orbit-setting-row-control > .orbit-action-row:has(> .orbit-plain-field + .orbit-plain-field) .orbit-field-frame-head {
+    display: flex;
+  }
+
   /* The name and its control share the first line, the explanation has the whole width below them. What is too wide for that stands under it. All controls end on one edge. */
   @container orbit (max-width: 560px) {
+    .orbit-setting-row-control > .orbit-action-row:has(> .orbit-plain-field + .orbit-plain-field) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
     .orbit-setting-row:not([data-wide]) {
       column-gap: 16px;
     }
@@ -929,6 +948,10 @@
     .orbit-setting-item-acts:has(> :nth-child(2)) {
       flex-basis: 100%;
       row-gap: 2px;
+    }
+
+    .orbit-setting-row-control > .orbit-setting-item .orbit-setting-item-acts:has(> .orbit-unfolding-action[data-words="icon"] + .orbit-unfolding-action[data-words="icon"]) {
+      flex-basis: auto;
     }
 
     .orbit-setting-item-note {

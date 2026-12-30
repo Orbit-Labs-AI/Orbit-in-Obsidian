@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { discoverTestFiles } from "../test-files.ts";
-import type { Kept } from "../test-round.ts";
+import { isGood, type Kept } from "../test-round.ts";
 import type { CaseVerdict, Verdict } from "../test-run.ts";
 import type { FeatureId } from "./types.ts";
 
@@ -82,6 +82,11 @@ export function proofOf(round: Kept, tree: ProofTree): RoundProof {
   const unjudged = [...new Set(round.unjudged)];
   if (unjudged.length) errors.push(`proof: ${unjudged.length} test file(s) were not judged: ${sample(unjudged)}`);
   if (errors.length) return { prove: () => false, errors };
+  if (!isGood(round)) {
+    const red = round.files.filter(row => row.status === "fail").map(row => row.file);
+    errors.push(red.length ? "proof: failed test files: " + sample(red) : "proof: no test ran");
+  }
+
   const prove = (id: FeatureId, testFiles: readonly string[]): boolean => {
     let passed = false, broken = false;
     for (const file of new Set(testFiles)) {

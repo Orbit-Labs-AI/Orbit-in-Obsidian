@@ -104,7 +104,7 @@ async function compose(checks: Checks, busy: { spent: number }, ...[context, as,
   }
   const packet = new Packet(ask, limit), isTaken = takes();
   const holds = <T>(now: () => T, was: T): void => { checks.push(() => now() === was); };
-  const mayStays = <I>(operation: Operation<I, any, any>, input: I): void => {
+  const mayStays = <I, O, P>(operation: Operation<I, O, P>, input: I): void => {
     const may = () => as.may(operation, input).yes;
     holds(may, may());
   };

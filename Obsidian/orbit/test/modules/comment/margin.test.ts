@@ -8,15 +8,20 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { drafts, setDraft } from "../../../src/contracts/editor.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { identityChanged, listDevices, openIdentity, type DeviceRow } from "../../../src/contracts/identity.ts";
+import { mentionReads } from "../../../src/contracts/mention.ts";
+import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
 import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import type { TalkOf } from "../../../src/modules/comment/side/list.ts";
+import { buttons } from "../../../src/modules/mention/buttons.ts";
+import { Names } from "../../../src/modules/mention/names.ts";
+import { reader } from "../../../src/modules/mention/reads.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
-import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
+import { mount, state, type Line, type Live, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
 import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
-import { A, side, TEAM, TEXTS } from "./side-stand.ts";
+import { A, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
 
 const located = (from: number, to: number): Shown => ({
   standing: { is: "here", proven: true, words: "same", at: { words: "same" } },
@@ -102,6 +107,75 @@ async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = 
   return { ...h, path, room, inUse, rests, scrolled, owner, content, renderPart, sayOn, pushShown };
 }
 
+async function withNames(t: TestContext, roster: Live<Names>) {
+  const of = contract({ id: "names", gives: [give(mentionReads, { id: "names.read", feature: "mention.names", data: {} })] });
+  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
+    of, load: async () => ({ default: implement(of, () => ({ gives: { "names.read": reader(() => roster.value) } })) }),
+  }] });
+  await h.share("");
+  return h;
+}
+
+test("folded names match finished buttons even for rich names, duplicate people and old links", { tags: ["comment.margin", "comment.side-view", "mention.name-button"] }, async t => {
+  const roster = state(new Names([
+    { address: { to: "person", person: "anne" }, names: ["Anne Lee", "Robin"] },
+    { address: { to: "person", person: "pat" }, names: ["Pat", "Robin"] },
+    { address: { to: "agent", person: "anne", agent: "scribe" }, names: ["笔记 [A] | 🌔", "scribe"] },
+  ], true));
+  const h = await withNames(t, roster);
+  const token = "@{Anne Lee@scribe}", doc = h.dom.win.document, buttonsIn = buttons(roster, () => {});
+  const link = "obsidian://orbit?agent=anne%2Fscribe";
+  const samples = [
+    { tag: "strong", text: token, raw: "**" + token + "**" },
+    { tag: "strong", text: token, raw: "__" + token + "__" },
+    { tag: "span", text: "prefix_" + token, raw: "prefix_" + token },
+    { tag: "span", text: "prefix" + token, raw: "prefix" + token },
+    { tag: "a", text: "@Old", href: link, raw: "[@Old](" + link + ")" },
+    { tag: "a", text: token, href: "elsewhere", raw: "[" + token + "](elsewhere)" },
+    { tag: "code", text: token, raw: "`" + token + "`" },
+    { tag: "span", text: "@Robin @{Former Member}", raw: "@Robin @{Former Member}" },
+  ];
+  const compared = [];
+  for (const sample of samples) {
+    const root = doc.createElement("p"), element = doc.createElement(sample.tag);
+    if (sample.href) element.setAttribute("href", sample.href);
+    element.textContent = sample.text;
+    root.append(element);
+    buttonsIn.rendered(root);
+    const thread = await h.sayOn(A, null, sample.raw);
+    const card = h.content()?.cards.find(card => card.id === thread)?.brief.text;
+    compared.push({ thread, raw: sample.raw, name: root.textContent!, card });
+  }
+  const list = await h.open();
+  const mismatches = compared.flatMap(({ thread, raw, name, card }) => {
+    const row = list.row(thread).textContent;
+    return name === card && row?.includes(name) ? [] : [{ raw, name, card, row }];
+  });
+  await list.close();
+  assert.deepEqual(mismatches, []);
+});
+
+test("the folded margin card and sidebar show the open thread's agent name, without rewriting code", { tags: ["comment.margin", "comment.side-view"] }, async t => {
+  const directory = (name: string) => new Names([
+    { address: { to: "person", person: "alice" }, names: ["Alice"] },
+    { address: { to: "agent", person: "alice", agent: "alphaino" }, names: [name, "alphaino"] },
+  ], true);
+  const roster = state(directory("Alice’s helper"));
+  const h = await withNames(t, roster);
+  const thread = await h.sayOn(A, null, "@{Alice@alphaino} **check** `@{Alice@alphaino}`");
+  const first = () => h.content()?.cards.find(card => card.id === thread)?.brief.text;
+  const expected = "@Alice/Alice’s helper check @{Alice@alphaino}";
+  assert.equal(first(), expected);
+  assert.equal(h.content()?.cards.find(card => card.id === thread)?.brief.by, "Me");
+  const list = await h.open();
+  assert.ok(list.row(thread).textContent?.includes(expected));
+  roster.value = directory("Harbour");
+  await h.settle();
+  assert.ok(list.row(thread).textContent?.includes("@Alice/Harbour check"));
+  await list.close();
+  assert.equal(first(), "@Alice/Harbour check @{Alice@alphaino}");
+});
+
 test("cards stand at their passage offsets, hide self-author and peer reaction counts when alone, and show colleagues in a team", { tags: ["comment.margin"] }, async t => {
   const solo = await withMargin(t);
   const whole = await solo.sayOn(A, null, "Whole-note comment");
@@ -167,6 +241,54 @@ test("a brief card puts the first author's own time beside their name and the la
   const fresh = cardOf(talkWith(1), 0, undefined, options);
   assert.equal(fresh.brief.at, firstAt, "without replies the time is still the first comment's own");
   assert.deepEqual(fresh.brief.facts, [], "no reply count without replies");
+});
+
+test("an unidentified note hides counts and writing, leads to the former device and recovers its comments in place", { tags: ["comment.side-view", "comment.margin"] }, async t => {
+  const visits: string[] = [];
+  const device = (source: string, former: boolean): DeviceRow => ({
+    source, former, name: source, form: "computer", code: "123456", is: "waiting", whose: null, person: former ? "me" : "lin",
+    stoppedBy: [], knowsMe: false, removedMe: false, removedBefore: false, remembered: former, elsewhere: [], lastSeen: null,
+  });
+  let setWaiting!: (waiting: boolean) => void;
+  const of = contract({ id: "identity", operations: { listDevices, openIdentity }, signals: [identityChanged] });
+  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
+    of, load: async () => ({ default: implement(of, context => {
+      let waiting = false;
+      setWaiting = next => { waiting = next; context.emit(identityChanged, null); };
+      return { operations: {
+        listDevices: () => [device("other", false), ...waiting ? [device("former", true)] : []],
+        openIdentity: ({ source }) => { visits.push(source ?? ""); },
+      } };
+    }) }),
+  }] });
+  await h.share("");
+  const thread = await h.sayOn(A, null, "Existing comment");
+  const view = await h.open();
+  assert.deepEqual(view.rows(), [thread]);
+  await h.share(null);
+  h.dom.clock.pass(1000);
+  await h.settle();
+  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
+  assert.match(view.text(), /Orbit can't tell yet which note this is, so its comments aren't listed\./);
+  assert.doesNotMatch(view.text(), /No comments|Write a comment|Existing comment|\b0\b/);
+  assert.ok(!h.content());
+  const filtered = await h.open({ typed: "Existing" });
+  assert.doesNotMatch(filtered.text(), /Existing|Write a comment|No comments/);
+  assert.equal(filtered.all("input").length, 0);
+  await filtered.close();
+  setWaiting(true);
+  await h.settle();
+  await view.press("Show the devices");
+  assert.deepEqual(visits, ["former"]);
+  setWaiting(false);
+  await h.settle();
+  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
+  await h.share("");
+  assert.deepEqual(view.rows(), [thread]);
+  assert.equal(h.content()?.cards[0]?.id, thread);
+  await h.go(C);
+  assert.match(view.text(), /No comments on this note yet/);
+  await view.close();
 });
 
 test("deleted and hidden threads never appear in the margin", { tags: ["comment.margin"] }, async t => {
@@ -435,6 +557,40 @@ test("an agent's command to open a new comment is offered and takes no keyboard;
   await h.settle();
   assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "the press opens the box with the keyboard in it");
 });
+test("a touch menu in an open margin card keeps a solo edit through a new reply", { tags: ["comment.margin", "comment.edit", "comment.react"] }, async t => {
+  const h = await withMargin(t);
+  const thread = await h.sayOn(A, "40 crowns", "沿岸巡查");
+  h.owner.onOpen(thread, { at: h.dom.win.document.body, event: new h.dom.win.Event("click"), ground: h.dom.host.home, life: h.dom.host.life });
+  await h.settle();
+  const card = h.renderPart(h.content()!.cards.find(one => one.id === thread)!.draw);
+  await h.settle();
+  const entry = card.querySelector<HTMLElement>("[data-entry]")!;
+  entry.dispatchEvent(new h.dom.win.PointerEvent("pointerdown", { pointerType: "touch", pointerId: 3, bubbles: true }));
+  h.dom.clock.pass(550);
+  await h.settle();
+  const edit = [...card.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === "Edit");
+  assert.ok(edit, "long press offers Edit");
+  edit.click();
+  await h.settle();
+  const box = h.write.here.find(one => one.options.draft[2] === "edit")!;
+  assert.equal(box.options.base?.text, "沿岸巡查");
+  box.area.value = "明天沿岸巡查";
+  box.area.focus();
+  await h.world.finish(h.me.call(replyTo, { thread, text: "从哪儿开始？" }));
+  await h.settle();
+  assert.equal(box.area.isConnected, true);
+  assert.equal(box.area.value, "明天沿岸巡查");
+  assert.ok(h.dom.win.document.activeElement === box.area);
+  box.options.onCancel!();
+  await h.settle();
+  const vote = reactionButton(entry, "Dislike");
+  vote.click();
+  await h.settle();
+  assert.equal(vote.getAttribute("aria-pressed"), "true");
+  assert.doesNotMatch(vote.textContent!, /\d/);
+  assert.equal(entry.querySelector('[aria-label="Who reacted"]'), null);
+});
+
 test("Escape closes the new comment card, keeps its draft and returns the keyboard to the note; an outside press leaves it open", { tags: ["comment.margin", "comment.write"] }, async t => {
   let note: HTMLInputElement | null = null;
   const h = await withMargin(t, {}, () => note?.focus());

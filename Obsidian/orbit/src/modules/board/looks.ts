@@ -97,12 +97,13 @@ export function canUse(field: BoardField, kind: "column" | "group" | "order" | "
   return true
 }
 
-export function fieldsOf(view: BoardView, workspace: "solo" | "team", people: boolean, guests: Guests = []): readonly BoardField[] {
-  const raw = (layoutOf(view, guests) === "today" ? view.fields ?? taskKind.views.list.fields : askedOf(view, guests).fields) ?? []
+export function fieldsOf(view: BoardView, workspace: "solo" | "team", people: boolean, guests: Guests = [], at: Place = {}): readonly BoardField[] {
+  const layout = layoutOf(view, guests), raw = (layout === "today" ? view.fields ?? taskKind.views.list.fields : askedOf(view, guests).fields) ?? []
   const seen = new Set<BoardField>(), out: BoardField[] = []
   for (const id of raw) {
     if (!(id in taskKind.fields)) continue
     const field = id as BoardField
+    if (!view.fields && (layout === "table" && id === "project" && isProject(at) || layout === "columns" && id === view.swimlane)) continue
     if (seen.has(field) || !canUse(field, "column", workspace, people)) continue
     seen.add(field)
     out.push(field)

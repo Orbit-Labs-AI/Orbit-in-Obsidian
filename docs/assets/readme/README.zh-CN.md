@@ -33,7 +33,7 @@
 
 ## 示意图
 
-示意图是 1200 px 宽的 SVG。每个名称有四个文件，分别对应两种语言和浅色、深色两种配色，文件名分别以 -en-light.svg、-en-dark.svg、-zh-light.svg 和 -zh-dark.svg 结尾。浅色页面显示浅色文件，深色页面显示深色文件。
+示意图是 1200 px 宽的 SVG。每张图有中英文、浅深色四个版本，文件名分别以 -en-light.svg、-en-dark.svg、-zh-light.svg 和 -zh-dark.svg 结尾。页面根据配色选择版本，无法判断时使用浅色版。每张图都自带不透明的背景，单独打开或放在黑色页面上也能读清文字和连线。
 
 | 示意图 | 内容 |
 | --- | --- |
@@ -47,13 +47,13 @@
 | search-pipeline | 按词和按含义搜索，两者都在本机运行 |
 | onboarding-trigger-flow | 首次进入某个位置时出现引导卡片 |
 
-## 横幅、金色 O 与标志
+## 首页标志
 
-每个首页的开头横幅是 hero-banner-en-light.svg、hero-banner-en-dark.svg、hero-banner-zh-light.svg 或 hero-banner-zh-dark.svg。横幅上有金色 O、名称、一句话介绍以及 AlphainO 和 Obsidian 的标志，背景透明，没有圆环、光晕或底板。单独的金色 O 是浅色背景下的 orbit-o-gold.svg 和深色背景下的 orbit-o-gold-dark.svg。它保留 Orbit Brand 应用图标的原始路径，去掉底板并裁切 viewBox，使背景和圆心保持透明。
+首页将 Orbit、AlphainO 和 Obsidian 的标志并排放在标题上方。标题和简介都是页面文字，随页面配色显示，在窄屏上自动换行。
 
-- Orbit Labs 提供了 Orbit 的标志：orbit-o-icon.svg 和 orbit-o-icon-night.svg 来自 Orbit Brand 的应用图标集，orbit-mark-ink.svg 和 orbit-mark-paper.svg 来自其标志集，orbit-mark-product.svg 来自 Orbit in Obsidian 的产品图标。O 在浅色背景下使用石板灰填色，在深色背景下使用香槟金渐变。
+- `orbit-o.svg` 中的金色 O 取自 Orbit Brand 2026-10-31 品牌包中的 Orbit Labs 字标（`orbit-labs-wordmark-night.svg`）。首页和使用指南在浅色和深色背景上都使用同一个透明底的 O，保留了原来的轮廓和香槟金渐变。
 - Orbit 创始成员 Alphainfix 为 [AlphainO](https://github.com/Alphainfix/AlphainO) 创作了小熊猫美美。标志 alphaino-mark.svg 取自 AlphainO 图标源码中的 alphaino-panda-color。公开再分发所需的书面授权仍在发布检查清单上。
-- Obsidian 标志 obsidian-logo-gradient.svg 是来自 [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg) 的原始文件，未经修改，按[品牌要求](https://obsidian.md/brand)单独展示并附上指向 [Obsidian](https://obsidian.md/) 的链接。Orbit 由 Orbit Labs 独立开发，Obsidian 没有参与，也未为其背书。
+- obsidian-logo-gradient.svg 取自 [Obsidian 原图](https://obsidian.md/images/obsidian-logo-gradient.svg)，仅统一了换行符。按照[品牌要求](https://obsidian.md/brand)，标志单独展示，链接到 [Obsidian](https://obsidian.md/)。Orbit 由 Orbit Labs 独立开发，Obsidian 没有参与，也未为其背书。
 
 ## 演示内容
 
@@ -61,7 +61,7 @@
 
 ## 重新制作图片
 
-示意图由简短的 Python 绘图脚本生成，同一个名称的四个文件共用一套布局。放入页面前，会在 GitHub 的浅色和深色背景上按 1200 px 宽检查重叠、裁切和对比度。横幅和金色 O 依据 Orbit Brand 的路径绘制，文字转为轮廓，因此不同系统显示的形状一致。
+示意图由 Python 脚本生成，每张图的四个版本共用一套布局。先用对应配色的背景铺满画布，再绘制图形和文字。在黑、白两种底色上按 1200 px 宽检查重叠、裁切和对比度，也要在手机宽度下查看。
 
 拼接图在隔离的 Obsidian 配置中用虚构仓库从开发版截取，再由 Headless Chrome 页面把窗口拼接为 2400 px 宽，不缩放，也不裁切。屏幕文字和图注来自同一套演示数据。一条命令就能在大约十分钟内重拍全部拼接图：`node Obsidian/orbit/test/pictures/take.ts`；只要其中几张时，在后面写上 `zh` 或 `en` 和图名。需要一台装有 Obsidian 和 Google Chrome 的 Mac，以及约 5 GB 空闲内存；做好的图放在 `pictures-taken/plates`。
 

@@ -227,14 +227,14 @@ function Team-Reason([string]$v) {
 }
 
 function Assert-OrbitSupportedVault {
+  foreach ($id in @('orbit-service', 'orbit-core-service')) {
+    if (Has (P $pluginsDir $id)) { Stop-U "Orbit cannot migrate this Team 0.0.1 vault directly (plugins/$id). Keep the original vault intact and ask a maintainer to plan the upgrade using a full backup." }
+  }
   $marker = ''
   if (Has (P $vaultPath 'Orbit' 'store-v1.json')) { $marker = 'Orbit/store-v1.json' }
   elseif (Has (P $vaultPath '.orbit-personal-v1')) { $marker = '.orbit-personal-v1' }
   else {
-    foreach ($id in @('orbit-service', 'orbit-core-service')) {
-      if (Has (P $pluginsDir $id)) { $marker = "plugins/$id"; break }
-    }
-    if (-not $marker -and (Has (P $pluginsDir 'orbit-personal' 'manifest.json') Leaf)) {
+    if (Has (P $pluginsDir 'orbit-personal' 'manifest.json') Leaf) {
       $ver = ''
       try {
         $doc = Read-Json (P $pluginsDir 'orbit-personal' 'manifest.json')
@@ -266,7 +266,7 @@ function Assert-OrbitSupportedVault {
     }
   }
   if ($marker) {
-    Stop-U "This vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run this installer again."
+    Stop-U "This vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run the installer again."
   }
 }
 

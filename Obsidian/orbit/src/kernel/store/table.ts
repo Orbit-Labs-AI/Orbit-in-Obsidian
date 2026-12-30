@@ -465,7 +465,7 @@ export class Table {
     return this.get(id)?.$.open.flatMap(o => o.is === "other-value" ? [{ field: o.field, value: o.value, stamp: o.wrote }] : []) ?? [];
   }
 
-  *#pieces(rows: Iterable<Row>, batch: number): Generator<string> {
+  *#pieces(rows: Iterable<Row>, batch: number, withAnswers = true): Generator<string> {
     const stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[] = [], at = new Map<string, number>();
     const keys: string[] = [], keyAt = new Map<string, number>();
     const keyIndex = (k: string) => {
@@ -502,13 +502,18 @@ export class Table {
     for (let i = 0; i < stamps.length; i += batch * 8) yield (i ? "," : "") + JSON.stringify(stamps.slice(i, i + batch * 8)).slice(1, -1);
     yield "]";
     if (keys.length) yield ',"keys":' + JSON.stringify(keys);
-    if (this.answers.size) yield ',"answers":' + JSON.stringify([...this.answers]);
+    if (withAnswers && this.answers.size) yield ',"answers":' + JSON.stringify([...this.answers]);
     yield "}";
   }
 
   toText(ids?: ReadonlySet<string>): string {
     const rows = ids ? [...ids].flatMap(id => this.rows.get(id) ?? []) : this.rows.values();
     return [...this.#pieces(rows, Infinity)].join("");
+  }
+
+  rowText(id: string): string {
+    const row = this.rows.get(id);
+    return row ? [...this.#pieces([row], Infinity, false)].join("") : "";
   }
 
   capture() {
@@ -526,13 +531,20 @@ export class Table {
     };
   }
 
-  overlay(text: string, delta = false): void {
+  overlay(text: string, delta = false, rowId?: string): void {
     const { stamps: rawStamps, rows, answers, keys } = JSON.parse(text) as {
       answers?: [string, DeviceAnswer][];
       keys?: string[];
       stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[];
       rows: PackedRow[];
     };
+    if (rowId !== undefined) {
+      const last = rawStamps?.[rows?.[0]?.[2] ?? -1];
+      if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.[0] !== rowId || answers !== undefined
+        || !Array.isArray(rawStamps) || !last || !Number.isSafeInteger(last.n) || typeof last.act !== "string") throw new Error("malformed draft row");
+      const prior = this.rows.get(rowId);
+      if (prior && created(prior.last, last) >= 0) return;
+    }
     const stamps: Stamp[] = keys
       ? rawStamps.map(s => typeof s.key === "number" ? { ...s, key: keys[s.key]! } : s as Stamp)
       : rawStamps as Stamp[];
@@ -555,13 +567,17 @@ export class Table {
     for (const [id] of rows) {
       const row = this.rows.get(id)!;
       this.#wholeCreations(row);
-      this.#track(this.#shown(row, row.last));
+      const stamp = this.#shown(row, row.last);
+      this.#track(rowId !== undefined && this.#last && created(this.#last, stamp) > 0 ? this.#last : stamp);
     }
     this.#ordered = undefined;
   }
-  copy(ids: Iterable<string>): Table {
+  copy(ids: Iterable<string>, scope: "all" | "changed" = "all"): Table {
     const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof, this.#stampFor, this.#rank, this.#teamProof);
-    for (const [id, row] of this.rows) table.rows.set(id, row);
+    if (scope === "all") {
+      for (const [id, row] of this.rows) table.rows.set(id, row);
+      for (const [key, answer] of this.answers) table.answers.set(key, answer);
+    }
     for (const id of ids) {
       const row = this.rows.get(id);
       if (row) table.rows.set(id, {
@@ -569,11 +585,17 @@ export class Table {
         ...(row.snapshots && { snapshots: row.snapshots.map(one => ({ ...one })) }),
       });
     }
-    for (const [key, answer] of this.answers) table.answers.set(key, answer);
     table.#last = this.#last;
     table.#shared = this.#shared;
     return table;
   }
+  applyRows(changed: Table): void {
+    for (const [id, row] of changed.rows) this.rows.set(id, row);
+    this.#ordered = undefined;
+    this.#last = changed.#last;
+    this.#shared = changed.#shared;
+  }
+
   static from(of: AnyCollection, text: string, order?: Order, recovery?: Recovery): Table {
     const table = new Table(of, order, recovery);
     table.overlay(text);
