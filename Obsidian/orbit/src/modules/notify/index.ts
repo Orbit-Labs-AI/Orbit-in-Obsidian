@@ -16,7 +16,7 @@ import { messages, refusal, tell } from "./tell.ts";
 export default implement(notifyModule, context => {
   const system = context.has(banners) ? context.use(banners) : undefined;
   const ui = context.has(screens) ? context.use(screens) : undefined;
-  const open = new Set<Key>(), track = messages(context);
+  const open = new Set<Key>(), { track, keep } = messages(context);
   const began = context.now(), old = (one: Matter) => !one.from || Date.parse(one.from) <= began;
   let sources: readonly Item<{}, WaitingSource>[] = [], entries: readonly Listed[] = [], missing = new Set<string>();
   let identity: IdentityReads | undefined, daily: Matter | undefined;
@@ -63,7 +63,7 @@ export default implement(notifyModule, context => {
     const mode = context.setting(systemBanners);
     const front = !system || system.inFront;
     const looking = front && ui?.visible?.(inboxView);
-    const byMatter = new Map<string, Listed>();
+    const byMatter = new Map<string, Listed>(), live = new Set<string>();
     const consider = (one: Matter, skip: boolean, entry?: Listed) => {
       if (context.own.get(told, one.matter)) return;
       if (skip || looking || front && one.item && open.has(one.item) || !front && mode === "off" || one.kind !== "always" && !context.setting(one.kind)) quiet.push(one);
@@ -74,11 +74,19 @@ export default implement(notifyModule, context => {
     };
     for (const entry of entries) {
       const one = waitingMatter(context, entry, identity);
-      if (one) consider(one, entry.read || !known.has(entry.source) && old(one), entry);
+      if (one) {
+        live.add(one.matter);
+        consider(one, entry.read || !known.has(entry.source) && old(one), entry);
+      }
     }
     if (daily) consider(daily, front);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
     const activity = news(), now = context.now(), minutes = context.setting(groupMinutes);
+    if (ready || !stop) {
+      for (const one of activity.matters) live.add(one.matter);
+      if (daily) live.add(daily.matter);
+      keep(one => missing.has(one.source) || live.has(one.matter));
+    }
     const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
     if (fresh.length || activity.matters.length) {
       const since = now - minutes * 60_000;
