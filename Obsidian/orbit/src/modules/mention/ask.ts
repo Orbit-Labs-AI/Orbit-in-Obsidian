@@ -25,6 +25,7 @@ export type Terms = Offer & {
 
 export interface Shown {
   readonly requestId: string;
+  readonly publish?: NonNullable<Send["publish"]>["as"];
   readonly content: string;
   readonly asks: readonly Ask[];
   readonly terms: readonly Terms[];
@@ -32,7 +33,7 @@ export interface Shown {
 
 export interface Review {
   confirm(shown: Shown, signal: AbortSignal): Promise<Gesture | undefined>;
-  paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
+  paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>, local?: Gesture): Promise<T>;
 }
 
 interface Agreement {
@@ -57,6 +58,14 @@ async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: 
   finally { ended.onabort = null; over.abort(); }
 }
 
+function requestsFor(from: Send): Ask[] {
+  if (!from.publish) return asks(from);
+  const here = from.to.filter(who => !who.wish?.at), there = from.to.filter(who => who.wish?.at);
+  const about: [Handle, ...Handle[]] = [{ on: { to: "item", item: from.source! }, why: "here", seen: null, words: null }];
+  if (from.publish.as === "comment") about.push({ on: { to: "file", file: from.publish.file }, why: "here", seen: null, words: null });
+  return [...asks({ ...from, to: here }), ...asks({ ...from, to: there, names: [], about, answer: "reply" })];
+}
+
 export class Asking {
   readonly #around: Around;
   readonly #kept: Kept;
@@ -71,12 +80,19 @@ export class Asking {
     return this.#alone<Outcome>(from.key, async () => {
       const { key, source, at, signal = NEVER } = from;
       if (signal.aborted) return { stopped: "closed" };
+      if (from.publish && (!review || !from.press || !source || !from.words.trim() || !from.to.some(who => who.wish?.at))) return { stopped: "not-shared" };
       const had = this.#stored(key), is = had && this.#standing(had);
       if (typeof is === "object") return is;
       if (had && sourceOf(had) !== source) return { stopped: "changed" };
       if (had && is !== "draft") return this.#retry(had, from.terms, signal, review);
       if (from.dropped.length) return { stopped: "dropped", dropped: from.dropped };
-      const [first, ...rest] = from.words.trim() || from.about.some(({ words }) => words?.trim()) ? asks(from) : [];
+      const [first, ...rest] = from.words.trim() || from.about.some(({ words }) => words?.trim()) ? requestsFor(from) : [];
+      if (from.publish && first && (rest.length > 1 || rest[0] && !!rest[0].wish.at === !!first.wish.at)) {
+        return { stopped: "unusable", says: {
+          en: "Choose one colleague’s agent at a time. You can also ask one local agent in the same paragraph.",
+          zh: "每次请选择一位同事的一个 Agent。在同一段中还可以同时请求一个本机 Agent。",
+        } };
+      }
       const already = (): Stopped | null => { const why = gone({ asks: first ? [first, ...rest] : [], source }, this.#around); return why && { stopped: why }; };
       let stop = already();
       if (stop) return stop;
@@ -87,7 +103,7 @@ export class Asking {
         return { asked: [], open: [] };
       }
       const sending: Sending = { key, asks: [first, ...rest], source, at, until: new Date(Date.parse(at) + DAYS * 86_400_000).toISOString() };
-      const agreed = await this.#agree(sending, sending.asks, true, from.terms, signal, review);
+      const agreed = await this.#agree(sending, sending.asks, true, from.terms, signal, review, from.publish?.as);
       if ("stopped" in agreed) return agreed;
       if ((stop = already())) return stop;
       if (had) await this.#settle(had);
@@ -104,7 +120,7 @@ export class Asking {
         }
         return { stopped: "closed" };
       }
-      return this.#dispatch(sending, agreed);
+      return this.#dispatch(sending, agreed, from.publish ? from.press : undefined);
     });
   }
 
@@ -182,9 +198,10 @@ export class Asking {
     return "stopped" in agreed ? agreed : signal.aborted ? { stopped: "closed" } : this.#dispatch(had, agreed);
   }
 
-  #dispatch(sending: Sending, agreement: Agreement): Promise<Outcome> {
+  #dispatch(sending: Sending, agreement: Agreement, local?: Gesture): Promise<Outcome> {
     const { approved } = agreement, send = () => this.#deliver(sending, agreement);
-    return approved ? approved.by.paying(sending.key, approved.press, send) : send();
+    // Each gesture is single-use: Ask covers the local run, Send covers the shared request.
+    return approved ? approved.by.paying(sending.key, approved.press, send, local) : send();
   }
 
   async #deliver(sending: Sending, { shown, seals, skipped }: Agreement): Promise<Outcome> {
@@ -249,13 +266,13 @@ export class Asking {
   }
 
   /** A yes counts for exactly what was shown, and that is what leaves. Whatever has changed by then is shown again. */
-  async #agree(sending: Sending, open: readonly Ask[], first: boolean, terms: TermsShown, signal: AbortSignal, review?: Review): Promise<Agreement | Stopped> {
+  async #agree(sending: Sending, open: readonly Ask[], first: boolean, terms: TermsShown, signal: AbortSignal, review?: Review, publish?: Shown["publish"]): Promise<Agreement | Stopped> {
     const around = this.#around;
     if (review) {
       const read = await this.#look(sending, open, first, undefined, signal);
       if ("stopped" in read) return read;
       const { shown } = read, proposal = canonical(shown);
-      const press = await review.confirm(shown, signal);
+      const press = await review.confirm(publish ? { ...shown, publish } : shown, signal);
       if (signal.aborted) return { stopped: "closed" };
       if (!press) return { stopped: "no" };
       const seen: TermsShown = new Map(shown.asks.map((ask, i) => [termsKey(ask.to, ask.wish), runsOf(shown.terms[i]!)]));

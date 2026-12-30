@@ -1,4 +1,4 @@
-import { act, cameOf, items, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
+import { act, cameOf, items, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type SplitPart, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import type { RecordProof } from "../../contracts/identity.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
 import { digest, Refusal, resolveConflict, stopWaiting, undo, type ActId, type AnyCollection, type Context, type Gesture, type Item, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Stop, type Type } from "../../kernel/index.ts";
@@ -350,6 +350,13 @@ export class Page {
     let actKey = given.key;
     if (!actKey) actKey = await draftActKey(this.#ports.stay, this.key, `add:${part}`, given.words, this.#ports.random);
     return this.#try(part, add.typed(item, given.words, rank), this.#own(part), event, undefined, actKey);
+  }
+  split(part: string, split: SplitPart, seen: Seen, into: Parameters<SplitPart["act"]>[1], event: Event, key?: string): Promise<boolean> {
+    if (seen.revision !== this.item?.revision) {
+      this.#fail(part, new Refusal("changed", words.changed));
+      return Promise.resolve(false);
+    }
+    return this.#try(part, split.act(seen, into), into.some(one => one.step) ? [split.field] : [], event, undefined, key);
   }
   remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
