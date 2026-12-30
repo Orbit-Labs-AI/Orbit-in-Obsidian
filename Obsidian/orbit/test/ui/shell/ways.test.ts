@@ -338,4 +338,3 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
   assert.equal(small.items.some(item => item.label === "Orbit"), false);
   assert.equal(small.items.length, 6);
 });
-
