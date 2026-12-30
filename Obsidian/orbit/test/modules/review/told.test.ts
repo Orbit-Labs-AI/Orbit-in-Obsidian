@@ -24,7 +24,7 @@ test("the same review says something else to whoever is asked, to whoever asked 
   const waiting = stands("waiting", { bob: "waiting", carol: "waiting" }, ["bob", "carol"], { due: "2026-12-30" });
   assert.deepEqual(says(waiting, looker("bob")), ["Alice 请你审阅，明天截止。", "Alice asks you to review this by tomorrow."]);
   assert.deepEqual(says(waiting, looker("alice")), ["等待 Bob、Carol 审阅，明天截止。", "Waiting for Bob and Carol to review this by tomorrow."]);
-  assert.match(says({ ...waiting, due: "2026-12-28" }, looker("bob"))![1]!, /by .*Dec 28/, "a day that has passed keeps its date");
+  assert.match(says({ ...waiting, due: "2026-12-28" }, looker("bob"))![1]!, /by Mon 28 Dec/, "a day that has passed keeps its date");
   const partly = stands("waiting", { bob: "approved", carol: "waiting" }, ["carol"], { enough: "every" });
   assert.deepEqual(says(partly, looker("wang")), ["等待 Carol 审阅，已由 Bob 通过。", "Waiting for Carol, approved by Bob."]);
   assert.deepEqual(says(partly, looker("bob")), ["等待 Carol 审阅，已由你通过。", "Waiting for Carol, approved by you."]);

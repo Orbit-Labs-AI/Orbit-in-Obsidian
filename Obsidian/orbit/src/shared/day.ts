@@ -64,3 +64,45 @@ export const saysYear = (day: Day, today: Day): boolean => day.slice(0, 4) !== t
 export function weekday(day: Day): Weekday {
   return (new Date(timeOf(day)).getUTCDay() || 7) as Weekday
 }
+
+type Language = "zh" | "en"
+const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+export function weekdayText(day: Weekday, lang: Language): string {
+  return lang === "zh" ? "一二三四五六日"[day - 1]! : weekdays[day - 1]!
+}
+
+export function monthText(month: number, lang: Language, long = false): string {
+  if (lang === "zh") return `${month}月`
+  const name = months[month - 1]!
+  return long ? name : name.slice(0, 3)
+}
+
+interface DateStyle {
+  readonly base?: Day
+  readonly year?: boolean
+  readonly withWeekday?: boolean
+  readonly long?: boolean
+}
+
+export function dateText(day: Day, lang: Language, { base, year = saysYear(day, base ?? localDay(Date.now())), withWeekday, long }: DateStyle = {}): string {
+  const y = day.slice(0, 4), m = monthText(Number(day.slice(5, 7)), lang, long), d = Number(day.slice(8))
+  const wd = withWeekday ? weekdayText(weekday(day), lang) : ""
+  return lang === "zh" ? `${year ? y + "年" : ""}${m}${d}日${wd ? "周" + wd : ""}`
+    : `${wd ? wd + " " : ""}${d} ${m}${year ? " " + y : ""}`
+}
+
+export function dateWords(day: Day, style?: DateStyle): readonly [string, string] {
+  return [dateText(day, "zh", style), dateText(day, "en", style)]
+}
+
+export function clockText(at: string | Date): string {
+  const date = typeof at === "string" ? new Date(at) : at
+  return date.toTimeString().slice(0, 5)
+}
+
+export function stampText(at: string, lang: Language, base = localDay(Date.now())): string {
+  const date = new Date(at)
+  return Number.isFinite(date.getTime()) ? `${dateText(localDay(date.getTime()), lang, { base })} ${clockText(date)}` : at
+}
