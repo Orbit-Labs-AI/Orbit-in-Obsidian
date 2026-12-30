@@ -35,10 +35,10 @@ function ownerRule(context: Context, owner: string, id: string): RecordRule["may
   };
 }
 
-function guard(context: Context, touched: (asked: Asked) => May, isAttesting: () => boolean): Guard {
+function guard(context: Context, touched: (asked: Asked) => May, isAttesting: () => boolean, listed: NonNullable<Actor["listed"]>): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
   const registered = new Set<AnyCollection>();
-  const sight = sightOf(context, registered);
+  const sight = sightOf(context, registered, listed);
   let issue = 0;
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
   const stop = context.modules(parts => {
@@ -63,7 +63,7 @@ function guard(context: Context, touched: (asked: Asked) => May, isAttesting: ()
   function check(by: By, changes: readonly Change[], operation: Asked["operation"], beginning: boolean, visible?: Look): May {
     const restores = operation === undo || operation === resolveConflict;
     const proposes = !!by.agent && localRights(context, { person: by.person }).maintains;
-    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning, proposes, imports: "imports" in operation && !!operation.imports };
+    const actor: Actor = { ...by, ...localRights(context, by), listed, device: context.device, now: context.now(), restores, beginning, proposes, imports: "imports" in operation && !!operation.imports };
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
     for (const change of changes) {
@@ -150,7 +150,7 @@ export default implement(accessModule, context => {
   const traffic = outgoing(context, here, held, runAttest);
   watchLocks(context, here);
   return {
-    guard: guard(context, asked => refuses(asked) ?? here.asked(asked), () => attesting > 0),
+    guard: guard(context, asked => refuses(asked) ?? here.asked(asked), () => attesting > 0, wrote => here.identity()?.listed?.(wrote)),
     gives: {
       "access.block": accessBlock,
       "access.going": traffic.going,

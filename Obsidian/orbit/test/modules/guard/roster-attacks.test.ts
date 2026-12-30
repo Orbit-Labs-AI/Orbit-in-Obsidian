@@ -10,7 +10,7 @@ import {
 } from "../../../src/contracts/guard-team.ts";
 import { watchedFolders } from "../../../src/contracts/document.ts";
 import { offer, settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
+import { resolveRoster, TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
@@ -351,6 +351,50 @@ test("a founder who yields can only hand the team to the other founder and leave
   assert.deepEqual(alice.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!.members, ["alice", "bob"], "yield must NOT evict alice");
 });
 
+test("the store alone supplies a founded roster, even while its members are missing", { tags: ["guard.maintainer-chain"] }, async t => {
+  const world = await SigningWorld.withPeople(8303, ["alice"]);
+  const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
+  await world.finish(alice.orbit.me.call(beginTeam, { folder: "" }, { press: alice.orbit.press() }));
+  const record = alice.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!;
+  const git = { verified: true, genesis: "a".repeat(40), maintainers: ["carol"], diverged: false, terms: [] };
+  for (const row of [record, { ...record, founding: null }, { ...record, members: [], written: [] }]) {
+    assert.deepEqual(resolveRoster(row, git), resolveRoster(row));
+  }
+});
+
+test("an appointment on a migrated roster survives later changes to the old list on a new device", { tags: ["guard.hand-over-maintainers"] }, async t => {
+  const world = await SigningWorld.withPeople(8304, ["carol", "dave", "bob"]), hub = new Hub(world);
+  const { root, write, commit, git } = await lab(t);
+  const list = async (maintainers: string[]) => {
+    await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers }));
+    await git("add", "-A");
+    await git("commit", "-qm", "List maintainers", "--author", "Carol <carol@users.noreply.github.com>");
+    return git("rev-parse", "HEAD");
+  };
+  const first = await list(["carol", "dave"]);
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  const carol = await openSeat(t, world, "carol", { gitSnap: await repo.signing.ledger(first, t.signal) });
+  const people = ["carol", "dave"];
+  await world.finish(carol.orbit.me.call(importMaintainers.team, {
+    key: TEAM_ROSTER_KEY,
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+      values: { members: people, written: people, logins: { carol: "carol", dave: "dave" }, genesis: null, source: "old" } },
+  }, { press: carol.orbit.press() }));
+  await world.finish(carol.orbit.still());
+  assert.equal(carol.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)?.genesis, first);
+  await world.finish(carol.orbit.me.call(handOverMaintainers, { successor: "dave" }, { press: carol.orbit.press() }));
+  await world.finish(carol.orbit.still());
+  assert.equal(carol.roles().administrator(), "dave");
+  await world.finish(hub.meet(carol.dev, "sync"));
+  for (const path of carol.dev.disk.names("log/")) await write("Orbit-Ob/" + path, carol.dev.disk.peek(path)!);
+  await commit("Appoint Dave");
+  const head = await list(["carol"]);
+  const bob = await openSeat(t, world, "bob", { gitSnap: await repo.signing.ledger(head, t.signal), preload: hub });
+  assert.equal(bob.roles().administrator(), "dave");
+  assert.deepEqual(bob.roles().people(), ["carol", "dave"]);
+});
+
 test("the first appointment on a migrated roster takes effect under verified Git", async t => {
   const world = await SigningWorld.withPeople(8105, ["gh-alice", "gh-bob"]);
   const gitSnap: GitMaintainerSnapshot = { verified: true, genesis: "a".repeat(40), maintainers: ["gh-alice", "gh-bob"], diverged: false, terms: [] };
@@ -373,7 +417,7 @@ test("the first appointment on a migrated roster takes effect under verified Git
   assert.equal(st.administrator, "gh-bob", "first appointment on migrated old roster with verified Git must take effect");
 });
 
-for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "empty setup list", "legacy team"] as const) {
+for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team", "earlier team records", "same commit", "founding no longer at tip", "later copy of old records"] as const) {
   test(`a founding and a legacy list keep the original team's administrator: ${order}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
     const world = await SigningWorld.withPeople(8301, ["alice", "bob", "carol"]), hub = new Hub(world);
     const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
@@ -384,6 +428,7 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
 
     const { root, write, commit, git } = await lab(t);
     await write("note.md", "First note");
+    if (order === "earlier team records") await write("Collaboration/team/members.json", "{}");
     if (order === "empty setup list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
     const base = await commit();
     const commitList = async () => {
@@ -393,9 +438,17 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     };
     if (order === "legacy team") await commitList();
     for (const path of alice.dev.disk.names("log/")) await write("Orbit-Ob/" + path, alice.dev.disk.peek(path)!);
-    await commit("Start the team");
-    if (order === "merged from an older base") await git("switch", "-qc", "side", base);
+    if (order !== "same commit") await commit("Start the team");
+    if (order === "founding no longer at tip") {
+      await git("rm", "-qr", "Orbit-Ob");
+      await commit("Archive the log");
+    }
+    if (order === "merged from an older base" || order === "own side first") await git("switch", "-qc", "side", base);
+    if (order === "earlier team records") await git("switch", "-qc", "old", base);
+    if (order === "later copy of old records") await write("Collaboration/team/members.json", "{}");
     if (order !== "legacy team") await commitList();
+    if (order === "earlier team records") await git("merge", "-q", "--no-edit", "main");
+    if (order === "own side first") await git("merge", "-q", "--no-edit", "main");
     if (order === "merged from an older base") {
       await git("switch", "-q", "main");
       await git("merge", "-q", "--no-edit", "side");
@@ -409,9 +462,16 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     if (order === "roster last") {
       assert.equal(bob.roles().administrator(), null);
       assert.deepEqual(bob.roles().people(), []);
+      assert.equal((await bob.status()).waitingForRoster, "team");
       await world.finish(hub.meet(bob.dev, "sync"));
       await world.finish(bob.orbit.still());
       await world.run();
+    }
+    if (order === "earlier team records") {
+      assert.equal(bob.roles().administrator(), null);
+      assert.deepEqual(bob.roles().people(), []);
+      assert.equal((await bob.status()).waitingForRoster, "takeover");
+      return;
     }
     const original = order === "legacy team" ? "carol" : "alice";
     assert.equal(bob.roles().administrator(), original);

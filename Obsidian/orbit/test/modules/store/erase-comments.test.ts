@@ -23,6 +23,7 @@ import { attachRole } from "../../../src/platform/host/role.ts";
 import { buildEraseConfirmSpec, reviewedErase } from "../../../src/modules/store/erase/dialog.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createTaskModule } from "../../../src/modules/task/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { screens, state } from "../../../src/ui/index.ts";
 import type { Screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -171,6 +172,7 @@ function teamWorld(t: TestContext) {
         return rawKeys.check(text, seal, act);
       },
     };
+    const pending = new Set<string>();
     const identityMod: Module = {
       of: testIdentityContract,
       load: async () => ({
@@ -183,8 +185,10 @@ function teamWorld(t: TestContext) {
             }),
             localAgents: () => [],
             owner: () => null,
+            proof: proofStandIn(wrote => pending.has(wrote.by?.person ?? "") ? "unknown" : "proven"),
             byline: wrote => {
               const p = wrote.by?.person ?? null;
+              if (p && pending.has(p)) return { name: "", person: null, agent: null, sure: "open", you: false };
               return { name: (p && names.get(p)) || p || "", person: p, agent: null, sure: "known", you: p === context.me };
             },
             who: id => id,
@@ -264,7 +268,7 @@ function teamWorld(t: TestContext) {
       disk.notify();
       await orbit.still();
     };
-    return { orbit, disk, local, files, receive };
+    return { orbit, disk, local, files, receive, pending };
   };
 }
 
@@ -488,6 +492,16 @@ test("in a team, a colleague's comment stays and is named with count and author 
   ok(rightsStaying, "preview names staying colleague comments");
   strictEqual(rightsStaying.count, 1);
   deepStrictEqual(rightsStaying.by, ["Bob"]);
+
+  ann.pending.add("bob");
+  const pending = (await ann.orbit.me.call(previewErase, { targets: [{ of: tasks.id, key: "task:team1" }] })).out;
+  deepStrictEqual(pending.items.map(item => item.key), preview.items.map(item => item.key));
+  deepStrictEqual(pending.stayingTargets, preview.stayingTargets);
+  const unnamed = pending.staying?.find(entry => entry.kind === "comments" && entry.why === "rights");
+  ok(unnamed);
+  strictEqual(unnamed.count, 1);
+  strictEqual(unnamed.by, undefined);
+  ann.pending.delete("bob");
 
   const spec = buildEraseConfirmSpec(preview, { onConfirm: () => {} });
   match(spec.title[1], /and 1 comment/);

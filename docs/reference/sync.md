@@ -808,6 +808,7 @@ Says what keeps this device in step, whether its changes are out, why it stopped
 | `held` | `integer (>= 0)` | Yes | — |
 | `asks` | `integer (>= 0)` | Yes | — |
 | `conflicts` | `integer (>= 0)` | No | — |
+| `rightsPending` | `integer (>= 1)` | No | Arriving changes waiting for Orbit to verify the team’s edit rules |
 
 #### Refusals
 

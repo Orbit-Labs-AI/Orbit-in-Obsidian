@@ -10,6 +10,8 @@ Open **Who can edit…** from a folder or note menu. A maintainer can name the p
 
 With **Enforce folder edit rules** off, the notice is a reminder. With it on, a restricted note opens read-only, and arriving Git changes from someone who was not allowed to edit at that time are held on every device without overwriting local text. **Ask to edit** creates a task for the person in charge, or for a maintainer when none is named. A lock still prevents edits even when the team only uses reminders.
 
+When the team enforces edit rules, changes that arrive just after a restart wait until Orbit can verify the rules. Orbit then checks the changes automatically.
+
 When Orbit holds back an edit, it stays on this device. A move and a replacement at its old path wait together. Granting access lets Git sync retry. To use the other version instead, open **Sync** and choose it for the file or the displayed batch. Orbit keeps a local copy first and stops if a version changed.
 
 ## Protect files and the top folders
@@ -26,7 +28,7 @@ Team members can [archive, delete and restore files](files.md) where the rules a
 
 Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. It is saved for your own devices (**On all your devices**), not for the team. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
-If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced settings**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. A verified Git roster takes precedence over a synced list.
+If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced settings**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. If **Team** says it is waiting for the maintainer list, let the team’s records finish syncing. If it identifies an earlier team, ask one of that team’s maintainers to import the list.
 
 ## Show the rules in a note
 

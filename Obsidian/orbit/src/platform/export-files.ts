@@ -39,6 +39,20 @@ export interface VaultTarget {
   createFolder?(path: string): Promise<unknown>;
 }
 
+export function guardedExportVault(vault: VaultTarget, checkCreation: (path: string) => void): VaultTarget {
+  return {
+    adapter: vault.adapter,
+    createBinary(path, data) {
+      checkCreation(path);
+      return vault.createBinary(path, data);
+    },
+    ...(vault.createFolder && { createFolder(path: string) {
+      checkCreation(path);
+      return vault.createFolder!(path);
+    } }),
+  };
+}
+
 export const sharedPlaceWords = {
   zh: "仓库里的这个保存位置是共享的或会被备份的，私有笔记不能默认写到这里。请改选私有文件夹，或在系统保存窗口中选择仓库外的位置。",
   en: "This place in the vault is shared or backed up, so a private note is not saved here by default. Choose a private folder, or pick a place outside the vault in the save dialog.",

@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitLogin, type SignerLedger, type SigningCommit } from "../../../contracts/guard-team.ts";
-import { emptyLegacyRoster } from "../../../shared/old-roster.ts";
+import { oldTeamLayouts } from "../../../shared/old.ts";
 import { oid, pathOf } from "./format.ts";
 import { objects } from "./objects.ts";
 import { GitError, type GitProcess } from "./process.ts";
@@ -13,6 +13,7 @@ export const ROSTER_LOG_PATTERN = '(^|[^\\\\])"in"[[:space:]]*:[[:space:]]*"guar
 export const ROSTER_SEARCH_TIMEOUT = 15_000;
 const rosterLogs = [":(icase,literal)Orbit-Ob/log/", ":(icase,literal)Orbit/log/"];
 const foundingPattern = '(^|[^\\\\])"op"[[:space:]]*:[[:space:]]*"guard\\.begin-team"';
+const takeoverPattern = '(^|[^\\\\])"op"[[:space:]]*:[[:space:]]*"guard\\.(import-maintainers|hand-over-maintainers)"';
 
 export async function hasRosterInLogHistory(
   git: GitProcess,
@@ -137,25 +138,15 @@ export class GitSigning {
     }
   }
 
-  // Follow the receiving branch: a list on a side branch counts from the merge, not its author's clock.
-  // This only closes legacy discovery. The store must still verify the founding act.
-  async #foundedBeforeList(head: string, commits: ReadonlyMap<string, SigningCommit>, rosters: ReadonlyMap<string, string | null>, signal: AbortSignal) {
-    const listed = new Set<string>();
-    for (const { id, parents } of commits.values()) {
-      const raw = rosters.get(id);
-      if (parents.some(parent => listed.has(parent)) || raw != null && !emptyLegacyRoster(raw)) listed.add(id);
-    }
-    let before: string | undefined = head;
-    while (before && listed.has(before)) before = commits.get(before)?.parents[0];
-    if (!before || before === head) return false;
-    const founding = await this.#git.text([
-      "log", "--first-parent", "--diff-merges=first-parent", "-1", "--format=%H",
-      "--text", "--no-ext-diff", "--no-textconv", "-G", foundingPattern, before, "--", ...rosterLogs,
+  async #rosterChanges(head: string, pattern: string, signal: AbortSignal) {
+    const changed = await this.#git.text([
+      "log", "--full-history", "-m", "--format=%H", "--text", "--no-ext-diff", "--no-textconv",
+      "-G", pattern, head, "--", ...rosterLogs,
     ], { signal, timeout: ROSTER_SEARCH_TIMEOUT });
-    return !!founding;
+    return changed ? [...new Set(changed.split("\n").map(id => oid(id, this.#format)))] : [];
   }
 
-  async ledger(head: string, signal: AbortSignal): Promise<SignerLedger> {
+  async ledger(head: string, signal: AbortSignal, readRoster = true): Promise<SignerLedger> {
     const history = await this.#git.text(["log", "--topo-order", "--reverse", "--format=%H%x00%P%x00%ae%x00%at", oid(head, this.#format), "--"], { signal });
     const order: SigningCommit[] = history.split("\n").map(row => {
       const [id, parents, email, seconds] = row.split("\0");
@@ -181,9 +172,18 @@ export class GitSigning {
       }
       return result;
     };
-    const [signers, rosters] = await Promise.all([versions("Tools/obsidian/allowed_signers"), versions("Tools/obsidian/sync.json")]);
-    if (rosters.size && await this.#foundedBeforeList(head, byId, rosters, signal)) rosters.clear();
-    return { head, order, signers, rosters, verify: (ids, keys) => this.verify(ids, keys, signal) };
+    const [signers, rosters] = await Promise.all([
+      versions("Tools/obsidian/allowed_signers"),
+      readRoster ? versions("Tools/obsidian/sync.json") : new Map<string, string | null>(),
+    ]);
+    const foundings = readRoster ? await this.#rosterChanges(head, foundingPattern, signal) : [];
+    const takeovers = rosters.size ? await this.#rosterChanges(head, takeoverPattern, signal) : [];
+    const old = foundings.length && await this.#git.text([
+      "log", "--full-history", "-m", "--no-renames", "--diff-filter=A", "--format=%H", head, "--",
+      ...new Set(oldTeamLayouts.map(([root]) => ":(icase,literal)" + root + "/")),
+    ], { signal, timeout: ROSTER_SEARCH_TIMEOUT });
+    const earlierRecords = old ? [...new Set(old.split("\n").map(id => oid(id, this.#format)))] : [];
+    return { head, order, signers, rosters, foundings, takeovers, earlierRecords, verify: (ids, keys) => this.verify(ids, keys, signal) };
   }
 
   async sign(draft: string, key: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {

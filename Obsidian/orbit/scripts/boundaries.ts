@@ -145,7 +145,7 @@ const existingPointLoads = [
   "component/world:identityReads", "compose/index:fileRegister", "decision/list:detailParts", "delivery/index:desk",
   "document/create:noteMoments", "embed/places:fileRegister", "embed/places:noteScope", "embed/read:fileRegister",
   "guard/maintainers:identityReads", "lifecycle/index:fileRegister", "lint/desk:fileRegister", "lint/desk:noteScope",
-  "memory/read:identityReads", "message/board:identityReads", "message/board:waitingPoint",
+  "message/board:identityReads", "message/board:waitingPoint",
   "message/compose:identityReads", "message/compose:asking", "message/index:fileRegister",
   "message/index:identityReads", "message/item:identityReads", "message/old:reportSources",
   "metrics/page:identityReads", "project/page:fileRegister", "search/chosen:this.#point", "search/keep:point",

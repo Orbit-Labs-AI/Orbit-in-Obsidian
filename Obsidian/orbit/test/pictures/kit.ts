@@ -493,6 +493,21 @@ export class Stage {
   }
 }
 
+export async function stationRepository(stage: Stage, folder: string) {
+  const { vault } = stage.session;
+  const server = join(folder, "server.git");
+  const env = { PATH: process.env["PATH"], HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+  const git = (cwd: string, args: readonly string[], day?: string) => promisify(execFile)("git", args, { cwd, timeout: 20_000, env: { ...env, ...day && { GIT_AUTHOR_DATE: day, GIT_COMMITTER_DATE: day } } });
+  const person = async (cwd: string) => {
+    for (const [key, value] of [["user.name", stage.say("林青", "Qing Lin")], ["user.email", "qing@station.invalid"], ["commit.gpgSign", "false"]] as const) await git(cwd, ["config", key, value]);
+  };
+  await git(folder, ["init", "-q", "--bare", "-b", "main", server]);
+  await git(vault, ["init", "-q", "-b", "main"]);
+  await person(vault);
+  await git(vault, ["remote", "add", "origin", server]);
+  return { git, server, person };
+}
+
 export async function pageRows(stage: Stage, selector: string) {
   await quietNotices(stage);
   return stage.hand.run((selector: string) => {
@@ -841,6 +856,44 @@ export async function boxesCut(stage: Stage, clip: Rect, boxSel: string): Promis
     }
     return cut;
   }, { clip, boxSel });
+}
+
+export async function settingsWindow(stage: Stage, page: string, setting: string, width: number): Promise<void> {
+  await openSettingsAt(stage, page, setting);
+  await stage.size(Math.max(900, width + 260), 1600);
+  await stage.hand.run(({ width }: { width: number }) => {
+    const modal = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings")].filter(e => e.getClientRects().length).at(-1)!;
+    const content = [...modal.querySelectorAll<HTMLElement>(".vertical-tab-content")].filter(e => e.getClientRects().length).at(-1)!;
+    let el: HTMLElement | null = content;
+    while (el && el !== document.body) { el.scrollTop = 0; el = el.parentElement; }
+    const nav = modal.querySelector<HTMLElement>(".vertical-tab-header");
+    if (nav) nav.style.display = "none";
+    modal.style.position = "fixed";
+    modal.style.left = "0px";
+    modal.style.top = "0px";
+    modal.style.margin = "0px";
+    modal.style.transform = "none";
+    modal.style.width = width + "px";
+    modal.style.minWidth = width + "px";
+    modal.style.maxWidth = width + "px";
+    modal.style.height = "auto";
+    modal.style.maxHeight = "none";
+    modal.style.padding = "0px";
+    modal.style.border = "0px";
+    modal.style.boxShadow = "none";
+    modal.style.borderRadius = "0px";
+    const body = modal.querySelector<HTMLElement>(".modal-content") ?? modal;
+    if (body !== modal) { body.style.height = "auto"; body.style.maxHeight = "none"; body.style.overflow = "visible"; }
+    content.style.width = width + "px";
+    content.style.maxWidth = width + "px";
+    content.style.height = "auto";
+    content.style.maxHeight = "none";
+    content.style.paddingTop = "0";
+    content.style.paddingBottom = "0px";
+    content.style.overflow = "hidden";
+    content.style.position = "static";
+  }, { width });
+  await stage.still();
 }
 
 export async function openSettingsAt(stage: Stage, page: string, setting?: string): Promise<void> {

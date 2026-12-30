@@ -6,9 +6,9 @@ Open **Maintenance** in Orbit settings to check a warning or [copy a diagnostic 
 
 ## Let Orbit look for it
 
-When Orbit can’t read records, including records in a newer format, it flags **Maintenance** on both computers and phones. Choose **Review problem** to open **Diagnostics and maintenance**. Check which records are affected and whether to update Orbit. The records stay intact. The warning clears when Orbit can read them again.
+When Orbit can’t read records, including records in a newer format, it flags **Maintenance** on both computers and phones. Choose **Review problem** to open **Diagnostics and maintenance**. The dialog shows how many records Orbit can’t read and whether you need to update. The records stay intact. The warning clears when Orbit can read them again.
 
-Orbit checks for missing, moved and returning files at startup and as you work. In **Archive, trash and attachments**, choose **Review** to find items whose note is archived or gone, interrupted moves, duplicate notes, unused attachments and expired archives.
+Orbit checks for missing, moved and returning files at startup and as you work. In **Archive, trash and attachments**, choose **Review** beside the status line above **Archived and deleted** to find items whose note is archived or gone, interrupted moves, duplicate notes, unused attachments and expired archives.
 
 For an item without a note, choose **Archive**, **Keep** or, when available, **Delete**. For a stopped move, choose **Try again** here or in [the archive and deletion history](files.md#bring-something-back).
 
@@ -36,7 +36,7 @@ Never edit, rename or delete `Orbit-Ob/`. It contains Orbit’s records.
 
 ## Report a problem
 
-In **Maintenance** → **Advanced settings**, choose **Show** beside **Device log**. Use **Search the device log** to filter the list.
+In **Maintenance** → **Advanced settings**, choose **Show** beside **Device log**. Select the magnifying glass to open **Search the device log** and filter the list.
 
 The log keeps the latest 500 entries on this device. Each records a known step, its time and type (error, warning, refused, slow, information or resolved), sometimes a count or duration. Entries exclude note text, file paths, addresses, tokens and personal details.
 

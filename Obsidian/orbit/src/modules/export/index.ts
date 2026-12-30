@@ -1,3 +1,4 @@
+import { checkCreation } from "../../contracts/access.ts";
 import { getBlock } from "../../contracts/component.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { fromNote } from "./note.ts";
@@ -20,7 +21,7 @@ const words = { offered: ["有笔记可以导出", "Something is ready to be exp
 
 export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
-  const { adapter: raw, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
+  const { adapter: raw, word } = await host.open(path => checkCreation(context, path, me.by)) as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
   const adapter = protectExports(context, me, raw);
   let prepareItems: readonly Item<null, ExportNotes>[] = [];
   context.defer(context.items(exportNotes, items => { prepareItems = items; }));

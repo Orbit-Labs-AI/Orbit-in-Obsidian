@@ -174,7 +174,7 @@ See the [Agent reference](../reference/agent.md).
 
 ### Alone, in a team and on a phone
 
-In a personal workspace, only you and your devices can ask your agents, and no other names appear. **What agents may do** decides when agents on this device may make reversible changes without asking. Votes, approvals and conclusions always stay with people.
+In a personal workspace, only you and your devices can ask your agents, and no other names appear. **When agents ask first** says which changes agents on this device make without asking and which wait for you. Votes, approvals and conclusions always stay with people.
 
 In a team, **Requests from teammates** decides, for each device, who may ask for replies in shared comments. Once the daily limit is reached, or if it is 0, each request waits for **Allow once** or **Decline**.
 
@@ -373,7 +373,7 @@ flowchart TD
     E -->|No| H[Skipped]
 ```
 
-All steps that need permission stand on one card. Choose **Allow** for all or selected steps, or **Don’t** to decline and suggest another approach.
+One change is the title of the window; several are listed there, each with its own box and what it would change. Choose **Allow** for all or selected changes, or **Don’t allow** to decline. The menu beside them lets you say what to do instead.
 
 An agent submits the changes of one answer together, with `tool.run-steps`. Independent steps that can be undone run at the same time; the others wait their turn. **Stop** takes effect between steps. The result lists completed and skipped steps with links to the items, and offers **Take back this change** or **Undo** where possible. The `read` tool refuses changes and requests to open pages, notes or settings.
 

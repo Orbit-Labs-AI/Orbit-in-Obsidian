@@ -24,7 +24,7 @@ Through `agent.request-copies`, Orbit counts and removes device plans whose `on`
 
 ## Views and settings
 
-The question card and the folded change list below an answer live in [view/question.ts](view/question.ts), [view/list.ts](view/list.ts), [view/waiting.ts](view/waiting.ts), [view/words.ts](view/words.ts) and [view/question.css](view/question.css). Waiting plans appear in the inbox through `tool.waiting` and open `tool.plan` via `tool.open-plan`.
+The question card and the folded change list below an answer live in [view/question.ts](view/question.ts), [view/fields.ts](view/fields.ts), [view/list.ts](view/list.ts), [view/waiting.ts](view/waiting.ts), [view/words.ts](view/words.ts) and [view/question.css](view/question.css). Waiting plans appear in the inbox through `tool.waiting` and open `tool.plan` via `tool.open-plan`. Below the sentence of a change the card shows every field that this sentence doesn’t provably say, by its name for people. General words stand only for a value that says nothing to a person, such as a digest or the mark of a block.
 
 The Agents settings parts and external-program setup live in [view/approvals.ts](view/approvals.ts), [view/programs.ts](view/programs.ts) and [view/connect.ts](view/connect.ts). `tool.approvals` explains what agents do by default and lists only exceptions the person has added, each with one action carrying the record revision to restore defaults. `tool.programs` lists connected programs on this computer, opens `tool.connect` to show the verified CLI command for Claude Code, Codex, Pi or another program, and offers `tool.save-skill` to save `orbit.md`.
 

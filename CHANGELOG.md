@@ -32,6 +32,11 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
 - The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
+- **Who can edit** names the folder or note in its title and shows each rule in a row of its own. Agent settings say once which changes go ahead, which ask you first and what only people can do.
+- Somebody you haven’t confirmed appears with the name they gave, or as an unconfirmed device, and with your local time. The button that confirms devices is there from the start and says what is missing.
+- While a received change waits for your decision, its own action is the main one and **Sync now** becomes an icon.
+- Setting up a team workspace keeps the Git address on one line. While Orbit asks who uses a device, no notice repeats the question.
+- When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead.
 
 ### Fixed
 
@@ -47,6 +52,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
+- When a team enforces edit rules, changes that arrive just after startup wait until Orbit can verify the rules. Sync shows the count, and the inbox explains what to do after ten minutes.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 #### Tasks, projects and lists
@@ -120,6 +126,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
+- When you forget memories or erase records in a team, the preview omits the name if Orbit cannot confirm who wrote a shared entry or comment that will stay.
 - A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.

@@ -4,6 +4,7 @@ import {
 } from "../../contracts/guard-team.ts";
 import { parseLegacyAllowedSigners, parseLegacySyncJson, type ParsedLegacySigner } from "./old-turn.ts";
 import { changesIn, replay, type MaintainerWrite } from "./replay.ts";
+import { emptyLegacyRoster } from "../../shared/old-roster.ts";
 import { gitCarries } from "../../contracts/sync.ts";
 import { personOfLogin } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -58,9 +59,18 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   const anchored = (id: string) => Boolean(pin?.commit && below(pin.commit, id));
   const roots = <T extends { id: string }>(versions: T[]) => versions.filter(item => !versions.some(previous => previous !== item && below(item.id, previous.id)));
 
+  const foundings = ledger.foundings ?? [], takeovers = ledger.takeovers ?? [];
+  const before = (id: string, act: string) => id !== act && below(act, id);
+  const priorLists = [...ledger.rosters].filter(([, raw]) => raw !== null && !emptyLegacyRoster(raw));
+  const founded = foundings.some(act => !priorLists.some(([id]) => before(id, act)));
+  const mixed = foundings.length && ledger.earlierRecords?.some(id => !foundings.some(act => before(act, id)));
+  const orbit = mixed ? "mixed" : founded ? "founded" : takeovers.length ? "appointed" : undefined;
+  const pending: GitMaintainerSnapshot = orbit ? { ...unknown, orbit } : unknown;
   const writes = new Map<string, MaintainerWrite>();
-  if (legacy) {
+  if (legacy && orbit !== "founded") {
     for (const [id, raw] of ledger.rosters) {
+      // Only a version already present at the first takeover can attest to that takeover.
+      if (takeovers.some(act => !before(id, act))) continue;
       const value = raw && parseLegacySyncJson(raw);
       writes.set(id, { names: value && value.ok ? value.value.maintainers : null, author: login(id), isMerge: (parents.get(id)?.length ?? 0) > 1, isSigned: false });
     }
@@ -196,12 +206,12 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   const keysAt = keyHistory(keys);
   const final = status.required === null ? null : await verifiedHistory(keysAt);
   if (status.required === true && chain.some(item => !anchored(item.id) && !entitled(item.id, final))) {
-    return { status: { ...status, state: "untrusted", required: null, pinned: pin }, roster: unknown, keys: "", keysAt: () => null, allows: () => null };
+    return { status: { ...status, state: "untrusted", required: null, pinned: pin }, roster: pending, keys: "", keysAt: () => null, allows: () => null };
   }
   const listed = final?.lists.get(head);
   const roster: GitMaintainerSnapshot = listed?.length && first && final && status.required !== null
-    ? { verified: true, genesis: first, maintainers: listed, diverged: false, terms: changesIn(final.changes) }
-    : unknown;
+    ? { ...pending, verified: true, genesis: first, maintainers: listed, terms: changesIn(final.changes) }
+    : pending;
   return {
     status, roster, keys, keysAt,
     allows(id) {
@@ -245,6 +255,7 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
     }
     return true;
   };
+  const readRoster = () => context.get(maintainerRoster, TEAM_ROSTER_KEY)?.source !== "store";
   const input = (): TrustInput => {
     const roster = resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY));
     const pin = devicePin();
@@ -260,7 +271,7 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
         }),
       ])],
       verified: roster.verified === true && !roster.diverged,
-      legacy: roster.source !== "store",
+      legacy: readRoster(),
     };
   };
   let revision = 0;
@@ -295,6 +306,7 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
       service.bind({
         get revision() { return revision; },
         get active() { return context.setting(gitCarries); },
+        get readRoster() { return readRoster(); },
         inspect: ledger => inspectTeam(ledger, input()),
         covers(path) {
           const p = path.normalize("NFC").toLowerCase();

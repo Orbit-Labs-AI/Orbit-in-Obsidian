@@ -10,7 +10,7 @@ Open the file or folder menu and choose **Switch to Agent file section** or **Sw
 
 To check a single file or folder, open its menu and choose **Why this file section?** under **Orbit**. The explanation shows which rule, property, folder or default decided its section. It does not move the item or change its section.
 
-Under **Where file section moves save**, choose **Shared vault rules** or **This device only**. Private paths and paths not confirmed as shared stay local. **Split view status** shows counts by section, Agent logs, Agent notes and hidden items.
+Under **Where file section moves save**, choose **Shared vault rules** or **This device only**. Private paths and paths not confirmed as shared stay local. In Files settings, **Names, order and visibility of panes** shows the nonzero counts for each section, Agent logs, Agent notes and hidden items.
 
 The file or folder menu also lets you mark Agent logs and notes, clear a mark or restore the inherited rule. You can undo each change. Human panes keep both kinds folded by default. Reveal them from the folder menu, use **Show Agent logs** or **Show Agent notes** in **Pane options**, or run **Show or hide Agent logs** or **Show or hide Agent notes**.
 
@@ -18,7 +18,7 @@ The file or folder menu also lets you mark Agent logs and notes, clear a mark or
 
 **How files are listed** defaults to **Three panes** stacked in Files. You can choose **Two lists** instead. If Obsidian’s Files plugin is off, Orbit shows a notice.
 
-Open **Manage panes** in settings or **Pane options**. Use **Add pane**, rename or reorder panes, choose their top-level folders, **Hide on this device** or **Remove pane**. Moving a folder to another pane takes its contents with it.
+In Files settings, choose **Manage** beside **Names, order and visibility of panes**. You can also open **Pane options** and choose **Manage panes**. Use **Add pane**, rename or reorder panes, choose their top-level folders, **Hide on this device** or **Remove pane**. Moving a folder to another pane takes its contents with it.
 
 Empty panes disappear except the Human pane marked **Everything else goes here**. It holds unassigned folders, root files and items from hidden panes.
 
