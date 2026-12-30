@@ -313,7 +313,7 @@ export const composeModule = contract({
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
-    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split }),
+    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split, menuGroup: 2, menuOrder: 30 }),
     command(openCompose, { id: "compose.split-note", ...split, needs: "note" }),
     composeDialog,
   ],

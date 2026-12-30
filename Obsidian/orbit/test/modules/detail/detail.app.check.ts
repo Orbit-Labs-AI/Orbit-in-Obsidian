@@ -63,7 +63,7 @@ step("a title is written, and the next task comes at once: the words are those o
   await call("detail.open", { item: made, among: [made, other] });
   await into(0);
   await hand.type(" twice");
-  await hand.press("all", "All actions");
+  await hand.press("all", "More");
   await hand.press("next", "Next");
   await hand.until("the next one stands", () => document.querySelector(".orbit-dialog .orbit-text .orbit-shown")?.textContent?.trim() === "Second");
   await hand.picture("next");
@@ -81,7 +81,7 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.picture("project");
   await hand.key(...ENTER);
   await hand.until("the facts row names it", () => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"]')?.textContent?.includes("Guide"));
-  await hand.press("all", "All actions");
+  await hand.press("all", "More");
   await hand.press("place", "Put it elsewhere");
   await hand.press("out", "Take it out of Guide");
   await hand.until("it is out", () => !document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"]')?.textContent?.includes("Guide"));
@@ -114,7 +114,7 @@ step("a box in the text is ticked where it stands, and the text keeps every othe
 });
 step("a reason that isn’t sent is kept with its task and step, offered again and never sent by itself", async () => {
   await call("detail.open", { item: made });
-  await hand.press("all", "All actions");
+  await hand.press("all", "More");
   await hand.press("cancel", "Cancel task with a few words…");
   await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
   await hand.type("No birds this winter");
@@ -126,7 +126,7 @@ step("a reason that isn’t sent is kept with its task and step, offered again a
   await hand.until("the page stands", dialog);
   assert.equal(await hand.run(shows, "No birds this winter"), false);
   assert.equal((await call("task.get", { task: made }) as any).fields.status, "todo");
-  await hand.press("all", "All actions");
+  await hand.press("all", "More");
   await hand.press("cancel", "Cancel task with a few words…");
   await hand.until("the words are there", shows, "No birds this winter");
   await hand.press("not now", "Cancel");
@@ -308,8 +308,8 @@ const checkTwoVersions = async (lang: "zh" | "en", pic: string) => {
 const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonly title: number; readonly desc: number; readonly estimate: number; readonly step: number; readonly blank: number; readonly subtask: number }): typeof steps => {
   const zh = lang === "zh", finger = touch!;
   const w = zh
-    ? { notSaved: "尚未保存", save: "保存", discardRich: "丢弃", discard: "丢弃", keepMine: "保留我的", takeTheirs: "采用对方的", add: "添加", subtasks: "子任务", all: "全部操作", sendBack: "退回", stepDraft: "上次未提交的内容，尚未保存", goOn: "接着写", create: "新建", estimateUnit: "12 个工作日", elsewhere: "别处", estimateChanged: "25 个工作日", subDraft: "添加子任务尚未保存：“核对样品袋”" }
-    : { notSaved: "Not saved yet", save: "Save", discardRich: "Throw away", discard: "Throw it away", keepMine: "Keep mine", takeTheirs: "Take theirs", add: "Add", subtasks: "Subtasks", all: "All actions", sendBack: "Send back", stepDraft: "Not sent yet from earlier", goOn: "Go on with it", create: "Create", estimateUnit: "12 working days", elsewhere: "Elsewhere", estimateChanged: "25 working days", subDraft: "Add a subtask not saved yet: “Check sample bags”" };
+    ? { notSaved: "尚未保存", save: "保存", discardRich: "丢弃", discard: "丢弃", keepMine: "保留我的", takeTheirs: "采用对方的", add: "添加", subtasks: "子任务", all: "更多", sendBack: "退回", stepDraft: "上次未提交的内容，尚未保存", goOn: "接着写", create: "新建", estimateUnit: "12 个工作日", elsewhere: "别处", estimateChanged: "25 个工作日", subDraft: "添加子任务尚未保存：“核对样品袋”" }
+    : { notSaved: "Not saved yet", save: "Save", discardRich: "Throw away", discard: "Throw it away", keepMine: "Keep mine", takeTheirs: "Take theirs", add: "Add", subtasks: "Subtasks", all: "More", sendBack: "Send back", stepDraft: "Not sent yet from earlier", goOn: "Go on with it", create: "Create", estimateUnit: "12 working days", elsewhere: "Elsewhere", estimateChanged: "25 working days", subDraft: "Add a subtask not saved yet: “Check sample bags”" };
   return [
     [`W1 (${form}): title survives Page.crash at ${ages.title} ms with keyboard open and never overwrites a foreign edit`, async () => {
       const base = zh ? "环志核对" : "Ring check", part1 = zh ? " 零毫秒" : " crash", part2 = zh ? "草稿" : " draft", suffix = part1 + part2, foreign = zh ? "别处改过的标题" : "Title changed elsewhere";
