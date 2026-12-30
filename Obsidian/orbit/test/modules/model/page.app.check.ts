@@ -161,13 +161,12 @@ const flow: [string, () => Promise<void>][] = [
       });
       return { page: Boolean(row), lines: lines.length, outside };
     });
-    const resize = (size: "usual" | "smallest") => hand.run((title, size) => {
-      const { BrowserWindow } = (window as any).require("@electron/remote");
-      const settings = BrowserWindow.getAllWindows().find((one: any) => one.getTitle().startsWith(title));
+    const resize = (size: "usual" | "smallest") => pane.run(size => {
+      const settings = (window as any).require("@electron/remote").getCurrentWindow();
       const usual = (window as any).usualSettingsSize ??= settings.getSize();
       settings.setSize(...(size === "usual" ? usual : settings.getMinimumSize()));
       return settings.getSize() as [number, number];
-    }, t("设置", "Settings"), size);
+    }, size);
     for (const size of ["smallest", "usual"] as const) {
       const [width] = await resize(size);
       await pane.until("the settings window has its " + size + " size", width => innerWidth === width, width);

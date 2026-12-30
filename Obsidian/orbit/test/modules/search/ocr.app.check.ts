@@ -207,9 +207,10 @@ const steps: [string, () => Promise<void>][] = [
     }, field);
     await hand.key("Backspace", "Backspace", 8);
     await hand.type("sketch");
-    await hand.until("sketch name found with left-out reason", () => {
-      const text = document.querySelector(".orbit-search")?.textContent ?? "";
-      return text.includes("sketch") && text.includes("有内容没有查找");
+    await hand.until("sketch name found with a partial search summary", () => {
+      const search = document.querySelector(".orbit-search");
+      const summary = search?.querySelector(".orbit-foot-line .orbit-button")?.textContent ?? "";
+      return !!search?.textContent?.includes("sketch") && summary.includes("部分未查");
     });
     await hand.reach("what was searched", () => document.querySelector(".orbit-search .orbit-foot-line .orbit-button"));
     await hand.until("Chinese names-only sentence shown", () => (document.querySelector(".orbit-popover")?.textContent ?? "").includes("只查了名称"));

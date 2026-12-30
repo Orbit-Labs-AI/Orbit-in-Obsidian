@@ -900,6 +900,22 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], []]);
   } },
+  { name: "a plain reply on a crowded phone waits instead of taking the Undo banner and keeps its time", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(front);
+    await screen.run(listen);
+    await cover(screen, ...CORNERS);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
+    await screen.rest(60);
+    assert.deepEqual([await standing(screen), await heard(screen)], [[], []]);
+    await wait(screen, 10);
+    await back(screen);
+    await screen.rest(60);
+    assert.deepEqual([(await standing(screen)).length, await heard(screen)], [1, ["已复制"]]);
+    await wait(screen, 5);
+    assert.deepEqual(await standing(screen), []);
+  } },
   { name: "on a phone an Undo answering a press stays reachable when the open dialog has controls in every corner", async run({ screen }) {
     await screen.size(390, 780, true);
     await screen.run(stand);
