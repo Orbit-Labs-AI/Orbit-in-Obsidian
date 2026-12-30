@@ -33,3 +33,35 @@ test("the stand-in provider streams over its own address: words arrive while it 
   for (let turn = 0; turn < 200 && !left.asking.left; turn++) await new Promise(setImmediate);
   ok(left.asking.left);
 });
+
+test("StandInProviders.next returns queued requests after earlier awaited requests", async () => {
+  const providers = new StandInProviders();
+  const post = (tag: string) => providers.answer({
+    url: `https://${hosts.google}/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`,
+    headers: { "x-goog-api-key": sampleKeys.google },
+    body: JSON.stringify({ tag }),
+  }, new AbortController().signal);
+
+  const firstP = providers.next();
+  await post("first");
+  const first = await firstP;
+  strictEqual(first.parsed.tag, "first");
+  first.end();
+
+  await post("second");
+  const second = await providers.next();
+  strictEqual(second.parsed.tag, "second");
+  second.end();
+
+  await post("third");
+  const thirdP = providers.next();
+  const fourthP = providers.next();
+  const third = await thirdP;
+  strictEqual(third.parsed.tag, "third");
+  third.end();
+
+  await post("fourth");
+  const fourth = await fourthP;
+  strictEqual(fourth.parsed.tag, "fourth");
+  fourth.end();
+});
