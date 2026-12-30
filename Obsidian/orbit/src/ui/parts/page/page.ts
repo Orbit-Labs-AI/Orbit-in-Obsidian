@@ -72,7 +72,7 @@ export const Page = component({
     turns: s.optional(s.own<Lines>()),
     views: s.optional(s.own<Views>()),
     act: s.optional(s.own<Act>()),
-    /** What narrows the page, at the right of the views: counts that filter, and what is in effect. What is chosen is always seen. */
+    /** Filters sit beside the views, or before the tools if there are no views and room remains. */
     counts: s.optional(s.slot()),
     /** What one needs here each day, such as the filter: it can be seen without opening anything. */
     tools: s.optional(s.own<readonly Tool[]>()),
@@ -212,6 +212,11 @@ export const Page = component({
     if (measured === now || writing(at) && measuredSize === size) return;
     measured = now;
     measuredSize = size;
+    if (second.current?.parentElement === line) {
+      at.dataset.turn = at.dataset.fold = "0";
+      line.removeAttribute("data-below");
+      line.toggleAttribute("data-below", phone || cut() || line.scrollWidth > line.clientWidth + 1);
+    } else line.removeAttribute("data-below");
     narrow(at, bar, "fold", phone ? FOLDS.tools : 0, FOLDS.seek, () => !cut());
     narrow(at, second, "turn", phone ? TURNS.views : 0, TURNS.views, () => true);
     if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
@@ -297,6 +302,11 @@ export const Page = component({
   }, choices);
   return ({ title: name, back, beside, turns, views, counts, act, find, more, acts, wide, news, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length || acts), all = tools(), searched = find?.value.value.trim();
+    const alone = !views && Boolean(counts);
+    const filters = (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
+        views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),
+        createElement("div", ui.at("counts"),
+          searched && createElement("div", ui.at("searched"), createElement(FilterChip, { label: [searched, searched], onRemove: () => { find!.value.value = ""; } })), counts));
     return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
@@ -305,6 +315,7 @@ export const Page = component({
           createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: picking.value ?? destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
+        alone && filters,
         createElement("div", ui.at("actions"),
           find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left }, findParts(find, close)),
           find && createElement("div", ui.at("seek"), findSeek(find.label, seek)),
@@ -318,10 +329,7 @@ export const Page = component({
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
             createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
           act && createElement(Button, { tone: "main", ...act }))),
-        (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
-          views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),
-          createElement("div", ui.at("counts"),
-            searched && createElement("div", ui.at("searched"), createElement(FilterChip, { label: [searched, searched], onRemove: () => { find!.value.value = ""; } })), counts)),
+        !alone && filters,
         news && createElement("div", ui.at("news"), news)),
       createElement("div", ui.at("body"), createElement("div", ui.at("main"), children), margin && createElement("aside", ui.at("margin"), margin)),
       foot && createElement("div", ui.at("foot"), foot));

@@ -16,6 +16,28 @@ export const pages: readonly Proof[] = [
     assert.deepEqual(list, columns);
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > .orbit-button")].map(button => button.dataset.tone)), ["main", "main"]);
   } },
+  { name: "counts without views fit before the signs, move below only when needed and return on widening", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, FilterChip, state } = orbit, active = state(true);
+      orbit.stand("references", () => e(Page, {
+        title: ["文献", "References"], counts: e(FilterChip, { label: ["有待进一步核实", "Still to confirm"], on: active, count: 2 }),
+        tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
+        act: { label: ["添加文献", "Add reference"], icon: "plus", onPress: () => {} },
+      }), "width:900px;height:300px");
+    });
+    const look = async (width: number) => {
+      await screen.run(width => { document.getElementById("references")!.style.inlineSize = width + "px"; }, width);
+      await screen.rest();
+      return screen.run(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const chip = box(".orbit-filter-chip"), title = box(".orbit-page-title"), sign = box(".orbit-page-tool");
+        return chip.width && chip.top >= title.bottom ? "below" : chip.width && chip.left >= title.right && chip.right <= sign.left ? "beside" : "missing or colliding";
+      });
+    };
+    assert.equal(await look(900), "beside");
+    assert.equal(await look(320), "below");
+    assert.equal(await look(900), "beside");
+  } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");
