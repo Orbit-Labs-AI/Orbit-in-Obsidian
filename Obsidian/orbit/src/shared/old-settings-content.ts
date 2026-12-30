@@ -109,16 +109,16 @@ export const CONTENT_SETTINGS: readonly OldSettingEntry[] = [
     "edition": "team",
     "plugin": "orbit-comments",
     "key": "marginAutoFold",
-    "to": "comment.auto-collapse-margin",
-    "for": "person",
+    "to": "comment.collapse-margin",
+    "for": "device",
     "fromOld": "Copy stored boolean marginAutoFold directly (defaults to true)."
   },
   {
     "edition": "personal",
     "plugin": "orbit-personal",
     "key": "comments.marginAutoFold",
-    "to": "comment.auto-collapse-margin",
-    "for": "person",
+    "to": "comment.collapse-margin",
+    "for": "device",
     "fromOld": "Copy stored boolean marginAutoFold directly (defaults to true)."
   },
   {

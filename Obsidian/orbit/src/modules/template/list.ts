@@ -1,6 +1,7 @@
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { folderSetting, templateHost, templateLimits, type TemplateHost } from "../../contracts/template.ts";
 import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts";
+import { vaultPathInput as cleanPath } from "../../shared/path.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
 import { fillTemplate, type FilledTemplate, type FillOptions } from "./fill.ts";
@@ -10,7 +11,7 @@ import type { IncludeLoader } from "./templater.ts";
 const NO_TEMPLATE = { zh: "没有这个模板。", en: "There is no such template." };
 const SEVERAL = { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." };
 
-export const cleanPath = (raw: string) => raw.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+export { cleanPath };
 const hasUnsafeSegment = (path: string) => path.split("/").some(seg => seg === ".." || seg === ".");
 export const templateBaseName = (path: string) => path.replace(/^.*\//, "").replace(/\.md$/i, "");
 

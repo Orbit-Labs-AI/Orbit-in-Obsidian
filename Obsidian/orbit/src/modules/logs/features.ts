@@ -10,7 +10,7 @@ export const features = [
     platforms: "all",
   },
   {
-    id: "logs.agent-read",
+    id: "logs.agent-read", code: "src/modules/logs/read.ts#journal",
     zh: "供 Agent 查阅日志与状态",
     en: "Let agents read logs and state",
     what: "Gives agents bounded, paginated read operations for log entries, run details and live workspace state while enforcing owner-only privacy.",
