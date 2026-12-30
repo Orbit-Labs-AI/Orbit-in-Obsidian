@@ -256,8 +256,8 @@ describe("the page Identity and devices in a window, on real kernels with real s
 });
 
 const M = {
-  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
-  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
+  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", said: "自称“Lin”", compare: "核对设备", confirm: "确认所选设备", back: "返回身份与设备", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
+  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", said: "says the name is “Lin”", compare: "Check devices", confirm: "Confirm the selected devices", back: "Back to identity and devices", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
 } as const;
 
 describe("the list of members in a team", { concurrency: 2 }, () => {
@@ -315,6 +315,19 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
       const text = document.querySelector<HTMLElement>("#view")!.innerText;
       return text.includes(title) && text.includes(joined) && text.includes(note);
     }, w.unconfirmed, w.joined, w.unknownDevice);
+    const claim = await screen.run(joined => [...document.querySelectorAll<HTMLElement>("#view .orbit-setting-item")].find(row => row.innerText.includes(joined))!.querySelector<HTMLElement>(".orbit-setting-item-beside")!.innerText, w.joined);
+    assert.ok(claim.includes(w.said) && /\d{2}:\d{2}$/.test(claim) && !/[0-9a-z]{16}/.test(claim), claim);
+    await picture(page, "unconfirmed");
+    await screen.run((label: string) => { [...document.querySelectorAll<HTMLElement>("#view .orbit-page-actions button")].find(one => (one.getAttribute("aria-label") ?? one.textContent)!.includes(label))!.dataset["aim"] = ""; }, w.compare);
+    await screen.click(await screen.at("[data-aim]"));
+    await page.until("the act of comparing stands there before anything is ticked", (label: string) => {
+      const act = [...document.querySelectorAll<HTMLElement>("#view .orbit-page-main button")].find(one => one.innerText.trim().startsWith(label));
+      return act?.dataset["tone"] === "main" && act.getAttribute("aria-disabled") === "true";
+    }, w.confirm);
+    const air = await screen.run(() => document.querySelector("#view .orbit-page-main button[data-tone=main]")!.getBoundingClientRect().top - document.querySelector("#view .orbit-page-main .orbit-checkbox")!.getBoundingClientRect().bottom);
+    assert.equal(air, 16, "the act keeps its distance from the last device");
+    await picture(page, "compare");
+    await enter(page, w.back);
     await enter(page, w.show);
     await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 4);
     await page.settled();
