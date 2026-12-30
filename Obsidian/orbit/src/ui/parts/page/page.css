@@ -130,6 +130,31 @@
     pointer-events: auto;
   }
 
+  /* In a dialog the same search is the first line of the body: its magnifier at rest, the field over the whole line once opened. */
+  .orbit-page-findbar {
+    display: flex;
+    justify-content: flex-end;
+    min-block-size: var(--orbit-control);
+  }
+
+  .orbit-page-findbar .orbit-page-find {
+    position: relative;
+    display: flex;
+    justify-content: flex-end;
+    inline-size: var(--orbit-target);
+    min-block-size: var(--orbit-control);
+    pointer-events: none;
+  }
+
+  .orbit-page-findbar[data-finding] .orbit-page-find {
+    inline-size: 100%;
+    pointer-events: auto;
+  }
+
+  .orbit-page-findbar .orbit-page-seek {
+    display: inline-flex;
+  }
+
   .orbit-page-field .orbit-plain-field-input {
     padding-inline: var(--orbit-target) 0;
     text-overflow: ellipsis;

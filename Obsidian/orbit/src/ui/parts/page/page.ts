@@ -11,10 +11,10 @@ import { Button } from "../button/button.ts";
 import { FilterChip } from "../filter-chip/filter-chip.ts";
 import type { Line } from "../menu/lines.ts";
 import { menu, type Lines } from "../menu/menu.ts";
-import { PlainField } from "../plain-field/plain-field.ts";
 import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { findKeys, findParts, findSeek } from "./find.ts";
 import { guideSign } from "./guide.ts";
 
 type Selection = { readonly label: Words; readonly value: State<string> };
@@ -228,14 +228,7 @@ export const Page = component({
     from = null;
     if (back?.getClientRects().length || finding) back?.focus(); else (top.current!.ownerDocument.activeElement as HTMLElement | null)?.blur();
   };
-  const byKey = (event: KeyboardEvent) => {
-    const { find } = ui.props.peek();
-    if (event.key !== "Escape" || event.isComposing || !find) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (find.value.peek()) find.value.value = "";
-    else if (!find.stays) close();
-  };
+  const byKey = (event: KeyboardEvent) => findKeys(ui.props.peek().find, close, event);
   const left = (event: FocusEvent) => {
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
@@ -302,10 +295,8 @@ export const Page = component({
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),
-          find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left },
-            createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: true })),
-            createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
-          find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
+          find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left }, findParts(find, close)),
+          find && createElement("div", ui.at("seek"), findSeek(find.label, seek)),
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
             createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
           createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
