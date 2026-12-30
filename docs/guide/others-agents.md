@@ -20,9 +20,7 @@ In advanced agent settings, **Daily remote requests** counts requests accepted f
 
 ## Share a memory or allow it in a shared answer
 
-In [Memory](memory.md), **Share** lets everyone read and correct the entry. Check what they’ll see. Private sources stay out. If the entry changes, check it again before sharing or withdrawing it. Only the author can remove it.
-
-**Use in shared answers** keeps the entry private but lets your agent reveal the sentence in an answer. It can’t use the entry’s details or sources this way. Subject restrictions still apply. Only you see the indication that the agent used it.
+To let your agent use a sentence in an answer, you don’t need to share the whole memory. [Check what each choice reveals](memory.md#correct-it-or-let-it-be-forgotten) before allowing it.
 
 ## Ask, and see who pays
 
