@@ -68,6 +68,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 #### Tasks, projects and lists
 
+- In lists of facts, a name stays beside the first line of its value when the value takes several lines.
 - Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
