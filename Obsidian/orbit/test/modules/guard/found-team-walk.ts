@@ -1085,8 +1085,9 @@ export async function runJoinerWalk(hand: Hand, zh: boolean, env: Channel): Prom
   await env.hear("founder-done");
 }
 
-type LogLine = { act?: string; device: string; by: { person: string; agent?: unknown }; do: { id: string; made?: true }[] } & Record<string, unknown>;
+type LogLine = { act?: string; device: string; by: { person: string; agent?: unknown }; do: { in: string; id: string; made?: true }[] } & Record<string, unknown>;
 
+const FORGED_KINDS = ["comment", "thread", "task", "project"];
 /** Copies the founder's first comment, task and project under new keys into one unsigned group that names her and her device, and pushes it from a clone of its own. */
 async function pushForgedRecords(vaultDir: string, home: string): Promise<void> {
   const git = localGit(home), root = await mkdtemp(join(tmpdir(), "orbit-forger-")), clone = join(root, "vault");
@@ -1100,8 +1101,9 @@ async function pushForgedRecords(vaultDir: string, home: string): Promise<void> 
     const copied = ([["comment", CONTENT.comment, CONTENT.forged.comment], ["task", CONTENT.task, CONTENT.forged.task], ["project", CONTENT.project, CONTENT.forged.project]] as const).map(([kind, hers, forged]) => {
       const act = acts.find(one => one.do.some(change => change.made && change.id.startsWith(kind + ":")) && JSON.stringify(one).includes(hers));
       assert.ok(act, "the founder's " + kind + " is in the log that the remote holds");
-      let text = JSON.stringify(act).replaceAll(hers, forged);
-      for (const { id } of act.do.filter(change => change.made)) text = text.replaceAll(id, id.slice(0, -8) + randomBytes(4).toString("hex"));
+      const own = act.do.filter(change => FORGED_KINDS.includes(change.id.split(":")[0]!));
+      let text = JSON.stringify({ ...act, do: own }).replaceAll(hers, forged);
+      for (const { id } of own.filter(change => change.made)) text = text.replaceAll(id, id.slice(0, -8) + randomBytes(4).toString("hex"));
       return JSON.parse(text) as LogLine;
     });
     const device = copied[0]!.device;
@@ -1125,7 +1127,7 @@ async function pushForgedRecords(vaultDir: string, home: string): Promise<void> 
 interface Reading { readonly words: string; readonly sign: boolean; readonly quiet: boolean }
 const PLACES = {
   threads: ".orbit-list [data-id]", thread: "[data-entry]",
-  rows: ".workspace-leaf.mod-active [data-id]", page: ".orbit-dialog, .workspace-leaf.mod-active .orbit-page",
+  rows: ".workspace-leaf.mod-active [data-id]", page: ".orbit-dialog",
 } as const;
 
 function readRecord(place: string, token: string): Reading | null {
@@ -1142,8 +1144,9 @@ function readRecord(place: string, token: string): Reading | null {
 /** What one screen says of the founder's records from before the team and of the forged ones that name her. The forged record is read first: its sign shows that this visit knows the proofs, so that no sign on hers counts. */
 class ProofReader {
   readonly #hand: Hand;
+  readonly #who: string;
   readonly #wrong: string[] = [];
-  constructor(hand: Hand) { this.#hand = hand; }
+  constructor(hand: Hand, who: string) { this.#hand = hand; this.#who = who; }
 
   async step(label: string, work: () => Promise<void>): Promise<void> {
     try { await work(); }
@@ -1163,19 +1166,22 @@ class ProofReader {
   async forged(label: string, place: string, token: string, signed = true): Promise<void> {
     await this.step(label + " forged", async () => {
       const { words } = await this.settled(place, token, signed ? "sign" : "words");
-      console.error("PROOF_READ " + label + " forged " + JSON.stringify(words.slice(0, 240)));
+      console.error("PROOF_READ " + this.#who + " " + label + " forged " + JSON.stringify(words.slice(0, 240)));
       assert.ok(!words.includes(CONTENT.founderName), "the forged record stands under her name: " + words.slice(0, 300));
     });
   }
   async hers(label: string, place: string, token: string, named = true): Promise<void> {
     await this.step(label + " hers", async () => {
       const { words, sign, quiet } = await this.settled(place, token, "words");
-      console.error("PROOF_READ " + label + " hers quiet=" + quiet + " " + JSON.stringify(words.slice(0, 240)));
+      console.error("PROOF_READ " + this.#who + " " + label + " hers quiet=" + quiet + " " + JSON.stringify(words.slice(0, 240)));
       assert.ok(!sign, "her record from before the team carries the sign: " + words.slice(0, 300));
       if (named) assert.ok(words.includes(CONTENT.founderName), "her record doesn't stand under her name: " + words.slice(0, 300));
     });
   }
-  end(): void { assert.deepEqual(this.#wrong, [], "records of the founder and forged ones on this screen"); }
+  end(): void {
+    for (const line of this.#wrong) console.error("PROOF_WRONG " + this.#who + " " + line);
+    assert.deepEqual(this.#wrong, [], "records of the founder and forged ones on the screen of the " + this.#who);
+  }
 }
 
 const openRecord = (hand: Hand, place: string, token: string) => hand.reach("record " + token, (place: string, token: string) =>
@@ -1183,7 +1189,7 @@ const openRecord = (hand: Hand, place: string, token: string) => hand.reach("rec
 
 /** On both screens, after everything else: one forged comment, task and project come from a third place. */
 export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opts: { readonly vaultDir: string; readonly home: string; readonly forges: boolean }): Promise<void> {
-  const { tokens } = CONTENT, L = words(zh), reader = new ProofReader(hand);
+  const { tokens } = CONTENT, L = words(zh), reader = new ProofReader(hand, opts.forges ? "joiner" : "founder");
   if (opts.forges) { await pushForgedRecords(opts.vaultDir, opts.home); env.say("forged"); }
   else await env.hear("forged");
   const arrived = () => hand.run(async (token: string) => {
@@ -1195,9 +1201,10 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
 
   await openQuickNote(hand, CONTENT.note);
   await palette(hand, L.showComments);
-  const allThreads = () => pressBtn(hand, "all threads", W(zh, "全部讨论", "All threads"), "body", { optional: true });
-  await allThreads();
   await dismissCoachCards(hand);
+  const allThreads = async () => {
+    for (let turn = 0; turn < 4 && !await hand.run(readRecord, PLACES.threads, tokens.comment); turn += 1) { await hand.key("Escape", "Escape", 27); await pause(300); }
+  };
   await reader.forged("comment list", PLACES.threads, tokens.forgedComment);
   await reader.hers("comment list", PLACES.threads, tokens.comment, false);
   await hand.picture("proof-comment-list");
@@ -1222,6 +1229,7 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
       await list();
       await openRecord(hand, PLACES.rows, token);
       await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
+      await dismissCoachCards(hand);
       await reader[whose](label + " opened", PLACES.page, token);
       await hand.picture("proof-" + label + "-" + whose);
       await closeTopDialogs(hand);
@@ -1233,6 +1241,7 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
   await both("project", async () => {
     await closeTopDialogs(hand);
     await palette(hand, W(zh, "打开搜索", "Open search"));
+    if (await hand.run(readRecord, PLACES.rows, tokens.project)) return;
     await hand.reach("search field", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-search input")].find(one => one.getClientRects().length));
     await hand.key("a", "KeyA", 65, MOD);
     await hand.type("ProjectToken");
