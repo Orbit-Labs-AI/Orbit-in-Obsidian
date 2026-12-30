@@ -6,6 +6,7 @@ import { createAnchor } from "./anchor.ts";
 import { mentionLinks } from "./mention-links.ts";
 import { comments, createComment, threads } from "./comment.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
+import { eraseCopies } from "./erase.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { mentionFailure, updateEntries, waiting as inboxWaiting } from "./inbox.ts";
 import { lintRules, type NoteRule } from "./lint.ts";
@@ -583,6 +584,23 @@ export const unlinkMention = operation({
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
 
+export const scrubMentionLinks = operation({
+  id: "mention.scrub-links",
+  feature: "mention.convert",
+  does: "write",
+  agent: "may",
+  name: { zh: "清理已抹除记录的提及对应", en: "Clear mention links of erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除任务或原文后清除对应的提及与任务对应记录中的摘录、任务和原文引用，使该提及回到待处理。",
+    en: "Clears the excerpt, task and passage pointers of mention-to-task rows after their task or passage is erased for good, restoring the pending mention.",
+  },
+  input: shape({ links: list(text(64), 500) }),
+  output: shape({ scrubbed: whole(0, 500) }),
+  writes: [writes(mentionLinks, { fields: ["task", "anchor", "words"] })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理提及对应记录。", en: "Only Orbit itself clears mention links." } },
+  says: (_, language) => language === "zh" ? "清理提及对应记录" : "Clear mention links",
+});
+
 const noteMention = shape({
   source: text(100), words: text(4_000), targets: list(either(toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) })), 1_000),
   entry: text(100), round: text(80), since: orNull(moment()),
@@ -693,7 +711,7 @@ export const mentionModule = contract({
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
   collections: [mentionLinks, noteCalls, putAway, sendings],
   reads: [comments, messages, registeredFiles, projects, replyWaits, tasks, threads, chats, turns],
-  operations: { askAgents, convertMention, deleteSending, listPlaces, listSendings, listTargets, openAskBox, openConvert, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending, unlinkMention },
+  operations: { askAgents, convertMention, deleteSending, listPlaces, listSendings, listTargets, openAskBox, openConvert, openMention, putAwayRequest, rememberCall, resendMentions, scrubMentionLinks, settleSending, showPlace, showRequest, storeSending, unlinkMention },
   properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads, mentionSources],
   signals: [mentionFailure],
@@ -704,6 +722,7 @@ export const mentionModule = contract({
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     convertDialog,
+    give(eraseCopies, { id: "mention.erase-copies", feature: "store.erase-copies", data: { collections: [mentionLinks.id], label: { en: "Mention excerpts linked to erased records", zh: "指向已抹除记录的提及摘录" } } }),
     give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
     give(parts, { id: "mention.on-message", feature: "mention.ask", data: {

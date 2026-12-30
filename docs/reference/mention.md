@@ -353,6 +353,34 @@ After checking edit and resend rights, posts one whole-note comment naming the d
 | `other-person` | This belongs to another person; nothing was sent to the agent |
 | `too-many` | These names do not fit in one comment. Nothing was sent. |
 
+### Clear mention links of erased records (`mention.scrub-links`)
+
+Clears the excerpt, task and passage pointers of mention-to-task rows after their task or passage is erased for good, restoring the pending mention.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `mention.convert` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `links` | `array<string (<= 64)> (<= 500)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scrubbed` | `integer (0..500)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself clears mention links. |
+
 ### Clear a sending that is settled (`mention.settle-sending`)
 
 Clear a record only when every request is known, or its words certainly never left.

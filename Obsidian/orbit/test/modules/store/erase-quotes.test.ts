@@ -8,7 +8,7 @@ import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { eraseNow, previewErase, type EraseRecordTarget } from "../../../src/contracts/erase.ts";
 import { inboxModule, reports, reportWork, saveSnapshot, snapshots, snapshotOf, type Listed, type SettledEntry } from "../../../src/contracts/inbox.ts";
-import { mentionLinks } from "../../../src/contracts/mention.ts";
+import { mentionLinks, mentionModule } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
@@ -72,6 +72,7 @@ async function open(t: TestContext, options: {
     { of: commentModule, load: async () => ({ default: createCommentModule() }) },
     { of: decisionRecords, load: async () => ({ default: implement(decisionRecords, () => ({})) }) },
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
+    { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     { of: storeModule, load: () => import("../../../src/modules/store/index.ts") },
   ];
   orbit = await Orbit.open(
@@ -90,7 +91,7 @@ async function open(t: TestContext, options: {
   );
   t.after(async () => { await orbit.close(); });
   await orbit.caughtUp();
-  for (const id of ["anchor", "task", "comment", "decision", "inbox", "store"]) await orbit.part(id).start();
+  for (const id of ["anchor", "task", "comment", "decision", "inbox", "mention", "store"]) await orbit.part(id).start();
   await orbit.still();
   return { orbit, disk, local, clock };
 }
@@ -389,6 +390,52 @@ test("a surviving task, a soft-deleted comment or a mention link keeps an anchor
   strictEqual(hasTextAnywhere(disk, local, "KEEPER-TASK"), false);
   ok(orbit.me.get(passages, "anchor:safe"), "the passage stays after the task is gone because the mention link and the soft-deleted comment still point at it");
   ok(hasTextAnywhere(disk, local, "SAFE-QUOTE-WORDS"));
+});
+
+test("erasing a converted task clears its mention link, erases its orphaned passage and keeps an unrelated link", { tags: ["mention.convert", "anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {
+  const { orbit, disk, local } = await open(t, { seed: 813, workspace: "team" });
+  const taskTable = orbit.store.table(tasks);
+  const anchorTable = orbit.store.table(passages);
+  const linkTable = orbit.store.table(mentionLinks);
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "mention.convert",
+    do: [
+      taskTable.change("task:mention-converted", { title: "CONVERTED-MENTION-TASK", ...taskBase }, true),
+      anchorTable.change("anchor:mentionquote", anchorRow("MENTION-PASSAGE-WORDS", "MENTION-BEFORE", "MENTION-AFTER", "MENTION-OLD-QUOTE"), true),
+      linkTable.change("link-converted", { source: "note/one", file: "file:quote", person: "ann", task: "task:mention-converted", anchor: "anchor:mentionquote", words: "CONVERTED-MENTION-EXCERPT" }, true),
+      taskTable.change("task:mention-kept", { title: "KEPT-MENTION-TASK", ...taskBase }, true),
+      anchorTable.change("anchor:keptquote", anchorRow("KEPT-PASSAGE-WORDS", "KEPT-BEFORE", "KEPT-AFTER", "KEPT-OLD-QUOTE"), true),
+      linkTable.change("link-kept", { source: "note/two", file: "file:quote", person: "ann", task: "task:mention-kept", anchor: "anchor:keptquote", words: "KEPT-MENTION-EXCERPT" }, true),
+    ],
+  });
+  await orbit.still();
+
+  const preview = (await orbit.me.call(previewErase, { targets: [{ of: tasks.id, key: "task:mention-converted" }] })).out;
+  deepStrictEqual(preview.items.map(one => one.key).sort(), ["anchor:mentionquote", "task:mention-converted"], "the passage orphaned by the mention link is erased with the task");
+  strictEqual(preview.localCopies, 1, "the mention link row is counted as a copy to scrub");
+
+  await orbit.me.call(eraseNow, reviewedErase(preview), { press: orbit.press() });
+  await orbit.still();
+
+  strictEqual(orbit.me.get(tasks, "task:mention-converted"), undefined);
+  strictEqual(orbit.me.get(passages, "anchor:mentionquote"), undefined, "the orphaned passage is erased");
+  strictEqual(orbit.store.isErased(passages.id, "anchor:mentionquote"), true);
+  for (const needle of ["CONVERTED-MENTION-TASK", "MENTION-PASSAGE-WORDS", "MENTION-BEFORE", "MENTION-AFTER", "MENTION-OLD-QUOTE"]) {
+    strictEqual(hasTextAnywhere(disk, local, needle), false, needle + " must be gone from every file");
+  }
+  const scrubbed = orbit.me.get(mentionLinks, "link-converted");
+  ok(scrubbed, "the mention link stays as an empty pending mention");
+  strictEqual(scrubbed.words, "", "the mention excerpt is scrubbed");
+  strictEqual(scrubbed.task, null);
+  strictEqual(scrubbed.anchor, null);
+
+  const kept = orbit.me.get(mentionLinks, "link-kept");
+  ok(kept, "an unrelated mention link is untouched");
+  strictEqual(kept.words, "KEPT-MENTION-EXCERPT");
+  strictEqual(kept.task, "task:mention-kept");
+  strictEqual(kept.anchor, "anchor:keptquote");
+  ok(orbit.me.get(passages, "anchor:keptquote"));
+  ok(orbit.me.get(tasks, "task:mention-kept"));
 });
 
 test("a team author erasing her shared thread erases its orphaned shared anchor.passages from the shared log and live image", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {

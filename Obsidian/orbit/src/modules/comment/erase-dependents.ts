@@ -72,6 +72,7 @@ function referencedAnchors(
   threadMap: Map<ThreadKey, Thread>,
   commentMap: Map<CommentKey, Comment>,
   taskMap: Map<TaskKey, Task>,
+  linkMap: Map<string, MentionLink>,
 ): Set<AnchorKey> {
   const anchors = new Set<AnchorKey>();
   for (const key of erasing) {
@@ -81,6 +82,9 @@ function referencedAnchors(
     if (comment?.about) anchors.add(comment.about);
     const task = taskMap.get(key as TaskKey);
     if (task) for (const passage of task.passages) anchors.add(passage.anchor);
+  }
+  for (const link of linkMap.values()) {
+    if (link.anchor && (erasing.has(link.link) || !!link.task && erasing.has(link.task))) anchors.add(link.anchor);
   }
   return anchors;
 }
@@ -151,15 +155,15 @@ export function createCommentEraseDependents(
       }
 
       const erasing = eraseClosure(threadMap, commentMap, keySet);
-      const candidates = referencedAnchors(erasing, threadMap, commentMap, taskMap);
+      const links = allMentionLinks(context);
+      const candidates = referencedAnchors(erasing, threadMap, commentMap, taskMap, links);
       if (candidates.size > 0) {
-        const links = allMentionLinks(context);
         for (const anchor of candidates) {
           if (!context.get(passages, anchor) && !context.deleted(passages, anchor)) continue;
           const kept = [...threadMap.values()].some(row => row.anchors.includes(anchor) && !erasing.has(row.thread))
             || [...commentMap.values()].some(row => row.about === anchor && !erasing.has(row.comment))
             || [...taskMap.values()].some(row => row.passages.some(passage => passage.anchor === anchor) && !erasing.has(row.key))
-            || [...links.values()].some(row => row.anchor === anchor && !erasing.has(row.link));
+            || [...links.values()].some(row => row.anchor === anchor && (!row.task || taskMap.has(row.task) && !erasing.has(row.task)));
           if (!kept) add(passages.id, anchor);
         }
       }
