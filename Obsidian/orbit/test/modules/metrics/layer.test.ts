@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  days as daysCollection, explainMetric, forecastMetric, getPage, listDefinitions, listMetrics, listPages, metricsModule, myPages, noteKey, pages,
+  queryMetric, setPage, shareWriting, updateDays, type MetricId, type PageItem,
+} from "../../../src/contracts/metrics.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { createTask, finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { updateSettings, type Day, type Of } from "../../../src/kernel/index.ts";
+import { metricCatalog } from "../../../src/modules/metrics/catalog.ts";
+import { reviewResponses, reviewRounds, type ReviewLike } from "../../../src/modules/metrics/query.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
+
+const metrics = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
+const guard = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+const day = "2026-12-29" as Day;
+type QueryIn = Of<typeof queryMetric.input>;
+const story = (own: number, date: Day = day) => ({ day: date, from: "counted" as const, notes: { [noteKey("paper.md")]: { own } } });
+
+test("all 36 standard metrics are declared once, in both languages, with version, unit, aggregation, splits, sources and visibility", { tags: ["metrics.measure"] }, async () => {
+  assert.equal(metricCatalog.length, 36);
+  assert.equal(new Set(metricCatalog.map(one => one.metric)).size, 36);
+  assert.equal(new Set(metricCatalog.map(one => one.code)).size, 36);
+  for (const one of metricCatalog) {
+    assert.equal(one.version, 1, one.metric);
+    for (const field of [one.name, one.aggregation, one.unit, one.grain, one.visibility, one.formula, one.how]) assert.ok(field.zh.trim() && field.en.trim(), one.metric);
+    assert.ok(one.dimensions.length > 0 && one.sources.length > 0, one.metric);
+    if (one.available) assert.equal(one.needs, undefined, one.metric);
+    else assert.ok(one.needs?.zh.trim() && one.needs?.en.trim(), one.metric);
+  }
+  assert.deepEqual(metricCatalog.filter(one => one.available).map(one => one.metric), [
+    "writing.memberWords", "writing.netWords", "writing.agentWords", "writing.activePages", "collab.activityScore", "collab.activeDaysRatio",
+    "collab.networkStrength", "collab.threadResolutionRate", "flow.throughput", "flow.wipCount", "review.firstResponseP50P90", "review.roundsToApproveAvg",
+  ]);
+  const world = new World(3), device = new Device(world, [metrics]), orbit = await device.open();
+  const { out } = await world.finish(orbit.me.call(listDefinitions, {}));
+  assert.equal(out.catalog.length, 36);
+  assert.ok(out.catalog.some(one => one.metric === "writing.citationHealthRate" && !one.available && one.needs));
+  await device.close();
+});
+
+async function group(names: string[]) {
+  const world = new World(4), hub = new Hub(world);
+  const devices = names.map(name => new TeamDevice(world, [metrics, guard], name, { privacy: { tell() {} } }));
+  const orbits = [];
+  for (const device of devices) {
+    const orbit = await device.open();
+    await world.finish(device.orbit.part(guardModule.id).start());
+    orbits.push(orbit);
+  }
+  const first = orbits[0]!;
+  first.setRole("maintainer");
+  await world.finish(first.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }, { press: first.press() }));
+  const meet = async () => { for (let round = 0; round < 2; round++) for (const device of devices) await world.finish(hub.meet(device, "git")); };
+  await meet();
+  const close = async () => { for (const device of devices) await device.close(); };
+  return { world, devices, orbits, meet, close };
+}
+
+test("one value from the same data for the page, the operation, explain and two devices, and no other member's name in it", { tags: ["metrics.measure"] }, async () => {
+  const names = ["ann", "bob", "carol", "dan"], { world, orbits, meet, close } = await group(names);
+  for (const [i, orbit] of orbits.entries()) await world.finish(orbit.me.call(updateDays, { days: [story((i + 1) * 10)] }));
+  await meet();
+  const q: QueryIn = { metric: "writing.memberWords", days: 1, to: day };
+  const teamA = (await world.finish(orbits[0]!.me.call(queryMetric, { ...q, who: "everyone" }))).out;
+  const teamB = (await world.finish(orbits[1]!.me.call(queryMetric, { ...q, who: "everyone" }))).out;
+  assert.deepEqual([teamA.state, teamA.value, teamA.numerator, teamA.version, teamA.unit.en], ["known", 100, 100, 1, "words"]);
+  assert.deepEqual(teamB, teamA);
+  const own = (await world.finish(orbits[0]!.me.call(queryMetric, q))).out;
+  assert.equal(own.value, 10);
+  const page = (await world.finish(orbits[0]!.me.call(listMetrics, { days: 1, to: day, who: "me", metrics: ["metrics.words"] }))).out;
+  assert.equal(page.figures[0]?.value, own.value);
+  const teamPage = (await world.finish(orbits[0]!.me.call(listMetrics, { days: 1, to: day, who: "everyone", metrics: ["metrics.words"] }))).out;
+  assert.equal(teamPage.figures[0]?.value, teamA.value);
+  const explained = (await world.finish(orbits[0]!.me.call(explainMetric, { ...q, who: "everyone" }))).out;
+  assert.deepEqual([explained.state, explained.value, explained.numerator, explained.version], ["known", 100, 100, 1]);
+  assert.ok(explained.formula.zh.trim() && explained.formula.en.trim());
+  for (const one of [teamA, own, explained]) assert.doesNotMatch(JSON.stringify(one), /ann|bob|carol|dan/);
+  await close();
+});
+
+test("the five states are explicit and the four that are not known never carry 0", { tags: ["metrics.measure"] }, async () => {
+  const world = new World(5), device = new Device(world, [metrics]), orbit = await device.open();
+  const ask = (metric: MetricId, days: number, extra: Partial<QueryIn> = {}) => world.finish(orbit.me.call(queryMetric, { metric, days, to: day, ...extra })).then(r => r.out);
+  const fresh = await ask("collab.activeDaysRatio", 7);
+  assert.deepEqual([fresh.state, fresh.value, fresh.denominator], ["no-denominator", null, 0]);
+  await world.finish(orbit.me.call(updateDays, { days: [story(7)] }));
+  const known = await ask("writing.memberWords", 1);
+  assert.deepEqual([known.state, known.value], ["known", 7]);
+  const partial = await ask("writing.memberWords", 7);
+  assert.deepEqual([partial.state, partial.value, partial.bounds], ["incomplete", null, { min: 7, max: null }]);
+  assert.ok(partial.missing.length > 0);
+  const off = await ask("flow.throughput", 1);
+  assert.deepEqual([off.state, off.value], ["module-off", null]);
+  const unknown = await ask("writing.citationHealthRate", 7);
+  assert.deepEqual([unknown.state, unknown.value], ["unknown", null]);
+  assert.ok(unknown.missing.some(one => one.en.length > 0));
+  for (const state of [fresh, partial, off, unknown]) assert.equal(state.value, null);
+  await device.close();
+});
+
+test("a team total stays hidden for one, two and three people, is known for four, and excludes whoever withdrew", { tags: ["metrics.measure", "metrics.member-scope"] }, async () => {
+  for (const size of [1, 2, 3]) {
+    const names = ["ann", "bob", "carol"].slice(0, size), { world, orbits, meet, close } = await group(names);
+    for (const orbit of orbits) await world.finish(orbit.me.call(updateDays, { days: [story(10)] }));
+    await meet();
+    const team = (await world.finish(orbits[0]!.me.call(queryMetric, { metric: "writing.memberWords", days: 1, to: day, who: "everyone" }))).out;
+    assert.deepEqual([team.state, team.value], ["unknown", null], `${size} people`);
+    assert.ok(team.missing.some(one => one.en.includes("Fewer than 4")));
+    const own = (await world.finish(orbits[0]!.me.call(queryMetric, { metric: "writing.memberWords", days: 1, to: day }))).out;
+    assert.deepEqual([own.state, own.value], ["known", 10]);
+    await close();
+  }
+  const names = ["ann", "bob", "carol", "dan", "eve"], { world, orbits, meet, close } = await group(names);
+  for (const [i, orbit] of orbits.entries()) await world.finish(orbit.me.call(updateDays, { days: [story((i + 1) * 10)] }));
+  await meet();
+  const q: QueryIn = { metric: "writing.memberWords", days: 1, to: day, who: "everyone" };
+  const four = await (async () => {
+    const all = (await world.finish(orbits[0]!.me.call(queryMetric, q))).out;
+    assert.deepEqual([all.state, all.value], ["known", 150]);
+    await world.finish(orbits[1]!.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: orbits[1]!.press() }));
+    await meet();
+    const after = (await world.finish(orbits[0]!.me.call(queryMetric, q))).out;
+    assert.deepEqual([after.state, after.value], ["known", 130]);
+    assert.doesNotMatch(JSON.stringify(after), /bob/);
+    const explained = (await world.finish(orbits[0]!.me.call(explainMetric, q))).out;
+    assert.doesNotMatch(JSON.stringify(explained), /bob/);
+    await world.finish(orbits[2]!.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: orbits[2]!.press() }));
+    await meet();
+    const three = (await world.finish(orbits[0]!.me.call(queryMetric, q))).out;
+    assert.deepEqual([three.state, three.value], ["unknown", null]);
+    return all;
+  })();
+  assert.equal(four.value, 150);
+  await assert.rejects(world.finish(orbits[0]!.me.call(queryMetric, { ...q, who: "bob" })), { code: "only-self" });
+  await assert.rejects(world.finish(orbits[0]!.me.call(explainMetric, { ...q, who: "bob" })), { code: "only-self" });
+  await close();
+});
+
+test("the forecast is deterministic for a fixed seed, returns P50 and P85 days, and refuses without positive samples", { tags: ["metrics.measure"] }, async () => {
+  const world = new World(8), device = new Device(world, [...taskModules, metrics]), orbit = await device.open();
+  const finish = async (title: string, date: string) => {
+    world.now = new Date(`${date}T12:00:00Z`).getTime();
+    const { out: { tasks: [key] } } = await world.finish(orbit.me.call(createTask, { title }));
+    const seen = finishSeen([orbit.me.get(tasks, key!)!]);
+    await world.finish(orbit.me.call(finishTask, seen.input, { ...seen.options, press: orbit.press() }));
+  };
+  for (const date of ["2026-12-20", "2026-12-21", "2026-12-22"]) for (let i = 0; i < 2; i++) await finish(`${date}-${i}`, date);
+  world.now = new Date("2026-12-29T12:00:00Z").getTime();
+  const input = { remaining: 5, days: 28, seed: 42, to: day, draws: 1_000 };
+  const first = (await world.finish(orbit.me.call(forecastMetric, input))).out;
+  const second = (await world.finish(orbit.me.call(forecastMetric, input))).out;
+  assert.deepEqual(second, first);
+  assert.equal(first.state, "known");
+  assert.ok(first.p50 && first.p85 && first.p50 <= first.p85);
+  assert.ok(first.samples >= 3);
+  assert.equal(first.histogram.reduce((sum, bin) => sum + bin.count, 0), first.completed);
+  const bounded = (await world.finish(orbit.me.call(forecastMetric, { ...input, milestone: "2027-02-01" as Day }))).out;
+  assert.ok(bounded.chance !== null && bounded.chance >= 0 && bounded.chance <= 1);
+  const emptyWorld = new World(9), emptyDevice = new Device(emptyWorld, [...taskModules, metrics]), emptyOrbit = await emptyDevice.open();
+  await assert.rejects(emptyWorld.finish(emptyOrbit.me.call(forecastMetric, input)), { code: "no-samples" });
+  await emptyDevice.close();
+  await device.close();
+});
+
+test("review response and approval rounds are computed from review records and wait as no denominator when empty", { tags: ["metrics.measure"] }, async () => {
+  const rows: ReviewLike[] = [
+    {
+      requests: [{ kind: "submit", round: 1, by: "ann", at: "2026-12-28T08:00:00.000Z" }, { kind: "revise", round: 2, by: "ann", at: "2026-12-29T08:00:00.000Z" }],
+      decisions: [{ id: "d1", kind: "send-back", round: 1, by: "bob", at: "2026-12-28T12:00:00.000Z", supersedes: [] }, { id: "d2", kind: "approve", round: 2, by: "bob", at: "2026-12-29T10:00:00.000Z", supersedes: [] }],
+    },
+    { requests: [{ kind: "submit", round: 1, by: "carol", at: "2026-12-29T09:00:00.000Z" }], decisions: [] },
+  ];
+  const responses = reviewResponses(rows, "2026-12-23", day);
+  assert.deepEqual([responses.samples.length, responses.waiting], [2, 1]);
+  assert.ok(responses.samples[0]! > 0 && responses.samples[1]! > 0);
+  const rounds = reviewRounds(rows, "2026-12-23", day);
+  assert.deepEqual([rounds.sum, rounds.count], [2, 1]);
+  assert.deepEqual(reviewRounds([{ requests: [], decisions: [] }], "2026-12-23", day), { sum: 0, count: 0 });
+  const world = new World(6), device = new Device(world, [metrics]), orbit = await device.open();
+  const off = (await world.finish(orbit.me.call(queryMetric, { metric: "review.roundsToApproveAvg", days: 7, to: day }))).out;
+  assert.deepEqual([off.state, off.value], ["module-off", null]);
+  await device.close();
+});
+
+test("personal pages belong to their owner, shared pages need a maintainer, and no page stores results", { tags: ["metrics.pages"] }, async () => {
+  const item: PageItem = { widget: "figure", metric: "writing.memberWords", version: 1, days: 30, col: 1, row: 0, span: 4 };
+  const world = new World(7), device = new Device(world, [metrics]), orbit = await device.open();
+  const made = (await world.finish(orbit.me.call(setPage, { name: "Mine", scope: "mine", items: [item] }, { press: orbit.press() }))).out;
+  const listed = (await world.finish(orbit.me.call(listPages, {}))).out;
+  assert.deepEqual(listed.pages.map(one => [one.page, one.name, one.scope, one.mine, one.items]), [[made.page, "Mine", "mine", true, 1]]);
+  const opened = (await world.finish(orbit.me.call(getPage, { page: made.page }))).out;
+  assert.deepEqual(opened.items, [item]);
+  const row = orbit.me.get(myPages, made.page as never)!;
+  assert.deepEqual(Object.keys(row).filter(key => key !== "$" && key !== "page" && key !== "name" && key !== "owner" && key !== "items"), []);
+  const text = JSON.stringify(row);
+  assert.doesNotMatch(text, /"value"|"state"|"result"/);
+  await assert.rejects(world.finish(orbit.me.call(setPage, { page: made.page, name: "Mine 2", scope: "mine", items: [item], if: "stale" }, { press: orbit.press() })), { code: "stale" });
+  const changed = (await world.finish(orbit.me.call(setPage, { page: made.page, name: "Mine 2", scope: "mine", items: [item], if: String(row.$.revision) }, { press: orbit.press() }))).out;
+  assert.equal(changed.page, made.page);
+  await assert.rejects(world.finish(orbit.me.call(setPage, { name: "Team", scope: "shared", items: [item] }, { press: orbit.press() })), { code: "not-shared" });
+  await device.close();
+
+  const names = ["ann", "bob"], { world: teamWorld, orbits, meet, close } = await group(names);
+  const shared = (await teamWorld.finish(orbits[0]!.me.call(setPage, { name: "Team delivery", scope: "shared", items: [item] }, { press: orbits[0]!.press() }))).out;
+  const sharedRow = orbits[0]!.me.get(pages, shared.page as never)!;
+  assert.deepEqual(Object.keys(sharedRow).filter(key => key !== "$" && key !== "page" && key !== "name" && key !== "items"), []);
+  assert.doesNotMatch(JSON.stringify(sharedRow), /"value"|"state"|"result"/);
+  await meet();
+  const bobList = (await teamWorld.finish(orbits[1]!.me.call(listPages, { scope: "shared" }))).out;
+  assert.deepEqual(bobList.pages.map(one => [one.page, one.scope, one.mine]), [[shared.page, "shared", false]]);
+  const bobOpen = (await teamWorld.finish(orbits[1]!.me.call(getPage, { page: shared.page }))).out;
+  assert.deepEqual(bobOpen.items, [item]);
+  await assert.rejects(teamWorld.finish(orbits[1]!.me.call(setPage, { name: "Not mine", scope: "shared", items: [item] }, { press: orbits[1]!.press() })), { code: "not-maintainer" });
+  await assert.rejects(teamWorld.finish(orbits[1]!.me.call(getPage, { page: "page:nobody" })), { code: "no-page" });
+  const bobOwn = (await teamWorld.finish(orbits[1]!.me.call(setPage, { name: "Bob only", scope: "mine", items: [item] }, { press: orbits[1]!.press() }))).out;
+  await assert.rejects(teamWorld.finish(orbits[0]!.me.call(getPage, { page: bobOwn.page })), { code: "no-page" });
+  await close();
+});
+
+test("writing rows sync through days records and task module off takes its numbers along", { tags: ["metrics.measure"] }, async () => {
+  const world = new World(11), device = new Device(world, [metrics]), orbit = await device.open();
+  await world.finish(orbit.me.call(updateDays, { days: [story(3)] }));
+  assert.equal([...orbit.me.all(daysCollection)].length, 1);
+  const world2 = new World(12), taskDevice = new Device(world2, [...taskModules, metrics]), taskOrbit = await taskDevice.open();
+  await taskOrbit.part(taskModule.id).start();
+  const wip = (await world2.finish(taskOrbit.me.call(queryMetric, { metric: "flow.wipCount", days: 1, to: day }))).out;
+  assert.deepEqual([wip.state, wip.value], ["known", 0]);
+  await taskDevice.close();
+  await device.close();
+});

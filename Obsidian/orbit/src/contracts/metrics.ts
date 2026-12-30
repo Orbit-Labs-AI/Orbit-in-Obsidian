@@ -330,6 +330,179 @@ const coverage = shape({
 export type Coverage = Of<typeof coverage>;
 
 const who = text(80, { zh: "me 是本人；everyone 是整个团队；或成员名", en: "`me`, `everyone` in the team, or the name of a member" });
+
+// The metric dictionary: one definition for every number
+
+export const metricStates = {
+  known: { zh: "已知", en: "Known" },
+  "no-denominator": { zh: "没有可除的分母", en: "Nothing to divide by" },
+  incomplete: { zh: "不完整，附上下界", en: "Incomplete, with bounds" },
+  "module-off": { zh: "来源模块未开启", en: "Source module is off" },
+  unknown: { zh: "尚不能计算", en: "Unknown" },
+} as const satisfies Record<string, Name>;
+export type MetricState = keyof typeof metricStates;
+
+export const metricDomains = {
+  writing: { zh: "文档与写作", en: "Writing and documents" },
+  collab: { zh: "讨论与协作", en: "Discussion and collaboration" },
+  delivery: { zh: "交付与排程", en: "Delivery and scheduling" },
+  flow: { zh: "任务流动", en: "Task flow" },
+  review: { zh: "审阅与决策", en: "Review and decisions" },
+  agent: { zh: "智能体与成本", en: "Agents and cost" },
+  system: { zh: "系统与同步", en: "System and sync" },
+} as const satisfies Record<string, Name>;
+export type MetricDomain = keyof typeof metricDomains;
+
+/** One number of the 36-metric dictionary, declared once. `needs` says why a number that today's records cannot give waits. */
+export interface MetricDefinition {
+  readonly code: string;
+  readonly metric: MetricId;
+  readonly name: Name;
+  readonly version: number;
+  readonly domain: MetricDomain;
+  readonly aggregation: Name;
+  readonly unit: Name;
+  readonly grain: Name;
+  readonly dimensions: readonly Name[];
+  readonly sources: readonly Name[];
+  readonly visibility: Name;
+  readonly formula: Name;
+  readonly how: Name;
+  readonly module: string;
+  readonly available: boolean;
+  readonly needs?: Name;
+}
+
+export const minTeamPeople = 4;
+const layerStates = one(["known", "no-denominator", "incomplete", "module-off", "unknown"]);
+const layerBounds = shape({ min: orNull(number(-most, most)), max: orNull(number(-most, most)) });
+const layerPercentiles = shape({
+  p50: orNull(number(0, most)), p85: orNull(number(0, most)), p90: orNull(number(0, most)),
+  samples: count, max: orNull(number(0, most)), waiting: maybe(count), unit: saying,
+});
+const catalogEntry = shape({
+  code: text(4), metric: metricId, name: saying, version: whole(1, 100),
+  domain: saying, aggregation: saying, unit: saying, grain: saying,
+  dimensions: list(saying, 24), sources: list(saying, 12), visibility: saying,
+  formula: saying, how: saying, available: flag(), needs: maybe(saying),
+});
+const queryInput = shape({
+  metric: metricId,
+  metricVersion: maybe(whole(1, 100, { zh: "口径版本；不写就是当前版本", en: "Metric version; the current one unless given" })),
+  days: maybe(whole(1, limits.days, { zh: "几天，默认 30", en: "How many days, 30 unless said otherwise" })),
+  to: maybe(day({ zh: "到哪一天为止，默认今天", en: "The last day; today unless said otherwise" })),
+  who: maybe(text(80, { zh: "me 是本人；everyone 是整个团队", en: "`me` for oneself, `everyone` for the whole team" })),
+});
+const queryRefuses = {
+  "no-metric": { zh: "指标字典里没有这个指标，请先用 metrics.list-definitions 查看。", en: "There is no such metric. See metrics.list-definitions." },
+  "no-version": { zh: "这个指标没有这个口径版本。", en: "This metric has no such version." },
+  "only-self": { zh: "个人的指标只有本人可以查看；团队合计请用 everyone。", en: "Individual metrics are visible only to that person; ask for everyone for a team total." },
+} as const;
+const layerHead = {
+  metric: metricId, version: whole(1, 100), state: layerStates, from: day(), to: day(), who: text(80),
+  numerator: amount, denominator: amount, bounds: maybe(layerBounds), percentiles: maybe(layerPercentiles), samples: maybe(count), missing: list(saying, 20),
+};
+export const queryMetric = operation({
+  id: "metrics.query", feature: "metrics.measure", does: "read", agent: "may",
+  name: { zh: "查询一个指标", en: "Query a metric" },
+  what: { zh: "按指标字典中的一个指标取值，并明确说出状态：已知、没有可除的分母、不完整（附上下界）、来源模块未开启，或尚不能计算。后四种的 value 永远是 null，绝不是 0。团队合计在可计入者少于四人时不给数字，以免用两次提问相减算出某一个人的份额。", en: "Returns one metric from the dictionary with its state: known, nothing to divide by, incomplete with bounds, source module off, or unknown. In the last four states value is always null, never 0. A team total gives no number while fewer than four people count, so that two questions cannot be subtracted into one person's share." },
+  input: queryInput,
+  output: shape({ ...layerHead, value: amount, unit: saying }),
+  refuses: queryRefuses,
+  example: { input: { metric: "writing.memberWords", days: 7 }, output: { metric: "writing.memberWords", version: 1, state: "known", from: "2026-12-23", to: "2026-12-29", who: "me", value: 1200, unit: { zh: "字", en: "words" }, numerator: 1200, denominator: null, missing: [] } },
+});
+export const explainMetric = operation({
+  id: "metrics.explain", feature: "metrics.measure", does: "read", agent: "may",
+  name: { zh: "说明一个指标", en: "Explain a metric" },
+  what: { zh: "给出指标的算法、口径版本、定义、实际计入的分子与分母、样本和缺少的部分。只列提问者能看到的数字，不列出其他人的标题或名字。", en: "Gives a metric's formula, version, definition, the numerator and denominator counted, samples and what is missing. It lists only numbers the caller may see, never another person's titles or names." },
+  input: queryInput,
+  output: shape({
+    ...layerHead, value: amount, name: saying, domain: saying, aggregation: saying, formula: saying, how: saying, unit: saying,
+    visibility: saying, sources: list(saying, 12),
+  }),
+  refuses: queryRefuses,
+  example: { input: { metric: "flow.throughput", days: 7 }, output: { metric: "flow.throughput", version: 1, state: "known", from: "2026-12-23", to: "2026-12-29", who: "me", value: 4, numerator: 4, denominator: null, name: { zh: "交付吞吐量", en: "Delivery throughput" }, domain: { zh: "任务流动", en: "Task flow" }, aggregation: { zh: "按主实体去重计数", en: "Distinct count by grain" }, formula: { zh: "期内进入 done 的末级正式任务数", en: "Leaf tasks that entered done in the period" }, how: { zh: "单位窗口内进入 done 的末级正式任务数。", en: "Leaf tasks that entered done in the window." }, unit: { zh: "项/期", en: "tasks per period" }, visibility: { zh: "项目与团队面板", en: "Project and team panels" }, sources: [{ zh: "任务记录", en: "Task records" }], missing: [] } },
+});
+export const forecastMetric = operation({
+  id: "metrics.forecast", feature: "metrics.measure", does: "read", agent: "may",
+  name: { zh: "预测完工时间", en: "Forecast completion" },
+  what: { zh: "用最近 28 或 56 天每天的交付吞吐量，按给定种子做确定性的重采样模拟，给出剩余事项的 P50 和 P85 完工日，以及截止日前的完成概率。没有正的吞吐样本时明确拒绝，不编造日期。团队样本同样要求至少四人计入。", en: "Resamples daily delivery throughput of the last 28 or 56 days with the given seed and returns the P50 and P85 completion days for the remaining work, plus the chance of finishing by a milestone. Without positive throughput samples it refuses instead of inventing dates. Team samples also require at least four people." },
+  input: shape({
+    metric: maybe(metricId, { zh: "默认 flow.throughput", en: "flow.throughput unless given" }),
+    remaining: whole(1, 1_000, { zh: "还剩多少项", en: "How many items remain" }),
+    days: whole(28, 56, { zh: "采样窗 28 或 56 天", en: "Sample window of 28 or 56 days" }),
+    seed: whole(0, 2_147_483_647, { zh: "随机种子", en: "Random seed" }),
+    draws: maybe(whole(100, 50_000)), to: maybe(day()), milestone: maybe(day()),
+    who: maybe(text(80, { zh: "me 是本人；everyone 是整个团队", en: "`me` for oneself, `everyone` for the whole team" })),
+  }),
+  output: shape({
+    metric: metricId, state: one(["known", "unknown"]), remaining: whole(1, 1_000), days: whole(28, 56), seed: whole(0, 2_147_483_647),
+    draws: whole(100, 50_000), completed: count, samples: count, from: day(), to: day(), who: text(80),
+    p50: orNull(day()), p85: orNull(day()), chance: orNull(number(0, 1)),
+    histogram: list(shape({ day: day(), count }), 1_000), missing: list(saying, 20),
+  }),
+  refuses: {
+    "no-metric": queryRefuses["no-metric"], "only-self": queryRefuses["only-self"],
+    "no-samples": { zh: "没有可供预测的完工记录。", en: "There are no positive throughput samples to forecast from." },
+    "no-window": { zh: "采样窗只能是 28 天或 56 天。", en: "The sample window must be 28 or 56 days." },
+  },
+  example: { input: { remaining: 14, days: 28, seed: 7 }, output: { metric: "flow.throughput", state: "known", remaining: 14, days: 28, seed: 7, draws: 5_000, completed: 5_000, samples: 28, from: "2026-12-02", to: "2026-12-29", who: "me", p50: "2027-01-05", p85: "2027-01-12", chance: null, histogram: [], missing: [] } },
+});
+
+// Composable metric pages: questions and places only, never results
+
+export const pageItem = shape({
+  widget: one(["figure", "trend", "table"]), metric: metricId, version: whole(1, 100), days: whole(1, limits.days),
+  col: whole(1, 12), row: whole(0, 200), span: whole(1, 12),
+});
+export type PageItem = Of<typeof pageItem>;
+const pageKey = key("page", { zh: "页面编号（page:…）", en: "Page key (page:…)" });
+const pageName = text(80, { zh: "页面名称", en: "Page name" });
+const pageItems = list(pageItem, 40, { zh: "页面上的问题与位置；不存结果", en: "The questions and places on the page; never results" });
+export const pages = collection({
+  id: "metrics.pages", feature: "metrics.metric-pages", name: { zh: "共享指标页面", en: "Shared metric pages" },
+  key: { page: pageKey }, shownAs: "name", fields: { name: pageName, items: pageItems },
+});
+export const myPages = collection({
+  id: "metrics.own-pages", feature: "metrics.metric-pages", name: { zh: "个人指标页面", en: "Personal metric pages" }, place: "device", most: 100,
+  key: { page: pageKey }, shownAs: "name", fields: { name: pageName, owner: text(80, { zh: "页面属于谁", en: "Whose page it is" }), items: pageItems },
+});
+export type MetricPage = Rec<typeof pages>;
+export type OwnMetricPage = Rec<typeof myPages>;
+const pageSummary = shape({ page: text(120), name: pageName, scope: one(["mine", "shared"]), mine: flag(), owner: maybe(text(80)), items: count });
+const pageBody = shape({ page: text(120), name: pageName, scope: one(["mine", "shared"]), mine: flag(), owner: maybe(text(80)), items: list(pageItem, 40) });
+const pageRefuses = {
+  "no-page": { zh: "找不到这个指标页面。", en: "There is no such metric page." },
+  denied: { zh: "个人的指标页面只有本人可以查看。", en: "A personal metric page is visible only to its owner." },
+  unnamed: { zh: "请写页面名称。", en: "It needs a name." },
+  "not-shared": { zh: "个人空间没有共享指标页面。", en: "A personal workspace has no shared metric pages." },
+  "not-maintainer": { zh: "共享页面由维护者发布。", en: "Shared pages are published by a maintainer." },
+  "not-yours": { zh: "这个个人页面属于别人。", en: "That personal page belongs to somebody else." },
+  stale: { zh: "这个页面刚被别人改过，请重新打开后再保存。", en: "Somebody changed this page; open it again before saving." },
+} as const;
+export const listPages = operation({
+  id: "metrics.page-list", feature: "metrics.metric-pages", does: "read", agent: "may",
+  name: { zh: "查看指标页面", en: "List metric pages" }, what: { zh: "列出本人的个人页面和团队共享页面；只含问题与布局，不含任何计算结果。", en: "Lists one's own personal pages and the team's shared pages; only questions and layout, never computed results." },
+  input: shape({ scope: maybe(one(["all", "mine", "shared"]), { zh: "默认全部", en: "All unless given" }) }),
+  output: shape({ pages: list(pageSummary, 200) }),
+  example: { input: {}, output: { pages: [] } },
+});
+export const getPage = operation({
+  id: "metrics.page-get", feature: "metrics.metric-pages", does: "read", agent: "may",
+  name: { zh: "打开一个指标页面", en: "Open a metric page" }, what: { zh: "给出页面上每个问题绑定的指标、口径版本、时段和位置。个人页面只给本人。", en: "Gives each question's metric, version, period and place. A personal page is given only to its owner." },
+  input: shape({ page: text(120) }), output: pageBody, refuses: { "no-page": pageRefuses["no-page"], denied: pageRefuses.denied },
+  example: { input: { page: "page:abc" }, output: { page: "page:abc", name: "Delivery", scope: "mine", mine: true, items: [] } },
+});
+export const setPage = operation({
+  id: "metrics.page-set", feature: "metrics.metric-pages", does: "write", agent: "asks",
+  name: { zh: "保存指标页面", en: "Save a metric page" }, what: { zh: "新建或修改一个指标页面：只保存查询声明和摆放位置，从不保存计算后的结果。个人页面只在这台设备上，属于本人；共享页面由维护者发布，并用 if 核对所改版本。", en: "Creates or changes a metric page: stores only query declarations and layout, never computed results. Personal pages stay on this device and belong to their maker; shared pages are published by a maintainer, checked against the revision given in if." },
+  input: shape({ page: maybe(text(120)), name: pageName, scope: one(["mine", "shared"]), items: list(pageItem, 40), if: maybe(text(40, { zh: "所改页面的版本；对不上就拒绝", en: "The page revision being changed; a mismatch is refused" })) }),
+  output: shape({ page: text(120) }),
+  writes: [writes(pages, { create: true, fields: ["name", "items"] }), writes(myPages, { create: true, fields: ["name", "items", "owner"] })],
+  says: ({ name, scope }, language) => language === "zh" ? `${scope === "shared" ? "发布共享指标页面" : "保存个人指标页面"}“${name}”` : `${scope === "shared" ? "Publish shared metric page" : "Save personal metric page"} ${name}`,
+  refuses: pageRefuses,
+  example: { input: { name: "Delivery", scope: "mine", items: [{ widget: "figure", metric: "flow.throughput", version: 1, days: 30, col: 1, row: 0, span: 4 }] }, output: { page: "page:abc" } },
+});
 export const listMetrics = operation({
   id: "metrics.list", feature: "metrics.agent-read", does: "read", agent: "may",
   name: { zh: "读取统计", en: "Read the statistics" },
@@ -363,7 +536,7 @@ export const listDefinitions = operation({
   name: { zh: "查看指标的算法", en: "List how metrics are counted" },
   what: { zh: "列出这里能统计的每个指标：编号、名称、单位和算法。引用数字前先看清它算了什么。", en: "Every metric that can be counted here, with its name, unit and definition. Read what a number counts before quoting it." },
   input: shape({}),
-  output: shape({ metrics: list(shape({ metric: metricId, name: saying, unit: saying, how: saying, now: flag({ zh: "是当前状态，不是某天发生的事", en: "How things stand, not what happened on a day" }) }), limits.metrics) }),
+  output: shape({ metrics: list(shape({ metric: metricId, name: saying, unit: saying, how: saying, now: flag({ zh: "是当前状态，不是某天发生的事", en: "How things stand, not what happened on a day" }) }), limits.metrics), catalog: list(catalogEntry, 40, { zh: "三十六个标准指标的唯一定义", en: "The single definition of each of the 36 standard metrics" }) }),
   example: { input: {} },
 });
 
@@ -413,8 +586,11 @@ export const statisticsMain = view({ id: "metrics.main", feature: "metrics.stati
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days], reads: [settings], settings: [byMember, shareWriting],
-  signals: [recounted], uses: [workers], operations: { importTeam: oldCountWriter.team, importSolo: oldCountWriter.solo, listMetrics, listDefinitions, openStatistics, runCount, updateDays }, points: [counted],
+  collections: [days, myPages, pages], reads: [settings], settings: [byMember, shareWriting],
+  signals: [recounted], uses: [workers], operations: {
+    explainMetric, forecastMetric, importTeam: oldCountWriter.team, importSolo: oldCountWriter.solo,
+    listMetrics, listDefinitions, openStatistics, getPage, listPages, setPage, queryMetric, runCount, updateDays,
+  }, points: [counted],
   gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, give(oldKinds, { id: "metrics.old", feature: "metrics.incremental", data: { feature: "metrics.incremental" } }), command(openStatistics, { icon: "chart-column" }), give(startsWithOrbit, { id: "metrics.start", feature: "metrics.personal-changes", data: null })],
   skill: {
     zh: "使用者问“这周写了多少、完成了什么”时用 metrics.list。引用数字时带上时段；coverage.says 里的说明要一起转达，null 是没有统计到，不是 0。活跃度只反映参与多少，不要拿来评价人。写周报时用 days: 7，任务的具体内容用 task.list 查。",
