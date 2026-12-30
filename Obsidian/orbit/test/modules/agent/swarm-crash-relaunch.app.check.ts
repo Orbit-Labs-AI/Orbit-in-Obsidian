@@ -25,13 +25,12 @@ try {
       await new Promise(done => setTimeout(done, 1500));
       const aliveAfterCrash = c.isAlive(pidCrash);
       if (!aliveAfterCrash) throw new Error("process did not survive the crash, nothing for the next start to end: " + pidCrash);
-      const before = (await c.partsRows()).filter(r => r.agent === "claude");
       await c.session.launch({ enableOrbit: true });
       await c.postReady();
       for (const end = Date.now() + 15_000; c.isAlive(pidCrash) && Date.now() < end;) await new Promise(done => setTimeout(done, 200));
       const aliveAfterRestart = c.isAlive(pidCrash);
       const after = (await c.partsRows()).filter(r => r.agent === "claude");
-      const facts = { pidCrash, aliveAfterCrash, aliveAfterRestart, crashProof: { how: proof.how, gone: proof.gone }, before, after, requests: await c.requestRows() };
+      const facts = { pidCrash, aliveAfterCrash, aliveAfterRestart, crashProof: { how: proof.how, gone: proof.gone }, after, requests: await c.requestRows() };
       console.log("CRASH_FACTS " + JSON.stringify(facts));
       if (aliveAfterRestart) throw new Error("leftover program still alive after next start: " + pidCrash);
       const part = after.find(r => r.title === "崩溃进程丙");
