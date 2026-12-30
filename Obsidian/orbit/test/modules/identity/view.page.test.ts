@@ -285,6 +285,22 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await page.screen.click(await page.screen.at("[data-aim]"));
   };
 
+  for (const language of ["zh", "en"] as const) test(`the focused name field leaves room before Join the team (${language})`, { timeout: 40_000, tags: ["identity.join"] }, async t => {
+    const page = await Page.open(t, language, "&team"), { screen } = page;
+    await enter(page, language === "zh" ? "加入团队" : "Join the team");
+    await page.until("the name field", () => document.querySelector("#view .orbit-plain-field input"));
+    await screen.click(await screen.at("#view .orbit-plain-field input"));
+    await screen.type("陈默");
+    await page.settled();
+    const gap = await screen.run(() => {
+      const field = document.querySelector("#view .orbit-plain-field:focus-within")!, join = document.querySelector('#view button[data-tone="main"]')!;
+      return join.getBoundingClientRect().top - field.getBoundingClientRect().bottom;
+    });
+    assert.equal(gap, 30);
+    await picture(page, "join-form-filled");
+    await page.clean();
+  });
+
   for (const language of ["zh", "en"] as const) test(`people stand in the middle, one fact each, and one act is filled (${language})`, { timeout: 40_000, tags: ["identity.members", "identity.avatar"] }, async t => {
     const page = await Page.open(t, language, "&team"), { screen } = page, w = M[language];
     await screen.run(async () => {
