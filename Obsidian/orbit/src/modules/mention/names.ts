@@ -52,7 +52,7 @@ export class Names {
 
 export interface Found { readonly names: readonly Name[]; readonly unclear: readonly Unclear[] }
 
-const AT = new RegExp(String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?!${MORE_OF_NAME}))`, "gu");
+const AT = String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?!${MORE_OF_NAME}))`;
 const LATIN_THEN_CJK = new RegExp(`^([A-Za-z0-9_-]+)(?=${CJK})`, "u");
 
 interface Beginning { readonly could: readonly Address[]; readonly length: number }
@@ -73,14 +73,14 @@ export function namesIn(text: string, literal: readonly Span[], names: Names, sa
     if (could.length === 1) found.push({ from, to, target: could[0]! });
     else unclear.push({ from, to, words: text.slice(from, to), why: could.length ? "several" : "unknown", could });
   };
-  AT.lastIndex = 0;
-  for (let hit: RegExpExecArray | null; (hit = AT.exec(text)); ) {
+  const at = new RegExp(AT, "gu");
+  for (let hit: RegExpExecArray | null; (hit = at.exec(text)); ) {
     const from = hit.index, to = from + hit[0].length, braced = hit[1], token = braced ?? hit[2]!;
     if (literal.some(span => span.from < to && from < span.to)) continue;
     const pair = braced?.split("@"), could = saved?.get(hit[0]) ?? (pair && pair.length > 1 ? (pair.length === 2 ? names.agentsOf(pair[0]!, pair[1]!) : []) : names.all(token));
     if (could.length) { add(from, to, could); continue; }
     const start = braced === undefined ? beginning(token, names, saved) : null;
-    if (start) { add(from, from + 1 + start.length, start.could); AT.lastIndex = from + 1 + start.length; }
+    if (start) { add(from, from + 1 + start.length, start.could); at.lastIndex = from + 1 + start.length; }
     else if (names.team && (pair?.length === 2 ? names.all(pair[0]!).length > 0 : LOGIN.test(fold(token)))) add(from, to, []);
   }
   return { names: found, unclear };

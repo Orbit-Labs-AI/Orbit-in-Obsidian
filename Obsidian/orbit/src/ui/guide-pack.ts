@@ -20,15 +20,28 @@ async function gunzip(packed: string): Promise<string> {
   return text;
 }
 
+class GuidePart<T> {
+  #loaded: Promise<T> | undefined;
+  unpacks = 0;
+
+  load(packed: string | undefined, empty: T): Promise<T> {
+    if (!packed) return Promise.resolve(empty);
+    if (!this.#loaded) {
+      this.unpacks++;
+      this.#loaded = gunzip(packed).then(raw => JSON.parse(raw) as T).catch(error => {
+        this.#loaded = undefined;
+        throw error;
+      });
+    }
+    return this.#loaded;
+  }
+}
+
 class GuidePackCache {
   #override: PackedGuide | null | undefined;
   #owners: GuideOwners | undefined;
-  #meta: GuideMeta | null = null;
-  #body: GuideBody | null = null;
-  #metaPromise: Promise<GuideMeta> | null = null;
-  #bodyPromise: Promise<GuideBody> | null = null;
-  #metaUnpacks = 0;
-  #bodyUnpacks = 0;
+  #meta = new GuidePart<GuideMeta>();
+  #body = new GuidePart<GuideBody>();
 
   #current(): PackedGuide | undefined {
     if (this.#override !== undefined) return this.#override ?? undefined;
@@ -41,62 +54,22 @@ class GuidePackCache {
   }
 
   counts(): { readonly meta: number; readonly body: number } {
-    return { meta: this.#metaUnpacks, body: this.#bodyUnpacks };
+    return { meta: this.#meta.unpacks, body: this.#body.unpacks };
   }
 
   loadMeta(): Promise<GuideMeta> {
-    if (this.#meta) return Promise.resolve(this.#meta);
-    if (!this.#metaPromise) {
-      const pack = this.#current();
-      if (!pack?.meta) {
-        this.#meta = EMPTY_META;
-        return Promise.resolve(this.#meta);
-      }
-      this.#metaUnpacks += 1;
-      this.#metaPromise = gunzip(pack.meta)
-        .then(raw => {
-          this.#meta = JSON.parse(raw) as GuideMeta;
-          return this.#meta;
-        })
-        .catch(error => {
-          this.#metaPromise = null;
-          throw error;
-        });
-    }
-    return this.#metaPromise;
+    return this.#meta.load(this.#current()?.meta, EMPTY_META);
   }
 
   loadBody(): Promise<GuideBody> {
-    if (this.#body) return Promise.resolve(this.#body);
-    if (!this.#bodyPromise) {
-      const pack = this.#current();
-      if (!pack?.body) {
-        this.#body = EMPTY_BODY;
-        return Promise.resolve(this.#body);
-      }
-      this.#bodyUnpacks += 1;
-      this.#bodyPromise = gunzip(pack.body)
-        .then(raw => {
-          this.#body = JSON.parse(raw) as GuideBody;
-          return this.#body;
-        })
-        .catch(error => {
-          this.#bodyPromise = null;
-          throw error;
-        });
-    }
-    return this.#bodyPromise;
+    return this.#body.load(this.#current()?.body, EMPTY_BODY);
   }
 
   useForTest(packed: PackedGuide | null | undefined): void {
     this.#override = packed;
     this.#owners = undefined;
-    this.#meta = null;
-    this.#body = null;
-    this.#metaPromise = null;
-    this.#bodyPromise = null;
-    this.#metaUnpacks = 0;
-    this.#bodyUnpacks = 0;
+    this.#meta = new GuidePart<GuideMeta>();
+    this.#body = new GuidePart<GuideBody>();
   }
 }
 

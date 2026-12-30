@@ -467,7 +467,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed || signal.aborted) return;
     attachedOrbit = orbit;
     access.attach(orbit);
-    orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+    const stop = orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+    signal.addEventListener("abort", stop, { once: true });
     await orbit.part(bridge.module.of.id).start();
   }
 
