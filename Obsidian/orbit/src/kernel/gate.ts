@@ -1200,7 +1200,7 @@ export class Gate {
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
       () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined,
-      via, (operation, input) => allow(this.may(caller, operation, input)));
+      via, (operation, input) => allow(this.may(caller, operation, input)), caller.importing);
     const { hasSeen, revisions } = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
