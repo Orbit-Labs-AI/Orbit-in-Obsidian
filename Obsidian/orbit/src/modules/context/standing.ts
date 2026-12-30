@@ -2,6 +2,7 @@ import { passages, type AnchorKey, type Anchors } from "../../contracts/anchor.t
 import { commentModule, comments, threads, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import type { SourceCheck, SourceStanding } from "../../contracts/context.ts";
 import { getBlocks, type NoteMoments } from "../../contracts/docmodel.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
 import { documentModule, getFile, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { livePrivacy, type Guard } from "../../contracts/guard.ts";
 import { entries, getEntry, memoryModule, type MemoryKey } from "../../contracts/memory.ts";
@@ -20,6 +21,7 @@ export interface StandingDeps {
   moments(): Promise<NoteMoments | undefined>;
   anchors(): Promise<Anchors | undefined>;
   guard(): Promise<Guard | undefined>;
+  identity?(): IdentityReads | undefined;
 }
 
 type OpenedNote =
@@ -168,7 +170,7 @@ export async function checkStanding(
 
   async function checkDiscussion(address: Key<"thread" | "comment">, revision: string): Promise<SourceStanding> {
     if (!context.isOn(commentModule)) return { title: null, state: "not-allowed" };
-    const [row] = discussions(context, eye, address);
+    const [row] = discussions(context, eye, address, deps.identity?.());
     if (!row) {
       return missing(address.startsWith("thread:")
         ? eye.fate(threads, address as ThreadKey)

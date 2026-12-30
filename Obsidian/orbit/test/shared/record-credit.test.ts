@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { ProofReason, RecordProof, Wrote } from "../../src/contracts/identity.ts";
-import { creditsProof, isCredited, isCreditedTo, proofOf, proofWho, recordProofOf, recordStamps } from "../../src/shared/record-credit.ts";
+import { creditedAuthor, creditsProof, isCredited, isCreditedTo, proofOf, proofWho, recordProofOf, recordStamps } from "../../src/shared/record-credit.ts";
 import { needsUnprovenSign, proofStandIn } from "../../src/shared/record-proof.ts";
 
 const made: Wrote = { act: "w1.1", by: { person: "ada" }, device: "mac", key: "K" };
@@ -58,6 +58,17 @@ test("a name in a field is read only under a credited stamp; what is being writt
   strictEqual(proofWho("team", "ada", "mac", saying("unproven", "old"), { old: true })("bob", imported), "bob");
   strictEqual(proofWho("team", "ada", "mac", saying("unproven", "old"))("bob", imported), null);
   strictEqual(proofWho("team", "ada", "mac", null, { private: true })("ada", made), "ada");
+});
+
+test("a credited author keeps the person the proof names and never an uncredited or forged last stamp", () => {
+  const crafted = { ...made, by: { person: "me", agent: { id: "helper" } }, act: "a1" }, last = { ...crafted, act: "a2" };
+  const beforeTeam = team(saying("proven", "before-team", "ada"));
+  deepStrictEqual(creditedAuthor(crafted, last, beforeTeam), { person: "ada", agent: "helper" });
+  strictEqual(creditedAuthor(made, made, team(saying("unproven", "unsigned"))), null);
+  strictEqual(creditedAuthor(made, { ...made, act: "a2" }, team({ proof: proofStandIn(wrote => wrote.act === "a2" ? { state: "unproven", why: "unsigned" } : "proven") })), null);
+  deepStrictEqual(creditedAuthor(imported, imported, team(saying("unproven", "old"))), { person: "ada", agent: null });
+  deepStrictEqual(creditedAuthor(made, made, { workspace: "solo" }), { person: "ada", agent: null });
+  deepStrictEqual(creditedAuthor(made, made, { workspace: "team", private: true }), { person: "ada", agent: null });
 });
 
 const home = {
