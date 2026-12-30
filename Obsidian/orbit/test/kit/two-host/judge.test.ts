@@ -3,9 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { test } from "node:test";
-import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor, scanSharedVault } from "./app.ts";
+import { dirname, join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+import { git } from "../../../../orbit-collab-core/e2e/env.mjs";
+import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor, readSharedNotes, scanSharedVault } from "./app.ts";
 import { buildDayOfWorkSteps, dayReadPaths, DEFAULT_ORDER_SEED, diffVaultFiles, makeDayActions } from "./day-of-work.ts";
 import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
@@ -132,6 +133,23 @@ function commentVerdict(change: (run: CommentRun) => unknown[] | void) {
   return judge(run.plan, reports, run.pair);
 }
 
+test("comment-reply: shared notes use the final answer and preserve blank lines and properties", () => {
+  const { plan, here, mini, pair } = goodCommentRun();
+  here.adapter = mini.adapter = "orbit";
+  const note = "---\nstatus: ready\n---\n\n" + BASE_NOTE;
+  for (const report of [here, mini]) report.looks.answer!.note = note;
+  const lines = note.slice(0, -1).split("\n").map(line => ({ line, author: "maint" }));
+  mini.shared = { revision: "c".repeat(40), blame: { [TARGET_NOTE]: lines } };
+  const check = () => judge(plan, [here, mini], pair);
+  const good = check();
+  assert.equal(good.word, "passed", good.reason);
+  lines[1]!.line = "status: changed";
+  assert.match(check().reason, /git blame.*different.*line 2/);
+  lines[1]!.line = "status: ready";
+  lines.splice(3, 1);
+  assert.match(check().reason, /git blame.*different.*line 4/);
+});
+
 test("comment-reply: clean two-Mac run passes", () => {
   const verdict = commentVerdict(() => {});
   assert.equal(verdict.word, "passed");
@@ -256,6 +274,37 @@ test("paragraphs: both edits merged with right authors and identical text passes
   assert.equal(judge(run.plan, [run.here, run.mini], run.pair).word, "passed");
 });
 
+function useSharedNote(here: Report, mini: Report) {
+  here.adapter = mini.adapter = "orbit";
+  const { note, blame } = mini.looks.after!;
+  const lines = note.slice(0, -1).split("\n").map(line => ({ line, author: blame.find(entry => entry.line === line)?.author ?? "maint" }));
+  mini.shared = { revision: "d".repeat(40), blame: { [TARGET_NOTE]: lines } };
+  return lines;
+}
+
+test("Orbit paragraphs: a wrong name in the shared branch fails even when both local copies credit the writers", () => {
+  const { here, mini, plan, pair } = goodParagraphsRun();
+  const lines = useSharedNote(here, mini);
+  const check = () => judge(plan, [here, mini], pair);
+  const paragraph = lines.find(entry => entry.line === plan.words.here.note)!;
+  paragraph.author = "bob";
+  const wrong = check();
+  assert.equal(wrong.word, "failed", wrong.reason);
+  assert.match(wrong.reason, /bob instead of maint/);
+  paragraph.author = "maint";
+  for (const report of [here, mini]) {
+    const after = report.looks.after!;
+    after.blame = [];
+    after.places = [{ place: `note:${TARGET_NOTE}`, words: after.note, author: "", uiShown: true }];
+  }
+  const correct = check();
+  assert.equal(correct.word, "passed", correct.reason);
+  lines.pop();
+  assert.equal(check().word, "failed");
+  delete mini.shared;
+  assert.equal(check().word, "failed");
+});
+
 const failedParagraphs: Record<string, [RegExp, (run: ReturnType<typeof goodParagraphsRun>) => void]> = {
   "here's paragraph lost on mini": [/lost|missing maint's paragraph/, run => {
     run.mini.looks.after = makeLook({
@@ -295,7 +344,7 @@ for (const [name, [reason, change]] of Object.entries(failedParagraphs)) {
 
 test("paragraphs: live team rights checks pass for a refused promotion and a removed maintainer, and fail when broken", () => {
   const run = goodParagraphsRun();
-  run.here.adapter = run.mini.adapter = "orbit";
+  useSharedNote(run.here, run.mini);
   run.here.checks = {
     ...run.here.checks,
     rights: { adminMaintains: true, adminMaintainers: ["maint"], appointed: true, removedMaintainer: true, adminMaintainersAfter: ["maint"] },
@@ -883,11 +932,11 @@ test("quality-45: refused and empty expected threads are named as explicit evide
   assert.match(empty.reason, /thread thread:mini did not show 在线批注/);
 });
 
-function orbitAdapter() {
+function orbitAdapter(vault = "/nonexistent/vault", home = "/nonexistent/home") {
   return createAdapter("orbit", {
     login: "maint",
-    home: "/nonexistent/home",
-    vault: "/nonexistent/vault",
+    home,
+    vault,
     userdata: "/nonexistent/userdata",
     logFile: "/nonexistent/log",
     log: () => {},
@@ -927,22 +976,50 @@ test("orbit adapter pauses and resumes through real sync.pause and sync.resume o
   assert.deepEqual(calls, ["sync.pause", "sync.status"]);
   await adapter.resumeSync();
   assert.deepEqual(calls, ["sync.pause", "sync.status", "sync.resume", "sync.status"]);
-  assert.equal(await adapter.revision(), "");
-  const gaps = adapter.unproven();
-  assert.ok(!gaps.some(g => g.capability === "pause"));
-  assert.ok(gaps.some(g => g.capability === "revision" && g.reason === ORBIT_CARRIER_GAPS.revision));
+  assert.deepEqual(adapter.unproven(), []);
+});
+
+async function sharedRepository(t: TestContext, note: string) {
+  const root = await mkdtemp(join(tmpdir(), "orbit-shared-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const remote = join(root, "shared.git");
+  const writer = join(root, "writer");
+
+  await git(root, ["init", "--bare", "-b", "collab", remote], root);
+  await git(root, ["init", "-b", "collab", writer], root);
+  await mkdir(dirname(join(writer, note)), { recursive: true });
+  const publish = async (author: string, text: string) => {
+    await writeFile(join(writer, note), text);
+    await git(writer, ["add", note], root);
+    await git(writer, ["-c", `user.name=${author}`, "-c", `user.email=${author}@example.invalid`, "commit", "-m", author], root);
+    await git(writer, ["push", remote, "collab"], root);
+  };
+  return { root, remote, writer, publish };
+}
+
+test("Orbit reads collab revision and line authors from the bare repository despite a stale local HEAD", async t => {
+  const note = "周会 纪要.md";
+  const { root, remote, writer, publish } = await sharedRepository(t, note);
+  const vault = join(root, "vault");
+  await publish("maint", "第一段\n");
+  await git(root, ["clone", remote, vault], root);
+  await publish("bob", "第一段\n第二段\n");
+  const revision = await orbitAdapter(vault, root).revision();
+  assert.notEqual(revision, (await git(vault, ["rev-parse", "HEAD"], root)).trim());
+  assert.equal(revision, (await git(writer, ["rev-parse", "HEAD"], root)).trim());
+  const shared = await readSharedNotes(remote, root, [note]);
+  if ("error" in shared) assert.fail(shared.error);
+  assert.equal(shared.revision, revision);
+  assert.deepEqual(shared.blame[note], [{ line: "第一段", author: "maint" }, { line: "第二段", author: "bob" }]);
 });
 
 test("orbit carrier gaps answer unproven with reason, never passed, while still catching real failures (quality-30)", () => {
   const gaps: UnprovenGap[] = [
     { capability: "pause", step: "pause", reason: "pause barrier unproven in this fixture (quality-30)" },
-    { capability: "revision", step: "revision", reason: ORBIT_CARRIER_GAPS.revision },
-    { capability: "note-authorship", step: "look", reason: ORBIT_CARRIER_GAPS.noteAuthorship },
   ];
 
   const p = goodParagraphsRun();
-  p.here.adapter = "orbit";
-  p.mini.adapter = "orbit";
+  useSharedNote(p.here, p.mini);
   p.here.unproven = gaps;
   p.mini.unproven = gaps;
   p.here.looks.after!.blame = [];
@@ -954,14 +1031,13 @@ test("orbit carrier gaps answer unproven with reason, never passed, while still 
   assert.equal(pChecks.get("sync-honesty")?.word, "passed");
   assert.equal(pChecks.get("words-kept")?.word, "passed");
   assert.equal(pChecks.get("isolation")?.word, "unproven");
-  assert.equal(pChecks.get("authorship")?.word, "unproven");
+  assert.equal(pChecks.get("authorship")?.word, "passed");
   assert.equal(pChecks.get("carrier-capabilities")?.word, "unproven");
 
   const o = goodOfflineRun();
-  o.here.adapter = "orbit";
-  o.mini.adapter = "orbit";
-  o.here.unproven = [gaps[1]!, gaps[2]!];
-  o.mini.unproven = [gaps[1]!, gaps[2]!];
+  useSharedNote(o.here, o.mini);
+  o.here.unproven = gaps;
+  o.mini.unproven = gaps;
   o.here.looks.after!.blame = [];
   o.mini.looks.after!.blame = [];
   const ov = judge(o.plan, [o.here, o.mini], o.pair);
@@ -976,7 +1052,7 @@ test("orbit carrier gaps answer unproven with reason, never passed, while still 
 
 test("orbit: missing final sync status is not evidence that the app failed to settle", () => {
   const run = goodParagraphsRun();
-  run.here.adapter = run.mini.adapter = "orbit";
+  useSharedNote(run.here, run.mini);
   run.mini.unproven = [{ capability: "sync-status", step: "look", reason: ORBIT_CARRIER_GAPS.syncStatus }];
   run.mini.looks.after!.sync = synced({ state: "unknown", saysSynced: false, statusText: "", statusLabel: "" });
   const verdict = judge(run.plan, [run.here, run.mini], run.pair);
@@ -986,8 +1062,8 @@ test("orbit: missing final sync status is not evidence that the app failed to se
 
 test("orbit: unreadable thread records do not prove that visible comments were lost", () => {
   const run = goodOfflineRun();
+  useSharedNote(run.here, run.mini);
   for (const report of [run.here, run.mini]) {
-    report.adapter = "orbit";
     report.unproven = [{ capability: "comments", step: "comment", reason: "comment operations unavailable" }];
     for (const look of Object.values(report.looks)) {
       look.shownComments = look.comments.map(({ author, words }) => ({ author, words }));
@@ -1066,7 +1142,7 @@ test("rendered editor rule: real Live Preview noteShown without frontmatter or h
 
 test("orbit: incoming-notes gap marks remote note arrival unproven (carrier-notes-2) but still fails on own word loss", () => {
   const q = goodQuitUnsentRun();
-  q.here.adapter = q.mini.adapter = "orbit";
+  useSharedNote(q.here, q.mini);
   q.mini.unproven = [{ capability: "incoming-notes", step: "look", reason: "incoming note changes wait for carrier-notes-2 (held why=later)" }];
   q.mini.looks.after!.note = BASE_NOTE;
   q.mini.looks.after!.noteShown = BASE_NOTE;
@@ -1081,7 +1157,7 @@ test("orbit: incoming-notes gap marks remote note arrival unproven (carrier-note
   assert.match(qLoss.reason, /missing maint's note change/);
 });
 
-test("while-asleep: passes when online peer writes while other Obsidian is closed and both converge on wake", () => {
+function whileAsleepRun() {
   const plan = makePlan("while-asleep", {
     here: {},
     mini: { note: "对方休眠期间在第二段补充了第 hhh111 项纪要。", comment: "休眠期间批注：请上线后核对第 hhh222 步。" },
@@ -1109,9 +1185,34 @@ test("while-asleep: passes when online peer writes while other Obsidian is close
     whileOtherAsleep: afterLook(),
     after: afterLook(),
   });
+  return { here, mini, plan, updated };
+}
+
+test("while-asleep: shared Git history drops an untouched paragraph but still credits the edit to bob", async t => {
+  const { here, mini, plan, updated } = whileAsleepRun();
+  here.adapter = mini.adapter = "orbit";
+  here.looks.after!.blame = [];
+  mini.looks.after!.blame = [];
+  const { root, remote, publish } = await sharedRepository(t, TARGET_NOTE);
+  await publish("maint", BASE_NOTE);
+  await publish("bob", updated);
+  const check = async () => {
+    mini.shared = await readSharedNotes(remote, root, [TARGET_NOTE]);
+    return judge(plan, [here, mini], makePair());
+  };
+  const intact = await check();
+  assert.equal(intact.word, "passed", intact.reason);
+  await publish("bob", updated.replace(ANCHOR_P1 + "\n", ""));
+  const lost = await check();
+  assert.equal(lost.word, "failed", lost.reason);
+  assert.match(lost.reason, /git blame.*different.*line 3/);
+});
+
+test("while-asleep: passes when online peer writes while other Obsidian is closed and both converge on wake", () => {
+  const { here, mini, plan } = whileAsleepRun();
   assert.equal(judge(plan, [here, mini], makePair()).word, "passed");
 
-  here.adapter = mini.adapter = "orbit";
+  useSharedNote(here, mini);
   here.unproven = [{ capability: "incoming-notes", step: "look", reason: "incoming note changes wait for carrier-notes-2 (held why=later)" }];
   here.looks.after!.note = BASE_NOTE;
   here.looks.after!.noteShown = BASE_NOTE;
@@ -1263,6 +1364,40 @@ test("day-of-work: judge verifies vault-equal, all 20 changes, lid-closed precon
   const mini = makeDayReport("mini");
   const passed = judge(plan, [here, mini], makePair());
   assert.equal(passed.word, "passed", passed.reason);
+
+  const orbitHere = makeDayReport("here");
+  const orbitMini = makeDayReport("mini");
+  orbitHere.adapter = orbitMini.adapter = "orbit";
+  const blame: Record<string, BlameLine[]> = {};
+  for (const action of actions) {
+    if (action.kind === "edit-note" || action.kind === "new-note") {
+      if (action.kind === "new-note") blame[action.path!] = [{ line: "# new", author: plan.people[action.side] }];
+      (blame[action.path!] ??= []).push({ line: action.words!, author: plan.people[action.side] });
+    }
+  }
+  orbitMini.shared = { revision: "d".repeat(40), blame };
+  const evaluate = () => judge(plan, [orbitHere, orbitMini], makePair());
+  assert.equal(evaluate().word, "passed");
+  const sharedNote = Object.values(blame).find(lines => lines.length === 2 && lines[0]!.author !== lines[1]!.author)!;
+  sharedNote.reverse();
+  const reordered = evaluate();
+  assert.equal(reordered.word, "failed", reordered.reason);
+  assert.match(reordered.reason, /git blame.*different.*line 1/);
+  sharedNote.reverse();
+  const created = actions.find(action => action.kind === "new-note")!.path!;
+  const original = notes[created]!;
+  for (const report of [orbitHere, orbitMini]) {
+    const finalFiles = report.looks.after!.notes!;
+    finalFiles[created] = original.replace("# new", "# changed");
+    const changed = evaluate();
+    assert.equal(changed.word, "failed", changed.reason);
+    assert.ok(changed.reason.includes(created) && changed.reason.includes(report.side), changed.reason);
+    finalFiles[created] = original;
+  }
+  sharedNote[1]!.author = sharedNote[0]!.author;
+  const wrong = evaluate();
+  assert.equal(wrong.word, "failed", wrong.reason);
+  assert.match(wrong.reason, /instead of/);
 
   const missingLid = makeDayReport("mini");
   delete missingLid.checks;
