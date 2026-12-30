@@ -2191,7 +2191,8 @@
           ],
           "says": "Nothing is sent or paid twice."
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "chat",
@@ -2272,7 +2273,8 @@
           ],
           "says": "How to find and restore private chats and protect their history."
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "agent-notes",
@@ -2333,7 +2335,8 @@
           ],
           "says": "The next round, and what an approval still says about a changed note."
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "messages",
@@ -2409,7 +2412,8 @@
             "message.block"
           ]
         }
-      ]
+      ],
+      "walked": "f1823eb243"
     },
     {
       "id": "models",
@@ -2504,7 +2508,8 @@
           ],
           "says": "How one sees that no key remains."
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "agents",
@@ -2605,7 +2610,8 @@
           ],
           "says": "When it pays, and what it costs."
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "memory",
@@ -2667,7 +2673,8 @@
             "memory.dimensions"
           ]
         }
-      ]
+      ],
+      "walked": "f2ca59d361"
     },
     {
       "id": "find",

@@ -6,7 +6,7 @@ Run **Open the inbox** and select a note under **To review**. Read the current v
 
 ## Find what waits for your review
 
-Open **Inbox** from the ribbon or command palette, including on your phone. A private note opens in a review dialog. After you open this version on this device, the row also offers **Approve** or **Approve again**. On a computer, run **Show notes to review in the panes** to browse the list by keyboard. Run it again to restore the file list.
+Open **Inbox** from the ribbon or command palette, including on your phone. A private note opens in a review dialog. After you open this version on this device, the row also offers **Approve** or **Approve again**. On a computer, run **Show notes to review in the panes** to browse the list by keyboard. If you see the list in a pane, run the command again to restore the file list. If it opens in a dialog, close the dialog when you finish.
 
 An agent can list pending reviews or submit notes with a summary covering up to 20 related notes, tasks and decisions. It reports why it skipped a note. If you see **Your agent wants to show you this note for review**, choose **Open note**. This invitation and **Copy link** in the note or dialog work only for shared notes, not private or internal paths.
 
@@ -29,4 +29,4 @@ The review line offers **Undo** until a later change prevents it. If you see **A
 
 Use **What changed** to compare **The version you reviewed** or **The approved version** with **The version now**, even without Git. Orbit names the properties if only those changed. If a note is too long to compare or its text hasn’t synced yet, the dialog says so; the decision itself is kept.
 
-To start a new round after approval, choose **Reopen** under **More** or run **Reopen review**. To stop a pending review, choose **Withdraw review** under **More**. Earlier rounds and answers stay in the history.
+To start a new round after approval, choose **Reopen** under **More** or run **Reopen review**. To stop a pending review, choose **Withdraw review** under **More**. You can give a reason. Choose **Withdraw review** again to confirm. Earlier rounds and answers stay in the history.
