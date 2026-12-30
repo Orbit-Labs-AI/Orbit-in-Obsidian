@@ -13,7 +13,7 @@ const unreadWords = (count: number) => count === 1
 
 export function daily(context: Context, dates: Dates) {
   let today: Day | undefined, stop: Stop | undefined, notice: ReturnType<typeof toast> | undefined;
-  let person: Stay | undefined, session: AbortSignal | undefined;
+  let person: Stay | undefined, attached = false;
   let unread: readonly Reminding[] = [], visible: readonly Reminding[] = [];
   const told = new Set<string>();
   const watches = new Set<() => void>();
@@ -31,14 +31,15 @@ export function daily(context: Context, dates: Dates) {
 
   function attach(now: AbortSignal) {
     if (context.signal.aborted || now.aborted) return;
-    session = now;
-    person = undefined;
-    now.addEventListener("abort", () => {
-      if (session !== now) return;
-      session = undefined;
+    const stay = ui!.stay(AbortSignal.any([context.signal, now]));
+    person = stay;
+    stay.leaving(() => {
+      if (person !== stay) return;
       person = undefined;
+      attached = false;
       withdraw();
-    }, { once: true });
+    });
+    attached = true;
     show();
   }
 
@@ -54,11 +55,11 @@ export function daily(context: Context, dates: Dates) {
         if (out.first) context.emit(reminded, { day, counts: totals(rows), ...(rows.length === 1 && { only: rows[0]!.item }) });
       }, context.own);
     }
-    if (!ui || !session) return;
+    if (!ui || !attached) return;
     if (notice?.open) {
       if (visible.length === unread.length && unread.every((row, i) => row.reminder === visible[i]!.reminder && (unread.length > 1 || row.title === visible[i]!.title))) return;
     } else if (unread.every(row => told.has(row.reminder))) return;
-    const rows = unread, me = person ??= ui.stay(AbortSignal.any([context.signal, session]));
+    const rows = unread, me = person ??= ui.stay(context.signal);
     visible = rows;
     for (const row of rows) told.add(row.reminder);
     const read = async (event: Event) => {
@@ -95,7 +96,7 @@ export function daily(context: Context, dates: Dates) {
 
   if (ui) {
     if (ui.whenAttached) context.defer(ui.whenAttached(attach));
-    else attach(context.signal);
+    else attached = true;
   }
   context.defer(context.settings([remind], show));
   context.defer(() => { stop?.(); withdraw(); });
