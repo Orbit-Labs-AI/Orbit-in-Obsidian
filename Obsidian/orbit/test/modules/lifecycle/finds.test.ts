@@ -268,7 +268,7 @@ test("loose items appear when a note disappears outside Orbit, kept items are no
   const settleEntry1 = inbox1.entries.find(e => e.kind === "settle");
   assert.ok(settleEntry1);
   assert.equal(settleEntry1.read, false);
-  assert.equal((await world.finish(me.call(countWaiting, {}))).out.count, 1);
+  assert.equal((await world.finish(me.call(countWaiting, {}))).out.count, 2, "the loose items as one entry, and the loose task that is due");
 
   await world.finish(me.call(updateEntries, { entries: [{ entry: settleEntry1.entry, round: settleEntry1.round }], set: { away: true } }));
   assert.equal((await world.finish(me.call(listWaiting, {}))).out.entries.filter(e => e.kind === "settle").length, 0);

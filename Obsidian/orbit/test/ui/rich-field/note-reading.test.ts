@@ -28,27 +28,29 @@ before(async () => {
 });
 after(() => chrome?.close());
 
-test("a composer has only a baseline, with accent on focus and a filled Send only when enabled", async () => {
+test("the frame of a composer takes the colour of the focus, its field has no line of its own, and Send is filled only when enabled", async () => {
   const shown = await page.run(() => {
-    const composer = document.createElement("div"), field = document.createElement("div"), input = document.createElement("textarea"), send = document.createElement("button");
+    const composer = document.createElement("div"), frame = document.createElement("div"), field = document.createElement("div"), input = document.createElement("textarea"), send = document.createElement("button");
     composer.className = "orbit-composer";
-    composer.style.cssText = "--orbit-here: navy; --orbit-edge: gray; --orbit-soft: slategray";
+    composer.style.cssText = "--orbit-here: navy; --orbit-edge: gray; --orbit-soft: slategray; --background-modifier-border-focus: navy";
+    frame.className = "orbit-composer-frame";
     field.className = "orbit-field";
     send.className = "mod-cta";
     send.disabled = true;
     field.append(input);
-    composer.append(field, send);
+    frame.append(field);
+    composer.append(frame, send);
     document.body.append(composer);
-    const rest = getComputedStyle(field), sendStyle = getComputedStyle(send);
-    const idle = [rest.backgroundColor, rest.backgroundImage, rest.borderTopWidth, rest.borderBottomWidth, rest.borderBottomColor, sendStyle.backgroundColor];
+    const rest = getComputedStyle(field), line = getComputedStyle(frame), sendStyle = getComputedStyle(send);
+    const idle = [rest.backgroundColor, rest.backgroundImage, rest.borderTopWidth, rest.borderBottomWidth, line.borderBottomWidth, line.borderBottomColor, sendStyle.backgroundColor];
     input.focus();
     send.disabled = false;
-    const active = [rest.borderBottomWidth, rest.borderBottomColor, sendStyle.backgroundColor];
+    const active = [rest.borderBottomWidth, line.borderBottomColor, sendStyle.backgroundColor];
     composer.remove();
     return { idle, active };
   });
   const clear = "rgba(0, 0, 0, 0)", accent = "rgb(0, 0, 128)";
-  assert.deepEqual(shown, { idle: [clear, "none", "0px", "1px", "rgb(128, 128, 128)", clear], active: ["1px", accent, accent] });
+  assert.deepEqual(shown, { idle: [clear, "none", "0px", "0px", "1px", "rgb(128, 128, 128)", clear], active: ["0px", accent, accent] });
 });
 
 test("a long note where nothing is marked is asked one thing at each change, and one with marks only for the blocks on the page", { tags: ["editor.live-field"] }, async () => {
