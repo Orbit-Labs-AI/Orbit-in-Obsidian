@@ -197,8 +197,8 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
       } else {
         const pending = ours.setViewState({ ...original, type: instead.type, active: false });
         view?.restoreAs?.(instead.type);
-        await pending;
-        if (view && ours.view === view) view.restoreAs?.(null);
+        try { await pending; }
+        finally { if (view && ours.view === view) view.restoreAs?.(null); }
       }
       original = undefined;
     }

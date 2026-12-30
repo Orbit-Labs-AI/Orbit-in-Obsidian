@@ -1,5 +1,6 @@
 import { createElement, createRef, type RefObject } from "preact";
 import { component, type State } from "../../component.ts";
+import type { GuideHelp } from "../../guide-help.ts";
 import { hint } from "../../hint.ts";
 import { roomOf, watchRoom } from "../../layers.ts";
 import type { End, Win } from "../../life.ts";
@@ -11,9 +12,11 @@ import { Button } from "../button/button.ts";
 import { FilterChip } from "../filter-chip/filter-chip.ts";
 import type { Line } from "../menu/lines.ts";
 import { menu, type Lines } from "../menu/menu.ts";
-import { PlainField } from "../plain-field/plain-field.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { findKeys, findParts, findSeek } from "./find.ts";
+import { GUIDE_WORD, guideSign } from "./guide.ts";
 
 type Selection = { readonly label: Words; readonly value: State<string> };
 export type Find = Selection & { readonly stays?: boolean };
@@ -226,14 +229,7 @@ export const Page = component({
     from = null;
     if (back?.getClientRects().length || finding) back?.focus(); else (top.current!.ownerDocument.activeElement as HTMLElement | null)?.blur();
   };
-  const byKey = (event: KeyboardEvent) => {
-    const { find } = ui.props.peek();
-    if (event.key !== "Escape" || event.isComposing || !find) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (find.value.peek()) find.value.value = "";
-    else if (!find.stays) close();
-  };
+  const byKey = (event: KeyboardEvent) => findKeys(ui.props.peek().find, close, event);
   const left = (event: FocusEvent) => {
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
@@ -259,7 +255,7 @@ export const Page = component({
     ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; measuredSize = ""; fold(); });
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
-  let seen: readonly Line[] = [];
+  let seen: readonly Line[] = [], guideHere: ReturnType<GuideHelp["find"]> = null;
   const offered = menu(() => {
     /** Where something waits stands among the tools, and beside other choices the page that is open needs no line to itself. */
     const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
@@ -283,6 +279,8 @@ export const Page = component({
     const { find } = ui.props.value;
     if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
+    const guide = ui.host.guide, link = guideHere;
+    if (guide && link && step() >= FOLDS.tools && !root.current?.querySelector(".orbit-empty-state[data-guide-word]")) lines.push({ id: "page.guide", label: GUIDE_WORD, icon: "circle-help", section: "change", order: 40, onPress: from => guide.open({ page: link.page, section: link.section }, from.event) });
     return [...lines, ...acted, ...(typeof more === "function" ? more() : more)];
   });
   const others = Object.assign((from: From) => {
@@ -300,12 +298,15 @@ export const Page = component({
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),
-          find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left },
-            createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: true })),
-            createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
-          find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
+          find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left }, findParts(find, close)),
+          find && createElement("div", ui.at("seek"), findSeek(find.label, seek)),
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
             createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
+          createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
+            const guide = ui.host.guide, link = guide && surface?.kind === "view" ? guide.find(surface.features) : null;
+            guideHere = link;
+            return link ? createElement("div", { ...ui.at("guide") }, guideSign(guide, link)) : null;
+          }),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
             createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
           act && createElement(Button, act))),

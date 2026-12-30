@@ -23,7 +23,7 @@ The kernel is the small part every module stands on. It owns the life of modules
 
 ## Where Orbit keeps its files
 
-Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault.
+Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault. On this device the file list hides `Orbit-Ob/` until you turn on **Show Orbit's folder of records**.
 
 | What | Where |
 | --- | --- |
@@ -276,7 +276,13 @@ Parameters and refusal codes are in the [store reference](../reference/store.md)
 
 Archive and delete is the module of the file menu. **Archive** takes a finished note out of the way while keeping it readable, and **Delete with its tasks…** removes it; **Restore** brings either one back. Every one of them begins with a preview of what goes with the file and where it will go.
 
-<!-- PLATE: vault-care -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: vault-care -->
+<p align="center">
+  <img src="../assets/readme/plate-vault-care-en.png" alt="Four windows. Top left: the trash with six deleted tasks, their state and a date. Top right: the dialog “Switch Orbit plugins”, which says that Orbit is running and the old plugins are off but kept, with the details of four legacy plugins unfolded. Bottom left: the maintenance page; version and store are fine, and below them stand Tidy for the properties of notes and Clear for the GitHub copies on this device. Bottom right: the log of today; each line says what was done, by AlphainO or by the person, and when." width="100%"><br>
+  <em>What you delete waits in the trash and can be restored, old plugins stay as they are, and maintenance and the log say how Orbit is doing.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 The preview shows the **Selection**, the destination under **Move to** or the **Deletion method**, and the tasks and attachments that travel in **What goes with it**. Clearing a box keeps that item where it is, and links from other notes stay as written. If the file, its records, the available copies or Obsidian's trash setting change after the preview, the action stops and the preview is marked outdated. A file changed after confirmation is not moved.
 

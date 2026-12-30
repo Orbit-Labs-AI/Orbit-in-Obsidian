@@ -64,8 +64,8 @@ const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standa
 const damagedSays = { en: "A private file on this device is damaged and cannot be read.", zh: "这台设备上的一个私密文件已损坏，无法读取。" };
 function gitPrivateRefusal(proof: string): Words {
   if (proof === "missing") return {
-    en: `${privateFolder} and ${legacyPrivateFolder} are not excluded from team Git yet. Nothing private was written. A maintainer can open Git backups, press “Check Git setup”, then “Update Orbit .gitignore rules”; after the next sync the whole team can save private content.`,
-    zh: `团队 Git 尚未排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。维护者可打开“Git 备份”页，点“核对 Git 设置”，再点“更新 .gitignore 中的 Orbit 规则”；下次同步后，整个团队即可保存私密内容。`,
+    en: `Git on this computer does not exclude ${privateFolder} and ${legacyPrivateFolder}, and Orbit could not add the rules. Nothing private was written. Check whether .git/info/exclude can be changed and whether a .gitignore rule brings these folders back.`,
+    zh: `这台电脑上的 Git 尚未排除 ${privateFolder} 和 ${legacyPrivateFolder}，Orbit 也未能自动添加规则。未写入私密内容。请检查 .git/info/exclude 是否可以修改，以及 .gitignore 中是否有规则重新包含了这些文件夹。`,
   };
   if (proof === "tracked") return {
     en: `Private files in ${privateFolder} or ${legacyPrivateFolder} are already in team Git. Nothing private was written. A maintainer has to remove them from Git first.`,
@@ -107,12 +107,13 @@ export class PrivateFolder {
     const { privacy, disk, local } = this.#host;
     if (this.owner === undefined) return disk;
     const sync = () => privacy?.sharedSync || this.#host.carrier?.kind === "obsidian-sync";
-    if (!sync() && (this.#host.carrier?.kind === "git" || privacy?.git)) {
-      if (!privacy?.git) throw new Refusal("private", {
+    if (!sync() && (this.#host.carrier?.kind === "git" || privacy?.git || privacy?.ensureGit)) {
+      const verify = privacy?.ensureGit ?? privacy?.git;
+      if (!verify) throw new Refusal("private", {
         en: `Private work is not available in this Git team yet. Orbit cannot verify that ${privateFolder} and ${legacyPrivateFolder} are excluded.`,
         zh: `这个 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder} 和 ${legacyPrivateFolder}。`,
       });
-      const proof = await Promise.resolve().then(privacy.git).catch(() => "unknown");
+      const proof = await Promise.resolve().then(verify).catch(() => "unknown");
       if (!sync()) {
         if (proof === "excluded") return disk;
         throw new Refusal("private", gitPrivateRefusal(proof));

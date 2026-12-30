@@ -8,7 +8,7 @@ A new team can't be founded inside Orbit yet. Orbit opens a vault as a team spac
 
 ## Start team setup
 
-On a computer, open **Team** settings, choose **Advanced**, then **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
+On a computer, open **Team** settings, choose **Advanced settings**, then **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
 
 If a list already exists or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
 
@@ -16,7 +16,7 @@ If a list already exists or Orbit cannot verify the vault or its Git history, as
 
 Team spaces require Git. Obsidian Sync is for personal vaults only. If Obsidian Sync is still connected to that vault, disconnect it in Obsidian's settings first or Git sync stays blocked. Use a computer for a team space: phones and tablets cannot run Git.
 
-On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Git sync**. Orbit keeps its records in `Orbit-Ob/` (with local private paths under `Orbit-Ob/private/`). Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).
+On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Git sync**. Orbit keeps its records in `Orbit-Ob/`. Private chats, memories and other private records lie in `Orbit-Ob/private/`, which Orbit excludes from Git on each computer by itself. Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).
 
 ## Make the space
 
@@ -32,7 +32,7 @@ Members can be listed before they join: on the Members page press **Add a name**
 
 Every device has a comparison code taken from the records it signed. Open **Identity and devices**, look under **My devices**, and compare the code with what the other device shows. When Orbit asks whether a waiting device belongs to you, press **It’s mine**; for another person’s device, check the codes and press **Confirm as their device** (or **Not mine**). A device can ask agents on another device only after both sides confirm each other.
 
-Under **Agents here**, press **Allow requests** to let confirmed devices ask an agent on this device, and **Stop answering** to pause it. To remove a lost device, open **More actions** on its row and choose **Remove**. A removal stops requests at once here and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
+Under **Agents here**, press **Allow requests** to let confirmed devices ask an agent on this device, and **Stop answering** to pause it. To remove a lost device, open **More** on its row and choose **Remove**. A removal stops requests at once here and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
 
 ## Make groups
 

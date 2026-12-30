@@ -22,7 +22,13 @@
 
 Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它在笔记旁边补上协作需要的东西：针对原文的评论、任务和看板、审阅和决策，还有一个能读懂上下文的 Agent。人和 Agent 在同一篇笔记里工作，用的是同一套操作；Agent 改了什么都有记录，可以撤销，最后的通过和投票只能由人来做。笔记始终是普通的 Markdown 文件，没有 Orbit 也能读。
 
-<!-- PLATE: overview -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: overview -->
+<p align="center">
+  <img src="docs/assets/readme/plate-overview-zh.png" alt="Orbit 的三个窗口。左侧是 Obsidian 里的笔记“秋季报告 2026”，其中一句带标记；侧边栏里 AlphainO 回答说，贻贝减少最可能是十月 26–27 日的大风造成的，并链接所依据的两篇现场记录，写明哪些还不能下结论。右侧上方是报告的任务和日期，下方是这句话的评论，一问一答。" width="100%"><br>
+  <em>笔记、任务、评论和 AlphainO 都在同一个 Obsidian 仓库里，围绕同一段文字工作。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 > [!NOTE]
 > 目前是开发版 0.1.0-dev.24。请在新建的测试仓库里试用，先不要用在存有真实笔记的仓库上。还没有完成的部分列在[发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)里。
@@ -33,7 +39,13 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 
 选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自上次通过以来改了什么，通过之后又有修改，标题下面也会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
 
-<!-- PLATE: discuss -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: discuss -->
+<p align="center">
+  <img src="docs/assets/readme/plate-discuss-zh.png" alt="左侧是一篇笔记，顶部写着“沈以宁请你审阅”，旁边是“通过”按钮；正文有两处标记，页边是沈以宁和周沐的评论。右侧是一次投票：要不要设永久样方，三个选项各有利弊，已有两票。" width="100%"><br>
+  <em>评论停在所指的段落旁，审阅请求显示在笔记上方，投票附有各选项的利弊。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 操作步骤见[给笔记写评论](docs/guide/comment.zh-CN.md)、[请人审阅笔记](docs/guide/review.zh-CN.md)和[做决定](docs/guide/decide.zh-CN.md)，工作原理见 [Wiki 第 5 章](docs/wiki/05-collaboration-comments-messages.zh-CN.md)。
 
@@ -41,7 +53,13 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 
 笔记里的一行、一个复选框或者一段原文都能变成任务；任务完成后，笔记里那一行也随之勾上。看板用今天、列表、表格和分列显示同一批任务，决策和审阅也在其中。依赖图从目标往回画，说明现在能做什么、什么在等别的事、哪一串任务决定完成的时间。日历、项目、GitHub 和统计读的是同一份记录，不用另外登记。
 
-<!-- PLATE: tasks -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: tasks -->
+<p align="center">
+  <img src="docs/assets/readme/plate-tasks-zh.png" alt="上方是分列显示的看板，从待规划到待验收，每张卡片写着负责人和截止日期。左下是任务“重数 B2 的 7 个样方”的信息、说明和三个子任务，其中两个已完成。右下是“交秋季报告”的依赖图：三项现在可做，一项等重数完成，最后是目标。" width="100%"><br>
+  <em>看板说明谁在做什么，任务说明怎样做，依赖图说明目标还在等什么。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 操作步骤见[管理任务](docs/guide/tasks.zh-CN.md)和[安排看板的显示方式](docs/guide/board.zh-CN.md)，工作原理见 [Wiki 第 3 章](docs/wiki/03-tasks-board-workflow.zh-CN.md)。
 
@@ -49,7 +67,13 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 
 AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以在正文、评论和任务里用 @ 叫它。它先在这台设备上查找有关的笔记、任务和记忆，再请你选的模型回答。内容第一次发往某个服务之前，Orbit 会写明发什么、发给谁、用哪个账号、参考费用是多少，你同意以后才发送。回答附上出处，点一下就回到原文；它修改笔记以后，撤销一次就恢复原样。
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="docs/assets/readme/plate-assistant-zh.png" alt="单人使用时的四个 AlphainO 窗口。左上：内容发给谁，写明模型、价格、地址和每月费用上限，带有“同意发送”按钮。右上：搜索“坏天气”，按意思找到没有写这几个字的笔记。左下：回答 B2 的贻贝为什么少了这么多，指出最可能是十月 26–27 日的大风，链接两篇现场记录，并说明哪些还不能下结论。右下：记忆，列出关于调查、设备和方法的简短事实。" width="100%"><br>
+  <em>AlphainO 根据你的笔记回答并注明出处；发送之前，你能看到内容发给谁、最多花多少钱。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
@@ -70,7 +94,13 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 在表格旁边放一个统计图，它会跟着表格里的数字变化；独占一行的网址变成链接卡片；文献引用写成普通的脚注。离开 Orbit，这些内容仍是看得懂的文字。定稿以后可以导出为 PDF、Word 或 Markdown：导出前先看到版面，评论和私密内容不会跟着出去，指向仓库内部的链接怎样处理由你选择。
 
-<!-- PLATE: writing -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: writing -->
+<p align="center">
+  <img src="docs/assets/readme/plate-writing-zh.png" alt="同一篇笔记分成两栏。左栏是 Markdown 原文，有脚注、两个 orbit 代码块、一个链接和一张表格。右栏是阅读视图：268 和 180 两个数字，八月到十一月的折线图里 B2 下降、C3 持平，下面是一张链接卡片。" width="100%"><br>
+  <em>数字、统计图和链接卡片都来自几行 Markdown，没有 Orbit 也能读懂这篇笔记。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 操作步骤见[写作和调整内容](docs/guide/write.zh-CN.md)和[导出 PDF、Word 或 Markdown](docs/guide/export.zh-CN.md)，工作原理见 [Wiki 第 4 章](docs/wiki/04-writing-rich-content-export.zh-CN.md)。
 
@@ -78,7 +108,13 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 一个人用的时候，界面里只有你和你的 Agent，没有成员名单，也没有分配和投票。加入团队空间以后，同一个插件会显示成员、权限和共同的审阅，笔记的格式不变。已有团队的仓库，Orbit 会自动认出来；目前还不能在 Orbit 里新建团队。电脑、平板和手机装的是同一个插件。第一次打开看板、搜索或者别的功能时，会有一张小卡片指着按钮说明用法，随时可以跳过，以后在指南里还能重看。用不到的模块可以停用，设置用平常的话就能搜到。
 
-<!-- PLATE: everywhere -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: everywhere -->
+<p align="center">
+  <img src="docs/assets/readme/plate-everywhere-zh.png" alt="三个窗口。左上是设置搜索，输入“链接卡片不出来”后，说明这台设备不联网加载链接卡片，并提供“允许联网”按钮。左下是“今天”页面，引导卡片“新建任务”是第 1 步，共 2 步，指着同名按钮。右边是手机上的同一批任务。" width="100%"><br>
+  <em>用平常的话就能找到设置；第一次打开一个地方时，小卡片会说明用法；手机上用的是同一个 Orbit。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 操作步骤见[开始使用 Orbit](docs/guide/start.zh-CN.md)和[设置](docs/guide/settings.zh-CN.md)，团队空间见[和团队一起使用](docs/team.zh-CN.md)。
 

@@ -1,10 +1,12 @@
+// Messages in the real Obsidian: node test/modules/message/message.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
-const language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const { part: language, shots } = appCheckArgs(appParts);
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 
 const words = {
@@ -26,7 +28,7 @@ const words = {
   decisionTitle: say("封面纸张选择", "Cover paper choice"),
   sentGroup: say("我写的", "Written by me"),
   awayGroup: say("已收起", "Put away"),
-  allActions: say("全部操作", "All actions"),
+  allActions: say("更多", "More"),
   withdraw: say("撤回", "Withdraw"),
   withdrawn: say("已撤回", "Withdrawn"),
   undo: say("撤销", "Undo"),

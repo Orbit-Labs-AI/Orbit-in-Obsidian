@@ -1,11 +1,13 @@
+// Split explorer in the real Obsidian: node test/modules/split/obsidian.app.check.ts [ground|menus|looks|native|solo|solo-private|takeover|file-moves|team|scale|manager|hidden|mobile|legacy|strip|bar|expand|finger] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, openOrbitMenu, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"].includes(scenario), scenario);
+export const appParts = ["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts);
 const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
 const seedFiles: Record<string, string> = {
   ...scenario === "file-moves" && {
@@ -33,6 +35,12 @@ if (scenario === "scale" || scenario === "expand") {
   }));
 }
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
+const closeMenus = async () => {
+  for (let turn = 0; turn < 4 && await hand.run(() => Boolean(document.querySelector(".menu"))); turn++) {
+    await hand.key("Escape", "Escape", 27);
+    await new Promise(done => setTimeout(done, 100));
+  }
+};
 const ready = async () => {
   await hand.until("Orbit kernel", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
   console.log("Obsidian", await hand.run(() => (window as any).require("electron").ipcRenderer.sendSync("version")));
@@ -441,6 +449,15 @@ if (scenario === "solo-private") {
     }
   });
 } else if (scenario === "hidden") {
+  step("the record folder stays out until its switch is turned on, then shows and hides at once", async () => {
+    await sidebar();
+    await hand.until("record folder exists", () => !!(window as any).app.vault.getAbstractFileByPath("Orbit-Ob"));
+    assert.equal(await hand.run(() => !!document.querySelector('[data-orbit-pane] [data-path="Orbit-Ob"]')), false);
+    await setting({ "split.show-records": true });
+    await hand.until("record folder shown", () => document.querySelector('[data-orbit-pane="agent"] [data-path="Orbit-Ob"]'));
+    await setting({ "split.show-records": false });
+    await hand.until("record folder hidden again", () => !document.querySelector('[data-orbit-pane] [data-path="Orbit-Ob"]'));
+  });
   step("opt-in dot folders are native, protected folders stay out, and switching off forgets only the listing", async () => {
     await sidebar();
     const has = (path: string) => hand.run(path => !!(window as any).app.vault.getAbstractFileByPath(path), path);
@@ -664,12 +681,13 @@ if (scenario === "solo-private") {
     await expect('[data-orbit-pane="agent"] .nav-file-title[data-path="Drafts/legacy-agent.md"]');
     await hand.picture("expanded");
     await hand.press("Agent note", "legacy-agent", "right");
+    await openOrbitMenu(hand);
     await hand.until("native rename and Orbit switch appear side by side", () => {
-      const labels = [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].map(e => e.innerText);
+      const labels = [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].filter(one => one.getClientRects().length).map(e => e.innerText);
       return labels.some(t => /Rename/.test(t)) && labels.some(t => /Switch.*Human/.test(t));
     });
     await hand.picture("agent-menu");
-    await hand.key("Escape", "Escape", 27);
+    await closeMenus();
   });
   step("the open native lists follow an outside creation, rename, move and deletion", async () => {
     const expect = async (path: string, exists: boolean) => hand.until(path + " " + exists, (path, exists) =>
@@ -707,9 +725,10 @@ if (scenario === "solo-private") {
     }
     await hand.click(rows[1]!.x, rows[1]!.y, "right");
     await hand.until("multiple items menu", () => document.querySelector(".menu .menu-item"));
-    const labels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].map(el => el.innerText));
+    await openOrbitMenu(hand);
+    const labels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].filter(one => one.getClientRects().length).map(el => el.innerText));
     await hand.picture("multi");
-    await hand.key("Escape", "Escape", 27);
+    await closeMenus();
     assert.ok(labels.some(t => /Switch to Agent/.test(t)) && labels.some(t => /2 (files|items)|Move 2/i.test(t)), labels.join(", "));
   });
   step("the divider resizes only; unified and split return to the same sidebar", async () => {
@@ -896,12 +915,16 @@ if (scenario === "solo-private") {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       return (await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" })).out.kind === kind;
     }, kind);
-    const pickMenu = (label: string, text: string) => hand.reach(label, text => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(e => e.innerText.trim() === text), text);
+    const pickMenu = async (label: string, text: string) => {
+      await openOrbitMenu(hand);
+      await hand.reach(label, text => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(e => e.getClientRects().length && e.innerText.trim() === text), text);
+    };
     await openMenu();
     await pickMenu("mark folder", "Mark as Agent log");
     await expect("record");
     await openMenu();
-    assert.ok(!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(e => e.innerText === "Mark as Agent log")));
+    await openOrbitMenu(hand);
+    assert.ok(!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(e => e.getClientRects().length && e.innerText.trim() === "Mark as Agent log")));
     await hand.picture("clear");
     await pickMenu("clear folder mark", "Clear mark and make ordinary");
     await expect(null);
@@ -962,6 +985,9 @@ if (scenario === "solo-private") {
     assert.ok(visibleMenus.folder.some(t => t.includes("New note") || t.includes("新建笔记")), "folder menu missing New note");
     assert.ok(!visibleMenus.multi.some(t => t.includes("New note") || t.includes("新建笔记")), "files-multi must omit single-folder New note");
 
+    await setting({ "split.show-records": true });
+    await hand.until("record folder listed before hiding Agent pane", () =>
+      document.querySelector('[data-orbit-pane="agent"] [data-path="Orbit-Ob"]'));
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("split.update-pane"), { action: "hide", pane: "agent", scope: "device" });

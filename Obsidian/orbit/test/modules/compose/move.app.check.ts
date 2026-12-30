@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const old = "Plans/Delta.md", target = "Notes/Sea Level.md", other = "Review.md";
 const long = "Plans/Long.md", parts = ["Notes/One.md", "Notes/Two.md", "Notes/Three.md", "Notes/Four.md", "Notes/Five.md"];
 const before = {

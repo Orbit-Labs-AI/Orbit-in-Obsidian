@@ -4,7 +4,13 @@ English | [简体中文](03-tasks-board-workflow.zh-CN.md)
 
 Work in Orbit is a set of records that read each other. A task waits for a decision, a decision releases a task, a note is approved before its results are quoted, and the calendar and the statistics count what the others did. This chapter shows what each module of that work is for, how it is used, how it works, and what an agent may do in it. After it you can write a task down, see what holds it up, settle a question, have a note approved, and know which three steps only a person may take.
 
-<!-- PLATE: tasks -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: tasks -->
+<p align="center">
+  <img src="../assets/readme/plate-tasks-en.png" alt="Top: the board in columns, from Backlog to Awaiting acceptance, with people and due dates on each card. Bottom left: the task “Recount B2 quadrats” (7 of them) with its facts, a description and three subtasks, two of them done. Bottom right: the dependency graph of “Submit the report”: three tasks that can go on now, one that waits for the recount, and the goal." width="100%"><br>
+  <em>The board shows who does what, the task shows how, and the dependency graph shows what the goal still waits for.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -132,7 +138,13 @@ Input, results and refusals are in the [detail reference](../reference/detail.md
 
 ## The board (`board`)
 
-<!-- PLATE: board-layouts -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: board-layouts -->
+<p align="center">
+  <img src="../assets/readme/plate-board-layouts-en.png" alt="Three layouts of the same tasks. Top left: Today with what can start and what waits. Top right: the list of the autumn report with subtasks. Bottom: the table with status, assignee, due date, priority, project and what each task waits for." width="100%"><br>
+  <em>Today, list and table show the same tasks; switching the layout changes nothing in them.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 The board shows the same records in several ways. It opens on **Today**, which lists what is overdue, what to go on with, what can begin and what waits, each task once and with its place. **List**, **Table** and **Columns** are the other layouts, and with columns a second field can lie across them as **Swimlanes**.
 
@@ -182,7 +194,13 @@ Input, results and refusals are in the [graph reference](../reference/graph.md).
 
 ## Decisions (`decision`)
 
-<!-- PLATE: decide-review -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: decide-review -->
+<p align="center">
+  <img src="../assets/readme/plate-decide-review-en.png" alt="Left: the decision whether to survey B2 earlier because of the gale, with three options, the reasons for and against each, the chosen one (keep to the plan) and why. Right: the report compared with the version that was approved; removed words are red and struck through, added words green and underlined, with the button Approve again below." width="100%"><br>
+  <em>A decision keeps its reason, and a note that changed after approval shows exactly which words are new.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 A decision records a question, its options with the points for and against each, a background, the tasks that wait for it, and later the outcome with its reason. It can stand in a note as a block, where it is answered in place, and the block can be copied to other notes.
 
@@ -242,11 +260,17 @@ Approving, requesting changes and reopening are not in this table: only a person
 
 ## Calendar (`calendar`)
 
-<!-- PLATE: calendar-project -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: calendar-project -->
+<p align="center">
+  <img src="../assets/readme/plate-calendar-project-en.png" alt="Top left: November 2026 as a month with finished and open tasks on their days, the 18th marked as today. Top right: the page of the project “Autumn report” with its open tasks and dates. Bottom: the number of finished tasks for each day over six weeks." width="100%"><br>
+  <em>The calendar shows when, the project page what is left, and the statistics how much is done.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 The calendar puts every task and decision with a date on its day, in **Month**, in **Week** or, on a phone, in a list by day. Overdue items come first. A crowded day or the items without a date can be unfolded, and a task can be made on a day. Drag a task, or the day on which a decision is looked at again, to another day, use the keyboard, or choose a date from the menu. **Undo** restores the previous date, and a locked item says why it cannot move.
 
-**My reminders** opens the Inbox with the dated items first. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
+**My reminders** opens the Inbox with the dated items first. On a computer a bell stands in the status bar while a reminder is unread; it carries no number and says how many on pointing. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
 
 **Chinese holidays** marks public holidays and adjusted workdays, and one switch hides both the marks and the explanation. **Save to vault** writes what has a date as an `.ics` file for another calendar, all of it, only yours or one project; private tasks stay out, and the dialog says how many.
 

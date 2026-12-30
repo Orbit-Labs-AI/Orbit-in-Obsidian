@@ -29,7 +29,9 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
   const draftKey = `template.use/${stay.me}/${mode}/${targetPath}`;
   const team = stay.workspace.kind === "team";
 
-  mount(screen, stay, ({ ground, life, answer }) => {
+  mount(screen, stay, surface => {
+    const { ground, life, answer } = surface;
+    if (mode === "save") surface.title(["存为模板", "Save as template"]);
     const { keep } = ground.host;
     const savedDraft = keep.read(draftKey) as { template?: string; title?: string; folder?: string; answers?: Record<string, string> } | null;
 
@@ -286,15 +288,14 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         const entries = Object.entries(blankPairs.value);
         return [
           h(TextField, { label: ["模板名称", "Template name"], value: saveName, first: true }),
-          h(TextField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords }),
+          h(WritingField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords, lines: "one" }),
           h(TextField, { label: ["填空的名称", "Name of the blank"], value: blankLabel }),
-          h(Button, { label: ["添加一处空", "Add blank"], onPress: addPair }),
+          h(ActionRow, { label: ["添加一处空", "Add blank"] }, h(Button, { label: ["添加一处空", "Add blank"], onPress: addPair })),
           ...entries.map(([w, n]) => sentence(["“{words}” → {blank}", "“{words}” → {blank}"], { words: asWritten(w), blank: asWritten(`{{${n}}}`) }, "side")),
           trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
           h(ActionRow, {
             label: ["存为模板", "Save as template"],
-            end: h(Button, { tone: "main", label: ["存为模板", "Save as template"], blocked: busy.value ? ["正在保存", "Saving"] : undefined, onPress: from => submitSave(from.event) }),
-          }),
+          }, h(Button, { tone: "main", label: ["存为模板", "Save as template"], blocked: busy.value ? ["正在保存", "Saving"] : undefined, onPress: from => submitSave(from.event) })),
         ];
       }
 
@@ -374,7 +375,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         tooLarge && h(AlertBar, { tone: "warn", text: pair(TOO_LARGE) }),
         info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(info.text.slice(0, 400)) }, "side") : null,
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
-        (info || !chosenTemplate) && h(ActionRow, {
+        listed.ready.value && (info || !chosenTemplate) && h(ActionRow, {
           label: actionLabel,
         }, h(Button, {
           tone: "main",
