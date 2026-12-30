@@ -232,7 +232,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
         ? []
         : (row.coSenders ?? []).map(sender => {
           const confirmRow = eye.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(sender)));
-          return { sender, confirmed: Boolean(confirmRow && confirmCounts(idReads, context.workspace.kind, confirmRow, sender)) };
+          return { sender, confirmed: Boolean(confirmRow && confirmCounts(idReads, context.workspace.kind, confirmRow, sender, row.$.made)) };
         });
       const gotIt: { readonly person: Message["$"]["made"]["by"] extends infer B ? B extends { readonly person: infer P } ? P : string : string; readonly at: string }[] = [];
       if (!alone) {

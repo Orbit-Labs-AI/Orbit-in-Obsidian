@@ -11,7 +11,7 @@ import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx }
 import { classifyTarget } from "../../shared/privacy.ts";
 import { replyWaitCounts } from "./proof.ts";
 import { dedupeRecipients, recipientKey } from "./recipients.ts";
-import { deriveTitle, mayWithdrawBy, messageConcern, mineOf } from "./words.ts";
+import { deriveTitle, mayWithdrawBy, messageConcern, mineOf, myWaits } from "./words.ts";
 
 export interface WriteDeps {
   readonly context: Context;
@@ -434,24 +434,20 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const isAuthor = mayWithdrawBy(row, tx.by, context.workspace.kind, identity());
       const at = new Date(context.now()).toISOString();
       const targets: By["person"][] = [];
-      if (input.person !== undefined) {
-        if (!isAuthor && (tx.by.agent !== undefined || !mine(input.person, row.$.made))) throw new Refusal("not-yours", messageRefusals["not-yours"]);
-        const waitKey = waitOf(row.message, input.person);
-        const existing = tx.get(replyWaits, waitKey);
-        if (!existing || existing.status !== "waiting" || !replyWaitCounts(row, existing, identity(), context.workspace.kind)) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
-        targets.push(input.person);
-      } else if (isAuthor) {
-        for (const w of tx.all(replyWaits)) {
-          if (w.message === row.message && w.status === "waiting" && (!w.$ || replyWaitCounts(row, w, identity(), context.workspace.kind))) targets.push(w.person);
+      if (!isAuthor) {
+        if (tx.by.agent || input.person !== undefined && !mine(input.person, row.$.made)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
+        for (const wait of myWaits(row, tx.by.person, tx, identity())) {
+          if (wait.status === "waiting" && waitCounts(wait, row)) targets.push(wait.person);
         }
-        if (!targets.length) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+      } else if (input.person !== undefined) {
+        const existing = tx.get(replyWaits, waitOf(row.message, input.person));
+        if (existing?.status === "waiting" && waitCounts(existing, row)) targets.push(input.person);
       } else {
-        if (tx.by.agent !== undefined) throw new Refusal("not-yours", messageRefusals["not-yours"]);
-        const selfKey = waitOf(row.message, tx.by.person);
-        const existing = tx.get(replyWaits, selfKey);
-        if (!existing || existing.status !== "waiting" || !replyWaitCounts(row, existing, identity(), context.workspace.kind)) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
-        targets.push(tx.by.person);
+        for (const w of tx.all(replyWaits)) {
+          if (w.message === row.message && w.status === "waiting" && (!w.$ || waitCounts(w, row))) targets.push(w.person);
+        }
       }
+      if (!targets.length) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
       const nextStatus = input.as ?? (isAuthor && !(targets.length === 1 && !tx.by.agent && mine(targets[0]!, row.$.made)) ? "ended" : "replied");
       for (const target of targets) {
         const waitKey = waitOf(row.message, target);

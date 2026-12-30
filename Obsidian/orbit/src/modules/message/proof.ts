@@ -12,11 +12,13 @@ export const confirmCounts = (
   workspace: "solo" | "team",
   row: StampedRow & { readonly confirmed?: boolean | undefined; readonly sender?: { readonly to: string; readonly person: string; readonly agent?: string | undefined } | null | undefined },
   sender?: { readonly to: string; readonly person: string; readonly agent?: string | undefined } | null | undefined,
+  invited?: ProofStamp,
 ): boolean => {
   if (!row?.$?.made || row.confirmed !== true) return false;
   const target = sender ?? row.sender;
   if (!target || row.sender && (row.sender.to !== target.to || row.sender.person !== target.person || row.sender.agent !== target.agent)) return false;
-  const subject = target.to === "agent" && target.agent ? { person: target.person, agent: target.agent } : { person: target.person };
+  const person = (invited && identity?.listed?.(invited)?.get(target.person)) ?? target.person;
+  const subject = target.to === "agent" && target.agent ? { person, agent: target.agent } : { person };
   const stamps = [row.$.made, row.$.last], context = { workspace, private: row.$.private, identity };
   if (isCreditedTo(stamps, subject, context)) return true;
 
@@ -48,7 +50,8 @@ export const replyWaitCounts = (
   if (!isCreditedTo([wait.$.made], authorSubject, context)) return false;
   if (wait.$.last && wait.$.last.act !== wait.$.made.act) {
     const byAuthor = isCreditedTo([wait.$.last], authorSubject, context);
-    const byPerson = isCreditedTo([wait.$.last], { person: wait.person }, context);
+    const person = identity?.listed?.(wait.$.made)?.get(wait.person) ?? wait.person;
+    const byPerson = isCreditedTo([wait.$.last], { person }, context);
     if (!byAuthor && !byPerson) return false;
   }
   return true;

@@ -5,7 +5,7 @@ import { registerChanged, registeredFiles, type FileKey, type FileRegister } fro
 import { identityChanged, identityReads, openIdentity, type IdentityReads, type Member } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, withdraw, withdrawMessage,
   type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
@@ -17,7 +17,7 @@ import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { discoverTeamRecipients, teamParticipants } from "./recipients.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  mayWithdrawBy, messageConcern, mineOf, myWaits, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -249,7 +249,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, stay.workspace.kind);
         const confirmedFor = (sender: CoSender): boolean => {
           const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(key, coSenderKey(sender)));
-          return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, sender));
+          return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, sender, row.$.made));
         };
         const concern = messageConcern(row, meBy, mine, stay, alone, waitCounts, { identity: idReads, workspace: stay.workspace.kind });
         if (concern === null) {
@@ -309,8 +309,8 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         if (pendingCo) {
           lines.push({ words: nameOfWords(words.coSenderPending) });
         }
-        const rawMyWait = !alone ? stay.get(replyWaits, waitOf(key, stay.me)) : undefined;
-        const myWait = rawMyWait && replyWaitCounts(row, rawMyWait, idReads, stay.workspace.kind) ? rawMyWait : undefined;
+        const myWait = alone ? undefined : myWaits(row, stay.me, stay, idReads).find(wait =>
+          wait.status === "waiting" && replyWaitCounts(row, wait, idReads, stay.workspace.kind));
         if (myWait?.status === "waiting") {
           lines.push({ words: nameOfWords(words.askingYouToReply) });
         }
@@ -452,7 +452,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           const idReads = identity();
           const confirmed = row.coSenders.filter((one: CoSender) => {
             const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
-            return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one));
+            return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one, row.$.made));
           });
           if (confirmed.length) {
             const names = confirmed.map((one: CoSender) => one.to === "agent" ? `${stay.nameOf(one.person)}/${one.agent}` : stay.nameOf(one.person));

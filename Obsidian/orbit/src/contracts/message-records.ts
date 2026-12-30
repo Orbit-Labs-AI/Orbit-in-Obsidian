@@ -77,6 +77,12 @@ export function concernOf(
   return own || toAgent() || coAgent() ? "to-my-agents" : null;
 }
 
+export function recipientKeys(person: string, listed?: ReadonlyMap<string, string>): string[] {
+  const keys = [person];
+  if (listed) for (const [id, target] of listed) if (target === person && id !== person) keys.push(id);
+  return keys;
+}
+
 export const seesMessage = (msg: Message, by: Actor, waitingFor: (person: string) => boolean): boolean => {
   const origin = msg.$.made.old;
   if (origin) {
@@ -85,7 +91,8 @@ export const seesMessage = (msg: Message, by: Actor, waitingFor: (person: string
     return origin.edition === "team" && !by.solo && !msg.$.private && msg.asWritten?.sure === true &&
       msg.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
   }
-  const mine: Mine = by.solo ? () => true : person => person === by.person;
+  const listed = !by.solo ? by.listed?.(msg.$.made) : undefined;
+  const mine: Mine = by.solo ? () => true : person => person === by.person || listed?.get(person) === by.person;
   if (concernOf(msg, by, mine) !== null) return true;
-  return !by.agent && !by.solo && waitingFor(by.person);
+  return !by.agent && !by.solo && recipientKeys(by.person, listed).some(waitingFor);
 };

@@ -1,4 +1,5 @@
 import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient, type ReplyWait } from "../../contracts/message.ts";
+import { recipientKeys } from "../../contracts/message-records.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -141,7 +142,16 @@ export interface NamingContext {
 
 export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
   if (workspace === "solo") return () => true;
-  return (person, written) => person === me || identity?.who(person, { device: written.device, old: written.old }) === me;
+  return (person, written) => person === me || identity?.who(person, written) === me;
+}
+
+export function myWaits(
+  row: Pick<Message, "message" | "$">, person: string, look: Pick<Eye, "get">, identity?: IdentityReads,
+): readonly ReplyWait[] {
+  return recipientKeys(person, identity?.listed?.(row.$.made)).flatMap(id => {
+    const wait = look.get(replyWaits, waitOf(row.message, id));
+    return wait && (id === person || identity?.listed?.(wait.$.made)?.get(id) === person) ? [wait] : [];
+  });
 }
 
 export function messageConcern(
@@ -161,8 +171,7 @@ export function messageConcern(
   const base = owned ? concernOf(row, by, mine) : recipientConcern(row, by, mine);
   if (base !== null) return base;
   if (!alone && !by.agent) {
-    const wait = look.get(replyWaits, waitOf(row.message, by.person));
-    if (wait !== undefined && (!waitCounts || waitCounts(wait, row as Message))) return "to-me";
+    if (myWaits(row, by.person, look, proofCtx?.identity).some(wait => !waitCounts || waitCounts(wait, row as Message))) return "to-me";
   }
   return null;
 }
