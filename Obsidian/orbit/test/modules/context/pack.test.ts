@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
-import { createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
+import { comments, createComment, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
+import type { Wrote } from "../../../src/contracts/identity.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import { makeAsk, openHarness } from "./harness.ts";
+import { proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
+import { makeAsk, openHarness, proofIdentity } from "./harness.ts";
 import { contextModule, type Ask, type ContextPacket } from "../../../src/contracts/context.ts";
 import { createTask, updateTask } from "../../../src/contracts/task.ts";
 import { Refusal, type Key } from "../../../src/kernel/index.ts";
@@ -358,6 +360,42 @@ test("packs a task with full description, state, dates, parent, project, direct 
   } finally {
     await env.close();
   }
+});
+
+test("a comment in a team names its author only when the proof credits the stamp, and keeps the words of a forged one", { tags: ["context.pack", "context.privacy"] }, async t => {
+  const rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined } = { answer: () => undefined };
+  const env = await openHarness({
+    person: "alice", workspace: "team", shared: true,
+    extra: [proofIdentity("alice", proofStandIn(wrote => rule.answer(wrote)))],
+  });
+  t.after(env.close);
+  const task = (await env.call(createTask, { title: "Check the fee table" })).out.tasks[0]!;
+  const bob = env.orbit.as({ person: "bob" }, "window");
+  const signed = (await env.world.finish(bob.call(createComment, { on: { item: task }, text: "Signed words" }))).out.comment;
+  const forged = (await env.world.finish(bob.call(createComment, { on: { item: task }, text: "Forged words" }))).out.comment;
+  const oldThread = "thread:oldimport01" as ThreadKey, oldComment = "comment:oldimport01" as CommentKey;
+  const origin = { from: "dev23", place: "old.md", at: "2026-09-01T10:00:00.000Z", by: { person: "bob" }, made: { by: { person: "bob" }, at: "2026-09-01T10:00:00.000Z" } };
+  const threadSet = { on: task, anchors: [], last: oldComment };
+  const commentSet = { thread: oldThread, after: null, said: { text: "Old words", names: [] } };
+  const oldOf = async (values: unknown) => ({ ...origin, sum: await env.orbit.store.hash([origin.place, origin.by, origin.at, origin.made, values]) });
+  await env.world.finish(env.orbit.store.commit({ by: origin.by, via: "window", op: createComment.id, do: [
+    { in: threads.id, id: oldThread, made: true, seen: [], set: threadSet, old: await oldOf(threadSet) },
+    { in: comments.id, id: oldComment, made: true, seen: [], set: commentSet, old: await oldOf(commentSet) },
+  ] }));
+  const forgedAct = env.orbit.me.get(comments, forged)!.$.made.act;
+  rule.answer = wrote => wrote.old ? { state: "unproven", why: "old" } : wrote.act === forgedAct ? { state: "unproven", why: "unsigned" } : undefined;
+  const packet = await env.pack(makeAsk("?", [{ on: { to: "item", item: task }, why: "here", seen: null, words: null }], { asker: "alice", toPerson: "alice" }), 8_000);
+  const lines = packet.sources.filter(s => s.kind === "thread").flatMap(s => s.text.split("\n"));
+  const headerFor = (words: string) => {
+    const at = lines.indexOf(words);
+    assert.ok(at > 0, "the packet keeps the words: " + words);
+    return lines[at - 1]!;
+  };
+  assert.match(headerFor("Signed words"), /\[comment:[^\]]+\] bob \(/);
+  assert.match(headerFor("Forged words"), /\[comment:[^\]]+\] unknown author \(/);
+  assert.doesNotMatch(headerFor("Forged words"), /bob/);
+  assert.match(headerFor("Old words"), /\[comment:[^\]]+\] bob \(/);
+  assert.ok(signed && forged);
 });
 
 test("marks private notes for the owner's own agent and refuses private or forbidden sources to others without leaking titles", { tags: ["context.privacy"] }, async () => {

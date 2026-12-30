@@ -8,6 +8,7 @@ import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, files, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
+import { identityReads, type IdentityReads, type RecordProof, type Wrote } from "../../../src/contracts/identity.ts";
 import { asks, type Handle } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
@@ -133,6 +134,23 @@ export async function openHarness(options: {
   };
   const version = async (file: FileKey) => (await call(getBlocks, { file, budget: 200 })).out.version;
   return { world, device, orbit, vault, notes, edit, version, call, pack, isCurrent: code.isCurrent, bot, addNote, commentOn, close: () => device.close() };
+}
+
+export function proofIdentity(me: string, proof: (wrote: Wrote) => RecordProof): Module {
+  const of = contract({
+    id: "identity", name: { zh: "身份", en: "Identity" }, points: [identityReads],
+    gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
+  });
+  const byline: IdentityReads["byline"] = ({ by }) => {
+    const person = by?.person ?? null, you = person === me && !by?.agent;
+    return { you, name: person && person !== me ? person : "", person, agent: by?.agent ? { name: "", model: null, mine: person === me } : null, sure: "known" };
+  };
+  return {
+    of,
+    load: async () => ({ default: implement(of, () => ({ gives: { "identity.reads": {
+      author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof,
+    } as unknown as IdentityReads } })) }),
+  };
 }
 
 export function makeAsk(

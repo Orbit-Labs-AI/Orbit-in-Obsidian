@@ -18,7 +18,7 @@ export interface MarginCard {
   /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
   readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" | undefined };
   /** What it says while nobody has opened it. */
-  readonly brief: { readonly by?: string | null | undefined; readonly at?: string | undefined; readonly text: string; readonly facts?: readonly Words[] | undefined };
+  readonly brief: { readonly by?: string | null | undefined; readonly mark?: Child | undefined; readonly at?: string | undefined; readonly text: string; readonly facts?: readonly Words[] | undefined };
   /** The whole of it, while it is open. */
   readonly draw: () => Child;
 }
@@ -240,7 +240,7 @@ export const Margin = component({
   const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-labelledby": ui.id(`card-${id}`) } },
     isOpen && createElement("span", { id: ui.id(`card-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
     isOpen ? draw() : createElement("button", { ...ui.at("brief"), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-expanded": "false", onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
-      (brief.by || brief.at) && createElement("span", ui.at("by"), brief.by && createElement("span", ui.at("name"), brief.by), brief.at && createElement(Time, { at: brief.at })),
+      (brief.by || brief.at) && createElement("span", ui.at("by"), brief.by && createElement("span", ui.at("name"), brief.by, brief.mark), brief.at && createElement(Time, { at: brief.at })),
       createElement("span", ui.at("text"), brief.text),
       brief.facts?.length ? createElement("span", ui.at("facts"), brief.facts.map(fact => ui.say(fact)).join(ui.host.language.value === "zh" ? "，" : ", ")) : null));
 

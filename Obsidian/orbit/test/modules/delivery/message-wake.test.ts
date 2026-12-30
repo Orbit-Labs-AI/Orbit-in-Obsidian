@@ -24,6 +24,7 @@ const wishOf = (to: Mac, model: string | null = null, thinking: string | null = 
 async function messagePair(t: TestContext, ui?: { bob?: ReturnType<typeof domHost>; alice?: ReturnType<typeof domHost> }) {
   const bob = new Mac("Bob", 11), alice = new Mac("Alice", 22);
   bob.messages = alice.messages = true;
+  bob.signs = alice.signs = true;
   if (ui?.bob) bob.ui = ui.bob;
   if (ui?.alice) alice.ui = ui.alice;
   for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }
@@ -75,7 +76,7 @@ test("two Macs: picked agent message runs once with chosen model/thinking, reply
   await alice.permit(bob, true);
   assert.equal(alice.program.runs.length, 1);
   assert.deepEqual(alice.program.runs[0]!.ask.wish, wish);
-  assert.equal((await alice.state(ask.request)).state, "answered");
+  await alice.reaches(ask.request, "answered");
 
   const aliceThreads = (await alice.orbit.me.call(listThreads, { on: [message] })).out.threads;
   assert.equal(aliceThreads.length, 1);
@@ -447,6 +448,7 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
 
   const bob = new Mac("Bob", 41), alice = new Mac("Alice", 42);
   bob.messages = alice.messages = true;
+  bob.signs = alice.signs = true;
   bob.ui = bobUi;
   bob.fields = fakeFields;
   for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }

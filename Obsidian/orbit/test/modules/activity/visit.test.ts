@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { here, listActivity, markSeen, thisDevice } from "../../../src/contracts/activity.ts";
+import { commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { World } from "../../kit/world/world.ts";
+import { forged, join, SignedSeat, sync } from "../identity/signed-seats.ts";
 import { only } from "../task/fixture.ts";
-import { desk, HOUR, two } from "./fixture.ts";
+import { activity, comment, desk, HOUR, note, two, type Asked } from "./fixture.ts";
 
 const quick = { timeout: 45_000 };
 
@@ -40,6 +43,31 @@ test("alone nobody else is ever named; in a team each stands under his own name,
   const { lines, who } = await mac.list({ each: true });
   assert.deepEqual(lines.map(one => [one.title, one.by, one.from]), [["By Bo’s agent", { person: "gh-bo", agent: "alphaino" }, "others"], ["By Bo", { person: "gh-bo", agent: null }, "others"]]);
   assert.deepEqual(who.map(one => one.id).sort(), ["gh-bo", "gh-bo/alphaino"]);
+});
+
+test("in a team a line names whom its proof names: the founder for what stood there before, and nobody for what nobody has signed", { ...quick, tags: ["activity.timeline"] }, async t => {
+  const world = new SigningWorld(4131), kit = [comment, activity], alone = await SignedSeat.at(world, "Ann", kit, false);
+  const { thread } = await alone.call(createComment, { on: { item: note }, text: "Before the team" });
+  const ann = await alone.inTeam(), bob = await SignedSeat.at(world, "Bob", kit);
+  t.after(async () => { await ann.close(); await bob.close(); });
+  await join(ann, bob);
+  await bob.call(replyTo, { thread, text: "By Bob" });
+  await sync(ann, bob);
+  const told = async (seat: SignedSeat, asked: Asked = {}) => (await seat.call(listActivity, { each: true, git: false, ...asked })).lines
+    .filter(one => one.part).map(one => [one.title, one.by?.person ?? null, one.from, one.concerns]);
+  const before = ["Before the team", ann.person, "here", false], byBob = ["By Bob", bob.person, "others", true];
+  assert.deepEqual(await told(ann), [byBob, before]);
+  assert.deepEqual(await told(bob), [["By Bob", bob.person, "here", false], ["Before the team", ann.person, "others", false]]);
+  const lie = (seat: SignedSeat, writer: string, text: string) =>
+    forged(seat, writer, replyTo.id, { in: comments.id, id: commentOf(writer), made: true, seen: [], set: { thread, said: { text, names: [] } } });
+  world.now += HOUR;
+  await ann.receive(lie(bob, "forgedforbob", "Not by Bob"), lie(ann, "forgedforann", "Not by Ann"));
+  const lies = [["Not by Bob", null, "others", false], ["Not by Ann", null, "others", false]];
+  assert.deepEqual((await told(ann)).slice(2), [byBob, before]);
+  assert.deepEqual((await told(ann)).slice(0, 2).sort(), lies.sort(), "the line stays, and nobody is named");
+  assert.deepEqual(await told(ann, { concerns: true }), [byBob]);
+  assert.deepEqual(await told(ann, { who: [bob.person] }), [byBob]);
+  assert.deepEqual(await told(ann, { who: ["me"] }), [before]);
 });
 
 test("what is private stands here with a mark and never in an answer to an agent", { ...quick, tags: ["activity.timeline"] }, async () => {

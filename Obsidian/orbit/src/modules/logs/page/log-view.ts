@@ -1,6 +1,7 @@
 import {
   clearIncidents, clearRuns, exportReport, listEntries, logKinds, type LogEntry, type LogKind, type openLogs, type RunKey,
 } from "../../../contracts/logs.ts";
+import { identityChanged } from "../../../contracts/identity.ts";
 import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts";
 import { localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
@@ -41,6 +42,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const filter = state<Filter>(askedFilter), run = state<RunKey | null>(askedRun ?? null);
   let opener: string | null = null;
   const again = () => { turn.value++; };
+  stay.on(identityChanged, again);
   const found = surface.answer<Answer>(listEntries, () => {
     void turn.value;
     return { limit: PAGE, ...filter.value, ...day.value && { day: day.value }, ...before.value && { before: before.value } };
@@ -68,7 +70,9 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const clock = (at: string) => new Intl.DateTimeFormat(here.zh() ? "zh-CN" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
   const byFinger = () => ground.host.hands.value.form === "phone";
   const failedFact: Fact<LogEntry> = { id: "failed", name: words.failed, width: 88, draw: one => one.kind === "failed" ? h(StateMark, { state: "failed", label: words.failed }) : null };
-  const whoFact: Fact<LogEntry> = { id: "who", name: words.who, width: 132, draw: one => one.by && who(one.by) };
+  /** Somebody did every act, also one that nobody has proven to be his. */
+  const author = (one: LogEntry): Words | null => one.by || one.source === "act" ? who(one.by) : null;
+  const whoFact: Fact<LogEntry> = { id: "who", name: words.who, width: 132, draw: author };
   const whenFact: Fact<LogEntry> = { id: "when", name: words.when, width: 56, end: true, draw: one => clock(one.at) };
   const facts: readonly Fact<LogEntry>[] = byFinger() ? [whoFact, failedFact, whenFact] : [failedFact, whoFact, whenFact];
 
@@ -133,7 +137,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
 
   return () => {
     const answer = found.value.value, failed = found.error.value, narrowed = narrowedTo(), typed = foldText(search.value).trim(), missing = answer?.missing ?? [];
-    const rows = (answer?.entries ?? []).filter(one => !typed || [...title(one), one.reason, ...one.by ? who(one.by) : []].some(text => text && foldText(text).includes(typed)));
+    const rows = (answer?.entries ?? []).filter(one => !typed || [...title(one), one.reason, ...author(one) ?? []].some(text => text && foldText(text).includes(typed)));
     const body = !answer ? !failed && h(LoadingState, { shape: "rows", count: 8 })
       : rows.length === 0 ? nothing(answer, narrowed !== null || !!typed)
       : list<LogEntry>({ label: words.label, place: "logs.log", rows, id, name, title, more, facts, actions, onOpen, empty: null });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { createComment, replyTo } from "../../../src/contracts/comment.ts";
+import { comments, createComment, reactTo, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { createDecision, decisions } from "../../../src/contracts/decision.ts";
 import { documentModule, ensureFile, fileRegister, fileKey, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
 import { clock, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
@@ -689,6 +689,44 @@ test("review.list-steps gives plain data of who did what in order with paging an
 
   const onlyApprove = (await h.callAgent(a, listSteps, { path, kinds: ["approve"] })).out;
   assert.ok(onlyApprove.steps.length >= 1 && onlyApprove.steps.every(s => s.kind === "approve"));
+});
+
+test("a forged comment on the reviewed note credits nobody, keeps its words, and does not count as a writer, while one from dev.23 keeps its author", { tags: ["review.trajectory", "review.changes"] }, async t => {
+  const path = "Notes/Proof.md", body = "# Proof\nCheck the fee.\n";
+  const h = await harness(t, { workspace: "team", persons: ["alice", "bob", "carol"], extraParts: ["comment", "anchor"], seedFiles: { [path]: body } });
+  const { a, world } = h, c = h.peers[2]!;
+  const rkey = await h.seedAsk(a, path, ["bob", "carol"], { note: "Check the fee" });
+  await h.meet();
+  const file = a.orbit.me.get(reviews, rkey)!.file!;
+  const forgedCaller = a.orbit.as({ person: "carol" }, "window");
+  await world.finish(forgedCaller.call(createComment, { on: { item: file }, text: "Forged words" }));
+  const oldThread = "thread:oldproof01" as ThreadKey, oldComment = "comment:oldproof01" as CommentKey;
+  const origin = { from: "dev23", place: "old.md", at: "2026-09-01T10:00:00.000Z", by: { person: "bob" }, made: { by: { person: "bob" }, at: "2026-09-01T10:00:00.000Z" } };
+  const threadSet = { on: file, anchors: [], last: oldComment }, commentSet = { thread: oldThread, after: null, about: null, said: { text: "Old words", names: [] } };
+  const oldOf = async (values: unknown) => ({ ...origin, sum: await a.orbit.store.hash([origin.place, origin.by, origin.at, origin.made, values]) });
+  await world.finish(a.orbit.store.commit({ by: { person: "carol" }, via: "window", op: createComment.id, do: [
+    { in: threads.id, id: oldThread, made: true, seen: [], set: threadSet, old: await oldOf(threadSet) },
+    { in: comments.id, id: oldComment, made: true, seen: [], set: commentSet, old: await oldOf(commentSet) },
+  ] }));
+  await h.meet();
+  await assert.rejects(h.callPerson(c, sendBackReview, { review: rkey, version: versionOf(body), reason: "  " }), { code: "no-reason" });
+  await h.callPerson(c, createComment, { on: { item: file }, text: "Signed words" });
+  const out = (await h.callPerson(c, listSteps, { review: rkey, kinds: ["comment", "reply"], limit: 100 })).out;
+  const step = (words: string) => out.steps.find(one => one.words === words);
+  const expected: readonly (readonly [string, string | null, string | null])[] = [["Signed words", "carol", null], ["Forged words", null, null], ["Old words", "bob", null]];
+  for (const [words, person, agent] of expected) assert.deepStrictEqual([step(words)?.person, step(words)?.agent], [person, agent], words);
+  assert.equal((await h.callPerson(c, sendBackReview, { review: rkey, version: versionOf(body), reason: "  " })).out.state, "sent-back");
+});
+
+test("a colleague's reaction does not take a comment away from its author for sending back", { tags: ["review.changes"] }, async t => {
+  const path = "Notes/React.md", body = "# React\nCheck the fee.\n";
+  const h = await harness(t, { workspace: "solo", persons: ["carol"], extraParts: ["comment", "anchor"], seedFiles: { [path]: body } });
+  const { a } = h;
+  await h.callPerson(a, submitReview, { path, note: "Check the fee" });
+  const { review, file } = (await h.callPerson(a, checkReview, { path })).out;
+  const comment = (await h.callPerson(a, createComment, { on: { item: file! }, text: "Check the dates" })).out.comment;
+  await h.world.finish(a.orbit.as({ person: "bob" }, "window").call(reactTo, { comment, reaction: "like" }, { expect: a.me.get(comments, comment)!.$.revision }));
+  assert.equal((await h.callPerson(a, sendBackReview, { review: review!, version: versionOf(body), reason: "  " })).out.state, "sent-back");
 });
 
 test("only people who can fill a waiting seat find the review in their inbox", { tags: ["review.reminders", "review.several"] }, async t => {
