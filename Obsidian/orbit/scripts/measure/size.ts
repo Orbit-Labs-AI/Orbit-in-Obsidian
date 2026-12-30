@@ -38,6 +38,17 @@ function size(plugins: Map<string, Map<string, Buffer>>, lines: number) {
   return { plugins: plugins.size, files: bytes, bytes: Object.values(bytes).reduce((a, b) => a + b), lines, sha256: hash.digest("hex") };
 }
 
+export function largestInputs(metafiles: Awaited<ReturnType<typeof compileBundle>>["metafiles"]) {
+  const sources: { path: string; bytes: number }[] = [];
+  for (const [file, output] of Object.entries(metafiles[0]!.outputs)) {
+    if (!file.endsWith(".js")) continue;
+    for (const [path, input] of Object.entries(output.inputs)) {
+      if (input.bytesInOutput) sources.push({ path: path.replace(/^.*\/node_modules\//, "node_modules/"), bytes: input.bytesInOutput });
+    }
+  }
+  return sources.sort((a, b) => b.bytes - a.bytes).slice(0, 15);
+}
+
 export async function packages(old: string) {
   const team = new Map<string, Map<string, Buffer>>();
   for (const folder of folders) {
@@ -46,15 +57,8 @@ export async function packages(old: string) {
   }
   const legacy = size(team, lines(old, [...folders, "orbit-core", "orbit-collab-core"]));
   if (legacy.sha256 !== installedHash) throw new Error("Installed files differ from dev.23 " + dev23);
-  const sources: { path: string; bytes: number }[] = [];
   const { files: production, metafiles } = await compileBundle();
-  for (const { outputs } of metafiles) for (const [file, output] of Object.entries(outputs)) {
-    if (!file.endsWith(".js")) continue;
-    for (const [path, input] of Object.entries(output.inputs)) {
-      if (input.bytesInOutput) sources.push({ path: path.replace(/^.*\/node_modules\//, "node_modules/"), bytes: input.bytesInOutput });
-    }
-  }
   const current = new Map([["orbit", production]]);
-  const candidate = { ...size(current, lines(source, ["orbit/src"])), largest: sources.sort((a, b) => b.bytes - a.bytes).slice(0, 15) };
+  const candidate = { ...size(current, lines(source, ["orbit/src"])), largest: largestInputs(metafiles) };
   return { team, current, sizes: { legacy, candidate, bare: size(new Map(), 0) } };
 }
