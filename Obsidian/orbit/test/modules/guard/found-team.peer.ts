@@ -141,11 +141,13 @@ try {
     try { await new Hand((m, p) => session!.host.cdp!.send(m, p), outDir ? join(outDir, role + "-") : undefined).picture("failed-" + role); } catch {}
   }
 } finally {
+  let proof = { ok: true, pidsGone: true, portsClosed: true };
   if (session) {
     try {
       const clean = await session.close();
-      if (!clean.allPidsGone || !clean.dirGone) { ok = false; failure += "\nsession did not close cleanly"; }
-    } catch (e) { ok = false; failure += "\nclose error " + String(e); }
+      proof = { ok: clean.allPidsGone && clean.allPortsClosed && clean.dirGone, pidsGone: clean.allPidsGone, portsClosed: clean.allPortsClosed };
+      if (!proof.ok) { ok = false; failure += "\nsession did not close cleanly " + JSON.stringify(clean); }
+    } catch (e) { ok = false; failure += "\nclose error " + String(e); proof = { ok: false, pidsGone: false, portsClosed: false }; }
   }
   if (outDir) {
     const { readdirSync } = await import("node:fs");
@@ -158,5 +160,6 @@ try {
   void mkdirSync;
   void rmSync;
   if (bareRoot && ok) rmSync(bareRoot, { recursive: true, force: true });
+  process.stdout.write(RELAY + JSON.stringify({ kind: "cleanup", ...proof }) + "\n");
 }
 process.exit(ok ? 0 : 1);
