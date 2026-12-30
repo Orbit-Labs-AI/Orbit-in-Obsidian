@@ -3,8 +3,11 @@ import { registerHooks } from "node:module";
 import { test, type TestContext } from "node:test";
 import type { App } from "obsidian";
 import { diagramHost, diagramModule, type DiagramHost } from "../../../src/contracts/diagram.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import type { FolderNode } from "../../../src/shared/diagram/folder-map.ts";
 import { diagnostic, diagnosticFields, type Diagnostic } from "../../../src/contracts/system.ts";
-import { contract, implement, offer, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, updateSettings, type Fence, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import type { DiagramDiagnostic, ObsidianDiagramRuntime } from "../../../src/platform/diagram-adapter.ts";
 import type { PeleEngine, PeleHandle } from "../../../src/shared/diagram/pele.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -147,7 +150,7 @@ function typed(entry: Diagnostic): void {
   deepStrictEqual(Object.keys(entry).filter(key => !allowedKeys.includes(key)), [], "nothing but the declared fields leaves the module");
 }
 
-async function harness(t: TestContext) {
+async function harness(t: TestContext, extra: Module[] = []) {
   const world = new World(17);
   const clock = { ms: 1_000, advance(by: number) { clock.ms += by; } };
   const doc = new FakeDoc(clock);
@@ -155,7 +158,7 @@ async function harness(t: TestContext) {
   const legacy: DiagramDiagnostic[] = [];
   const seen: Diagnostic[] = [];
   let seq = 0;
-  const folderTree = { path: "", name: "", children: [{ path: "Work", name: "Work", children: [] }] };
+  const folderTree: { path: string; name: string; children: FolderNode[] } = { path: "", name: "", children: [{ path: "Work", name: "Work", children: [] }] };
   const app = {
     vault: {
       getName: () => "Vault", getRoot: () => folderTree, getAbstractFileByPath: () => null, on: () => ({}), offref() {},
@@ -197,6 +200,7 @@ async function harness(t: TestContext) {
     },
   }) as DiagramHost;
   const modules: Module[] = [
+    ...extra,
     { of: diagramModule, load: () => import("../../../src/modules/diagram/index.ts") },
     { of: listenerContract, load: async () => ({ default: implement(listenerContract, context => {
       context.hear(diagnostic, entry => { seen.push(entry); });
@@ -237,7 +241,7 @@ async function harness(t: TestContext) {
     return made as unknown as HTMLElement;
   };
   return {
-    world, doc, seen, legacy, basePele, state, clock, el, boot,
+    world, doc, seen, legacy, basePele, state, clock, el, boot, folderTree,
     orbit: () => orbit,
     host: () => runtime.host,
     pele: () => globalObj["pele"] as PeleEngine,
@@ -247,13 +251,90 @@ async function harness(t: TestContext) {
   };
 }
 
+async function liveMap(h: Awaited<ReturnType<typeof harness>>, source: string) {
+  const el = h.el(), orbit = h.orbit();
+  const draw = orbit.part("diagram").living?.handlers.gives?.["diagram.folders-fence"] as Fence;
+  let mermaid = "";
+  (globalThis as unknown as Record<string, unknown>)["__diagMdRender"] = (_app: unknown, md: string) => {
+    mermaid = md;
+    throw new Error("Exercise the SVG fallback");
+  };
+  await draw(source, { el, signal: orbit.me.signal, input: {}, title() {}, close() {}, pressed: () => undefined }, orbit.me);
+  return () => {
+    const svg = el.querySelector("svg")?.textContent;
+    ok(svg && mermaid.includes("flowchart LR"));
+    return [mermaid, svg];
+  };
+}
+
+test("live maps omit private roots and nested subtrees from Mermaid and SVG, including after reconfiguration", { tags: ["diagram.folders"] }, async t => {
+  const h = await harness(t, [
+    { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+  ]);
+  const { world, folderTree } = h;
+  await world.finish(h.orbit().part("guard").start());
+  await world.finish(h.orbit().part("document").start());
+  await world.run();
+  const folder = (path: string, ...children: FolderNode[]): FolderNode => ({ path, name: path.split("/").at(-1)!, children });
+  folderTree.children = [
+    folder("Private", folder("Private/Diary")),
+    folder("Work", folder("Work/私人", folder("Work/私人/Hidden")), folder("Work/Sketches"), folder("Work/Plans")),
+  ];
+  const map = await liveMap(h, "depth: all");
+  for (const output of map()) {
+    ok(output.includes("Sketches") && output.includes("Plans"));
+    doesNotMatch(output, /Private|Diary|私人|Hidden/);
+  }
+  await world.finish(h.orbit().me.call(updateSettings, { for: "person", set: { [privateFolder.id]: "Sketches" } }));
+  await world.run();
+  for (const output of map()) {
+    ok(output.includes("Plans"));
+    doesNotMatch(output, /Sketches/);
+  }
+  const root = await liveMap(h, "root: Private");
+  for (const output of root()) {
+    ok(output.includes("?"));
+    doesNotMatch(output, /Private|Diary/);
+  }
+});
+
+test("live maps name no folders without a file register, even for an explicit root", { tags: ["diagram.folders"] }, async t => {
+  const h = await harness(t);
+  for (const source of ["", "root: Work"]) {
+    const map = await liveMap(h, source);
+    for (const output of map()) doesNotMatch(output, /Work/);
+  }
+});
+
+test("refresh removes obsolete labels while a replacement map is rendering", { tags: ["diagram.folders"] }, async t => {
+  const h = await harness(t);
+  const el = h.el(), pending = Promise.withResolvers<void>();
+  let shared = true;
+  (globalThis as unknown as Record<string, unknown>)["__diagMdRender"] = (_app: unknown, md: string, body: FakeEl) => {
+    body.textContent = md;
+    if (!shared) return pending.promise;
+  };
+  h.host().mountFolderMap(el, "root: Work", h.orbit().me.signal, () => shared);
+  await h.world.run();
+  ok(el.outerHTML.includes("Work"));
+  shared = false;
+  h.host().refreshFolderMaps?.();
+  doesNotMatch(el.outerHTML, /Work/);
+  shared = true;
+  h.host().refreshFolderMaps?.();
+  pending.resolve();
+  await h.world.run();
+  ok(el.outerHTML.includes("Work"));
+});
+
 test("fast renders stay quiet while slow render, heatmap and folder-map runs carry only bounded typed fields", { tags: ["system.diagram-diagnostics"] }, async t => {
   const h = await harness(t);
   const { world } = h;
   h.mount(h.nextSource("fast"));
   h.pele().render(h.nextSource("fastRender"), {});
   h.host().mountHeatmap(h.el(), "heatmap\ncolumns [C1]\nrow Fast [1]", new AbortController().signal);
-  h.host().mountFolderMap(h.el(), "root: Work", new AbortController().signal);
+  h.host().mountFolderMap(h.el(), "root: Work", new AbortController().signal, () => true);
   await world.run();
   deepStrictEqual(h.seen, [], "a fast render of every kind records nothing");
 
@@ -283,7 +364,7 @@ test("fast renders stay quiet while slow render, heatmap and folder-map runs car
   const g = globalThis as unknown as Record<string, unknown>;
   g["__diagMdRender"] = async () => { h.clock.advance(130); };
   const fm = h.el();
-  h.host().mountFolderMap(fm, "root: Work\ndepth: 2", new AbortController().signal);
+  h.host().mountFolderMap(fm, "root: Work\ndepth: 2", new AbortController().signal, () => true);
   await world.run();
   expected.push({ step: "diagram.folder", level: "slow", ms: 130 });
   ok(fm.children.length > 0, "the slow folder map still draws");
@@ -335,7 +416,7 @@ test("refused and failing renders, heatmaps and folder maps are observable with 
   const g = globalThis as unknown as Record<string, unknown>;
   g["__diagMdRender"] = async () => { throw new Error(`markdown failed ${mark} ${url}`); };
   const fEl = h.el();
-  h.host().mountFolderMap(fEl, `root: Folder-${mark}\n# ${secretPath}`, new AbortController().signal);
+  h.host().mountFolderMap(fEl, `root: Folder-${mark}\n# ${secretPath}`, new AbortController().signal, () => true);
   await world.run();
   h.state.parseFails = false;
   ok(fEl.querySelector(".pele-error"), "a failed folder map still shows the local error box");

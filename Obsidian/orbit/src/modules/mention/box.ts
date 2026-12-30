@@ -1,5 +1,5 @@
 import { whyNot } from "../../contracts/agent.ts";
-import { chats, inChat, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { chats, inChat, isTeamTurn, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
@@ -9,6 +9,7 @@ import {
 import { messages, type MessageKey } from "../../contracts/message-records.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { askByMessage, underTurn, type ChatCalls } from "./chat-calls.ts";
 import { sendingOf, sourceOf } from "./sendings.ts";
 import type { TermsScope } from "./strip.ts";
 import { ActionRow, Button, Native, asWritten, h, mount, sentence, state, type Host, type Life } from "../../ui/index.ts";
@@ -85,12 +86,14 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
       return { failed: stay.say(whyNot("terms")) };
     }
     const { to, dropped } = usedOtherwise ? { to: [otherwise], dropped: [] } : { to: merged, dropped: explicit.dropped };
-    if (source.startsWith("turn:")) {
-      if (!press) return { failed: stay.say(whyNot("ask-first")) };
-      if (!to.every(who => local(who, stay.me))) return { failed: stay.say(whyNot("not-shared")) };
+    const turn = source.startsWith("turn:") ? source as TurnKey : null;
+    if (turn && !press) return { failed: stay.say(whyNot("ask-first")) };
+    const byMessage = turn && !to.every(who => local(who, stay.me)) ? turn : null;
+    if (byMessage && (!field.byMessage || isTeamTurn(byMessage) || !explicit.to.length || !to.every(who => who.wish?.at && who.agent.person !== stay.me))) {
+      return { failed: stay.say(whyNot("not-shared")) };
     }
-    const names = await namesOf(picks, via.fileOf);
-    const about = aboutOf([original(source), ...field.about()], names);
+    const names = byMessage ? [] : await namesOf(picks, via.fileOf);
+    const about = aboutOf([original(source), ...byMessage ? [] : field.about()], names);
     let written: Promise<unknown> | undefined;
     const leave = () => {
       release();
@@ -98,7 +101,9 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
     };
     if (source.startsWith("comment:") && stay.get(comments, source as Key<"comment">)) await leave();
     if (source.startsWith("message:") && stay.get(messages, source as MessageKey)) await leave();
-    const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
+    const out = byMessage
+      ? await askByMessage(stay, asker, byMessage, { words: text, to, dropped, signal, press, terms, at }, leave)
+      : await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
     if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
     await leave();
     return { done: true, made: source };
@@ -108,6 +113,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
 
 interface Around {
   readonly host: Host;
+  readonly chat?: ChatCalls;
   readonly line: AskingBox["line"];
   readonly lines: NonNullable<AskingBox["lines"]>;
   readonly scope: TermsScope;
@@ -123,7 +129,7 @@ const nameIn = ({ words: text, names, to }: Ask): string => {
   return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
 };
 
-export function createBox(stay: Stay, asker: Asker, { host, line, lines, scope, fileOf, pressed, now }: Around): FieldBox {
+export function createBox(stay: Stay, asker: Asker, { host, chat, line, lines, scope, fileOf, pressed, now }: Around): FieldBox {
   const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
   const activeFields = new Set<HTMLElement>(), retrying = new Set<TurnKey>();
   let turn = 0, watching = 0;
@@ -247,15 +253,17 @@ export function createBox(stay: Stay, asker: Asker, { host, line, lines, scope, 
       } catch (error) { return reason(error); }
       finally { retrying.delete(turn); }
     },
-    under(source, place) {
+    under(source, place, answer) {
+      const call = chat && source.startsWith("turn:") && !isTeamTurn(source as TurnKey)
+        ? underTurn(stay, asker, source as TurnKey, answer, chat, { now, pressed }) : undefined;
       if (!watching++) end = watch();
       const box = mount(host, place, () => {
-        const one = left.value.find(({ sending }) => sourceOf(sending) === source);
-        if (!one) return null;
+        const one = left.value.find(({ sending }) => sourceOf(sending) === source || call && sourceOf(sending) === call.source);
+        if (!one) return call?.draw() ?? null;
         const { sending: { key }, open, why } = one;
         const said = trouble.value && (trouble.value.key === key || trouble.value.key === "") ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
         if (!open.length) return h(ActionRow, { key, label: words.request }, sentence(words.checking, {}, "side"));
-        const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:"), message = source.startsWith("message:");
+        const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:"), message = source.startsWith("message:") || one.sending.source?.startsWith("message:");
         const plain = comment ? words.unasked : message ? words.messageUnasked : words.saved;
         const withWhy = comment ? words.unaskedWhy : message ? words.messageUnaskedWhy : words.savedWhy;
         return [h(ActionRow, { key, label: words.request },
@@ -274,7 +282,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, lines, scope, 
           });
         } })];
       });
-      return () => { box.end(); if (!--watching) end?.(); };
+      return () => { call?.stop(); box.end(); if (!--watching) end?.(); };
     },
   };
 }

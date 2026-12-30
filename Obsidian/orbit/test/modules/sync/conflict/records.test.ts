@@ -7,7 +7,9 @@ import { transport, type Transport } from "../../../../src/contracts/sync.ts";
 import { agentEntry, contract, implement, offer, Refusal, resolveConflict, undo, updateSettings, type AgentEntry, type Eye, type Key, type Module, type Setup } from "../../../../src/kernel/index.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { World } from "../../../kit/world/world.ts";
+import { proofStandIn } from "../../../../src/shared/record-proof.ts";
 import { VaultDevice } from "../../document/harness.ts";
+import { proofSeat } from "../../task/fixture.ts";
 import { conflictRule, receiptKey, records } from "../../../../src/modules/sync/conflict/records.ts";
 import { choices } from "../../../../src/modules/sync/conflict/choice.ts";
 import {
@@ -44,7 +46,7 @@ const of = contract({
 });
 const revocation = contract({ id: "visibility", name: { en: "Visibility", zh: "可见性" }, guards: true });
 
-async function open(t: TestContext, world = new World(), person = "ada", team = false, extra: Setup["services"] = []) {
+async function open(t: TestContext, world = new World(), person = "ada", team = false, extra: Setup["services"] = [], identity?: Module) {
   let ledger!: ConflictLedger, reads = 0, visible = true;
   const local: string[] = [];
   const modules: Module[] = [
@@ -59,6 +61,7 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
       return { operations: part.operations, gives: { "sync.conflicts": conflictRule } };
     }) }) },
   ];
+  if (identity) modules.push(identity);
   const device = new VaultDevice(world, modules, person);
   if (team) {
     const setup = device.setup.bind(device), host = device.host.bind(device);
@@ -199,9 +202,12 @@ test("local Pages evidence never reaches a teammate, an agent or the shared log,
   assert.equal((await list()).total, 1);
 });
 
-test("opposite offline choices reopen once; only a fresh review of both can settle even the displayed value", { tags: ["sync.conflict-records"] }, async t => {
+for (const team of [false, true]) test(`opposite offline choices reopen once; only a fresh review of both can settle even the displayed value (${team ? "team" : "solo"})`, { tags: ["sync.conflict-records"] }, async t => {
   const world = new World(), hub = new Hub(world);
-  const a = await open(t, world), b = await open(t, world, "bob");
+  let credited = true;
+  const identity = proofSeat("ada", proofStandIn(stamp => stamp.by?.person === "ada" && credited
+    ? { state: "proven", person: "gh-ada" } : "unproven"));
+  const a = await open(t, world, "ada", team, [], identity), b = await open(t, world, "bob", team);
   const exchange = async () => {
     for (const { device, orbit } of [a, b, a]) {
       await world.finish(hub.meet(device, "sync"));
@@ -217,6 +223,12 @@ test("opposite offline choices reopen once; only a fresh review of both can sett
   const { entry, picks, revision } = await a.wait(a.ledger.find(conflict, a.me));
   assert.equal(entry.state, "competing");
   assert.deepEqual(picks.map(p => p.choice.selected).sort(), ["A", "B"]);
+  assert.equal(picks.find(p => p.choice.selected === "A")?.by.person, team ? "gh-ada" : null);
+  assert.equal(picks.find(p => p.choice.selected === "B")?.by.person, null);
+  credited = false;
+  const reread = await a.wait(a.ledger.find(conflict, a.me));
+  assert.deepEqual(reread.picks.map(p => p.by.person), [null, null]);
+  assert.deepEqual(reread.picks.map(p => [p.by.at, p.by.device]), picks.map(p => [p.by.at, p.by.device]));
   assert.ok(revision);
   await assert.rejects(a.wait(a.ledger.save({ conflict, revision: before, choice }, a.me)));
   await assert.rejects(a.wait(a.me.call(resolveConflict, { of: conflicts.id, key: conflict, field: "choice", take: "shown" }, { expect: revision })));

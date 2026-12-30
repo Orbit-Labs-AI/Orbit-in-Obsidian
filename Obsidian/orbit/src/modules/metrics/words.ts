@@ -1,6 +1,6 @@
 import type { Unit } from "../../contracts/metrics.ts";
-import { daysBetween } from "../../shared/day.ts";
-import { fill, formatDay, formatValue, type Words } from "../../ui/index.ts";
+import { dateWords, daysBetween } from "../../shared/day.ts";
+import { fill, formatValue, type Words } from "../../ui/index.ts";
 
 const MILLION = 1_000_000, FEW = 20;
 /** In full up to a million, so that nobody has to guess what was rounded. */
@@ -9,7 +9,7 @@ export const numberOf = (value: number): Words => {
   return [formatValue(value, "zh", how), formatValue(value, "en", how)];
 };
 export const amountOf = (value: number, unit: Unit): Words => fill(["{n} {unit}", "{n} {unit}"], { n: numberOf(value), unit: [unit.zh, Math.abs(value) === 1 ? unit.one : unit.en] });
-export const dayOf = (day: string): Words => [formatDay(day, "zh", { relative: false }), formatDay(day, "en", { relative: false })];
+export const dayOf = (day: string): Words => dateWords(day, { withWeekday: true });
 /** After "the last" and before "before". */
 export const spanOf = (days: number): Words => days === 365 ? ["一年", "year"] : days === 1 ? ["1 天", "day"] : [`${days} 天`, `${days} days`];
 

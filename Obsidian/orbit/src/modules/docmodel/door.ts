@@ -70,12 +70,12 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
       if (new FileText(raw).text !== note.text) throw refuse([{ edit: 0, why: "changed" }], now.version, "read")
       return { ...note, raw }
     },
-    async write({ file, key, undo, rawBack, make, dryRun }, work) {
+    async write({ file, key, undo, rawBack, make, dryRun, confirm }, work) {
       mayWork(file, work)
       const { turn } = work, { path, check, mayWrite } = await house.writable(file, turn)
       const result = await mayWork(path, work).write({
         path, check: mayWrite, by: turn.by, key: house.keyFor(turn, module, key), module, undo, rawBack, dryRun, work: nameOf(work), life: turn.signal,
-        ask: () => { mayWork(path, work) },
+        ask: () => { mayWork(path, work); confirm?.() },
         askFor: (edits, since) => mayPatch(path, work, edits, since),
         make: (tree, version) => make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })),
       })

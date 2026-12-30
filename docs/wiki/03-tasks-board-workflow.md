@@ -68,9 +68,9 @@ Open a task from the board, its source note or the [Inbox](05-collaboration-comm
 
 Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
 
-A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
+A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. In **Subtasks**, use **Split into subtasks** to enter new titles or move selected unfinished checklist items out of the description. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
 
-Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin.
+Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin. To apply an untick or a separate title change, place the cursor on the line and choose **Review changes to a task line**. To track the whole note instead, choose **Make the whole note a task**. Both commands are in the editor menu and command palette.
 
 A task can move from **Backlog** to **Todo** to **In progress**. With **Submit for acceptance**, the person or agent doing the work can include a report. When the status changes to **Awaiting acceptance**, Orbit stops reminding the worker and notifies the person who can accept.
 
@@ -153,6 +153,7 @@ In a personal workspace you see your own tasks and your agents’ tasks, without
 | Purpose | Operations |
 | --- | --- |
 | Open the board or visit a specific view | `board.open` |
+| Create a note from a team member’s card with a board link and up to 50 open shared tasks | `board.create-member-note` |
 | Read a view or list saved views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
 | Move or reorder a card | `board.move-card` |
@@ -162,7 +163,7 @@ See the [board reference](../reference/board.md).
 
 ## Relations (`graph`)
 
-Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start.
+Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start. The goal card shows its full title. On other cards, a long name gives way to the due date.
 
 In **Free arrangement**, moving a shared card moves it for the team. Private task positions stay private. If someone else has already moved the card, Orbit keeps their position.
 
@@ -200,6 +201,8 @@ All members may vote unless you specify voters. **Minimum voters** sets how many
 
 Orbit checks that each ballot came from the voter and counts votes cast before the deadline even if they arrive later. If too few people voted, including none, the vote extends by three days, up to three times. Then the owner decides. After a two-minute counting period, the designated person breaks a tie. If no one is designated, the owner decides.
 
+When it’s your turn to decide, choose **Save privately** to keep your answer, reason and proposed task changes without voting or changing any tasks. Reopen the decision to revise the suggestion. It no longer appears if the question or counted ballots change.
+
 Choose an outcome, add a reason if useful and press **Decide**. You can include follow-up tasks in the same action or use **Carry it out** after a vote to create, start, cancel or assign tasks. If you decide and apply the changes together, one undo reverses both.
 
 **Correct the wording** keeps existing votes. **Ask anew** changes the question and starts a fresh vote, keeping old ballots in the history. On the **Day to look again**, you can keep the decision, decide again or replace it.
@@ -214,7 +217,8 @@ In a personal workspace, select a list and choose **Turn into a decision** to us
 
 | Purpose | Operations |
 | --- | --- |
-| Draft a question and options or privately propose an answer | `decision.create`, `decision.update`, `decision.propose` |
+| Draft a question and options | `decision.create`, `decision.update` |
+| Suggest an answer, reason and follow-up tasks in private | `decision.propose` |
 | Read or find decisions and inspect their history | `decision.get`, `decision.list`, `decision.history` |
 | Start a team vote or move its deadline | `decision.start`, `decision.update` |
 | Apply the outcome of a team vote | `decision.apply` |
@@ -275,7 +279,7 @@ Only people can approve, request changes or reopen a review (`review.approve`, `
 
 The calendar uses a task’s due date, or its start date if there is no deadline. Canceled and archived tasks stay out. Decisions appear on their deadline or, once decided, on their review date. Archived and replaced decisions stay out.
 
-Choose a month or week view. On a phone, use the daily list. Overdue items appear first. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
+Choose **Month** or **Week**, then use **Filter** to choose a project or, in a team, **Mine only**. On a phone, pick a day to see its list and open **More** for filters and **Overdue**. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
 
 **My reminders** opens the Inbox with dated items first, or today’s calendar if the Inbox is off. On desktop, an unnumbered bell in the status bar signals unread reminders. Hover for the count.
 

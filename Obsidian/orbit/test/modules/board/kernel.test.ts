@@ -347,7 +347,8 @@ test("a value that somebody else has changed since it was shown is not written o
       await world.finish(bob.call(updateTask, { tasks: [key], set: { [field]: theirs } } as never))
       await world.run()
       strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true })), "changed", field)
-      deepStrictEqual([row(key)[field], board.changedBy(key, field)?.person], [theirs, "bob"])
+      const stamp = board.changedStamp(key, field)
+      deepStrictEqual([row(key)[field], stamp?.by?.person, board.credits(stamp, shown.row.$.private)], [theirs, "bob", true])
       strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true, seen: theirs })), "done")
       strictEqual(row(key)[field], mine)
     }

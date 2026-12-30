@@ -1,22 +1,16 @@
 import type { CardLook } from "../parts.ts";
+import { dateText, isDay, localDay, stampText } from "../../../shared/day.ts";
 import type { Language } from "../../../ui/index.ts";
 
-const DAY: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
 class Formats {
   readonly locale: string;
   #count?: Intl.NumberFormat;
   #number?: Intl.NumberFormat;
-  #cal?: Intl.DateTimeFormat;
-  #day?: Intl.DateTimeFormat;
-  #dt?: Intl.DateTimeFormat;
 
   constructor(locale: string) { this.locale = locale; }
 
   get count() { return this.#count ??= new Intl.NumberFormat(this.locale, { notation: "compact", maximumFractionDigits: 1 }); }
   get number() { return this.#number ??= new Intl.NumberFormat(this.locale); }
-  get cal() { return this.#cal ??= new Intl.DateTimeFormat(this.locale, { ...DAY, timeZone: "UTC" }); }
-  get day() { return this.#day ??= new Intl.DateTimeFormat(this.locale, DAY); }
-  get dt() { return this.#dt ??= new Intl.DateTimeFormat(this.locale, { ...DAY, hour: "numeric", minute: "2-digit" }); }
 }
 
 const formats = { en: new Formats("en"), zh: new Formats("zh-CN") };
@@ -36,11 +30,9 @@ export const formatNumber = (value: number, language: Language): string =>
   formats[language].number.format(value);
 
 export function formatDate(iso: string, dateFormat: CardLook["dateFormat"], language: Language): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? "cal" : dateFormat === "date" ? "day" : "dt";
-  return formats[language][kind].format(date);
+  if (isDay(iso)) return dateText(iso, language);
+  if (!Number.isFinite(Date.parse(iso))) return "";
+  return dateFormat === "date" ? dateText(localDay(iso), language) : stampText(iso, language);
 }
 
 export const langAttr = (raw: string): string | null =>

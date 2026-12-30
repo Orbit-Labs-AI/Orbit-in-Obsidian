@@ -1,4 +1,4 @@
-import { showElsewhere, type Work } from "../../contracts/compose.ts";
+import { editThrough, showElsewhere, type Work } from "../../contracts/compose.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { noteLinks } from "../../contracts/lifecycle.ts";
 import { digest, type Caller, type Of } from "../../kernel/index.ts";
@@ -9,11 +9,27 @@ import { type Journal, refused, stepOf, type Step } from "./journal.ts";
 import { leadsIn } from "./links.ts";
 import { at, insert } from "./places.ts";
 import { perform } from "./plan.ts";
+import { originalAt } from "./through.ts";
 
 export async function written(journal: Journal, row: Work, turn: Caller) {
   if (row.state !== "done") refused("changed");
   const note = await journal.read(row.steps.at(-1)!.path, turn);
   return { work: row.work, since: note.version };
+}
+
+export async function editing(journal: Journal, job: ManagedWork<Of<typeof editThrough.input>>, key: string) {
+  const { input, turn } = job;
+  const row = await perform(journal, job, key, async work => {
+    const { source, sourceKey, original, link, from, to } = await originalAt(journal, input, turn);
+    if (!input.text.trim()) refused("unsure");
+    const changes = [{ from, to, insert: input.text.trimEnd() }];
+    const checked = reparse(original, changes), now = checked.named(link.block);
+    if (now.length !== 1 || checked.locate(now[0]!).from !== from) refused("unsure");
+    const file = await journal.identify(source.path, turn);
+    if (!file || sourceKey && file !== sourceKey) refused("changed");
+    return { does: "edit", steps: [stepOf(work, source, changes, file)], release: 1 };
+  });
+  return written(journal, row, turn);
 }
 
 type Show = Of<typeof showElsewhere.input>;

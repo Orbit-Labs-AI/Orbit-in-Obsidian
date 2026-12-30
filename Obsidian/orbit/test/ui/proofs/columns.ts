@@ -11,14 +11,14 @@ type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; log: stri
 declare const held: Held;
 
 /** Four columns; nothing may go to "shut", and going to "b" means something. */
-const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow:auto", more: { few?: true } = {}) => {
+const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow:auto", more: { few?: true; swim?: boolean } = {}) => {
   const list = orbit.state(rows), log: string[] = [], drawn: string[] = [], id = (row: Row) => row.id, of = (row: Row) => row.of ?? null, lane = (row: Row) => row.lane;
   const facts = [{ id: "who", name: ["谁", "Who"] as const, width: 90, draw: (row: Row) => { drawn.push(row.id); return "沈以宁"; } }, { id: "due", name: ["截止", "Due"] as const, width: 90, draw: () => "1月9日" }];
   const means = (_: Row, to: string) => to === "shut" ? { refused: ["它的笔记读不出来", "Its note cannot be read"] as const } : to === "b" ? ["提交，请人验收", "Hands it in"] as const : ["改到这一列", "Changes the column"] as const;
   const onMove = (row: Row, to: string, event: Event) => { log.push(`${row.id} to ${to}${event.isTrusted ? "" : " by nobody"}`); list.value = list.peek().map(one => one.id === row.id ? { ...one, lane: to } : one); };
   orbit.stand("board", () => [
     orbit.createElement("button", { class: "orbit before", type: "button" }, "before"),
-    orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),
+    orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, ...more.swim && { bands: [{ id: "high", name: ["高", "High"] as const }], band: () => "high" }, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),
     orbit.createElement("button", { class: "orbit after", type: "button" }, "after"),
   ], style);
   Object.assign(window, { held: { rows: list, log, drawn } });
@@ -34,6 +34,111 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
+  { name: "a cut card fact or path gives its words on hover, focus and hold without taking the menu", async run({ screen }) {
+    const note = "Species-page-style-guide-for-the-second-printing", who = "AlphainO 长江口海岸候鸟手册校对助手", path = "Spring count and ringing records for the entire Yangtze Estuary";
+    const mount = (note: string, who: string, path: string, movesOnly = false) => {
+      orbit.clear();
+      orbit.speak("en");
+      Object.assign(window, { held: { log: [] } });
+      orbit.stand("clipped", () => orbit.columns<string>({
+        label: ["卡片", "Cards"], empty: ["空", "Empty"], place: "clipped", rows: ["facts", "path"], id: id => id, name: id => id,
+        lanes: [{ id: "todo", name: ["待处理", "Todo"] }], lane: () => "todo", onOpen: id => held.log.push(id),
+        ...movesOnly ? { moves: { means: () => ["移动", "Move"] as const, onMove: () => held.log.push("moved") } } : { onMove() {} },
+        group: () => "group", groups: [{ id: "group", name: [path, path] }],
+        facts: [
+          { id: "note", name: ["笔记", "Note"], width: 200, draw: id => id === "facts" && orbit.h(orbit.ItemLink, { to: "note", title: note, onOpen: () => held.log.push("note") }) },
+          { id: "person", name: ["负责人", "Assignee"], width: 150, draw: id => id === "facts" && orbit.h(orbit.PersonMark, { name: who, kind: "person" }) },
+          { id: "day", name: ["日期", "Day"], width: 80, end: true, draw: id => id === "facts" ? "Today" : null },
+        ],
+      }), "width:300px;height:540px;margin:0 16px");
+    };
+    const item = '#clipped [data-id="facts"]', parent = '#clipped [data-id="path"] .orbit-path-step';
+    const facts = [item + " .orbit-columns-fact", item + " .orbit-columns-fact:nth-child(2)", parent];
+    const hint = () => [...document.querySelectorAll('.orbit-layer[data-kind="hint"]')].map(el => el.textContent!);
+    await screen.size(760, 720, false);
+    await screen.run(mount, note, who, path);
+    await screen.rest(80);
+    const signGap = () => {
+      const link = document.querySelector<HTMLElement>("#clipped .orbit-item-link")!;
+      const icon = link.querySelector(".orbit-item-link-sign .orbit-icon")!.getBoundingClientRect();
+      const text = link.querySelector(".orbit-item-link-title")!.firstChild!, first = document.createRange();
+      first.setStart(text, 0); first.setEnd(text, 1);
+      return first.getBoundingClientRect().left - icon.right;
+    };
+    const pointerGap = await screen.run(signGap);
+    const available = await screen.run((title: string) => {
+      const live = document.querySelector<HTMLElement>("#clipped .orbit-columns")!;
+      const copy = live.cloneNode(true) as HTMLElement;
+      live.after(copy);
+      const edge = document.querySelector("#clipped")!.getBoundingClientRect();
+      const opts = { edge, page: getComputedStyle(document.body).getPropertyValue("--background-primary") };
+      const el = copy.querySelector<HTMLElement>(".orbit-item-link-title")!;
+      const registered = orbit.orbitFullTextOf(live.querySelector(".orbit-item-link-title")!)?.includes(title);
+      const unregistered = orbit.orbitFullTextOf(el);
+      const cut = orbit.faults(copy, opts).wrong.some(issue => issue.includes("cut off") && issue.includes("orbit-item-link-title"));
+      const missing = orbit.inspect(copy, orbit.orbitInspectOptions({ checks: ["unreachable-clipping"] })).some(hit => hit.code === "truncated-without-reveal");
+      copy.remove();
+      const link = live.querySelector<HTMLElement>(".orbit-item-link")!;
+      link.style.transform = "translateX(100vw)";
+      const beyond = orbit.faults(live, opts).wrong.some(issue => issue.includes("runs over") && issue.includes("orbit-item-link"));
+      link.style.removeProperty("transform");
+      return { registered, unregistered, cut, missing, beyond };
+    }, note);
+    assert.deepEqual(available, { registered: true, unregistered: null, cut: true, missing: true, beyond: true });
+    for (const [i, word] of [note, who, path].entries()) {
+      const sel = facts[i]!;
+      assert.ok(await screen.run(sel => { const field = document.querySelector<HTMLElement>(sel)!, el = field.querySelector<HTMLElement>(".orbit-item-link-title, .orbit-person-mark-name") ?? field; return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1; }, sel), sel);
+      await screen.move(await screen.at(sel));
+      await screen.rest(520);
+      const shown = await screen.run(hint);
+      assert.ok(shown.length === 1 && shown[0]!.includes(word), JSON.stringify({ word, shown }));
+    }
+    await screen.move({ x: 600, y: 600 });
+    await screen.key("Tab");
+    await screen.run(sel => document.querySelector<HTMLElement>(sel)!.focus(), item);
+    await screen.rest();
+    const full = await screen.run(hint);
+    assert.ok(full.length === 1 && full[0]!.includes(note) && full[0]!.includes(who), JSON.stringify(full));
+    await screen.run(() => document.querySelector<HTMLElement>('#clipped [data-id="path"]')!.focus());
+    await screen.rest();
+    assert.deepEqual(await screen.run(hint), [path]);
+    await screen.run(sel => document.querySelector<HTMLElement>(sel)!.focus(), item + " .orbit-item-link");
+    await screen.key("Enter");
+    assert.deepEqual(await screen.run(log), ["note"]);
+    await screen.size(360, 740, true);
+    await screen.run(mount, note, who, path);
+    await screen.rest(80);
+    for (const [selector, words] of [[facts[1]!, [note, who]], [parent, [path]]] as const) {
+      await screen.touch("touchStart", await screen.at(selector));
+      await screen.rest(510);
+      await screen.touch("touchEnd");
+      await screen.rest(65);
+      const menu = await screen.run(() => document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent ?? "");
+      assert.ok(menu.includes("Move") && words.every(word => menu.includes(word)), menu);
+      assert.deepEqual(await screen.run(hint), []);
+      await screen.key("Escape");
+      await screen.rest(80);
+    }
+    assert.deepEqual(await screen.run(log), []);
+    const link = item + " .orbit-item-link";
+    const target = await screen.run(sel => {
+      const el = document.querySelector<HTMLElement>(sel)!, box = el.getBoundingClientRect(), owner = el.closest(".orbit-columns-fact")!.getBoundingClientRect();
+      return { width: box.width, height: box.height, right: box.right - owner.right };
+    }, link);
+    assert.ok(target.width >= 44 && target.height >= 44 && target.right <= 1, JSON.stringify(target));
+    const touchGap = await screen.run(signGap);
+    await screen.touch("touchStart", await screen.at(link)); await screen.touch("touchEnd"); await screen.rest(80);
+    assert.deepEqual(await screen.run(log), ["note"]);
+    await screen.run(mount, note, who, path, true);
+    await screen.rest(80);
+    await screen.touch("touchStart", await screen.at(facts[1]!));
+    await screen.rest(510);
+    await screen.touch("touchEnd");
+    await screen.rest(65);
+    const stationary = await screen.run(() => document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent ?? "");
+    assert.ok(pointerGap > 0 && touchGap > 0 && stationary.includes(note) && stationary.includes(who), JSON.stringify({ pointerGap, touchGap, stationary }));
+    assert.deepEqual(await screen.run(log), []);
+  } },
   { name: "a long swimlane counts every subtask without mounting all the cards; each family and the last item remain reachable", async run({ screen }) {
     await screen.size(1100, 800);
     await screen.run(() => {
@@ -87,16 +192,16 @@ export const columns: readonly Proof[] = [
     }, width);
     assert.deepEqual(wrong, []);
   } })),
-  { tags: ["ui.components"], name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
-    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
-    const seen = await screen.run(() => {
-      const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;
+  ...[false, true].map((swim): Proof => ({ tags: ["ui.components"], name: (swim ? "swimlanes: " : "columns: ") + "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }], undefined, { swim });
+    const seen = await screen.run((swim: boolean) => {
+      const lane = document.querySelector(swim ? '.orbit-columns-top[data-lane="a"]' : '.orbit-columns-lane[data-lane="a"]')!, card = document.querySelector('[data-lane="a"] [data-id="p1"]')!.closest("[data-card]")!;
       return { count: lane.querySelector(".orbit-columns-count")!.textContent, rows: [...card.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id), path: [...card.querySelectorAll(".orbit-path-step")].map(step => `${step.getAttribute("role")} ${step.textContent}`), actions: card.querySelectorAll(".orbit-unfolding-action").length };
-    });
+    }, swim);
     assert.deepEqual(seen, { count: "4", rows: ["p1", "p2", "p3"], path: ["link top", "link whole"], actions: 3 });
     await screen.click(await screen.at(".orbit-path-step", 1));
     assert.deepEqual(await screen.run(log), ["open whole"]);
-  } },
+  } })),
   { name: "a card keeps the project and parent together on one line with an ellipsis; on a phone only the chosen column has a line", async run({ screen }) {
     const stand = (width: number) => {
       orbit.clear();
@@ -124,6 +229,27 @@ export const columns: readonly Proof[] = [
     await screen.rest(80);
     const narrow = await screen.run(() => ({ more: document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length, high: Math.round(document.querySelector('[data-id="alone"]')!.getBoundingClientRect().height), bar: getComputedStyle(document.querySelector(".orbit-columns-tabs")!).scrollbarWidth }));
     assert.ok(narrow.more === 0 && narrow.bar === "none" && narrow.high < 100, JSON.stringify(narrow));
+  } },
+  { name: "the progress tooltip keeps its touch target without pushing the facts below the title", async run({ screen }) {
+    await screen.size(390, 800, true);
+    await screen.run(() => {
+      const label = ["已完成一项子任务", "One subtask complete"] as const;
+      orbit.stand("progress", () => orbit.columns<string>({
+        label: ["分列", "Columns"], place: "progress", empty: ["没有", "None"], rows: ["book", "page"],
+        id: id => id, name: id => id === "book" ? "Deliver the first edition of the shorebird handbook to the printer" : "Check the scale",
+        lane: () => "todo", lanes: [{ id: "todo", name: ["待处理", "Todo"] }],
+        facts: [{ id: "due", name: ["截止", "Due"], width: 100, end: true, draw: () => "9 Jan" }],
+        after: id => id === "book" && orbit.h(orbit.Tooltip, { says: label }, orbit.h(orbit.Chip, { label, count: 1, of: 3, words: "hidden" })),
+      }), "width:334px;height:600px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const box = (id: string, selector: string) => document.querySelector(`[data-id="${id}"] ${selector}`)!.getBoundingClientRect();
+      const gap = (id: string) => box(id, ".orbit-columns-fact").top - box(id, ".orbit-columns-name").bottom;
+      const target = box("book", ".orbit-tooltip");
+      return { extra: gap("book") - gap("page"), target: Math.min(target.width, target.height), progress: box("book", ".orbit-chip-count").top - box("book", ".orbit-columns-fact").top };
+    });
+    assert.ok(Math.abs(seen.extra) <= 1 && Math.abs(seen.progress) <= 3 && seen.target >= 44, JSON.stringify(seen));
   } },
   { name: "swimlanes share the strips of columns; one line gives up the person before the day, and a finger opens a card or its menu, never both", async run({ screen }) {
     const show = (width: number, swim: boolean) => {

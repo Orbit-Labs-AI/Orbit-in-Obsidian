@@ -1733,6 +1733,7 @@
           "from": [],
           "owns": [
             "task.checkbox",
+            "task.document-task",
             "task.open-source"
           ],
           "says": "When a tick is enough and when it becomes a task; the line stays in the note."
@@ -3937,10 +3938,11 @@
             "message.recipients",
             "message.board",
             "message.ask-people",
+            "message.co-senders",
             "message.got-it",
             "message.for-agents"
           ],
-          "says": "Message, announcement, a reply you wait for."
+          "says": "Message, announcement, asking for a reply before or after sending, and inviting co-senders."
         }
       ]
     },

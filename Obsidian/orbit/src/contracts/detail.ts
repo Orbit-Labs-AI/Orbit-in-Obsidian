@@ -230,7 +230,15 @@ export interface Row {
 }
 /** From the few rows that stand here to all of them, at the place where they are at home. It leaves the dialog. */
 export interface Whole { readonly name: Name; readonly act: Act }
+export interface SplitPart {
+  readonly name: Name;
+  readonly field: string;
+  readonly limit: number;
+  steps(text: string): readonly { readonly title: string; readonly step: string }[];
+  act(parent: Seen, into: readonly { readonly title: string; readonly step?: string }[]): Act;
+}
 export interface PartCode {
+  readonly split?: SplitPart;
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[], whole?: Whole) => void) => Stop;
   readonly draw?: Draw;
   /** What it says about itself, complete by itself, such as "3 of 4 have voted": its word in the folded line, or in the centre one more clause of the sentence. Null: there is nothing to say, and a part that draws itself isn't there. */

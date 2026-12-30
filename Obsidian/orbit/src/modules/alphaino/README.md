@@ -21,6 +21,7 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 
 ## What holds
 
+- In a private chat, a picked colleague’s agent receives only the words you confirm, as a separate message. A standalone `@{Alice@AlphainO}` question in an agent’s reply is a proposal, not a send. The chat links to the message and shows when the answer arrives.
 - **New team chat** uses a separate draft. The `share` field of `alphaino.create-question` identifies the sending, not the member. Orbit derives the turn from that key and the current member. Only the original member can append, with their local AlphainO. Everyone on the team can read the question and the completed answer. Record rules reserve changes and conflict resolution for the member who started the chat. Only private chats can be renamed, removed and restored.
 - Team requests include no picks, files, private instructions or source records. They read only complete exchanges from that chat. Private chats retain their original scope; there is no operation to convert one. Keep provider keys and subscription credentials in the device’s credential store, outside the vault.
 

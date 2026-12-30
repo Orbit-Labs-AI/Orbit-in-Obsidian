@@ -135,6 +135,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       return !over() ? cached.list : new Map(own && [[me.key, { ...own, gone: true }]]);
     };
 
+    const displayList = rules.displayList(now);
     const verified = new WeakMap<Device, Proven | undefined>();
     const verify = async (record: Device) => {
       if (!verified.has(record)) {
@@ -394,7 +395,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key, adminOf()),
       byline: wrote => {
-        const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former, claims, adminOf(), isCurrent(), team, isPrivate(wrote));
+        const line = rules.byline(displayList(), me, first, wrote, claimOf, language(), host.former, claims, adminOf(), isCurrent(), team, isPrivate(wrote));
         const shown = team ? inTeam(line, wrote, me, roster.of, claiming) : line;
         if (shown !== line || !wrote.old || !wrote.by || shown.sure !== "as-written" || context.workspace.kind !== "team") return shown;
         if (typeof wrote.old !== "object" || !("from" in wrote.old) || typeof wrote.old.from !== "string" || !/^team(?:$|[:/])/.test(wrote.old.from)) return shown;
@@ -403,8 +404,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const label = context.get(earlierNames, login)?.label;
         return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
-      who: (id, written) => rules.who(now(), me, id, written, isPrivate(written), adminOf()),
-      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote), adminOf(), claims, isCurrent(), team),
+      who: (id, written) => rules.who(displayList(), me, id, written, isPrivate(written), adminOf()),
+      author: wrote => rules.author(displayList(), me, wrote, isPrivate(wrote), adminOf(), claims, isCurrent(), team),
       mine: () => {
         const ids = rules.mine(now(), me);
         if (!team || over()) return ids;
@@ -420,7 +421,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent,
       unconfirmed: () => proof.unconfirmed(),
-      proof: wrote => rules.proof(now(), me, claims, wrote, isPrivate(wrote), adminOf(), isCurrent(), team),
+      proof: wrote => rules.proof(displayList(), me, claims, wrote, isPrivate(wrote), adminOf(), isCurrent(), team),
     };
     const judge: ActProver = (key: string, act: Act) => rules.proves(now(), me, claims, key, act.device, act.by.person, act.act, adminOf(), isCurrent());
     const proofChanged = proof.share(judge, context.signal);

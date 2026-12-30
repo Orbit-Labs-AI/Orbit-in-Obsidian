@@ -1,5 +1,6 @@
 import type { HeldWhy, syncStatus } from "../../contracts/sync.ts";
 import type { Of } from "../../kernel/index.ts";
+import { clockText } from "../../shared/day.ts";
 import { fill, type Words } from "../../ui/index.ts";
 import { waysOut } from "./ways-out.ts";
 
@@ -26,7 +27,6 @@ export const together = (why: HeldWhy) => why === "many" || why === "unexpected"
 export const calm = (before: Status | null, now: Status): Status =>
   before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since, says: before.says, ...before.apart && { apart: true } } : now;
 
-const clock = (at: string): Words => ["zh-CN", "en"].map(locale => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(at))) as unknown as Words;
 const files = (n: number): Words => [n + " 个文件", n === 1 ? "1 file" : n + " files"];
 const waits = (n: number): Words => fill(["{files}待发出", "{files} to send"], { files: files(n) });
 export const stillHere = (n: number): Words => fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(n) });
@@ -46,7 +46,7 @@ export function said(now: Status): Said {
         if (asks) return { mark: "waiting", short: fill(DECIDE, { n: now.asks }), long: fill(["{n} 项等你决定，其余内容都已同步。", "{n} for you to decide. Everything else is in step."], { n: now.asks }) };
         if (now.held) return { mark: "waiting", short: held, long: fill(["{files}还没有同步，其余内容都已同步。", "{files} not in step yet. Everything else is."], { files: files(now.held) }) };
         if (now.waiting) return { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) };
-        return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
+        return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clockText(now.since) }) : ["已同步", "Synced"], long: ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
         ? { mark: null, short: waits(now.waiting), long: stillHere(now.waiting) }
         : { mark: null, short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
@@ -55,7 +55,7 @@ export function said(now: Status): Said {
         if (now.holds) return { mark: "waiting", short: ["暂缓同步", "Sync on hold"], long: ["本批操作结束后再同步。", "Sync will resume after this batch."] };
         if (now.paused) {
           const label: Words = now.paused.until
-            ? fill(["暂停至 {at}", "Paused until {at}"], { at: clock(now.paused.until) })
+            ? fill(["暂停至 {at}", "Paused until {at}"], { at: clockText(now.paused.until) })
             : ["同步已暂停", "Sync paused"];
           return { mark: "waiting", short: label, long: label };
         }
