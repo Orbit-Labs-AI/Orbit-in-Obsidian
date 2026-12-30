@@ -522,6 +522,7 @@ export default class OrbitPlugin extends Plugin {
           device: services.surroundings.service, clock: services.clock,
           sync: services.obsidianSync, backupHistory: services.noteVersions.backupHistory,
           restart,
+          onOwner: () => services.processes?.reap?.() ?? Promise.resolve(),
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
             leftWindow = currentWindow;

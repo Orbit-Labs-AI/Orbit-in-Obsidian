@@ -92,6 +92,7 @@ interface Options {
   leaveFailed?(): void;
   askIdentity?(pending: PendingIdentity): void;
   readonly onPictures?: (pictures: LastPictures) => void;
+  readonly onOwner?: () => void | Promise<void>;
   restart(newAuthor?: boolean): void;
 }
 
@@ -221,6 +222,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   const place = await location(app, tell, signal, options.device.form === "computer");
   const appId = (app as App & { appId?: string }).appId;
   let memory = await owner(place, signal, tell, appId);
+  if (memory.writable()) await options.onOwner?.();
   let contestedOffer: { device: string; accept(): Promise<boolean>; decline(): Promise<void> } | undefined;
   const initialOffer = memory.registration?.offer;
   if (initialOffer && await abortable(hasDeviceLog(place.files, initialOffer.device), signal)) {
@@ -228,6 +230,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     if (taken) {
       await memory.close();
       memory = await owner(place, signal, tell, appId);
+      if (memory.writable()) await options.onOwner?.();
       tell({
         en: "Continued with your previous device and drafts. Start this device anew in Identity if this is a separate copy.",
         zh: "已接续原来的设备身份和草稿。如果这是一份独立副本，可以在“身份与设备”里重新开始。",

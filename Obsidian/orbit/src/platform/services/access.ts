@@ -5,7 +5,7 @@ import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
 import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
 import { checkServer, consents, reserveRequest, servers, status } from "../../contracts/model.ts";
-import { deviceSettings, digest, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
+import { deviceSettings, digest, Refusal, type Orbit, type Rec, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
@@ -183,22 +183,27 @@ export class DeviceAccess {
     const kinds = Object.keys(programKinds);
     const ownKeys = new Set(kinds.map(kind => `program:${kind}-${owner}`));
     const legacyKinds = new Map(kinds.filter(kind => kind !== "pi").map(kind => [`program:${kind}`, `program:${kind}-${owner}`]));
-    if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
-      const shadowed = new Set<string>();
-      for (const row of rows) {
-        if (typeof row.program === "string" && ownKeys.has(row.program) && mine(row)) shadowed.add(row.program);
-      }
-      const next = new Set<string>();
-      for (const row of rows) {
-        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row) || typeof row.program !== "string") continue;
-        const scoped = legacyKinds.get(row.program);
-        if (!ownKeys.has(row.program) && (!scoped || shadowed.has(scoped))) continue;
-        next.add(row.executable);
-      }
-      for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
-      for (const path of next) this.preference("program:" + path, true);
-      this.#programs = next;
-    }));
+    if (programs?.place === "device") {
+      const coll = programs;
+      const refresh = (rows: readonly Rec<typeof coll>[]) => {
+        const shadowed = new Set<string>();
+        for (const row of rows) {
+          if (typeof row.program === "string" && ownKeys.has(row.program) && mine(row)) shadowed.add(row.program);
+        }
+        const next = new Set<string>();
+        for (const row of rows) {
+          if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row) || typeof row.program !== "string") continue;
+          const scoped = legacyKinds.get(row.program);
+          if (!ownKeys.has(row.program) && (!scoped || shadowed.has(scoped))) continue;
+          next.add(row.executable);
+        }
+        for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
+        for (const path of next) this.preference("program:" + path, true);
+        this.#programs = next;
+      };
+      refresh([...me.all(coll)]);
+      this.#stops.push(me.live(coll, {}, rows => refresh(rows)));
+    }
   }
 
   async #credential(who: ServiceCall, name: string, present: boolean, changed: boolean) {

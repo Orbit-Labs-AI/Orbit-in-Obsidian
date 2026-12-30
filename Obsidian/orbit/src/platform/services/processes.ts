@@ -31,6 +31,7 @@ export interface ProcessStats {
 export interface ProcessesController {
   readonly service: Processes;
   readonly stats: ProcessStats;
+  reap?(): Promise<void>;
   dispose(): Promise<void>;
 }
 
