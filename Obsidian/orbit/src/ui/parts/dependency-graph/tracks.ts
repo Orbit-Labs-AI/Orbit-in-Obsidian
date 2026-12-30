@@ -1,7 +1,7 @@
 /** Lengths are in letters, so everything grows with the text. Below the first the picture gives way to rows, from the second on the explanation stands beside it. */
 export const NARROW = 37.1, BESIDE = 64.2;
-/** How far the lanes of lines lie apart, and what an arrowhead needs in front of a card. */
-export const LANE = 0.375, HEAD = 0.8125;
+/** How far the lanes of lines lie apart, what an arrowhead needs in front of a card, and the room a sign on a lane needs beside it. */
+export const LANE = 0.375, HEAD = 0.8125, SIGN_ROOM = 1.5;
 const LEAST = 11, MOST = 20.625;
 
 /** Where the middle of a lane stands in the space before a column. */
@@ -44,7 +44,7 @@ export function openColumns(room: number, columns: number, wanted: readonly numb
 
 /** Where the columns stand. Lanes that need more room widen the space before a column; no column is wider than a name can be read well. */
 export function layTracks(room: number, all: readonly Track[], lanes: readonly number[], words: number): Tracks {
-  const sizes = sizesAt(room), gaps = all.slice(1).map((_, at) => Math.max(sizes.gap, (lanes[at] ?? 0) * LANE + HEAD + 0.625)), free = room - sum(gaps), open = all.filter(track => track.open).length, folded = all.length - open;
+  const sizes = sizesAt(room), gaps = all.slice(1).map((_, at) => { const many = lanes[at] ?? 0; return Math.max(sizes.gap, Math.max(many * LANE, many ? SIGN_ROOM : 0) + HEAD + 0.625); }), free = room - sum(gaps), open = all.filter(track => track.open).length, folded = all.length - open;
   const word = folded ? between(sizes.word, (free - open * LEAST) / folded, words) : 0, wide = open ? between(0, (free - folded * word) / open, MOST) : 0, widths = all.map(track => track.open ? wide : word), left: number[] = [], right: number[] = [];
   widths.forEach((width, at) => { left.push(at ? right[at - 1]! + gaps[at - 1]! : 0); right.push(left[at]! + width); });
   return { all, left, right, css: widths.flatMap((width, at) => at ? [gaps[at - 1]!, width] : [width]).map(width => `${Math.round(width * 1000) / 1000}em`).join(" ") };
