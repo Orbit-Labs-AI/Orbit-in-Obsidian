@@ -13,10 +13,11 @@ const unreadWords = (count: number) => count === 1
 
 export function daily(context: Context, dates: Dates) {
   let today: Day | undefined, stop: Stop | undefined, notice: ReturnType<typeof toast> | undefined;
-  let person: Stay | undefined;
+  let person: Stay | undefined, session: AbortSignal | undefined;
   let unread: readonly Reminding[] = [], visible: readonly Reminding[] = [];
   const told = new Set<string>();
   const watches = new Set<() => void>();
+  const ui = context.has(screens) ? context.use(screens) : null;
   function status(_: Stay, render: (state: { words: string }) => void) {
     const ui = context.has(screens) ? context.use(screens) : null;
     const refresh = () => render({ words: unread.length ? context.say(unreadWords(unread.length)) : "" });
@@ -27,6 +28,19 @@ export function daily(context: Context, dates: Dates) {
   }
   const count = () => { for (const refresh of watches) refresh(); };
   const withdraw = () => { notice?.close(); notice = undefined; visible = []; };
+
+  function attach(now: AbortSignal) {
+    if (context.signal.aborted || now.aborted) return;
+    session = now;
+    person = undefined;
+    now.addEventListener("abort", () => {
+      if (session !== now) return;
+      session = undefined;
+      person = undefined;
+      withdraw();
+    }, { once: true });
+    show();
+  }
 
   function show() {
     if (!today || today !== dates.today || !context.setting(remind) || !unread.length) return withdraw();
@@ -40,11 +54,11 @@ export function daily(context: Context, dates: Dates) {
         if (out.first) context.emit(reminded, { day, counts: totals(rows), ...(rows.length === 1 && { only: rows[0]!.item }) });
       }, context.own);
     }
-    if (!context.has(screens)) return;
+    if (!ui || !session) return;
     if (notice?.open) {
       if (visible.length === unread.length && unread.every((row, i) => row.reminder === visible[i]!.reminder && (unread.length > 1 || row.title === visible[i]!.title))) return;
     } else if (unread.every(row => told.has(row.reminder))) return;
-    const ui = context.use(screens), rows = unread, me = person ??= ui.stay(context.signal);
+    const rows = unread, me = person ??= ui.stay(AbortSignal.any([context.signal, session]));
     visible = rows;
     for (const row of rows) told.add(row.reminder);
     const read = async (event: Event) => {
@@ -79,6 +93,10 @@ export function daily(context: Context, dates: Dates) {
     context.work.at(beginningOf(addDays(day, 1)), "day", arm, "every-device");
   }
 
+  if (ui) {
+    if (ui.whenAttached) context.defer(ui.whenAttached(attach));
+    else attach(context.signal);
+  }
   context.defer(context.settings([remind], show));
   context.defer(() => { stop?.(); withdraw(); });
   return { arm, status };

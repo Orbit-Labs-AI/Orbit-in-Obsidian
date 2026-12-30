@@ -1,9 +1,20 @@
 import { conclude, createDecision, decisions, getDecision, startVote, vote, type DecisionKey } from "../../../src/contracts/decision.ts";
-import { agentEntry, contract, implement, type Caller, type Context, type FieldOf, type Module, type Of, type Operation, type Options, type Stay } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, give, implement, type Caller, type Context, type FieldOf, type Module, type Of, type Operation, type Options, type Stay } from "../../../src/kernel/index.ts";
+import { members, type Member, type Members } from "../../../src/contracts/identity.ts";
 import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+const ann: Member = { key: "ann", name: "Ann", also: [], ids: ["ann"], hue: 0, me: false, left: false, stands: "confirmed" };
+const bob: Member = { key: "bob", name: "Bobby", also: ["B"], ids: ["bob"], hue: 0, me: false, left: false, stands: "confirmed" };
+const roster: readonly Member[] = [ann, bob];
+const directory: Members = {
+  list: () => roster, of: id => roster.find(person => person.ids.includes(id)) ?? null,
+  groups: () => [], folder: () => null,
+};
+const identityOf = contract({ id: "identity", points: [members], gives: [give(members, { id: "identity.members", feature: "identity.members", data: {} })] });
+const identity: Module = { of: identityOf, load: async () => ({ default: implement(identityOf, () => ({ gives: { "identity.members": directory } })) }) };
 
 export class Clock extends World {
   override run(until = this.now + 300) { return super.run(until); }
@@ -35,7 +46,8 @@ export function hands() {
 }
 
 export async function desk(settings: Partial<Of<typeof createDecision.input>> = {}, more: readonly Module[] = []) {
-  const world = new Clock(77), hub = new Hub(world), all = [...modules.filter(live => !more.some(stub => stub.of.id === live.of.id)), ...more];
+  const world = new Clock(77), hub = new Hub(world), parts = more.some(one => one.of.id === "identity") ? more : [...more, identity],
+    all = [...modules.filter(live => !parts.some(stub => stub.of.id === live.of.id)), ...parts];
   class Team extends Device {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
   }

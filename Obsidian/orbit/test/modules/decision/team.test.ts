@@ -21,8 +21,9 @@ test("the released team default and its setter keep their keys while team.json s
 });
 
 test("a maintained team default is captured only on new decisions and never replaces the draft's own choice", { tags: ["decision.tie-breaker"] }, async t => {
+  const ann: Member = { key: "ann", name: "Ann", also: [], ids: ["ann"], hue: 0, me: false, left: false, stands: "confirmed" };
   const bob: Member = { key: "bob", name: "Bobby", also: ["B"], ids: ["bob", "earlier"], hue: 0, me: false, left: false, stands: "confirmed" };
-  let roster: Member[] = [bob];
+  let roster: Member[] = [ann, bob];
   const directory: Members = {
     list: () => roster, of: id => roster.find(person => person.ids.includes(id)) ?? null,
     groups: () => [], folder: () => null,
@@ -49,16 +50,16 @@ test("a maintained team default is captured only on new decisions and never repl
   assert.equal((await b.get(captured)).poll?.tieBreaker, "bob");
   assert.equal((await b.get(custom)).poll?.tieBreaker, "ann");
   await assert.rejects(b.call(updateSettings, { for: "person", set: team("ann").set }));
-  roster = [{ ...bob, left: true }];
+  roster = [ann, { ...bob, left: true }];
   assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
-  roster = [{ ...bob, stands: "disputed" }];
+  roster = [ann, { ...bob, stands: "disputed" }];
   await assert.rejects(set("bob"), only("voting-rules"));
-  roster = [bob, { ...bob, key: "other", ids: ["other", "bob"] }];
+  roster = [ann, bob, { ...bob, key: "other", ids: ["other", "bob"] }];
   await assert.rejects(set("bob"), only("voting-rules"));
   await set("");
   assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
   assert.equal((await a.get(captured)).poll?.tieBreaker, "bob");
-  roster = [bob];
+  roster = [ann, bob];
   await a.call(updateSettings, team("Bobby"));
   assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
   assert.equal((await a.get(await ask({ tieBreaker: "ann" }))).poll?.tieBreaker, "ann");
