@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { comments, createComment, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { comments, createComment, reactTo, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { createDecision, decisions } from "../../../src/contracts/decision.ts";
 import { documentModule, ensureFile, fileRegister, fileKey, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
 import { clock, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
@@ -716,6 +716,17 @@ test("a forged comment on the reviewed note credits nobody, keeps its words, and
   const expected: readonly (readonly [string, string | null, string | null])[] = [["Signed words", "carol", null], ["Forged words", null, null], ["Old words", "bob", null]];
   for (const [words, person, agent] of expected) assert.deepStrictEqual([step(words)?.person, step(words)?.agent], [person, agent], words);
   assert.equal((await h.callPerson(c, sendBackReview, { review: rkey, version: versionOf(body), reason: "  " })).out.state, "sent-back");
+});
+
+test("a colleague's reaction does not take a comment away from its author for sending back", { tags: ["review.changes"] }, async t => {
+  const path = "Notes/React.md", body = "# React\nCheck the fee.\n";
+  const h = await harness(t, { workspace: "solo", persons: ["carol"], extraParts: ["comment", "anchor"], seedFiles: { [path]: body } });
+  const { a } = h;
+  await h.callPerson(a, submitReview, { path, note: "Check the fee" });
+  const { review, file } = (await h.callPerson(a, checkReview, { path })).out;
+  const comment = (await h.callPerson(a, createComment, { on: { item: file! }, text: "Check the dates" })).out.comment;
+  await h.world.finish(a.orbit.as({ person: "bob" }, "window").call(reactTo, { comment, reaction: "like" }, { expect: a.me.get(comments, comment)!.$.revision }));
+  assert.equal((await h.callPerson(a, sendBackReview, { review: review!, version: versionOf(body), reason: "  " })).out.state, "sent-back");
 });
 
 test("only people who can fill a waiting seat find the review in their inbox", { tags: ["review.reminders", "review.several"] }, async t => {

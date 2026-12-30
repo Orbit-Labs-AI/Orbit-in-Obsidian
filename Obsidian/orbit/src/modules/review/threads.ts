@@ -2,7 +2,7 @@ import { comments, projectThread, threads, type ThreadKey } from "../../contract
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
 import type { Look } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { creditedAuthor, isCreditedTo, type CreditContext } from "../../shared/record-credit.ts";
+import { creditedAuthor, type CreditContext } from "../../shared/record-credit.ts";
 import { canonicalFileKey } from "./state.ts";
 
 /** A thread on the note as a review shows it: who began it, his first words and whether it is settled. */
@@ -23,7 +23,6 @@ export function remarksOn(look: Look, register: FileRegister | undefined, file: 
     for (const comment of visible) {
       const by = authorOf(comment.$.made), at = writtenAt(comment.$.made), forComment = { ...credit, private: comment.$.private };
       if (!by || by.agent || !at || at < since || !comment.said.text.trim()) continue;
-      if (!isCreditedTo([comment.$.made, comment.$.last], { person: by.person }, forComment)) continue;
       const credited = creditedAuthor(comment.$.made, comment.$.last, forComment);
       if (credited && !credited.agent) writers.add(credited.person);
     }
