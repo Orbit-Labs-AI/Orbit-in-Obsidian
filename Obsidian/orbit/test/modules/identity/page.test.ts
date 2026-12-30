@@ -138,7 +138,7 @@ test("a device that was removed elsewhere shows no step and no switch; once kept
   now = await page(mac);
   assert.deepEqual(now.bars, []);
   says(line(now, "iPad").beside, /^它已移除这台设备/, /^It has removed this device/);
-  says(line(now, "iPad").notes[0], /只能在“高级”里重新开始这台设备，再到“iPad”上确认/, /start this device anew under Advanced, then confirm it on iPad/);
+  says(line(now, "iPad").notes[0], /只能在“高级设置”里重新开始这台设备，再到“iPad”上确认/, /start this device anew under Advanced settings, then confirm it on iPad/);
   assert.equal(await pad.is(mac), "gone");
   await assert.rejects(yes(pad, mac), "iPad can never say yes to this code again");
   await mac.press(renewDevice, { before: "me" });

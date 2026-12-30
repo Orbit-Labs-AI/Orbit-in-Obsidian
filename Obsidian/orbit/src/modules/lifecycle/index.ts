@@ -4,7 +4,7 @@ import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts"
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
-  archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
+  archiveDialog, archiveFolder, archiveNote, archiveOf, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
   outcomes, oldMoveWriter, oldOutcomeWriter, restoreDialog, retryMove, type Away, type Confirmation,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type PathRule, type References } from "../../contracts/reference.ts";
@@ -18,7 +18,7 @@ import { changed, checkTeamRules, planAction, type PlanDeps } from "./plan.ts";
 import { approvedFiles } from "./members.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
-import { approvedReturn, bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
+import { approvedReturn, bringBackOnUndo, canBringBack, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
 
@@ -168,6 +168,10 @@ export default implement(lifecycleModule, async context => {
       "lifecycle.finds": async (screen, stay) => (await import("./finds-dialog.ts")).showFinds(screen, stay),
       "lifecycle.history": async (screen, stay) => (await import("./history-dialog.ts")).showMoves(screen, stay),
       "lifecycle.care": drawCare,
+      "lifecycle.menu-fit": (action, path, look) => {
+        const bringBack = canBringBack(path, archiveOf(context.setting(archiveFolder)), look.all(moves), ticket => look.get(outcomes, ticket));
+        return action === "restore" ? bringBack : !bringBack;
+      },
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {

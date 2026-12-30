@@ -761,14 +761,12 @@
     color: var(--orbit-warn);
   }
 
-  .orbit-field-frame[data-place="slip"] .orbit-field-frame-problem,
   .orbit-root:has(> .orbit-page),
   .orbit-dependency-graph-map,
   .orbit-dialog[data-page] .orbit-diagram-fullview {
     min-block-size: 0;
   }
 
-  .orbit-picker-list-title,
   .orbit-step-rows-title {
     line-height: 1.45;
     overflow-wrap: anywhere;
@@ -859,7 +857,7 @@
   }
 
   .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) > .orbit-list-name,
-  .orbit-chat-writing > .orbit-composer > * {
+  .orbit-chat-writing :is(.orbit-composer, .orbit-composer-frame) > * {
     grid-column: 1 / -1;
   }
 
@@ -1195,7 +1193,6 @@
   }
 
   .orbit-field-frame-head,
-  .orbit-picker-list-title,
   .orbit-switch-head {
     flex-wrap: wrap;
     gap: 2px 8px;

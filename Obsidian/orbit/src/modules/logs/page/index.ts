@@ -20,7 +20,7 @@ export const logsView = (context: Context, revisions: (of: "incidents" | "runs")
     const tab = state<string>(askedTab ?? (Object.keys(rest).length === 0 && kept.tab === "state" ? "state" : "log"));
     surface.life.effect(() => { screen.keep?.({ tab: tab.value }); });
     const head = (): Head => ({ title: words.title, ...lists && { views: { label: words.views, options, value: tab } } });
-    const here = hereOf(context, screen, stay, surface), now = stateView(here, head), log = lists ? logView(here, head, asked, screen.el, revisions) : null;
+    const here = hereOf(context, screen, stay, surface), now = stateView(here, head, () => !lists || tab.value === "state"), log = lists ? logView(here, head, asked, screen.el, revisions) : null;
     return () => log && tab.value === "log" ? log() : now();
   });
 };

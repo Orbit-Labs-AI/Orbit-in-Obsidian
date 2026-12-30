@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { Hand, installWith, sampleBundle, walk } from "../../../e2e/hand.ts";
 
 const sample = "../../test/modules/system/reader/sample.ts";
-const shotsDir = process.argv[2] ?? process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
+const shotsDir = appCheckArgs().shots;
 if (shotsDir) console.log(`[shots] ${shotsDir}`);
 const FORBIDDEN_SOLO = /\b(?:colleague|teammate|share tasks|team space)\b|同事|团队空间/i;
 
@@ -191,13 +192,13 @@ step("How this works appears beside Export in Settings and opens export#page", a
 
   await hand.until("How this works button appears beside Export group heading", () =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")]
-      .some(btn => btn.getAttribute("aria-label") === "How this works"));
+      .some(btn => btn.textContent?.trim() === "How this works"));
 
   const helpButtons = await hand.run(() =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")].map(btn => {
       const group = btn.closest(".setting-group");
       const title = group?.querySelector(".orbit-settings-heading-title") ?? group?.querySelector(".setting-item-heading .setting-item-name");
-      return { text: btn.getAttribute("aria-label") ?? "", group: title?.textContent?.trim() ?? "" };
+      return { text: btn.textContent?.trim() ?? "", group: title?.textContent?.trim() ?? "" };
     }));
   assert.ok(helpButtons.some(b => b.group === "Export"), `Export heading shows How this works: ${JSON.stringify(helpButtons)}`);
   assert.ok(helpButtons.some(b => b.group === "Comments"), `Comments heading shows How this works: ${JSON.stringify(helpButtons)}`);

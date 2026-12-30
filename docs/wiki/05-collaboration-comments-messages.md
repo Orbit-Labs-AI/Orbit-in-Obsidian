@@ -216,6 +216,8 @@ The Inbox lists in the right sidebar everything that waits for you in one place,
 
 It holds none of those matters itself: tasks, decisions, reviews, mentions, threads and messages tell it what waits. The list has **Waiting**, **Progress** and **Put away**. **Waiting** orders by due date first, then by how long an entry has waited; each row says who asks for what and until when, and a small dot marks what is unread. It carries tasks to accept and tasks due within three days or overdue, decisions to settle, notes to review or revise, mentions and broadcasts, threads, messages, and tasks given to you. **Progress** shows assignment updates, completed tasks and decision outcomes without adding waiting work. **Put away** holds what was snoozed or moved aside, with its count beside the name.
 
+The ribbon badge, the **Waiting** tab, the board’s waiting-count button and the page title menu show the same number: every entry in **Waiting**. Put-away, snoozed, finished and unseen entries count nowhere.
+
 Reading is not doing. Opening a row marks it read, except a mention from a note, whose preview never marks it read. An entry leaves **Waiting** only when its matter is done on any device. A new reply, another submission, an edited title or due date, or a day that has passed begins a new round, and the entry comes back unread even after it was put away.
 
 | What waits | When it leaves the inbox |

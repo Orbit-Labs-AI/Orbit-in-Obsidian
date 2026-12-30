@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { openOrbitApp } from "../../e2e/app.ts"
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts"
 
-const [shots] = process.argv.slice(2), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
+const { shots } = appCheckArgs(), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
 const session = await openOrbitApp({ name: "board-views", deadlineMs: 220_000, seedFiles: { "Alpha.md": "# Alpha\n" } })
 const cdp = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params)
 const hand = new Hand(cdp, shots && join(shots, "obsidian-views-"))

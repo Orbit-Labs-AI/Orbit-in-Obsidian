@@ -17,7 +17,6 @@ export const Checkbox = component({
     note: s.optional(s.words()),
     blocked: s.optional(s.words()),
     problem: s.optional(s.words()),
-    reserve: s.preset(s.flag(), false),
     /** "quiet" for a list in which nearly all are ticked, so that the eye finds the one that isn't. */
     tone: s.preset(s.choice("main", "quiet"), "main"),
     onChange: s.optional(s.act<[next: boolean, shift: boolean]>()),
@@ -70,7 +69,7 @@ export const Checkbox = component({
     });
   });
 
-  return ({ label, checked, mixed, words, content, note, blocked, problem, reserve, tone, first }) => {
+  return ({ label, checked, mixed, words, content, note, blocked, problem, tone, first }) => {
     const on = checked.value;
     const hidden = words === "hidden";
     const described = [note && ui.id("note"), blocked && ui.id("blocked"), problem && ui.id("problem")].filter(Boolean).join(" ") || undefined;
@@ -104,12 +103,12 @@ export const Checkbox = component({
           mixed ? createElement(Icon, { name: "minus" }) : on ? createElement(Icon, { name: "check" }) : null)),
       createElement("span", { ...ui.at("label"), "data-unseen": hidden ? "" : undefined },
         content ?? ui.say(label))),
-      (!hidden && (note || blocked || problem || reserve)) && createElement("div", ui.at("meta"),
+      (!hidden && (note || blocked || problem)) && createElement("div", ui.at("meta"),
         note && createElement("p", { ...ui.at("note"), id: ui.id("note") }, ui.say(note)),
         blocked && createElement("p", { ...ui.at("blocked"), id: ui.id("blocked") },
           createElement(Icon, { name: "lock" }),
           createElement("span", { class: "orbit" }, ui.say(blocked))),
-        (problem || reserve) && createElement("p", { ...ui.at("problem"), id: ui.id("problem"), role: "status" }, problem && ui.say(problem))),
+        problem && createElement("p", { ...ui.at("problem"), id: ui.id("problem"), role: "status" }, ui.say(problem))),
       hidden && blocked && createElement("span", { class: "orbit", id: ui.id("blocked"), "data-unseen": "" }, ui.say(blocked)));
   };
 });

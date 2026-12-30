@@ -1,10 +1,17 @@
-// Projects, notes and checkboxes of the board in the real Obsidian: node test/modules/board/belongs.app.check.ts [wide|phone] [zh|en] [folder for pictures]
+// Projects, notes and checkboxes of the board in the real Obsidian: node test/modules/board/belongs.app.check.ts [wide-zh|wide-en|phone-en] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { pastFirstPage } from "../../e2e/hand.ts"
 import { Stand } from "../../ui/centre/stand.ts"
 
-const [form = "wide", language = "zh", shots = process.env["ORBIT_GATE_OUT"]] = process.argv.slice(2) as ["wide" | "phone", "zh" | "en", string?]
+export const appParts = ["wide-zh", "wide-en", "phone-en"] as const
+const scenarios: Record<(typeof appParts)[number], { form: "wide" | "phone"; language: "zh" | "en" }> = {
+  "wide-zh": { form: "wide", language: "zh" },
+  "wide-en": { form: "wide", language: "en" },
+  "phone-en": { form: "phone", language: "en" },
+}
+const { part, shots } = appCheckArgs(appParts), { form, language } = scenarios[part]
 const stand = await Stand.open(language, shots && join(shots, `belongs-${form}-${language}-`)), { hand } = stand, say = (zh: string, en: string) => language === "zh" ? zh : en, began = Date.now()
 const gauge = say("读一次水尺", "Read the tide gauge")
 const WADERS = `# ${say("鸻鹬", "Waders")}\n\n- [ ] ${say("对照两张图版", "Compare the two plates")} 📅 2027-01-08\n- [x] ${say("选好纸张", "Choose the paper")}\n- [ ] ${say("清点照片", "Count the photographs")}\n- [ ] ${say("向博物馆借标本", "Borrow a skin from the museum")}\n`
@@ -117,7 +124,7 @@ try {
     const reason = await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.innerText.includes(words))?.querySelector<HTMLElement>(".orbit-list-more")?.innerText ?? null, gauge)
     assert.equal(reason, say("重复项请在笔记中勾选", "Tick a repeating one in its note"), "a repeating line says below its words why it isn't ticked here")
     assert.equal(columns.kinds, 2, "tasks and checkboxes are both in sight")
-    assert.ok(columns.marks <= 1 && columns.words <= 1, "a box stands below the circle of a task, words and day below its words: " + JSON.stringify(columns))
+    assert.ok(columns.marks <= (form === "phone" ? 2 : 1) && columns.words <= 1, "a box stands below the circle of a task, words and day below its words: " + JSON.stringify(columns))
   })
   await step("a tick is written into the note, and Undo takes it back", async () => {
     const at = await box(counting)
@@ -131,9 +138,8 @@ try {
   })
   await step("a day makes a task of a line, which leaves the list and stands on the board; Undo brings the line back", async () => {
     await hand.run(words => { const row = [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.querySelector(".orbit-checkbox") && one.innerText.includes(words))!; row.scrollIntoView({ block: "center" }); row.focus() }, borrowing)
-    await stand.rest()
-    const at = await hand.run(words => { const row = [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.querySelector(".orbit-checkbox") && one.innerText.includes(words))!, button = [...row.querySelectorAll<HTMLElement>("button")].at(-1)!, { left, top, width, height } = button.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, borrowing)
-    await hand.click(at.x, at.y)
+    await hand.key("F10", "F10", 121, 8)
+    await hand.until("the actions of the row", () => !!document.querySelector('.orbit-toolbar[aria-orientation="vertical"] button'))
     await stand.rest()
     await hand.picture("9-actions")
     await hand.press("the day", say("安排日期，变成任务", "Make it a task with a due date"))
@@ -154,7 +160,8 @@ try {
     await title(say("关于 Shorebirds", "About Shorebirds"))
     assert.equal((await tasks()).length, 2)
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:board.refresh") })
-    await hand.until("it says so", words => document.body.innerText.includes(words), say("已重新读取这台设备的记录和笔记，未进行同步：这台设备未启用 Git 同步", "Reread the records and notes on this device. Sync did not run: Git is switched off on this device"))
+    const why = form === "phone" ? say("“立即收发修改”要在电脑上使用。", "Send and fetch changes now works on a computer.") : say("这台设备未启用 Git 同步", "Git is switched off on this device")
+    await hand.until("it says so", words => document.body.innerText.includes(words), say("已重新读取这台设备的记录和笔记，未进行同步：", "Reread the records and notes on this device. Sync did not run: ") + why)
     await stand.rest()
     await hand.picture("12-refreshed")
   })

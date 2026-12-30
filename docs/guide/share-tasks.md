@@ -28,7 +28,7 @@ When you save a view in a team workspace, check **Show it to everybody in the te
 
 ## Know who may change a task
 
-Under **Advanced** on a task, set **Permission** to the whole team (**The whole team**), participants only, or the asker only. **Can edit** lists extra people who may edit when permission is limited to participants. Orbit checks current editing rights before saving changes, undo, redo, or conflict choices.
+Under **Advanced settings** on a task, set **Permission** to the whole team (**The whole team**), participants only, or the asker only. **Can edit** lists extra people who may edit when permission is limited to participants. Orbit checks current editing rights before saving changes, undo, redo, or conflict choices.
 
 If a task belongs to a note, you must also be able to edit that note. Moving it to another note checks both locations. Attaching a note as a reference does not make it the task’s home. A maintainer can manage a restricted task, and the history names the person who made the change.
 

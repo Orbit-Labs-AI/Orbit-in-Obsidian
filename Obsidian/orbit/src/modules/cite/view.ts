@@ -1,8 +1,9 @@
 import * as c from "../../contracts/cite.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { undo, type Context, type Draw, type Key, type Of } from "../../kernel/index.ts";
-import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, TextField, toast, Toolbar,
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, WritingField, toast, Toolbar,
   type Entries, type Fact, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
+import { findBar } from "../../ui/parts/page/find.ts";
 import { parseFile } from "./files.ts";
 import { insert } from "./interact.ts";
 import { find, info, live, status, type Ref } from "./records.ts";
@@ -53,6 +54,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     }
     mount(screen,stay,surface=>{
       surface.title(title);
+      const findLine = findBar({ label: findLabel, placeholder: search, value: query, life: surface.life });
       if(!cite) surface.life.effect(()=>{screen.keep?.({query:query.value,unconfirmed:filter.value,dupes:dupes.value});});
       surface.life.size(screen.el,box=>{narrow.value=box.width<510;});
       const all=surface.live<Ref>(c.references,{where:(row:Ref)=>!row.into});
@@ -97,7 +99,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
             :local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
         ];
         if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual}),beside:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})},
-          h(PlainField,{label:findLabel,placeholder:search,value:query,kind:"words",icon:"search",clearable:true,first:true}),
+          findLine.node(),
           ...content);
         return h(Page,{title,find:{label:search,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},
@@ -179,7 +181,7 @@ function form(context:Context):Draw {
         const duplicates=r?live(stay).filter(other=>other.key!==r.key&&other.$.private===r.$.private&&same(r,other)!=="no"):[];
         return h(SettingSheet,{act:h(Button,{label:save,tone:"main",onPress:submit})},
           r?.notice?h(AlertBar,{text:pair(c.states[r.notice]),tone:"warn"}):null,
-          h(TextField,{label:factLabel.title,value:data.get("title")!,first:!r}),
+          h(WritingField,{label:factLabel.title,value:data.get("title")!,lines:"one",first:!r}),
           citation.trim()?h(SettingIntro,{text:asWritten(citation)}):null,
           r?h(Toolbar,{label:title,actions:acts}):null,
           h(PropertyList,{label:title,properties:basic.map(field)}),
