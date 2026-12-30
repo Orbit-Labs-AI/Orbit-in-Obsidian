@@ -63,8 +63,8 @@ const footLabel = (answer: Answer): Words => footButtons(answer)[0]!.props.label
 
 test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
   const scopeOnly: Answer = { ...empty, complete: true, left: [{ count: null, what: null, why: "private" }] };
-  assert.deepEqual(footLabel(scopeOnly), ["已查找 38/200 篇笔记", "Searched 38 of 200 notes"]);
-  assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["已查找 38/200 篇笔记", "Searched 38 of 200 notes"]);
+  assert.deepEqual(footLabel(scopeOnly), ["38/200 篇笔记", "38/200 notes"]);
+  assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["38/200 篇笔记", "38/200 notes"]);
   for (const words of coverage(scopeOnly)) {
     assert.doesNotMatch(words, /有内容没有查找|left out/);
   }
@@ -100,8 +100,8 @@ test("counts without a what name their noun in both languages, and real omission
   assert.match(files[0], /1 张图片：没有找到可搜索的文字.*2 个 PSD 文件：只查了名称/);
   assert.match(files[1], /1 picture: No searchable text found.*2 PSD files: Searched filenames only/);
   const withPrivate = (left: Answer["left"]): Answer => ({ ...empty, complete: true, left: [{ count: null, what: null, why: "private" }, ...left] });
-  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
-  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["38/200 篇笔记，部分未查", "38/200 notes, some skipped"]);
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["38/200 篇笔记，部分未查", "38/200 notes, some skipped"]);
 });
 
 test("no empty verdict while looking, and no hidden count is guessed in either language", { tags: ["search.left-out"] }, () => {  assert.match(nothing(empty)[1], /yet/i);
@@ -214,10 +214,20 @@ test("attachment coverage distinguishes local OCR, document text and names witho
   assert.deepEqual(env.errors, []);
 });
 
+test("the one-line search summary names the notes and the method without repeating the setup offer", { tags: ["search.meaning"] }, () => {
+  const result = { ...empty, complete: true, left: [], looked: { notes: 7, of: 7 } };
+  for (const form of ["phone", "computer"] as const) {
+    assert.deepEqual(footButtons(result, { form, meaning: null })[0]!.props.label, ["7 篇笔记，仅按字词", "7 notes, by words only"]);
+  }
+  const wordsOnly: Answer = { ...result, left: [{ why: "meaning-off", what: null, count: null }] };
+  assert.deepEqual(footButtons(wordsOnly, { form: "computer", meaning: null })[0]!.props.label, ["7 篇笔记，仅按字词", "7 notes, by words only"]);
+  assert.deepEqual(footLabel({ ...result, looked: { notes: 1, of: 1 } }), ["1 篇笔记", "1 note"]);
+});
+
 test("the foot line says in one button how the search was made and what it covered", { tags: ["search.meaning"] }, () => {
   const ready = { model: "EmbeddingGemma 2", here: true, ready: 40, all: 40, waits: null };
-  assert.deepEqual(meaningLabel("phone", ready), ["仅字词", "Words only"]);
-  assert.deepEqual(meaningLabel("computer", null), ["字词检索", "Words only"]);
+  assert.deepEqual(meaningLabel("phone", ready), ["仅按字词", "by words only"]);
+  assert.deepEqual(meaningLabel("computer", null), ["仅按字词", "by words only"]);
   assert.deepEqual(meaningLabel("computer", ready), ["字词 + 语义 · 本机", "Words + meaning · Local"]);
   assert.deepEqual(meaningLabel("computer", { ...ready, here: false }), ["字词 + 语义 · 远程", "Words + meaning · Remote"]);
   assert.deepEqual(meaningLabel("computer", { ...ready, ready: 10 }), ["语义索引 25%", "Meaning 25%"]);
@@ -225,9 +235,9 @@ test("the foot line says in one button how the search was made and what it cover
   assert.deepEqual(meaningNote({ ...ready, ready: 10 }), ["EmbeddingGemma 2：语义 10/40 篇", "EmbeddingGemma 2: meaning 10/40 notes"]);
   assert.deepEqual(meaningNote({ ...ready, waits: { zh: "额度用完", en: "Out of quota" } }), ["EmbeddingGemma 2：语义 40/40 篇 · 额度用完", "EmbeddingGemma 2: meaning 40/40 notes · Out of quota"]);
   const [covered, ...others] = footButtons(empty, { form: "computer", meaning: ready });
-  assert.deepEqual(covered!.props.label, ["已查找 38/200 篇笔记，有内容没有查找 · 字词 + 语义 · 本机", "Searched 38 of 200 notes, some content was left out · Words + meaning · Local"]);
+  assert.deepEqual(covered!.props.label, ["38/200 篇笔记，部分未查，字词 + 语义 · 本机", "38/200 notes, some skipped, Words + meaning · Local"]);
   assert.deepEqual(others, []);
-  assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
+  assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["38/200 篇笔记，部分未查", "38/200 notes, some skipped"]);
 });
 
 test("Escape from the results list unfolds a folded search field and returns focus to it", { tags: ["search.find"] }, async t => {

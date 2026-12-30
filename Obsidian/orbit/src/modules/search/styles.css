@@ -73,10 +73,13 @@
 
   .orbit-search .orbit-foot-line > .orbit-button {
     color: var(--orbit-soft);
-    white-space: normal;
-    overflow-wrap: anywhere;
     min-inline-size: 0;
-    flex: 0 1 auto;
     margin-inline-end: auto;
+  }
+
+  .orbit-search .orbit-foot-line .orbit-button-words {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
