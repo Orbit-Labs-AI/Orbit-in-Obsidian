@@ -617,9 +617,6 @@
     flex: none;
   }
 
-  [data-inline-facts="card"] > span > .orbit-editable-word {
-    margin-inline: calc(-1 * var(--orbit-air));
-  }
 
   .orbit-columns-none,
   .orbit-columns-empty,
@@ -853,6 +850,7 @@
     --orbit-bed: var(--orbit-chosen);
   }
 
+  [data-inline-facts="card"] > span > .orbit-editable-word,
   .orbit-list :is(.orbit-list-cell, .orbit-list-fact) .orbit-editable-word,
   .orbit-table-cell .orbit-editable-word {
     --orbit-air: 0px;

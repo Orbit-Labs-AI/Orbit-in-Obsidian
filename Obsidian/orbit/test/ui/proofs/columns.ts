@@ -117,7 +117,7 @@ export const columns: readonly Proof[] = [
         facts: [
           { id: "who", name: ["人", "Who"], width: 132, draw: r => orbit.h(orbit.EditableWord, { name: ["人", "Who"], value: [r.who, r.who], change: { turn() {} } }) },
           { id: "priority", name: ["优先级", "Priority"], width: 84, end: true, draw: () => "High" },
-          { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => "1 day overdue" },
+          { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => orbit.h(orbit.EditableWord, { name: ["截止", "Due"], value: ["1 day overdue", "1 day overdue"], change: { turn() {} } }) },
         ], onMove() {}, onOpen: r => { log.push(r.id); },
       }), `width:${width}px;height:600px;overflow:auto`);
     };
@@ -129,7 +129,10 @@ export const columns: readonly Proof[] = [
         dots: root.querySelectorAll(".orbit-columns-line .orbit-unfolding-action").length,
         facts: [...root.querySelectorAll<HTMLElement>(".orbit-columns-main")].map(line => {
           const cells = [...line.querySelectorAll<HTMLElement>(".orbit-columns-fact")], who = cells[0]!, day = cells.at(-1)!;
-          return { count: cells.length, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: day.scrollWidth <= day.clientWidth && day.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1 };
+          const range = document.createRange();
+          range.selectNodeContents(day.querySelector(".orbit-editable-word")!);
+          const painted = range.getBoundingClientRect(), box = day.getBoundingClientRect();
+          return { count: cells.length, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: painted.left >= box.left - 1 && painted.right <= box.right + 1 && day.scrollWidth <= day.clientWidth && box.right <= line.getBoundingClientRect().right + 1 };
         }),
       };
     };

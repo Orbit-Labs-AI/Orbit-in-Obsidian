@@ -120,7 +120,7 @@ const EntryView = component({
         createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), drawnName(how.title ? how.title(row) : how.name(row), how.formatted, say, ui.host)),
         how.acts && !(finger && how.opens) && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
       cut.value && !whole.value && cell("full", createElement("button", { ...at("full-word"), type: "button", onClick: () => { whole.value = true; } }, say(WORDS.whole))),
-      lined && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
+      lined && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact", { end: true }), drawCell(say, after))),
       lead && steps.length > 0 && !(finger && lined) && cell("path", createElement(Path, { steps, most: 1, line: true })),
       !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       (before.length > 0 || own !== top && own !== undefined) && cell("quiet", own !== top && own !== undefined && createElement("span", at("fact"), say(own)), before.map(fact)),
