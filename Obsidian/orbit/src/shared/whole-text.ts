@@ -1,3 +1,4 @@
+import { lazy } from "./memo.ts";
 import { splitsCharacter } from "./markdown/text.ts";
 
 export interface TextPreview {
@@ -20,14 +21,8 @@ export type WholeCheck = "ok" | "unread" | "changed";
 const HAS_LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const CHECKBOX = /^(\s*[-*+] +\[)([ xX])(\] )(.*)$/;
-let grapheme: Intl.Segmenter | null | undefined;
-
-function segmenter(): Intl.Segmenter | null {
-  if (grapheme !== undefined) return grapheme;
-  return grapheme = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : null;
-}
+const segmenter = lazy(() => typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null);
 
 const wellFormed = (value: string): string => value.replace(LONE_SURROGATE, "\uFFFD");
 
