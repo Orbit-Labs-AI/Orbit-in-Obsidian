@@ -18,7 +18,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The main action of a page is always the filled button at the right. On a page without a view switcher, filter counts appear on the line of its title just before the tools when space allows.
 - The Orbit menu and the menu of a page title begin with Inbox, Board, Calendar and AlphainO.
 - In the file list, only folders with an icon you chose stand in the head of a pane. The others appear when you point at it or focus it; on touch screens they are in its menu.
-- Search shows each note once with its passages below it. One line says how many notes were searched and how.
+- Search shows each note once, with all its matching passages using the full preview width. The summary shows how many notes were searched and how.
+- In an AlphainO question, each file that won’t be sent shows why beside its name.
 - The message board shows at most two lines of each message and keeps recipients on one line. Write a message names its readers only when more people than the recipients can read it.
 - Statistics draw a single measured day as a point and mark today as still being counted.
 - Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
@@ -169,7 +170,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
-- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
+- Statistics shows today’s running count as a separate point. The daily average names the completed days it covers, including recorded zeros but not days without data.
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.

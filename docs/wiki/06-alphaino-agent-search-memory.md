@@ -62,7 +62,7 @@ AlphainO is Orbit’s built-in agent. Run **Open AlphainO** to chat. **Ask Alpha
 
 In **New chat** or **New private chat**, select a passage, name a note with `@`, or add a file with **Attach**, drag or paste. A selection stays underlined across panes without changing the note. On a phone, **Attach** opens the system picker and the passage appears above the input field.
 
-Check the preview for omissions: oversized, locked, damaged, unsupported or unavailable files, excluded folders, unreadable pictures and image-only scans. Search may recognize text in a scan that chat cannot read.
+The preview explains why each file will be left out: oversized, locked, damaged, unsupported or unavailable files, excluded folders, unreadable pictures and image-only scans. Search may recognize text in a scan that chat cannot read.
 
 In **New team chat**, type a text-only question and choose **Send to team chat**. There are no attachments, selected passages, source picks or per-question model choices. Do not enter secrets. Orbit blocks detected secrets.
 
@@ -233,7 +233,7 @@ Changing `model.month-limit` or `model.longest-answer` requires your permission.
 
 ## Search (`search`)
 
-Run **Open search** or enable **Orbit search in the magnifier**. Search covers notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions. It recognizes exact phrases, Obsidian syntax, spelling variants, initials and pinyin. Try `heading:` to limit matches to headings, or `links:` and `linked-from:` for links. Use **Saved searches** to repeat a query. With Orbit in the magnifier, **Search in Obsidian** opens a temporary tab until you select another tab in that sidebar.
+Run **Open search** or enable **Orbit search in the magnifier**. Search covers notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions. It recognizes exact phrases, Obsidian syntax, spelling variants, initials and pinyin. Try `heading:` to limit matches to headings, or `links:` and `linked-from:` for links. Matching passages appear under a single note title. Press the summary below the results to check coverage. Use **Saved searches** to repeat a query. With Orbit in the magnifier, **Search in Obsidian** opens a temporary tab until you select another tab in that sidebar.
 
 In **Filter and sort**, **Go on from the finds** extends results by one or two steps. It follows links in either direction, common tags, headings naming another note and similarities in meaning. Up to 30 related notes follow direct matches, each with a reason such as “Linked from Ferry”.
 

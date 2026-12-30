@@ -13,7 +13,7 @@ Orbit 自带的 Agent。它接手一个由本人确认的请求，读取问题�
 | [`question.ts`](question.ts) | 模型得到的文字，以及它们所依据的各个部分 |
 | [`chats.ts`](chats.ts) | 私密对话和按成员保存的团队对话，包括访问检查与重试 |
 | [`page/`](page/index.ts) | 笔记旁边的页面：一问一答、输入框、问题所关于的内容。它只通过操作写入，只通过 `mention.asking` 的 `box` 提问 |
-| [`page/list.ts`](page/list.ts) 和 [`page/attach.ts`](page/attach.ts) | 按标题或拼音查找对话、重命名、撤销删除或恢复对话。可以用按钮、拖放或粘贴添加附件。所选模型看不到的图片留在草稿中，不随问题发送。 |
+| [`page/list.ts`](page/list.ts) 和 [`page/attach.ts`](page/attach.ts) | 按标题或拼音查找对话、重命名、撤销删除或恢复对话。可以用按钮、拖放或粘贴添加附件。不会随问题发送的文件会在文件名旁注明原因。所选模型看不到的图片留在草稿中。 |
 | [`kept-passage.ts`](kept-passage.ts) | 显示对话时，给提问所指的段落加下划线，其他窗格和窗口中也一样。阅读视图在浏览器支持时使用高亮 API，不改动笔记本身。 |
 | [`page/sources.ts`](page/sources.ts) 和 [`page/use.ts`](page/use.ts) | 查看回答的依据、打开来源、复制回答、插入光标所在段落下方、添加评论或新建笔记。 |
 

@@ -341,28 +341,31 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
       ];
       const kept: Child[] = [], warnings: Child[] = [];
       const item = (what: Words, file: Child, remove: (() => void) | null, why: Words | null, standing?: Words | null) => {
-        const line = sentence(["{file}{standing}{reason}{take}", "{file}{standing}{reason}{take}"], {
-          file,
-          standing: standing ? h(Chip, { label: standing }) : null,
-          reason: why ? fill(["：{why}", ": {why}"], { why }) : null,
-          take: remove && h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: remove }),
-        }, "side");
-        if (why) warnings.push(h(ActionRow, { label: what }, line));
-        else kept.push(line);
+        const take = remove && h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: remove });
+        const status = standing ? h(Chip, { label: standing }) : null;
+        if (why) {
+          warnings.push(h(ActionRow, { label: what }, sentence(["{file}{status}", "{file}{status}"], { file, status }, "side"), take));
+        } else {
+          kept.push(sentence(["{file}{status}{take}", "{file}{status}{take}"], { file, status, take }, "side"));
+        }
       };
       for (const { handle, stays } of handles) {
         const what = subjects.nameOf(handle, stay), standing = subjects.standing(handle), status = checkVaultHandle(handle);
         const body = standing.lost ? h(Chip, { label: what }) : h(Button, { label: what, onPress: () => subjects.show(handle, stay) });
-        item(what, sentence(words.about, { what: body }, "side"), stays ? null : () => leaveOut(handle),
-          status && status !== "ok" ? reasonWords(status) : null, standing.says);
+        const why = status && status !== "ok" ? reasonWords(status) : null;
+        const about = why ? sentence(["关于{what}：{why}", "About {what}: {why}"], { what: body, why }, "side")
+          : sentence(words.about, { what: body }, "side");
+        item(what, about, stays ? null : () => leaveOut(handle), why, standing.says);
       }
+      const chip = (title: string, icon: string, remove: () => void, why: Words | null) => {
+        const what = asWritten(title), label = why ? fill(["{what}：{why}", "{what}: {why}"], { what, why }) : what;
+        item(what, h(Chip, { icon, label }), remove, why);
+      };
       for (const file of now.value.files) {
-        const what = asWritten(file.title), icon = isPicture(file.type, file.title) ? "image" : "file-text";
-        item(what, h(Chip, { icon, label: what }), () => removeFile(file.name), fileWarning(file));
+        chip(file.title, isPicture(file.type, file.title) ? "image" : "file-text", () => removeFile(file.name), fileWarning(file));
       }
       for (const file of rejected.value) {
-        const what = asWritten(file.title);
-        item(what, h(Chip, { icon: "file-warning", label: what }), () => dismissRejected(file.id), reasonWords(file.why));
+        chip(file.title, "file-warning", () => dismissRejected(file.id), reasonWords(file.why));
       }
       return [kept.length > 0 && h(ActionRow, { label: words.acts }, kept), ...warnings];
     },
