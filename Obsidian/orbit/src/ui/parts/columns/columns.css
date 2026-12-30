@@ -71,7 +71,7 @@
   }
 
   .orbit-columns-top {
-    container: orbit-columns-top / inline-size;
+
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -80,7 +80,6 @@
   .orbit-columns-top,
   .orbit-columns-tabs,
   .orbit-columns-card,
-  .orbit-columns-band-columns,
   .orbit-columns-band {
     border-bottom: 1px solid var(--orbit-line);
   }
@@ -88,7 +87,6 @@
   .orbit-columns-head,
   .orbit-columns-tab,
   .orbit-columns-strip,
-  .orbit-columns-band-col-head,
   .orbit-columns-band-head,
   .orbit-columns-foot,
   .orbit-columns-ghost-says {
@@ -119,7 +117,7 @@
 
   .orbit-columns-fold,
   .orbit-columns-count,
-  .orbit-columns-late,
+
   .orbit-columns-tab,
   .orbit-columns-heading,
   .orbit-columns-foot {
@@ -128,15 +126,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-columns-late {
-    white-space: nowrap;
-  }
-
-  @container orbit-columns-top (inline-size < 18em) {
-    .orbit-columns-late {
-      display: none;
-    }
-  }
 
   .orbit-columns-strip {
     flex: none;
@@ -151,7 +140,7 @@
     background: color-mix(in srgb, var(--orbit-ink) 9%, var(--orbit-ground));
   }
 
-  .orbit-columns-strip > :is(.orbit-columns-title, .orbit-columns-late) {
+  .orbit-columns-strip > .orbit-columns-title {
     max-height: 14em;
     overflow: hidden;
     writing-mode: vertical-rl;
@@ -159,7 +148,7 @@
   }
 
   .orbit-columns-tabs,
-  .orbit-columns-band-columns {
+  .orbit-columns-bands > :is(.orbit-columns-top, .orbit-columns-strip) {
     position: sticky;
     top: 0;
     z-index: 2;
@@ -265,56 +254,40 @@
     --orbit-bed: var(--orbit-chosen);
   }
 
-  .orbit-columns-bands,
-  .orbit-columns-band-single {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75em;
-    min-height: 0;
+  .orbit-columns-bands {
+    display: grid;
+    column-gap: 1em;
+    align-content: start;
     overflow: auto;
   }
 
-  .orbit-columns-band-columns,
-  .orbit-columns-band-cells {
-    display: grid;
-    gap: 0.75em;
-    align-items: start;
+  .orbit-columns-bands > .orbit-columns-strip {
+    grid-row: 1 / -1;
+    align-self: start;
+    background: var(--orbit-near);
   }
 
-  .orbit-columns-band-col-head {
-    padding: 0.375em 0.5em;
+  .orbit-columns-bands > .orbit-columns-top {
+    grid-row: 1;
   }
 
   .orbit-columns-band {
     display: grid;
-    gap: 0.375em;
-    padding: 0 0 0.5em;
+    grid-template-columns: subgrid;
   }
 
   .orbit-columns-band-head {
-    position: sticky;
-    top: 2.25em;
-    z-index: 1;
+    padding-block: 4px;
     min-height: var(--orbit-target);
-    padding: 0 0.25em;
-    background: var(--orbit-ground);
     font-weight: 600;
     cursor: pointer;
   }
 
   .orbit-columns-band-cell {
+    display: grid;
+    gap: 1em;
     min-height: 1em;
-    padding: 0 0.375em;
     border-radius: var(--orbit-round);
-  }
-
-  :is(.orbit-columns-band-cell, .orbit-columns-band)[data-target="yes"] {
-    background: var(--orbit-touched);
-    outline: 1px solid var(--orbit-here);
-  }
-
-  :is(.orbit-columns-band-cell, .orbit-columns-band)[data-target="no"] {
-    outline: 1px dashed var(--orbit-crit);
   }
 
   .orbit-columns-line {
@@ -333,6 +306,7 @@
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 5;
+    word-break: normal;
     overflow-wrap: anywhere;
   }
 
@@ -347,9 +321,8 @@
   .orbit-columns-path,
   .orbit-columns-rest {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
-    column-gap: 1em;
+    column-gap: 0.75em;
     padding-inline-start: calc(var(--orbit-text) * 1.5);
     font-size: var(--orbit-side);
     overflow-wrap: anywhere;
@@ -364,36 +337,45 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-columns-full-word {
-    line-height: 24px;
+  .orbit-columns-details {
+    max-inline-size: 24em;
+    padding: 4px 8px;
+    overflow-wrap: anywhere;
+    font-size: var(--orbit-side);
   }
 
-  /* On a card the way down runs on like a sentence. */
-  .orbit-columns-path .orbit-path-step {
-    display: inline;
-    padding: 0;
+  .orbit-columns-full-word {
+    line-height: 24px;
+    color: var(--orbit-here);
+  }
+
+  .orbit-columns-main:has(.orbit-item-link) {
+    flex-wrap: wrap;
+  }
+
+  .orbit-columns-main:has(.orbit-item-link) > :not([data-end]) {
+    flex: 1 1 var(--orbit-target);
   }
 
   .orbit-columns-fact .orbit-item-link {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--orbit-target);
     padding-block: 0;
   }
 
-  .orbit-columns-main {
-    align-items: center;
+  .orbit-columns-fact .orbit-item-link-sign {
+    flex: none;
   }
 
-  .orbit-columns-full-word {
-    color: var(--orbit-here);
+  .orbit-columns-fact .orbit-item-link-text {
+    display: flex;
+    min-inline-size: 0;
   }
 
   .orbit-columns-full-word,
   .orbit-columns-foot[data-more] {
     cursor: pointer;
-  }
-
-  /* The air of a word that can be changed hangs over the edge, so that all lines of a card begin below its name. */
-  .orbit-columns-fact > .orbit-editable-word {
-    margin-inline: calc(-1 * var(--orbit-air));
   }
 
   .orbit-columns-foot {
@@ -418,13 +400,13 @@
     z-index: 1;
   }
 
-  :is(.orbit-columns-lane, .orbit-columns-strip, .orbit-columns-tab)[data-target="yes"] {
+  :is(.orbit-columns-lane, .orbit-columns-band-cell, .orbit-columns-strip, .orbit-columns-tab)[data-target="yes"] {
     background: color-mix(in srgb, var(--orbit-here) 10%, var(--orbit-ground));
     outline: 2px solid var(--orbit-here);
     outline-offset: -2px;
   }
 
-  :is(.orbit-columns-lane, .orbit-columns-strip, .orbit-columns-tab)[data-target="no"] {
+  :is(.orbit-columns-lane, .orbit-columns-band-cell, .orbit-columns-strip, .orbit-columns-tab)[data-target="no"] {
     outline: 2px dashed var(--orbit-crit);
     outline-offset: -2px;
   }
@@ -480,13 +462,5 @@
       line-height: var(--orbit-target);
     }
 
-    .orbit-columns[data-single] .orbit-columns-fact .orbit-tooltip,
-    .orbit-columns[data-single] .orbit-columns-fact .orbit-editable-word {
-      display: inline;
-      min-inline-size: 0;
-      margin: 0;
-      padding: 0;
-      pointer-events: none;
-    }
   }
 }

@@ -37,12 +37,12 @@ export function newNotes(context: Context, scope: ScopeController, register: Fil
   const { birth, record } = localAttribution(context, scope, shared, propertyModule);
   const check = noteNames(context, scope, register);
   const door = Promise.withResolvers<ManagedNotes>();
-  const model = new Promise<() => Promise<unknown>>(ready => {
-    context.items(noteMoments, ([item]) => ready(async () => {
-      if (!item) throw new Refusal("off", noteMoments.name!);
-      await item.load();
-    }));
-  });
+  const first = Promise.withResolvers<() => Promise<unknown>>();
+  const stop = context.items(noteMoments, ([item]) => first.resolve(async () => {
+    if (!item) throw new Refusal("off", noteMoments.name!);
+    await item.load();
+  }));
+  const model = first.promise.finally(stop);
 
   const operations: Pick<Operations, "checkName" | "createNote"> = {
     async checkName(input, eye) {

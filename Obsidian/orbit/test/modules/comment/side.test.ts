@@ -1,11 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { comments, createComment, deleteThread, draftOf, openList, openNew, openThread, reactTo, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
 import { asking, type Asker, type AskingBox } from "../../../src/contracts/mention.ts";
 import { contract, give, implement } from "../../../src/kernel/index.ts";
 import { asWritten, mount, sentence } from "../../../src/ui/index.ts";
-import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
+import { proofSeat } from "../task/fixture.ts";
+import { A, B, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
+
+test("a Git check in a personal workspace never sends the reader to the device list", { tags: ["comment.side-view"] }, async t => {
+  const h = await side(t, { withGuard: true });
+  await h.go(A);
+  const thread = await h.say(await h.keyOf(A), "Remember the tide.");
+  const list = await h.open();
+  let guard: Guard | undefined;
+  const stop = h.me.items(transferGuard, items => { guard = items[0]?.code; });
+  await h.settle();
+  stop();
+  assert.ok(guard);
+  guard.ignoresChanged(() => null);
+  await h.settle();
+  const pending = list.text();
+  h.dom.clock.pass(1000);
+  await h.settle();
+  assert.match(list.text(), /Orbit can't tell yet which note this is/);
+  assert.doesNotMatch(list.text(), /Show the devices|No comments|\b0\b/);
+  guard.ignoresChanged(() => false);
+  await h.settle();
+  assert.deepEqual(list.rows(), [thread]);
+  await list.close();
+  assert.doesNotMatch(pending, /Show the devices|Orbit can't tell yet|No comments|\b0\b/);
+});
+
+test("a team sidebar waits for the first identity read before it recommends reviewing devices", { tags: ["comment.side-view"] }, async t => {
+  const gate = Promise.withResolvers<void>();
+  const seat = proofSeat("me", undefined, new Map(), () => gate.promise);
+  const h = await side(t, { ...TEAM, extra: [seat] });
+  await h.go(C);
+  const list = await h.open();
+  const pending = list.text();
+  gate.resolve();
+  await h.share("");
+  assert.match(list.text(), /No comments on this note yet/);
+  await list.close();
+  assert.doesNotMatch(pending, /Show the devices|Orbit can't tell yet|No comments|\b0\b/);
+});
 
 test("Escape releases a mounted reply contribution and the next thread gets a working composer", { tags: ["comment.side-view"] }, async t => {
   const mention = contract({ id: "mention", points: [asking], gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })] });
@@ -179,6 +219,58 @@ test("the command opens the sidebar with this note or with all of them, and an a
   await h.world.finish(h.me.call(openList, { path: B }));
   await h.settle();
   assert.deepEqual([h.shownPlaces.at(-1)?.path, view.title(), view.rows()], [B, "Tide", [tide]]);
+});
+
+test("the narrow sidebar removes my second Like but keeps a colleague's count and name", { tags: ["comment.side-view", "comment.react"] }, async t => {
+  const h = await side(t, TEAM);
+  await h.share("");
+  const lin = await h.lin();
+  const { thread, comment } = await lin.call(createComment, { on: { item: await h.keyOf(A) }, text: "Next crossing" });
+  await lin.meet();
+  await h.world.finish(h.device.orbit.as({ person: "lin" }, "window").call(
+    reactTo, { comment, reaction: "like" }, { expect: h.me.get(comments, comment)!.$.revision },
+  ));
+  await h.go(A);
+  const view = await h.open();
+  view.row(thread).click();
+  await h.settle();
+  const like = () => reactionButton(view.el, "Like");
+  assert.equal(like().textContent?.trim(), "1");
+  for (const [count, pressed] of [["2", "true"], ["1", "false"]] as const) {
+    like().click();
+    await h.settle();
+    assert.equal(like().getAttribute("aria-pressed"), pressed);
+    assert.equal(like().textContent?.trim(), count);
+    assert.equal(like().getAttribute("aria-description")?.split(" · ")[0], count);
+    assert.match(like().title, /Lin Qiao/);
+  }
+  await view.press("Who reacted");
+  assert.match(view.el.ownerDocument.body.textContent!, /Like: Lin Qiao/);
+  assert.equal(h.me.get(comments, comment)?.reactions.lin, "like");
+  assert.equal(h.me.get(comments, comment)?.reactions.me ?? null, null);
+});
+
+test("editing @Bo into @Bob by hand does not leave Bo addressed in the stored comment", { tags: ["comment.edit"] }, async t => {
+  const h = await side(t, TEAM);
+  await h.share("");
+  const { comment, thread } = (await h.world.finish(h.me.call(createComment, {
+    on: { item: await h.keyOf(A) }, text: "Ask @Bo",
+    names: [{ from: 4, to: 7, target: { to: "person", person: "bo" } }],
+  }))).out;
+  await h.go(A);
+  const view = await h.open();
+  view.row(thread).click();
+  await h.settle();
+  await view.key(view.all("[data-entry]")[0]!, "ContextMenu");
+  await view.press("Edit");
+  const options = h.write.here.find(box => box.options.draft[2] === "edit")!.options;
+  const saved = await h.world.finish(options.send("Ask @Bob", {
+    key: "rename-manually", base: options.base, action: "send", question: "none", picks: [], lapsed: [],
+  }));
+  assert.ok("done" in saved);
+  const said = h.me.get(comments, comment)!.said;
+  assert.equal(said.text, "Ask @Bob");
+  assert.deepEqual(said.names, [], "the old recipient is no longer the name in the text");
 });
 
 test("the threads of a private note stay with it, and what was said before a note became private is read and not answered", { tags: ["comment.side-view"] }, async t => {

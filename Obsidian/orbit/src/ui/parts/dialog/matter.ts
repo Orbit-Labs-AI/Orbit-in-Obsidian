@@ -48,8 +48,6 @@ export type DialogSpec<V extends Values> = {
     readonly stops?: true;
     readonly refuse?: (values: V) => Words | null;
   };
-  /** Fields that the device never keeps and that are never quoted, such as the key of an account. */
-  readonly secret?: readonly (keyof V & string)[];
   /** What the member knows a field by, where no control with a label writes into it: a conflict has to say which one it is about. */
   readonly names?: { readonly [K in keyof V]?: Words };
   readonly width?: "small" | "medium" | "large" | "wide" | "full";
@@ -62,16 +60,13 @@ export type DialogSpec<V extends Values> = {
 const words = {
   unsaved: ["没有保存。{where}", "Not saved. {where}"],
   failed: ["没有保存成功：{reason}。{where}", "Could not be saved: {reason}. {where}"],
-  failedOnly: ["没有保存成功。{where}", "Could not be saved. {where}"],
   kept: ["输入的内容还留着。", "What you typed is kept."],
-  keptButSecret: ["输入的内容还留着，只有密钥没有留下。", "What you typed is kept, except the secret."],
   unkept: ["这台设备存不下输入的内容，关闭应用后就会丢失。请先保存或复制。", "This device has no room to store what you typed; it will be lost when the app closes. Save or copy it first."],
   pending: ["草稿仍在写入这台设备。", "The draft is still being written to this device."],
   elsewhere: ["窗口关闭时“{title}”尚未保存。输入的内容已保留，重新打开即可继续编辑。", "{title} was not saved when its window closed. Your draft was kept; reopen it to continue."],
   newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
   both: ["别人也改了你写的这一处。", "Somebody has also changed what you wrote here."],
-  bothProtected: ["别人也改了一项受保护的内容。它的内容不在这里显示。", "Somebody has also changed something that is protected. What it says is not shown here."],
   yours: ["你写的：", "You wrote:"],
   now: ["现在是：", "It now says:"],
   empty: ["空", "Empty"],
@@ -79,7 +74,6 @@ const words = {
   no: ["否", "No"],
   bothNamed: ["别人也改了“{name}”。", "Somebody has also changed “{name}”."],
   bothNamedTo: ["别人也改了“{name}”，现在是：", "Somebody has also changed “{name}”. It now says:"],
-  bothSecret: ["别人也改了“{name}”。它的内容不在这里显示。", "Somebody has also changed “{name}”. What it says is not shown here."],
   choose: ["先选好用哪一份，再保存。", "Choose which version to keep, then save."],
   mine: ["用我的", "Keep mine"],
   theirs: ["用对方的", "Take theirs"],
@@ -100,35 +94,8 @@ function shown(value: Plain): Words {
   return parts.length ? [parts.map(([zh]) => zh).join("、"), parts.map(([, en]) => en).join(", ")] : words.empty;
 }
 
-/** Why a save was refused, in our own words. The operations of Orbit give these reasons as `reason`. */
-const REASONS: Readonly<Record<string, Words>> = {
-  forbidden: ["你在这里没有这样做的权限", "you are not allowed to do this here"],
-  "not-allowed": ["你在这里没有这样做的权限", "you are not allowed to do this here"],
-  "read-only": ["这里为只读", "this is read-only"],
-  invalid: ["有一项内容不符合要求", "something in it is not valid"],
-  "too-large": ["内容太长", "it is too long"],
-  "too-long": ["内容太长", "it is too long"],
-  missing: ["它已不存在", "it no longer exists"],
-  deleted: ["它已不存在", "it no longer exists"],
-  conflict: ["别人刚刚也改了它", "somebody else has just changed it"],
-  stale: ["别人刚刚也改了它", "somebody else has just changed it"],
-};
-const KINDS: ReadonlySet<string> = new Set(["AbortError", "NetworkError", "RangeError", "Refusal", "SyntaxError", "TimeoutError", "TypeError"]);
-
-/** What is left of an error of a form with a secret: nothing that a service has said, since nobody can tell whether it repeats a key. */
-class Withheld extends Error {
-  readonly why: Words | null;
-  constructor(error: unknown) {
-    const { name, reason } = (typeof error === "object" && error !== null ? error : {}) as { readonly name?: unknown; readonly reason?: unknown };
-    const kind = typeof name === "string" && KINDS.has(name) ? name : "Error", known = typeof reason === "string" && Object.hasOwn(REASONS, reason) ? reason : null;
-    super(`A form with a secret was not saved: ${known ? `${kind}, ${known}` : kind}`);
-    this.why = known === null ? null : REASONS[known]!;
-  }
-}
-
 function notSaved(error: unknown, where: Words): Words {
-  const reason = error instanceof Withheld ? error.why : error instanceof Error ? error.message : String(error);
-  return reason === null ? fill(words.failedOnly, { where }) : fill(words.failed, { reason, where });
+  return fill(words.failed, { reason: error instanceof Error ? error.message : String(error), where });
 }
 
 /** One matter: its draft and the window that shows it now. It lives as long as one of them, or words that only it still holds, are needed. */
@@ -146,7 +113,6 @@ class Matter<V extends Values> {
   #resumed = false;
   #allowed = false;
   #closingDraft = false;
-  #leftSecret = false;
   readonly #restored: State<boolean>;
   /** The last write took what was typed before it, and more was typed since. */
   readonly #newer = state(false);
@@ -158,7 +124,7 @@ class Matter<V extends Values> {
     this.spec = spec;
     this.#ground = ground;
     this.#owner = owner;
-    this.draft = new Draft(spec.key, isLive(spec.start) ? spec.start.peek() : spec.start, keepWords(host, ["ui", "dialog", spec.key], { dialog: true, legacy: `draft:${spec.key}`, secret: spec.secret ?? [] }), host.clock);
+    this.draft = new Draft(spec.key, isLive(spec.start) ? spec.start.peek() : spec.start, keepWords(host, ["ui", "dialog", spec.key], { dialog: true, legacy: `draft:${spec.key}` }), host.clock);
     this.#restored = state(this.draft.restored);
   }
 
@@ -180,7 +146,7 @@ class Matter<V extends Values> {
   holds(go: () => void) {
     if (this.#allowed) { this.#allowed = false; return false; }
     if (this.#closingDraft || this.spec.holds?.(go)) return true;
-    const { draft } = this, secret = this.spec.secret?.some(key => draft.fields[key]?.edit.peek()) ?? false;
+    const { draft } = this;
     if (!draft.changed.peek()) return false;
     const current = this.pane, edits = draft.values.peek();
     const unchanged = () => current && this.pane === current && draft.values.peek() === edits;
@@ -192,11 +158,11 @@ class Matter<V extends Values> {
       });
       return true;
     }
-    if (!secret && !draft.unkept.peek()) return false;
+    if (!draft.unkept.peek()) return false;
     this.#closingDraft = true;
-    const question = askBeforeLoss(this.#ground, this.form.layer.element, secret, () => {
+    const question = askBeforeLoss(this.#ground, this.form.layer.element, false, () => {
       if (!unchanged()) return;
-      if (!secret) draft.discard();
+      draft.discard();
       this.#allowed = true;
       go();
     });
@@ -209,13 +175,6 @@ class Matter<V extends Values> {
     const { draft } = this, { home } = this.#ground.host, open = draft.changed.peek() && !draft.busy.peek();
     this.pane = this.returns = null;
     this.#life?.end();
-    this.#leftSecret = false;
-    for (const name of this.spec.secret ?? []) {
-      const field = draft.fields[name];
-      if (!field?.edit.peek()) continue;
-      this.#leftSecret = true;
-      field.drop();
-    }
     draft.flush();
     if (open && reason === "window") { if (this.#ground.win.peek() !== home.win.peek()) toast(home, { key: this.#about, tone: "warn", text: fill(words.elsewhere, { title: this.spec.title }) }); }
     else if (open && reason !== "done") this.#tell(fill(words.unsaved, { where: this.#where() }));
@@ -224,13 +183,13 @@ class Matter<V extends Values> {
   }
 
   async save() {
-    const { save, secret = [] } = this.spec, { draft } = this;
+    const { save } = this.spec, { draft } = this;
     if (!save) return;
     if (save.refuse?.(draft.values.peek())) { this.#held.value = true; return; }
     if (!draft.busy.peek()) this.#newer.value = false;
     let stays = false;
     const began = this.pane, outcome = await draft.save(async (values, changes) => {
-      try { stays = await save.run(values, changes) === false; } catch (error) { throw secret.length ? new Withheld(error) : error; }
+      stays = await save.run(values, changes) === false;
     });
     if (outcome === "busy") return;
     this.#held.value = outcome === "overtaken";
@@ -258,12 +217,10 @@ class Matter<V extends Values> {
     return lines;
   }
 
-  /** One line for one field: its name with what is stored now, or without a name the two versions, or that it is protected. */
   #conflict(of: keyof V & string): News {
-    const { draft: { fields }, spec: { secret = [], names } } = this, field = fields[of], name = names?.[of] ?? field.called.value, hidden = secret.includes(of), stored = hidden ? null : field.stored.value, quote = hidden ? undefined : quoteOf(stored);
+    const { draft: { fields }, spec: { names } } = this, field = fields[of], name = names?.[of] ?? field.called.value, stored = field.stored.value, quote = quoteOf(stored);
     const [text, quotes]: readonly [Words, News["quotes"]] =
-      hidden ? [name ? fill(words.bothSecret, { name }) : words.bothProtected, []]
-      : !name ? [words.both, [{ by: words.yours, text: shown(field.value) }, { by: words.now, text: shown(stored) }]]
+      !name ? [words.both, [{ by: words.yours, text: shown(field.value) }, { by: words.now, text: shown(stored) }]]
       : quote === undefined ? [fill(words.bothNamed, { name }), []] : [fill(words.bothNamedTo, { name }), [{ text: asWritten(quote) }]];
     return { key: `both:${of}`, tone: "notice", text, quotes, actions: [
       h(Button, { icon: "check", label: words.mine, onPress: () => field.insist() }),
@@ -284,7 +241,7 @@ class Matter<V extends Values> {
   #where(): Words {
     const { draft } = this;
     if (draft.receipt?.state.peek() === "waiting") return words.pending;
-    return draft.unkept.peek() ? words.unkept : this.#leftSecret ? words.keptButSecret : words.kept;
+    return draft.unkept.peek() ? words.unkept : words.kept;
   }
 
   /** Said in the corner after it was closed. It stays if the words would be lost with the program. */

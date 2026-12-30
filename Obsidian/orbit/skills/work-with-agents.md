@@ -1,6 +1,6 @@
 ---
 name: work-with-agents
-description: Give parts of the work to other agents, on this computer or another, and put the results together.
+description: Use Swarm for independent parts of the owner’s active local request, or check delivery elsewhere. Do not delegate another person’s request.
 needs: [agent]
 ---
 
@@ -8,31 +8,28 @@ needs: [agent]
 
 English | [简体中文](work-with-agents.zh-CN.md)
 
-1. Decide whether one agent is enough. Hand out only parts that are independent, save real time or need a fresh pair of eyes, and stay within the number of agents the person asked for.
-2. Write a brief that stands alone. Give each agent the goal, the facts you have verified, the limits and the form of the result. Divide files or questions so that no two agents do the same item twice.
-3. Say who pays. Before a large or costly run starts, name the account that pays for it and get approval where approval is needed.
-4. Wait without polling. Read an answer with `agent.view-answer` instead of calling again and again. If it has not arrived, say so; invent nothing and send no second request.
-5. Verify and close. Check every result you get back before you merge it into one text. Stop a run that is no longer needed with `agent.stop-request`; deleting a recorded answer with `agent.drop-answer` needs approval first.
-6. Split only what is independent. Swarm divides an active request of your own among your own agents: at most twelve parts, two levels deep, and up to four running at once, with the answers joined once. Start a part with `agent.start-part`, follow the parts and their cost with `agent.list-parts`, and stop one part and its children with `agent.stop-part` while other parts continue. Only an active request of the person you work for can be split, and every part’s model use counts toward the cost.
+1. Use one agent unless separate questions save time or need independent checks. Respect the requested headcount. Before spending, identify the paying account, the model and where the prompt will go. Obtain the required consent first. Unknown cost is not zero.
+2. Start a part only if the built-in `swarm` tool is offered. MCP does not expose it. Give a stable `key`, a short `title` and a self-contained `prompt` with the goal, verified facts, limits and expected result. Optionally specify `agent`. A part gets only that prompt; it cannot read or edit the vault. Omit secrets and anything the destination must not see.
+3. Reusing a key under the same parent returns the same part. A request allows up to 12 parts and 2 levels. By default 2 parts can run per request and 4 per device; others may queue. Built-in Pi parts need an API model, not a Pi subscription. External programs require a computer. If the model, program, trust or limit check fails, report the reason and stop delegating.
+4. In the active root session read `agent.list-parts` `{"root":"request:1"}` for progress and `totalCost`, not answer text. On `not-trusted`, stop. Wait for results without polling. Verify each contribution before combining them once. Report gaps. Ask the person to stop a branch in Orbit; descendants stop too, other branches continue.
+5. For a retained local reply follow `answer-call`. Only the person can discard that copy in Orbit. Discarding it does not remove a posted answer.
 
 <!-- with: delivery -->
 <!-- note: delivery -->
 
-When the other computer is asleep or offline, say that the request is still on its way instead of sending a second copy.
+Read `delivery.status` `{"request":"request:1"}` and report the last verified receipt. Without a start or later receipt, say you cannot confirm whether work began. Never resend. The receiving device sets the daily limit.
 <!-- end -->
 
 <!-- with: message -->
-<!-- note: message -->
-
-Send one short message of handover or follow-up, and only when the other side has to act; link the request or the note it concerns.
+For a necessary handover use `discuss` if available. A message from an agent does not start another agent.
 <!-- end -->
 
 <!-- with: logs -->
 <!-- note: logs -->
 
-Read run counts and recent states with `logs.state`; change no log record and take none of it off this device.
+For current work, waits, sync or blockers, read `logs.state` `{}`. For a past run, read `logs.get-run` `{"request":"request:1"}` or supply `run` instead. Respect missing or private results; keep questions, paths and errors on this device.
 <!-- end -->
 
 <!-- with: team -->
-The agent of another member acts under its own identity and limits. Wait for its answer instead of repeating or overriding its work.
+Another member’s agent uses its own identity and limits. A proposed change is not proof it took effect.
 <!-- end -->

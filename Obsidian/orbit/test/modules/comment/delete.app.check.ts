@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
-import { pastFirstPage } from "../../e2e/hand.ts";
+import { MOD, pastFirstPage } from "../../e2e/hand.ts";
 import { chooseStatus, pressCommentAction, pressThreadBack, replyField, tabTo, useCommentDialog } from "./surfaces.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
@@ -19,7 +19,6 @@ const FORBIDDEN_GIT = /\bgit\b/i;
 const FORBIDDEN_CONFLICT_BTNS = /Delete anyway|仍然删除|Keep it|保留这段讨论/;
 const DELETE_SAYS_ZH = "所有设备上都会隐藏，文字仍保留在记录中。";
 const DELETE_SAYS_EN = "Hidden on all devices. The words stay in the log.";
-const MOD_MASK = process.platform === "darwin" ? 4 : 2;
 
 interface PersistedAct {
   readonly op?: string;
@@ -136,7 +135,7 @@ async function sendModEnter(session: OrbitAppSession): Promise<void> {
       code: "Enter",
       windowsVirtualKeyCode: 13,
       nativeVirtualKeyCode: 13,
-      modifiers: MOD_MASK,
+      modifiers: MOD,
     });
   }
 }

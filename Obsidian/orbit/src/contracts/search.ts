@@ -21,8 +21,8 @@ export type FileKind = keyof typeof fileKinds;
 
 /** Why something was not searched, in the words that people read. */
 export const leftOut = {
-  "names-only": { zh: "只查了名称，里面的文字还不能搜索", en: "Only their names were searched; the words in them can't be searched yet" },
-  "no-text": { zh: "只有图像，没有可以搜索的文字", en: "They hold pictures only, no words to search" },
+  "names-only": { zh: "只查了名称，未搜索文件内容", en: "Searched filenames only" },
+  "no-text": { zh: "没有找到可搜索的文字", en: "No searchable text found" },
   "inside-on-computer": { zh: "手机和平板上只查名称，里面的文字请在电脑上搜索", en: "On a phone or tablet only their names are searched; search inside them on a computer" },
   "meaning-on-computer": { zh: "按意思查找要在电脑上进行，这里按文字、名称和拼音查找", en: "Finding by meaning runs on a computer; here words, names and pinyin are searched" },
   closed: { zh: "在不搜索的文件夹里", en: "They are in folders that search leaves out" },
@@ -143,8 +143,8 @@ export const listExcerpts = operation({
   id: "search.list-excerpts", feature: "search.files", does: "read", agent: "may", uses: [files],
   name: { zh: "读取附件里的文字", en: "Read the words of an attachment" },
   what: {
-    zh: "按页给出 PDF、Word、画布或文本文件中的文字，不要求已经在索引里。笔记用 docmodel.get 读取。",
-    en: "Gives the words of a PDF, a Word file, a canvas or a text file page by page, also if it isn't in the index. Notes are read with docmodel.get.",
+    zh: "按需读取 PDF、Word 文档、白板或文本文件中的文字，无需事先建立索引。在支持本机文字识别的电脑上，还能读取图片和扫描页中的文字。笔记用 docmodel.get 读取。",
+    en: "Reads text from a PDF, DOCX, Canvas or text file on demand, even before indexing. On computers with local text recognition, it also reads words in supported pictures and scanned pages. Use docmodel.get for notes.",
   },
   input: shape({
     file: path({ zh: "附件在仓库中的路径，或持久编号（file:…）", en: "The attachment: its path in the vault, or its lasting key (file:…)" }),
@@ -167,7 +167,7 @@ export const listExcerpts = operation({
   refuses: {
     "no-file": { zh: "没有这个文件", en: "There is no such file" },
     "no-reader": { zh: "Orbit 还不能读取这种文件", en: "Orbit can't read this kind of file yet" },
-    "no-text": { zh: "这个文件只有图像，没有文字，可能是扫描件", en: "This file holds pictures only, no words; it may be a scan" },
+    "no-text": { zh: "这个文件中没有找到可搜索的文字。", en: "No searchable text was found in this file." },
     locked: { zh: "这个文件有密码，无法读取", en: "This file is locked with a password" },
     damaged: { zh: "这个文件已损坏，无法读取", en: "This file is damaged and can't be read" },
     "too-large": { zh: "这个文件太大，无法读取", en: "This file is too large to read" },
@@ -367,6 +367,8 @@ export interface Findable {
   readonly properties?: Readonly<Record<string, readonly string[]>>;
 }
 export interface ItemSource {
+  /** Where its items lie as records, so that whoever draws a find can tell whether somebody has proven it. */
+  readonly tables: readonly AnyCollection[];
   /**
    * Everything that `eye` may see. With `shared`, private records must not even be read, as in `eye.all(tasks, "shared")`:
    * a run of an agent that has read one can't write or send anything to others afterwards.
@@ -376,7 +378,7 @@ export interface ItemSource {
 }
 export function itemSource(context: Pick<Context, "live" | "newest">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
   return {
-    entries,
+    tables, entries,
     watch(changed) {
       const stop = tables.map(table => {
         const before = context.newest(table);

@@ -4,10 +4,10 @@ import {
 } from "../../contracts/layout.ts";
 import { views, type Draw, type Item, type Operation, type Stay, type ViewData } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, menu, mount, PersonMark, sentence, state, Time, toast,
+  ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, choiceMenu, menu, mount, PersonMark, sentence, state, Time, toast,
   UnfoldingAction, WindowSketch, type From, type Line, type SketchPanel, type SketchSide, type Words,
 } from "../../ui/index.ts";
-import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
+import { changes, notesOf, panelNames, sideTabs, sketchOf, withStartup } from "./panels.ts";
 import { applyTeamToLayout } from "./workspace.ts";
 
 export const localTabs: Words = ["打开的标签页只保留在这台设备上。", "Open tabs stay on this device."];
@@ -95,10 +95,7 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
       const devices = surface.live<DeviceLayoutRec>(deviceState), layouts = surface.live<TeamTemplateRec>(teamTemplate), handed = surface.live<TabHandoffRec>(tabHandoff);
       const shownViews = surface.items<Item<ViewData, Draw>>(views), chosen = state<string | null>(null);
       const own = derived(() => devices.value.find(row => row.device === device));
-      const naming = derived((): Naming => ({
-        own: new Map(shownViews.value.flatMap(view => typesOf(view).map(type => [type, { name: [view.data.name.zh, view.data.name.en] as Words, icon: view.data.icon }] as const))),
-        called: type => host?.viewName?.(type) ?? null, has: path => host?.hasNote?.(path) ?? true,
-      }));
+      const naming = derived(() => panelNames(shownViews.value, host));
       const matters = derived((): readonly Matter[] => {
         const { offers, tabs } = waiting(stay, device, desktop, own.value, layouts.value, carriesTabs() ? (filterTabs ? filterTabs(handed.value) : handed.value) : []), sidebars = desktop ? own.value?.priorSidebars : undefined;
         return [
@@ -180,8 +177,9 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
         const { says, sketch, acts } = matter.is === "offer" ? offerDrawn(matter) : matter.is === "former" ? formerDrawn(matter) : tabsDrawn(matter);
         const others = matters.value.filter(one => one !== matter);
         const endLabel = (one: Matter): Words => one.is === "offer" ? anotherOfferLabel(one.offer) : one.name;
+        const label = fill(w.others, { n: others.length });
         const end = others.length > 2
-          ? h(Button, { label: fill(w.others, { n: others.length }), onPress: menu(() => others.map((one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) }))) })
+          ? h(Button, { label, onPress: choiceMenu(label, others, (one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) })) })
           : others.map(one => h(Button, { key: one.key, icon: one.icon, label: endLabel(one), onPress: choose(one) }));
         return [says, sketch, h(ActionRow, { key: "acts", label: matter.name, ...(others.length ? { end } : {}) }, ...acts)];
       };

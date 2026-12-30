@@ -8,7 +8,8 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { By, Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { bodyStart, clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface WaitingDeps {

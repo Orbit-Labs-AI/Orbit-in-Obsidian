@@ -1,24 +1,26 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { packGuide } from "../../../scripts/guide-pack.ts";
 import { saveAs, secrets, type SaveAs, type Secrets } from "../../../src/contracts/services.ts";
 import {
   accesses, approvals, approvalsPart, connectDialog, createAccess, createApproval, deleteAccess,
   deleteApproval, localDoor, programsPart, saveSkill, skillTexts, toolModule, viewAccess,
-  type LocalDoor,
+  type LocalDoor, type SkillTexts,
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, contract, dialogs, implement, offer, Orbit, Refusal, settingsParts,
-  type Context, type Draw, type Item, type Key, type Line, type Lines, type Module,
+  type Draw, type Item, type Key, type Line, type Lines, type Module,
 } from "../../../src/kernel/index.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
+import { bundledSkills } from "../../../src/platform/skills.ts";
 import { finder, partLevelOf } from "../../../src/modules/config/finder.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { buildTabGroups } from "../../../src/modules/config/tab.ts";
 import { modules as allModules } from "../../../src/modules/index.ts";
-import {
-  buildProgramCommand, commandForProgram, drawProgramsPart, skillInstructions,
-} from "../../../src/modules/tool/view/programs.ts";
+import { buildProgramCommand, commandForProgram, drawProgramsPart } from "../../../src/modules/tool/view/programs.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import { add, deskModule, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -30,7 +32,7 @@ interface StandInOptions {
   readonly device?: "computer" | "phone";
   readonly withOutside?: boolean;
   readonly withSaveAs?: SaveAs | null;
-  readonly withSkillTexts?: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
+  readonly withSkillTexts?: SkillTexts | null;
   readonly language?: "zh" | "en";
 }
 
@@ -539,8 +541,26 @@ test("connectDialog supports Codex, custom programs, duplicate refusal, Chinese 
   }
 });
 
-test("saveSkill refuses without saveAs or without press, and saves orbit.md via saveAs once press is provided", { tags: ["tool.skills"] }, async () => {
-  const withoutService = await openSettingsDesk({ withSaveAs: null });
+test("saveSkill refuses missing or blank instructions without opening the file picker", { tags: ["tool.skills"] }, async () => {
+  const saved: string[] = [];
+  const withSaveAs: SaveAs = { async save(name) { saved.push(name); return name; } };
+  for (const withSkillTexts of [null, {}, { orbit: { en: " \n", zh: "说明" } }]) {
+    const desk = await openSettingsDesk({ withSaveAs, withSkillTexts });
+    try {
+      await assert.rejects(
+        () => desk.world.finish(desk.orbit.me.call(saveSkill, {}, { press: desk.orbit.press() })),
+        (err: unknown) => err instanceof Refusal && err.code === "off",
+      );
+      assert.deepEqual(saved, []);
+    } finally {
+      await desk.close();
+    }
+  }
+});
+
+test("saveSkill requires saveAs and a press, then saves the packed orbit.md in the current language", { tags: ["tool.skills"] }, async () => {
+  const withSkillTexts = bundledSkills(packGuide(join(import.meta.dirname, "../../../../.."))).for();
+  const withoutService = await openSettingsDesk({ withSaveAs: null, withSkillTexts });
   try {
     await assert.rejects(
       () => withoutService.world.finish(withoutService.orbit.me.call(saveSkill, {}, { press: withoutService.orbit.press() })),
@@ -550,36 +570,31 @@ test("saveSkill refuses without saveAs or without press, and saves orbit.md via 
     await withoutService.close();
   }
 
-  const saved: { readonly name: string; readonly text: string }[] = [];
-  const fakeSaveAs: SaveAs = {
-    async save(name, data) {
-      saved.push({ name, text: new TextDecoder().decode(data) });
-      return `/Users/tester/${name}`;
-    },
-  };
-
-  const withService = await openSettingsDesk({ withSaveAs: fakeSaveAs, workspace: "solo", language: "en" });
-  try {
-    await assert.rejects(
-      () => withService.world.finish(withService.orbit.me.call(saveSkill, {})),
-      (err: { code?: string }) => err.code === "person-only",
-    );
-
-    const { out } = await withService.world.finish(withService.orbit.me.call(saveSkill, {}, { press: withService.orbit.press() }));
-    assert.equal(out.path, "/Users/tester/orbit.md");
-    assert.equal(saved.length, 1);
-    assert.equal(saved[0]!.name, "orbit.md");
-    assert.ok(saved[0]!.text.split("\n").length <= 45);
-    assert.doesNotMatch(saved[0]!.text, /team|colleague|private/i);
-
-    const bundledContext = {
-      has: (svc: unknown) => svc === skillTexts,
-      use: () => ({ orbit: { zh: "# 捆绑技能", en: "# Bundled skill" } }),
-    } as unknown as Context;
-    assert.equal(skillInstructions(bundledContext, "en", false), "# Bundled skill");
-    assert.equal(skillInstructions(bundledContext, "zh", true), "# 捆绑技能");
-  } finally {
-    await withService.close();
+  for (const [language, workspace] of [["en", "solo"], ["zh", "team"]] as const) {
+    const saved: { readonly name: string; readonly text: string }[] = [];
+    const withSaveAs: SaveAs = {
+      async save(name, data) {
+        saved.push({ name, text: new TextDecoder().decode(data) });
+        return `/Users/tester/${name}`;
+      },
+    };
+    const desk = await openSettingsDesk({ withSaveAs, withSkillTexts, language, workspace });
+    try {
+      await assert.rejects(
+        () => desk.world.finish(desk.orbit.me.call(saveSkill, {})),
+        (err: { code?: string }) => err.code === "person-only",
+      );
+      const { out } = await desk.world.finish(desk.orbit.me.call(saveSkill, {}, { press: desk.orbit.press() }));
+      assert.equal(out.path, "/Users/tester/orbit.md");
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0]!.name, "orbit.md");
+      const file = language === "en" ? "orbit.md" : "orbit.zh-CN.md";
+      assert.equal(saved[0]!.text, readFileSync(join(import.meta.dirname, "../../../skills", file), "utf8"));
+      assert.ok(saved[0]!.text.split("\n").length <= 45);
+      if (language === "en") assert.doesNotMatch(saved[0]!.text, /team|colleague|private/i);
+    } finally {
+      await desk.close();
+    }
   }
 });
 

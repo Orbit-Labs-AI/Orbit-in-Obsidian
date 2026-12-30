@@ -20,7 +20,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Moment, Name, Of, Rec, Tx } from "../kernel/index.ts";
+import type { Eye, Key, Moment, Name, Of, Rec, Stamp, Tx } from "../kernel/index.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { eraseCopies } from "./erase.ts";
 
@@ -102,6 +102,14 @@ export const passages = collection({
   replaces: ["team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json"],
 });
 export type PassageRow = Rec<typeof passages>;
+
+export const rivalChoices = (row: PassageRow) =>
+  row.$.open.flatMap((one): { value: Evidence | null; wrote: Stamp }[] => {
+    if (one.is !== "other-value" || one.field !== "chosen") return [];
+    if (one.value === null) return [{ value: null, wrote: one.wrote }];
+    const checked = evidence.check(one.value);
+    return checked.ok ? [{ value: checked.value, wrote: one.wrote }] : [];
+  });
 
 export const seen = collection({
   id: "anchor.seen",

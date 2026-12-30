@@ -1,4 +1,4 @@
-import { contract, fence, flag, list, maybe, operation, orNull, point, service, setting, shape, text, whole, type Json, type Language, type Of, type Service } from "../kernel/index.ts";
+import { contract, fence, flag, list, maybe, operation, orNull, point, service, setting, settingsPart, shape, text, whole, type Json, type Language, type Of, type Service } from "../kernel/index.ts";
 
 export interface DiagramSettings { readonly orbitTheme: boolean; readonly fitWidth: boolean; readonly fullSizeButton: boolean }
 
@@ -157,7 +157,13 @@ export const diagramModule = contract({
   settings: [diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme],
   operations: { checkDiagrams, redrawDiagrams },
   points: [diagramFolderSections],
-  gives: [foldersFence, heatmapFence],
+  gives: [
+    foldersFence, heatmapFence,
+    settingsPart({
+      id: "diagram.redraw-open", feature: "diagram.settings", name: redrawDiagrams.name, icon: "refresh-cw",
+      at: "writing/diagrams", order: 40,
+    }),
+  ],
   skill: {
     zh: "写热力图、文件夹示意图或检查笔记中的 Mermaid 示意图语法时，使用 diagram.check。",
     en: "Use diagram.check to verify Mermaid, heatmap and folder map blocks in a note or inline source.",

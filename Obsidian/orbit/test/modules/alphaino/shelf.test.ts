@@ -334,15 +334,14 @@ test("deleting a chat from the list needs no confirm, offers Undo through ops.un
   await wait(40);
   const deletedGroup = [...box.querySelectorAll<HTMLElement>("[role=row]")].find(el => /Deleted/i.test(el.textContent ?? ""));
   assert.ok(deletedGroup, "Deleted group is shown");
-  const foldBtn = deletedGroup.querySelector<HTMLElement>(".orbit-stem-fold");
-  assert.ok(foldBtn, "Deleted group fold toggle exists");
-  foldBtn.click();
-  await wait(40);
-  const restoreBtn = [...box.querySelectorAll<HTMLButtonElement>("button")].find(el => /Restore/i.test(el.textContent ?? ""));
+  assert.ok(deletedGroup.querySelector(".orbit-stem-fold"), "Deleted group fold toggle exists");
+  assert.equal(deletedGroup.getAttribute("aria-expanded"), "true", "Deleted opens as the only populated group");
+  const restoreBtn = [...box.querySelectorAll<HTMLButtonElement>(".orbit-list-actions button")].find(el => el.textContent?.trim() === "Restore");
   assert.ok(restoreBtn, "Restore action is shown on deleted chat row");
   restoreBtn.click();
   await wait(40);
   assert.ok(me.get(chats, chat), "Restore brings the deleted chat back");
+  assert.equal([...me.all(turns)].filter(row => row.chat === chat).length, 2, "Restore brings both turns back");
 });
 
 test("pictures come in by button, drop and paste, survive a kill, and blind models say so before Send", { tags: ["alphaino.attach"] }, async t => {

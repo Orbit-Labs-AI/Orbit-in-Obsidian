@@ -1,8 +1,8 @@
 import type { WalkWindow } from "./window.ts";
 import { chmodSync, statSync } from "node:fs";
 import { digest } from "../../../src/kernel/index.ts";
-import { pastFirstPage } from "../hand.ts";
-import { type State, button, differs, ENTER, MOD, moved, previous, person, shows, wait, words } from "./kit.ts";
+import { MOD, pastFirstPage } from "../hand.ts";
+import { type State, button, differs, ENTER, moved, previous, person, shows, wait, words } from "./kit.ts";
 
 declare const window: WalkWindow;
 
@@ -49,7 +49,7 @@ await it.all(async () => {
     await it.call("task.create", { title: AFTER });
     await it.call("task.create", { title: TRASH });
     await it.openTask(TRASH);
-    await it.press("More");
+    await it.press("All actions");
     await wait(400);
     await it.press("Delete", "body");
     await wait(500);

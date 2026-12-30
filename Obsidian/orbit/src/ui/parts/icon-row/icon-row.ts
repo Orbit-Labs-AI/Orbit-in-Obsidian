@@ -1,11 +1,11 @@
 import { createElement, createRef } from "preact";
-import { component, state } from "../../component.ts";
+import { component, derived, state } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { pressing } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
-import { menu } from "../menu/menu.ts";
+import { choiceMenu } from "../menu/choices.ts";
 
 export type IconChoice = {
   readonly id: string;
@@ -77,14 +77,14 @@ export const IconRow = component({
     const id = (at as HTMLElement).dataset.choice!, { chosen, onChoose } = ui.props.peek();
     return onChoose(id === chosen ? null : id);
   } }));
-  const outside = () => {
+  const outside = derived(() => {
     const near = new Set(shown().map(({ id }) => id)), out = new Set(unseen.value);
     return ui.props.value.choices.filter(({ id }) => out.has(id) || !near.has(id));
-  };
-  const rest = menu(() => outside().map(({ id, label, icon }) => ({
+  });
+  const rest = derived(() => choiceMenu(ui.props.value.label, outside.value, ({ id, label, icon }) => ({
     id, label, icon, checked: ui.props.value.chosen === id || undefined, onPress: () => ui.props.peek().onChoose(ui.props.peek().chosen === id ? null : id),
   })));
-  const more = pressing(ui, () => ({ blocked: undefined, onPress: rest }));
+  const more = pressing(ui, () => ({ blocked: undefined, onPress: rest.value }));
   const byKey = (event: KeyboardEvent) => {
     const all = [...bar.current!.querySelectorAll<HTMLElement>("button")], at = all.indexOf(event.target as HTMLElement);
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[event.key];
@@ -112,7 +112,7 @@ export const IconRow = component({
     });
   });
   return ({ label, chosen }) => {
-    const all = shown(), count = outside().length, first = all.some(({ id }) => id === chosen) ? chosen : all[0]?.id;
+    const all = shown(), count = outside.value.length, first = all.some(({ id }) => id === chosen) ? chosen : all[0]?.id;
     const at = stop.value === "" && count > 0 || all.some(({ id }) => id === stop.value) ? stop.value : first;
     return createElement("div", { ...ui.at(), ref: bar, role: "toolbar", "aria-labelledby": ui.id("label"), onKeyDown: byKey, onFocusIn: come },
       createElement("span", { id: ui.id("label"), hidden: true, class: "orbit" }, ui.say(label)),

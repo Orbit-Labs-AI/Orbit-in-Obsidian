@@ -2,69 +2,54 @@
 
 English | [简体中文](03-tasks-board-workflow.zh-CN.md)
 
-Work in Orbit is a set of records that read each other. A task waits for a decision, a decision releases a task, a note is approved before its results are quoted, and the calendar and the statistics count what the others did. This chapter shows what each module of that work is for, how it is used, how it works, and what an agent may do in it. After it you can write a task down, see what holds it up, settle a question, have a note approved, and know which three steps only a person may take.
+Why is the report still waiting when the tables are ready? Open the [board](#the-board-board) to see what you can start, then follow the [dependency graph](#relations-graph) back to the missing work. An agent can prepare the tables and submit them. Only a person can accept that work, settle a [decision](#decisions-decision) or approve the [report](#review-review).
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: tasks -->
 <p align="center">
-  <img src="../assets/readme/plate-tasks-en.png" alt="Top: the board in columns, from Backlog to Awaiting acceptance, with people and due dates on each card. Bottom left: the task “Recount B2 quadrats” (7 of them) with its facts, a description and three subtasks, two of them done. Bottom right: the dependency graph of “Submit the report”: three tasks that can go on now, one that waits for the recount, and the goal." width="100%"><br>
-  <em>The board shows who does what, the task shows how, and the dependency graph shows what the goal still waits for.</em>
+  <img src="../assets/readme/plate-tasks-en.png" alt="Top: tasks grouped by status, with the merged tables awaiting acceptance. Below: two of three subtasks are done for the B2 recount. The graph shows that the density chart still needs the recount, while work on the methods and water data can proceed." width="100%"><br>
+  <em>The density chart needs the new counts. The team can write the methods while it waits.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
-| Module | What it does | Can it be switched off | Read more |
+| Module | What it does | Optional | Guide |
 | --- | --- | --- | --- |
-| [Tasks (`task`)](#tasks-task) | Keeps one piece of work with its status, days, people, subtasks and what it waits for. | Yes | [Keep track of tasks](../guide/tasks.md) |
-| [The page of an item (`detail`)](#the-page-of-an-item-detail) | Opens any task, decision or review in one dialog, with its facts, its threads and its history. | Yes | [Keep track of tasks](../guide/tasks.md) |
-| [The board (`board`)](#the-board-board) | Shows tasks, decisions and reviews in the same layouts, filters and saved views. | Yes | [Arrange the board](../guide/board.md) |
-| [Relations (`graph`)](#relations-graph) | Works out what can begin, what holds a task up and which chain decides the end, and draws it. | Yes | [See what holds up what](../guide/plan.md) |
-| [Decisions (`decision`)](#decisions-decision) | Records a question with its options, the vote or the answer, the reason and what follows from it. | Yes | [Settle a question](../guide/decide.md) |
-| [Review (`review`)](#review-review) | Carries a note through rounds of approval and keeps the text that was approved. | Yes | [Have a note approved](../guide/review.md) |
-| [Calendar (`calendar`)](#calendar-calendar) | Puts everything with a date on its day and reminds once a day. | Yes | [See your days](../guide/calendar.md) |
-| [Projects (`project`)](#projects-project) | Gathers the tasks, notes, folders and repositories of one goal. | Yes | [Keep a project together](../guide/projects.md) |
-| [GitHub (`forge`)](#github-forge) | Reads issues and pull requests beside the notes, links them to tasks and publishes a note. | Yes | [Work with GitHub](../guide/github.md) |
-| [Automations (`flow`)](#automations-flow) | Asks your agent on this device when something happens, once for each event. | Yes | [Let something happen by itself](../guide/automate.md) |
-| [Statistics (`metrics`)](#statistics-metrics) | Counts writing, tasks, comments, decisions and reviews, each number with its definition. | Yes | [Read your numbers](../guide/numbers.md) |
+| [Tasks (`task`)](#tasks-task) | Tracks status, dates, assignees, subtasks and prerequisites. | Yes | [Keep track of tasks](../guide/tasks.md) |
+| [The page of an item (`detail`)](#the-page-of-an-item-detail) | Opens a task, decision or review with its discussion and history. | Yes | [Keep track of tasks](../guide/tasks.md) |
+| [The board (`board`)](#the-board-board) | Organizes tasks, decisions and reviews into views you can filter and save. | Yes | [Arrange the board](../guide/board.md) |
+| [Relations (`graph`)](#relations-graph) | Shows what can start and which unfinished steps lead to a goal. | Yes | [See what holds up what](../guide/plan.md) |
+| [Decisions (`decision`)](#decisions-decision) | Records the options, votes, outcome, reasons and follow-up work. | Yes | [Settle a question](../guide/decide.md) |
+| [Review (`review`)](#review-review) | Tracks which version of a note passed review and what changed later. | Yes | [Have a note approved](../guide/review.md) |
+| [Calendar (`calendar`)](#calendar-calendar) | Shows due dates and sends daily reminders. | Yes | [See your days](../guide/calendar.md) |
+| [Projects (`project`)](#projects-project) | Groups tasks, notes, folders and GitHub repositories by goal. | Yes | [Keep a project together](../guide/projects.md) |
+| [GitHub (`forge`)](#github-forge) | Links issues and pull requests to tasks and publishes notes to GitHub. | Yes | [Work with GitHub](../guide/github.md) |
+| [Automations (`flow`)](#automations-flow) | Runs local automations and defines project workflows. | Yes | [Let something happen by itself](../guide/automate.md) |
+| [Project gate guard (`flow-gate`)](#project-gate-guard-flow-gate) | Enforces required approvals even if automations are off. | No; always on | [Pass a project gate](../guide/share-tasks.md#pass-a-project-gate) |
+| [Statistics (`metrics`)](#statistics-metrics) | Tracks writing, tasks, comments, decisions and reviews and explains each figure. | Yes | [Read your numbers](../guide/numbers.md) |
 
 ## How they work together
 
-Qing Lin has to send the autumn report of the intertidal station to the reserve office by Friday. The report note still carries a line in its list of things to do: the seven quadrats with bare patches on the B2 low shore have to be counted again. Qing Lin selects that line and presses **New task**. The task joins the project of the folder it stands in, and Yining Shen, who counted on the reef, gets it. Two things must be settled before the results section can be written. The density chart waits for the recount, and one question is open: whether those seven quadrats still count in the mean. The task for the results section names both as prerequisites, so it cannot begin before them.
+Qing Lin has to send the autumn report to the reserve office by Friday. In the draft she selects the sentence about recounting seven survey plots on the B2 reef and chooses **Create a task from selection**. She sets the project to Autumn report and assigns the recount to Yining Shen. Mu Zhou can check the water data now, but needs the new counts to draw the density chart.
 
-Zhou Mu checks the temperature and salinity records against the note on probe calibration. Qing Lin gives the agent the task of merging the tables of both rounds. The agent finishes its part, writes what it did and presses **Submit for acceptance**. The task moves to **Awaiting acceptance** and the reminders to the agent stop. Qing Lin reads the report and presses **Done / Accept**. The question is then decided with a reason, the tasks that waited for it can begin, and the results section is written.
+Qing asks AlphainO to merge the two survey tables. When the agent submits them, she checks the result and chooses **Accept**. That completes the merge, but the team still needs the chart and a decision: should the seven plots count toward the mean? Qing lists both as prerequisites for writing the results.
 
-When the note is finished it goes to review. Yining Shen reads the version on the screen and presses **Approve**. The due days of all these tasks stand in the calendar, which reminded from three days before, and the statistics count the tasks finished, the decision made and the review approved.
+Once the team has both answers, Qing writes the results and submits the note for review. Yining reads that version and chooses **Approve**. The calendar shows the deadlines; Statistics counts completed tasks, decisions and approvals.
 
 ```mermaid
-sequenceDiagram
-    participant P as Qing Lin
-    participant N as Note
-    participant T as Task
-    participant G as Relations
-    participant A as Agent
-    participant D as Decision
-    participant R as Review
-    participant C as Calendar and statistics
+flowchart TD
+    R["Yining recounts the plots"] --> C["Mu draws the chart"]
+    D["The team decides which plots to include"] --> W["Qing writes the results"]
+    C --> W
+    A["AlphainO merges the tables"] --> H["Qing checks and accepts them"]
+    H --> W
+    W --> N["Qing submits the note"]
+    N --> V["Yining reviews that version"]
 
-    P->>N: Select the line about the seven quadrats
-    N->>T: New task from the selection
-    P->>T: Name the chart and the open question as prerequisites
-    T->>G: Read what can begin
-    G-->>P: The recount and the question first, the results section waits
-    P->>A: Give the agent the tables of both rounds
-    A->>T: Submit for acceptance with a report
-    T-->>P: Waiting for you to accept
-    P->>T: Done / Accept
-    P->>D: Decide, with a reason
-    D->>T: Carry it out, the results section can begin
-    A->>R: Hand in the finished note
-    R-->>P: Waiting for your check
-    P->>R: Approve
-    T->>C: The due days and the counts follow
 ```
 
-Three steps of this story belong to a person alone: pressing **Done / Accept** on a task, pressing **Approve** or **Request changes** on a note under review, and voting, deciding or reopening a decision. An agent may prepare each of them, and every record names the agent that wrote it, but it may not take them. These are the acts other people rely on. An accepted task says that somebody checked the work, an approved note says that somebody read the text, and a settled decision says that the question is closed. An agent that could take them could certify its own work, and nobody would see the difference.
+Accepting the tables closes a task. Approving the report covers a particular version of the note. If the text changes later, the team can see that the approval covered an earlier version.
 
 ## Tasks (`task`)
 
@@ -75,122 +60,127 @@ Three steps of this story belong to a person alone: pressing **Done / Accept** o
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/task-lifecycle-en-dark.svg">
     <img src="../assets/readme/task-lifecycle-en-light.svg" alt="The states of a task are Backlog, Todo, In progress, Awaiting acceptance and Done, with Canceled beside them. People and agents can plan, start, submit and send back. Accepting, finishing directly, and reopening accepted work are left to people." width="100%">
   </picture><br>
-  <em>An agent can carry a task as far as submitting it; a person accepts it.</em>
+  <em>Submitting work leaves it open for inspection. A person can accept it, or send it back for changes.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A task is one piece of work with a title, one of six statuses, days, people, subtasks and the things it waits for. You meet it in the board, in the page of an item, in the note it came from, and in the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it waits for you. In a team, a small shield beside a task means that Orbit could not confirm the device that wrote it ([Identity](02-sync-history-security.md#identity-identity)).
+Open a task from the board, its source note or the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it needs your attention. In a team, a shield means Orbit could not verify the [device that wrote the task](02-sync-history-security.md#identity-identity).
 
-Press **New task** and write a title. A new task is due seven days ahead, and the setting **New tasks are due after** changes that; subtasks get no date of their own. In the row, in the table and on the card you change **Status**, **Due date**, **Priority**, **Assignee** and **Project** where they stand. A control that would be refused is locked with the reason it would give.
+Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
 
-The six statuses are **Backlog**, **Todo**, **In progress**, **Awaiting acceptance**, **Done** and **Canceled**. A task holds subtasks eight levels deep, and a whole branch moves with one change of its parent. **Prerequisites** names the tasks, decisions, reviews and pull requests that have to be finished first, and what a parent waits for holds for its subtasks. **Related** ties two items without making either wait.
+A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
 
-A task can also live in a note. Select words in the note and press **New task**, or give a plain checkbox a date, a priority or a person, and Orbit writes its ID into that line. From then on only the marked line changes when the task changes, so words typed beside it, line ends and block IDs stay. Ticking the line in the note hands the task in for acceptance; it never accepts it, reopens it or changes its title.
+Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin.
 
-Whoever does the work hands it in with **Submit for acceptance** and a report. The task moves to **Awaiting acceptance**, the reminders to the worker stop, and the person who can accept is told. That person presses **Done / Accept**, or presses **Send back** with a reason. Only a person can reopen accepted work, even when it has changed since.
+A task can move from **Backlog** to **Todo** to **In progress**. With **Submit for acceptance**, the person or agent doing the work can include a report. When the status changes to **Awaiting acceptance**, Orbit stops reminding the worker and notifies the person who can accept.
 
-**Archive** puts a task and its branch out of sight without changing the status. **Delete** moves the named tasks to the trash, which lists them with day and author, and **Restore** brings them back. The line beside **Undo** says how many open subtasks went along and which stay.
+Choose **Accept** after checking the work, or **Send back** with a reason. Orbit checks the versions you saw and stops if there are open subtasks you have not accounted for. Only a person can accept a submission, finish an open task directly with **Done**, or reopen accepted work.
+
+For a repeating task, completing or skipping an occurrence creates the next one. Canceling the task ends the series and sets its status to **Canceled**.
+
+**Archive** hides a branch without changing its status. **Delete** moves the specified tasks to the trash, which shows who deleted them and when. **Restore** brings them back. The notice beside **Undo** tells you which open subtasks went with the parent and which stayed behind.
 
 ### Alone and in a team
 
-In a personal workspace a task has no people fields. You can give it to your own agents, they hand it in to you, and nobody has to be chosen to accept. In a team the person who asks chooses who may edit the task and who accepts it.
+In a personal workspace you can work with your agents without choosing teammates or an acceptor. In a team, the requester chooses who may edit and accept the task. A private parent makes its subtasks private. A shared task cannot refer to a private passage.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Write a task down, from a title, from selected words or from a checkbox | `task.create`, `task.from-selection`, `task.promote-checkbox` |
-| Read one task, find tasks, list checkboxes | `task.get`, `task.list`, `task.list-checkboxes` |
-| Change fields, place and assignee | `task.update`, `task.move`, `task.assign` |
-| Choose who accepts the task (person only) | `task.set-acceptor` |
-| Hand in for acceptance | `task.submit` |
-| Archive, delete, restore | `task.archive`, `task.delete`, `task.restore`, `task.list-deleted` |
-| Write back into the note | `task.write-line`, `task.check-line` |
-| Take a change from the note into the task (person only) | `task.take-line` |
+| Create a task from a title, selection or checkbox | `task.create`, `task.from-selection`, `task.promote-checkbox` |
+| Read or search tasks and list checkboxes | `task.get`, `task.list`, `task.list-checkboxes` |
+| Edit, move or assign tasks | `task.update`, `task.move`, `task.assign` |
+| Set a repeat rule, skip an occurrence or cancel the series | `task.set-repeat`, `task.skip`, `task.cancel` |
+| Submit work or reopen a canceled or unaccepted task | `task.submit`, `task.reopen` |
+| Archive, delete, restore or inspect the trash | `task.archive`, `task.delete`, `task.restore`, `task.list-deleted` |
+| Write task changes back to the note, or check the note for new ticks | `task.write-line`, `task.check-line` |
 
-Finishing a task and reopening accepted work are not in this table: only a person can do them (`task.finish`, `task.reopen`). Input, results and refusals are in the [task reference](../reference/task.md). For the steps, see [Keep track of tasks](../guide/tasks.md) and [Tasks in your notes](../guide/note-tasks.md).
+Only a person can change the acceptor, confirm edits from a note or finish the task (`task.set-acceptor`, `task.take-line`, `task.finish`). See the [task reference](../reference/task.md) and [Tasks in your notes](../guide/note-tasks.md).
 
 ## The page of an item (`detail`)
 
-A task, a decision and a review open in the same dialog. The title and the text stand in the middle, the facts in one sentence, and everything else behind one folded line that says what it holds. **Facts**, **Everything else** and **History** are its parts, and **Previous** and **Next** go through the list the item was opened from.
+Tasks, decisions and reviews share a dialog. Read the title and description, then expand **Facts**, **Everything else** or **History** as needed. **Previous** and **Next** follow the order of the list you opened.
 
-Words typed but not sent stay on this device. A title and a description are saved when you leave them, and a comment or a new item waits as a draft that is offered for ten seconds after the dialog is closed. **Open beside** shows a second item next to the first, and **Hold at the side** keeps the details in the sidebar of Obsidian instead of the dialog until you put them back.
+Leaving a title or description saves it. Unsent comments and unfinished new items stay as drafts on this device. After you close the dialog, a notice offers to resume the draft for at least ten seconds. The draft lasts beyond the notice.
 
-The same dialog serves every kind of item, so a link, a reminder or an event opens the item it names. If the module that would open it is switched off, the link goes to the source instead. When two devices changed the same field, the dialog shows **Two versions** and keeps them until somebody chooses. **Copy link** gives a link to a place in an item and opens it at the same part, comment or change; a private item is refused.
+With enough space, **Open beside** displays two items side by side. **Hold at the side** keeps the details in the Obsidian sidebar until you switch back. On a phone the second item replaces the first, with a way back, and the sidebar opens as a drawer.
 
-The thread of an item is the same thread as in [Comments](05-collaboration-comments-messages.md#comments-comment), with replies and reactions beside the text.
+A link, reminder or event opens the corresponding item. If it fails because the module is off, enable it and try again. **Copy link** can point to a section, comment or change in a shared item. Private items cannot be shared this way.
 
-### On a phone
-
-A second item opens in place of the first, with the way back, and the sidebar is the drawer of Obsidian.
+If two devices change the same field, the dialog keeps both versions until you choose one. The [discussion](05-collaboration-comments-messages.md#comments-comment) beside the text supports replies and reactions.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Open an item, or the empty page of a new one | `detail.open`, `detail.open-new` |
-| Read who changed which field, and from what to what | `detail.list-changes` |
-| Keep what was typed on an empty page, or take it off | `detail.keep-blank`, `detail.drop-blank` |
-| Copy a link to an item or to a place in it | `detail.copy-link` |
-| Open the note of an item at its place | `detail.open-note` |
+| Open an existing item or start a new one | `detail.open`, `detail.open-new` |
+| See who changed a field and compare its values | `detail.list-changes` |
+| Keep or discard a new item draft | `detail.keep-blank`, `detail.drop-blank` |
+| Get a link to an item or location as text | `detail.copy-link` |
+| Open the source note at the linked passage | `detail.open-note` |
 
-Input, results and refusals are in the [detail reference](../reference/detail.md).
+Only a person’s action copies a link or decision block to the clipboard. See the [detail reference](../reference/detail.md).
 
 ## The board (`board`)
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: board-layouts -->
 <p align="center">
-  <img src="../assets/readme/plate-board-layouts-en.png" alt="Three layouts of the same tasks. Top left: Today with what can start and what waits. Top right: the list of the autumn report with subtasks. Bottom: the table with status, assignee, due date, priority, project and what each task waits for." width="100%"><br>
-  <em>Today, list and table show the same tasks; switching the layout changes nothing in them.</em>
+  <img src="../assets/readme/plate-board-layouts-en.png" alt="Top left: Today separates ready tasks from waiting ones. Top right: the Autumn report list indents subtasks. Below: the project table shows status, assignee, due date, priority, project and prerequisites." width="100%"><br>
+  <em>Use Today to choose your next task, the list to see its parent and the table to compare deadlines.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The board shows the same records in several ways. It opens on **Today**, which lists what is overdue, what to go on with, what can begin and what waits, each task once and with its place. **List**, **Table** and **Columns** are the other layouts, and with columns a second field can lie across them as **Swimlanes**.
+**Today** is the initial layout. Each listed task appears once, under overdue, in progress, ready or waiting. Switch to **List**, **Table** or **Columns** without changing the tasks. In **Columns**, **Swimlanes** groups cards by a second field across rows. Empty columns fold into narrow strips in Columns and Swimlanes; press a strip to open it. Cards omit the field named in the swimlane heading unless you choose to show it. To trace prerequisites, open the [dependency graph](#relations-graph).
 
-**Group by** state, person, project, note, priority, tag or parent, **Order by** any field or by hand, and **Filter** by state, project, priority, tag, person and date. The counts above the tasks, such as **Overdue**, filter with one press, and every filter in effect is named above the list. **Search** opens from the magnifier or with `/`. Finished, canceled and archived tasks stay out until **Display** shows them.
+**Group by** status, person, project, note, priority, tag or parent. With **Order by**, choose a field available in this view and workspace or use **Manual order**. **Filter** by status, project, priority, tag, person or date. Select a count such as **Overdue** to apply that filter. Active filters appear above the list.
 
-**Save view** keeps layout, grouping, order, fields and filters under a name, for you or for the team. Only the person who saved a shared view can replace it; everybody else saves a copy. What was collapsed, the column widths and the last view are kept for each person, tab and view on this device.
+Select the magnifier or press `/` to open **Search tasks**. To include finished, canceled or archived tasks, change **Display**.
 
-Tasks, decisions and reviews share the layouts, filters and views. One board can show open votes with their counts and deadlines, and reviews by state with the approvals of the last thirty days.
+Except on **Today**, **Save view** stores the layout, groups, order, fields and filters under a name. Keep it for yourself or share it with the team. Only its creator can replace a shared view; others save a copy. Orbit remembers your last view, collapsed groups and column widths locally by person, tab and view.
 
-Only what is in sight is drawn, and one changed task changes one row, so a board with thousands of rows does not pause. When records are damaged, the board says why it is read-only and names the entries under **What needs attention** instead of hiding them.
+Decisions and reviews use the same board controls. You can check vote counts and deadlines or group reviews by status and see approvals from the past thirty days.
+
+The board renders rows as you scroll. If damaged records make it read-only, Orbit explains why. Choose **Show** to inspect the affected entries.
 
 ### Alone and on a phone
 
-In a personal workspace the board shows your own work and your agents' work, without a member filter or assignment controls. Below 510 px the facts stand under the title, one column is shown at a time with the others as tabs, and every key action has its line in the row menu.
+In a personal workspace you see your own tasks and your agents’ tasks, without a member filter or assignment controls. In narrow panes, details move below the title and the board shows one column at a time. Switch columns with the tabs and use the row menu for actions. Larger text makes the board switch to one column sooner.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Open the board, or one of its views for a visit | `board.open` |
-| Read a view as a person sees it, list the views | `board.list`, `board.list-views` |
+| Open the board or visit a specific view | `board.open` |
+| Read a view or list saved views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
-| Move a card into another column or place | `board.move-card` |
-| Copy a link to a view, sync now and read the records again | `board.copy-link`, `board.refresh` |
+| Move or reorder a card | `board.move-card` |
+| Get a view link as text or refresh the board, syncing first if available | `board.copy-link`, `board.refresh` |
 
-Input, results and refusals are in the [board reference](../reference/board.md). For the steps, see [Arrange the board](../guide/board.md).
+See the [board reference](../reference/board.md).
 
 ## Relations (`graph`)
 
-One reading of all relations tells every view and every agent the same: what can begin, what a task holds up, which chain decides the end and what contradicts itself. The **Dependency graph** draws the way to one goal, from what can be done now at the left to the goal at the right, one column for each step. **Free arrangement** lets cards be placed by hand; their places are kept for each person and device.
+Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start.
 
-**Longest open chain** is drawn thick and can be read step by step. It is counted in working days only when every task on the way has an estimate, and otherwise in steps. **What to do next** lists what can be done now, late tasks first, with the reason for each.
+In **Free arrangement**, moving a shared card moves it for the team. Private task positions stay private. If someone else has already moved the card, Orbit keeps their position.
 
-Contradictions are named at the task instead of being left to the reader. They are a day earlier than that of a prerequisite, a prerequisite that is gone, a done parent with open subtasks, and tasks that wait for each other. A line from one card to another makes it a subtask, a prerequisite or related; on a phone **Wait for…** opens a list to choose from.
+The thick line marks the **Longest open chain**. Orbit compares paths in working days only if every open task on every path to the goal has an estimate. Otherwise it counts steps. **What to do next** lists ready tasks with reasons, overdue first.
+
+Orbit flags a task due before its prerequisite, a missing prerequisite, a completed parent with unfinished subtasks, or a loop of tasks waiting for each other. Drag between cards to set a parent, prerequisite or related item. On a phone, use **Wait for…** to pick a prerequisite.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| What can be done now, and why | `graph.list-next`, `graph.explain` |
-| The chain that decides the end | `graph.list-steps` |
-| Contradictions and what settles them | `graph.check` |
-| Move a card of the free arrangement | `graph.move-card`, `graph.list-places` |
+| Find ready tasks and see why they qualify | `graph.list-next`, `graph.explain` |
+| Trace the longest open chain | `graph.list-steps` |
+| Find conflicts and possible fixes | `graph.check` |
+| Read or change card positions | `graph.move-card`, `graph.list-places` |
 | Write chosen tasks into a canvas | `graph.create-canvas` |
 
-Input, results and refusals are in the [graph reference](../reference/graph.md). For the steps, see [See what holds up what](../guide/plan.md).
+See the [graph reference](../reference/graph.md).
 
 ## Decisions (`decision`)
 
@@ -198,67 +188,83 @@ Input, results and refusals are in the [graph reference](../reference/graph.md).
 <!-- picture: decide-review -->
 <p align="center">
   <img src="../assets/readme/plate-decide-review-en.png" alt="Left: the decision whether to survey B2 earlier because of the gale, with three options, the reasons for and against each, the chosen one (keep to the plan) and why. Right: the report compared with the version that was approved; removed words are red and struck through, added words green and underlined, with the button Approve again below." width="100%"><br>
-  <em>A decision keeps its reason, and a note that changed after approval shows exactly which words are new.</em>
+  <em>The decision explains why the survey date stayed the same. The review highlights the edits made since approval.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A decision records a question, its options with the points for and against each, a background, the tasks that wait for it, and later the outcome with its reason. It can stand in a note as a block, where it is answered in place, and the block can be copied to other notes.
+A decision keeps the question, background, options and their pros and cons, the tasks waiting on it and the eventual outcome. You can answer it in a note and copy the block to other notes.
 
-Press **New decision**, or type `/decision` at the cursor and let the marked items of a list become the options. A draft waits until its owner presses **Start a vote**. In a team every member votes unless voters are named; **Minimum voters** sets how many people have to vote, and **What it takes** says how many answers an option needs. A vote ends at its deadline. With no ballots or too few it goes on for three days, at most three times, and then the owner decides.
+Choose **New decision** to start a draft. In a team, the owner or a maintainer can choose **Start the vote** once there are at least two options. For a quick vote, type `/decision` and enter the question and at least two options, one per line. A quick team vote opens immediately.
 
-**Cast your vote** casts your own ballot and never goes through an agent; a second press takes it back. Two minutes after the end, a tie is settled by the person named in the decision, or by the owner. A ballot counts only when its author is its voter, and a ballot cast before the end counts whenever it arrives. Every device comes to the same count.
+All members may vote unless you specify voters. **Minimum voters** sets how many people must vote; **What it takes** sets how many votes an option needs. Select an option to vote and select it again to remove that choice. Only a person can cast their own ballot.
 
-**Decide** settles the question with a reason, and only a person presses it. **Carry it out** starts, cancels or assigns the tasks that follow, in the same press, and one undo takes both back. **Correct the wording** mends a slip and keeps the votes; **Ask anew** changes the question, and everybody votes again while the old votes stay in the history. **Day to look again** brings a decided question back with three ways on: it still holds, decide again, or replace it.
+Orbit checks that each ballot came from the voter and counts votes cast before the deadline even if they arrive later. If too few people voted, including none, the vote extends by three days, up to three times. Then the owner decides. After a two-minute counting period, the designated person breaks a tie. If no one is designated, the owner decides.
 
-The states are **Draft**, **To decide**, **Voting**, **Counting votes**, **Tied**, **Not enough votes**, **Decided**, **Carried out** and **Replaced**. State, end and outcome follow from the same records on every device; nobody writes that a vote has ended.
+When it’s your turn to decide, choose **Save privately** to keep your answer, reason and proposed task changes without voting or changing any tasks. Reopen the decision to revise the suggestion. It no longer appears if the question or counted ballots change.
+
+Choose an outcome, add a reason if useful and press **Decide**. You can include follow-up tasks in the same action or use **Carry it out** after a vote to create, start, cancel or assign tasks. If you decide and apply the changes together, one undo reverses both.
+
+**Correct the wording** keeps existing votes. **Ask anew** changes the question and starts a fresh vote, keeping old ballots in the history. On the **Day to look again**, you can keep the decision, decide again or replace it.
+
+In a team workspace, open decisions appear under **Voting**. Other groups include **Draft**, **Counting**, **Tie**, **Waiting for the owner**, **Decided**, **Replaced** and **Carried out**. Each device calculates the status and outcome from the records it has. If records are missing, the list shows **Waiting for complete records**. In either workspace, decisions due for review within three days or already overdue appear under **Look again**.
 
 ### Alone
 
-In a personal workspace there are no votes. You settle the question yourself, the states are **To decide**, **Decided** and **Replaced**, and a suggestion that you or your agent prepare in private shows only when it is your turn to decide.
+In a personal workspace, select a list and choose **Turn into a decision** to use the preceding line as the question. You decide without a vote. Open decisions appear under **To decide**. The other states are **Decided** and **Replaced**. A private proposal from you or your agent appears only when it is your turn to decide.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Prepare a question, its options and its background | `decision.create`, `decision.update`, `decision.propose` |
-| Read a decision, find decisions, read the history | `decision.get`, `decision.list`, `decision.history` |
-| Start the vote, move the deadline | `decision.start`, `decision.update` |
-| Carry out what the ballots decided | `decision.apply` |
+| Draft a question and options | `decision.create`, `decision.update` |
+| Suggest an answer, reason and follow-up tasks in private | `decision.propose` |
+| Read or find decisions and inspect their history | `decision.get`, `decision.list`, `decision.history` |
+| Start a team vote or move its deadline | `decision.start`, `decision.update` |
+| Apply the outcome of a team vote | `decision.apply` |
 | Correct a slip, ask anew | `decision.correct`, `decision.reword` |
-| Put a decision into a note, or take it out again | `decision.place`, `decision.copy-block`, `decision.quick`, `decision.request` |
+| Insert a decision block, get its text or undo insertion | `decision.place`, `decision.copy-block`, `decision.undo-placement` |
+| Convert a list or propose a decision from a paragraph | `decision.quick`, `decision.request` |
 
-Voting, deciding and reopening are not in this table: only a person can do them (`decision.vote`, `decision.conclude`, `decision.reopen`). Input, results and refusals are in the [decision reference](../reference/decision.md). For the steps, see [Settle a question](../guide/decide.md) and, in a team, [Decide together](../guide/vote.md).
+Only people can vote, decide or reopen a decision (`decision.vote`, `decision.conclude`, `decision.reopen`). See the [decision reference](../reference/decision.md) and [Decide together](../guide/vote.md).
 
 ## Review (`review`)
 
-A review carries a note through rounds until somebody approves it. Press **Submit for review** and choose who reviews it, by when, and whether **One approval is enough** or **Everybody has to approve**. Instead of naming reviewers you can choose **Sign-off seats** and press **Add a seat**: each seat has a **Seat name**, **How many** people fill it, and **Members who may fill it**, **Or a group**, or **Maintainers may fill it too**. One line above the note says how it stands, whose turn it is and by when, and that line is never written into the file.
+**Submit for review** asks who should review the note and by when. Choose **One approval is enough** or **Everybody has to approve**. A line above the note shows the status, next reviewer and deadline without changing the file. A team cannot review a private note. You cannot approve your own submission.
 
-The reviewer presses **Approve** for the version on the screen, or **Request changes** with a reason, and the note goes back to whoever asked. The author presses **Mark revised** and the next round begins. **Give back** says that a reviewer cannot do it this time, and whoever asked may invite somebody else. **Withdraw** ends a request that is no longer needed and keeps the earlier rounds.
+Reviewers choose **Approve** for the version they see, or **Request changes** with a reason or existing remarks. After editing, the author chooses **Mark revised** to start the next round. **Give back** lets a reviewer decline this round until invited again. The requester can invite someone else or choose **Withdraw review** to stop without losing earlier rounds.
 
-With seats, one approval fills one seat, also when its author could fill several; Orbit uses the largest possible matching, so two people fill two seats in either approval order. The round's submitter, the person whose agent submitted it, the person who first asked or asked again in a later round, agents and a member who left the team fill no seat. A reviewer who gives the review back is no longer waited for in that round until somebody asks them again. Every seat shows who fills it and whom it waits for, and only people who can fill a waiting seat find the review in their Inbox. A changed text asks every seat again, and requesting changes begins the next round with the same seats. Earlier reviews keep the one-approval or everybody rule they were judged by, and `review.check` names the rule that applies.
+### Who can sign off
 
-Orbit keeps the text of every version somebody judged and compares it with the present one. A later edit therefore shows by itself: the state becomes **Approved, changed since**, and the approved text is still there to read, without Git. Properties named in the settings may change without ending an approval; every other change of text or properties does.
+To require particular roles instead of naming reviewers, choose **Sign-off seats** and **Add a seat**. Name the seat and specify how many people must fill it. Select eligible members or a group. Check **Maintainers may fill it too** to include maintainers.
 
-An answer is recorded only for the version the person saw, and it is refused when the note or the review has changed meanwhile. Two devices that answered at once keep both answers: the one about the newer version holds, and on the same version a send-back stands over an approval.
+Each eligible person fills at most one seat. If Mu can fill either seat and Yining can fill only the first, Orbit assigns the first to Yining and the second to Mu, regardless of who approves first. The seats show who has approved and who is still needed. Only eligible candidates for open seats see the request in their Inbox.
 
-The states are **Needs review**, **Changes requested**, **Revised, ready for re-review**, **Approved**, **Approved, changed since** and **Withdrawn**. A review follows its note through renames, and a copy or a new note at the old path starts a review of its own.
+Agents, former members, the round’s submitter, the person whose agent submitted it and anyone who requested this or an earlier round cannot fill a seat. A text change requires fresh approvals for every seat. The next round after a request for changes uses the same seats. Earlier reviews keep their original approval rule; `review.check` reports which rule applies.
+
+### Which version was approved?
+
+Orbit compares the current note with the reviewed copy, without Git. It keeps the complete text, including properties, up to 2,000,000 UTF-16 code units. For a longer note it keeps the version record without the full text. Changes to properties you exempt in settings leave approval intact. Other edits change the status to **Approved, changed since**.
+
+If the note or review changes before you respond, Orbit refuses the outdated response. If two devices respond concurrently, both responses stay on record. The one for the newer version takes precedence. For the same version, a request for changes takes precedence over approval.
+
+The other states are **Needs review**, **Changes requested**, **Revised, ready for re-review**, **Approved** and **Withdrawn**. Renaming a note, even swapping two names, preserves its review. A copy or a new note at the old path needs a separate review.
 
 ### Alone and on a phone
 
-In a personal workspace an agent submits its notes to you, and only you approve, ask for changes or reopen. On a phone the Inbox lists the same notes, and the versions come from Obsidian Sync and kept copies, because phones and tablets have no Git.
+In a personal workspace, your agent can submit notes for you to review. On a phone the Inbox lists the same requests. Comparisons use the review copies available on that device, without relying on Obsidian Sync history.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Submit a note, hand in finished work | `review.submit`, `review.hand-in` |
+| Submit a note or hand in work with a summary | `review.submit`, `review.hand-in` |
 | Mark a sent-back note revised | `review.revise` |
-| List reviews, read the steps of one | `review.list`, `review.list-steps` |
+| List reviews or inspect a review’s history | `review.list`, `review.list-steps` |
 | Check whether a note is approved | `review.check` |
-| Change reviewers, day and rule | `review.update` |
+| Change reviewers, deadline or rule in a team | `review.update` |
 | Withdraw a request | `review.withdraw` |
 
-Approving, requesting changes and reopening are not in this table: only a person can do them (`review.approve`, `review.send-back`, `review.reopen`). Input, results and refusals are in the [review reference](../reference/review.md). For the steps, see [Have a note approved](../guide/review.md) and, in a personal workspace, [Review what an agent wrote](../guide/agent-notes.md).
+Only people can approve, request changes or reopen a review (`review.approve`, `review.send-back`, `review.reopen`). See the [review reference](../reference/review.md) and [Review what an agent wrote](../guide/agent-notes.md).
 
 ## Calendar (`calendar`)
 
@@ -266,115 +272,142 @@ Approving, requesting changes and reopening are not in this table: only a person
 <!-- picture: calendar-project -->
 <p align="center">
   <img src="../assets/readme/plate-calendar-project-en.png" alt="Top left: November 2026 as a month with finished and open tasks on their days, the 18th marked as today. Top right: the page of the project “Autumn report” with its open tasks and dates. Bottom: the number of finished tasks for each day over six weeks." width="100%"><br>
-  <em>The calendar shows when, the project page what is left, and the statistics how much is done.</em>
+  <em>The calendar shows deadlines, the project lists unfinished tasks and Statistics shows how many tasks the team finished each day.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The calendar puts every task and decision with a date on its day, in **Month**, in **Week** or, on a phone, in a list by day. Overdue items come first. A crowded day or the items without a date can be unfolded, and a task can be made on a day. Drag a task, or the day on which a decision is looked at again, to another day, use the keyboard, or choose a date from the menu. **Undo** restores the previous date, and a locked item says why it cannot move.
+The calendar uses a task’s due date, or its start date if there is no deadline. Canceled and archived tasks stay out. Decisions appear on their deadline or, once decided, on their review date. Archived and replaced decisions stay out.
 
-**My reminders** opens the Inbox with the dated items first. On a computer a bell stands in the status bar while a reminder is unread; it carries no number and says how many on pointing. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
+Choose a month or week view. On a phone, use the daily list. Overdue items appear first. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
 
-**Chinese holidays** marks public holidays and adjusted workdays, and one switch hides both the marks and the explanation. **Save to vault** writes what has a date as an `.ics` file for another calendar, all of it, only yours or one project; private tasks stay out, and the dialog says how many.
+**My reminders** opens the Inbox with dated items first, or today’s calendar if the Inbox is off. On desktop, an unnumbered bell in the status bar signals unread reminders. Hover for the count.
+
+Open tasks trigger reminders starting three days before the deadline, on the due date and daily when overdue. One daily notice names a single item or gives counts by stage. It stays until you open or dismiss it. After sleep, only today’s notice appears. You can turn it off in settings.
+
+**Chinese holidays** shows or hides public holidays, adjusted workdays and their explanation. Export an `.ics` snapshot for all items, your own or one project, using a window from 30 days ago through 370 days ahead; older overdue items may also appear. The dialog counts excluded private items. Choose **Save as .ics…** when a desktop save dialog is available, otherwise **Save to vault**.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| List what has a date between two days | `calendar.list` |
-| List what is up to a person | `calendar.list-reminders` |
-| Open the calendar at a day, month or week | `calendar.open` |
-| Write the calendar file | `calendar.export` |
-| Mark reminders as read on all devices | `calendar.mark-read` |
+| List items in a date range | `calendar.list` |
+| Read someone’s reminders | `calendar.list-reminders` |
+| Open a day, month or week | `calendar.open` |
+| Export a calendar file | `calendar.export` |
+| Mark today’s reminders read across your devices | `calendar.mark-read` |
 
-Input, results and refusals are in the [calendar reference](../reference/calendar.md). For the steps, see [See your days](../guide/calendar.md).
+See the [calendar reference](../reference/calendar.md).
 
 ## Projects (`project`)
 
-A project gathers the tasks, notes, folders and repositories of one goal. A name is enough; folders and GitHub repositories are optional. Its page shows what the project is for, its tasks with what comes next, its notes, folders, decisions and repositories, and whether it is archived. It opens from the board, from a task, from the menu of a folder and from a link. A project can also be bound to a flow template, so finishing a task, closing the project or publishing a note waits at a gate that says what is missing and who can approve it (see [Automations](#automations-flow)).
+A project needs only a name. Open it from the board, a task, a folder menu or a link to see its purpose, status, tasks, next steps, notes, folders, decisions and GitHub repositories. A project can also use an [approval process](#project-gate-guard-flow-gate).
 
-**Folders** binds up to fifty folders to a project, **GitHub repositories** several repositories with a branch and a folder for publications. Only confirmed shared folders can be bound; the archive, hidden folders and Orbit's own folders are left out. A project follows its folder when an authorized person moves or renames it, and a move that an agent asks for needs a confirmation.
+Use **Folders** to connect up to fifty confirmed shared folders. Hidden folders, the archive and Orbit’s own folders are excluded. Orbit follows authorized folder moves and renames. Under **GitHub repositories**, you can connect several repositories and specify a branch and publication folder for each.
 
-In a team the **Lead** and the maintainers change the project team, and only the maintainers change the folders and the repositories; an agent asks first. A team's note goes out only if a maintainer has connected both its folder and the repository on a confirmed device; a branch or a publishing folder, if one is set, has to come from there too. **Archive** takes a project out of the pickers and the groups, **Delete** puts it into the trash for thirty days, and its tasks stay as they are. A project without a lead can be edited by anyone on the team.
+In a team, the **Lead** or a maintainer can change project membership. Only maintainers can connect folders and repositories. For a team note to be published, a maintainer must have confirmed the source folder and destination repository on a verified device. The same applies to any specified branch and publication folder.
+
+**Archive** removes the project from pickers and groups. **Delete** puts it in the trash; the documented recovery period is thirty days. Tasks keep their project link. Without a lead, any team member can edit or archive the project and undo the archive. Only maintainers can then appoint a lead, change members, delete the project or restore it from the trash.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Read a project, find projects | `project.get`, `project.list` |
-| Say which project a note or folder belongs to | `project.get-home` |
-| List folders that could be bound | `project.list-suggestions` |
-| Bind folders and repositories, follow a folder | `project.connect`, `project.move-folder` |
-| Create a project, change it | `project.create`, `project.update` |
+| Read or find projects | `project.get`, `project.list` |
+| Identify the project for a note or folder | `project.get-home` |
+| List eligible folders | `project.list-suggestions` |
+| Connect folders or repositories after confirmation, or follow a moved folder’s path | `project.connect`, `project.move-folder` |
+| Create or edit projects | `project.create`, `project.update` |
 
-Input, results and refusals are in the [project reference](../reference/project.md). For the steps, see [Keep a project together](../guide/projects.md).
+See the [project reference](../reference/project.md).
 
 ## GitHub (`forge`)
 
-The GitHub module reads the issues and pull requests of a project's repositories beside the notes. **Connect GitHub** chooses how to sign in; on a phone that is an access token instead of the GitHub CLI or Git. Each request checks the account and the connection before it is sent, and changing the account ends the reads and forgets the copies on this device.
+Use **Connect GitHub** to choose how to sign in. On a phone, use an access token rather than the GitHub CLI or Git. Orbit checks the account and connection before each request. Switching accounts stops pending reads and clears local copies.
 
-**Issues** and **Pull requests** are views below the title, with **Open**, **Closed**, **Merged** and **Draft** beside them; **Mine** narrows to what concerns you. The dialog of an item shows its description, its thread and its checks; diffs and commits stay out of that view. **Create task** links a task to an item, or opens the task that is linked already.
+In **Issues** or **Pull requests**, filter by **Open**, **Closed**, **Merged** or **Draft** where applicable. **Mine** shows items that concern you. Open an item for its description and discussion. In a pull request, expand **Files and checks** to inspect **Files**, **Commits** and **Checks**. Large or binary files may show only their names. **Create task** links a task or opens the one already linked.
 
-**Publish to GitHub** sends a note from a bound folder to a branch and opens a pull request, or publishes the note as an issue. The window shows what will be sent, what stays here and where each file goes, and only shared, unchanged notes, attachments and embeds can leave the vault. **Publish again** updates the same pull request, and a note that changed since its publication is flagged.
+**Publish to GitHub** opens a preview of what will leave the vault, what stays and where each file will go. Publish a note from a connected folder as an issue or send it to a branch and open a pull request. Orbit sends only shared notes, attachments and embeds that have not changed since the preview. Orbit flags later edits. **Publish again** updates the same pull request.
 
-**Review a pull request** gives a verdict on the commit on the screen, **Merge pull request** merges it with the method you choose, and **Comment on GitHub** posts a comment. Each of them waits for your press. A new push, a changed target branch or a closure cancels the confirmation, so nothing unseen is confirmed or merged. No agent operation comments, gives a verdict, merges or publishes; closing an item, adding a label or resolving a thread on a line needs your yes each time.
+Only a person can publish a note, post a comment, review a pull request or merge it. Review applies to the displayed commit. Choose a merge method and confirm. A new push, a different target branch or a closed pull request invalidates merge confirmation. An agent needs your confirmation each time it closes an item, adds a label or resolves a discussion on a line.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Open the view of a project, read an item | `forge.open`, `forge.read`, `forge.get-pull` |
-| Read what would be published, and whether it may go | `forge.check-note` |
-| Link a task to an item, or find the one that is linked | `forge.link-task` |
-| List published notes and whether they changed | `forge.list-published` |
-| Prepare the publish window for the person | `forge.open-publish` |
-| See why a request failed and when a limit lifts | `forge.retry-connection` |
+| Open a project’s GitHub view or read an item | `forge.open`, `forge.read`, `forge.get-pull` |
+| Preview publication and check eligibility | `forge.check-note` |
+| Link a task or find the one already linked | `forge.link-task` |
+| Find published notes and subsequent edits | `forge.list-published` |
+| Open the publication preview for you | `forge.open-publish` |
+| Inspect errors and rate limits or retry a transient failure | `forge.retry-connection` |
 
-Input, results and refusals are in the [forge reference](../reference/forge.md). For the steps, see [Work with GitHub](../guide/github.md) and [Put a note on GitHub](../guide/publish.md).
+See the [GitHub reference](../reference/forge.md) and [Put a note on GitHub](../guide/publish.md).
 
 ## Automations (`flow`)
 
-An automation is one sentence on this device: what starts it and what your agent is asked. It is made from a ready example, and the only event that starts one at present is a new task. **Add an automation** writes one that is off; only you turn it on with **Turn on**, for the model and account shown. Other words, another model or another account turn it off, and it stays on the device where it was turned on, because the account that pays is known only there.
+### Ask an agent when a task is created
 
-Each event asks once, also after a crash. What could not start within a day is skipped and says why, and one automation asks at most twenty times a day. **What automations did** lists each run as **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. What agents and automatic steps do, what was undone and what is private starts nothing.
+**Add an automation** starts from an example and leaves the rule off. A new task is the only trigger for these local automations. Check the instructions, model and account before choosing **Turn on**: each request may cost money. Use an API model or your own server; Pi subscriptions are not supported. Only you can enable the automation on this device. Changing the instructions, model or account turns it off.
 
-A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version, later changes count for new projects or explicit upgrades, and a bound template guards task completion, project close and note publishing with a gate that says what is missing and who can approve it. A maintainer writes templates in a team, the project lead or a maintainer binds one, and only a person approves a step, sends it back or grants the named emergency member's time-limited exception with its reason and follow-up task. Rules of the form “when this happens, post that notice” are declared by the project lead; they run through the ordinary gate with the setter's rights, fire at most once per event and switch themselves off with a notice after three steps in a chain. Steps are in [Let something happen by itself](../guide/automate.md).
+Each automation sends at most one request per event, even after a restart, and at most twenty in any 24 hours. It skips events older than a day, private or undone actions and actions by agents or automations. **What automations did** shows **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. A handoff confirms delivery, not completion.
+
+### Project templates and messages
+
+In a team, a maintainer creates templates and edits stages in **Automations and flows**. The project lead or a maintainer opens **Project approvals** from the list or the project to choose a template version. Changes apply to new projects or explicit upgrades.
+
+Steps can run in sequence or in parallel, each with a required number of approvals. If a separate approver is required, the person who did the work cannot approve it. Only people can approve or send back a step. Sending it back restarts approvals for that step and later ones.
+
+Project leads and maintainers can choose **New message rule** beside **Automatic rules**, select an event for a project and write the message. Only maintainers can set workspace-wide rules. A rule runs with its creator’s permissions, at most once per event. After three steps in a chain, it switches off and posts a message.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Read the automations of this device and how their last run went | `flow.list` |
-| Record what an automation did, forget old runs (person only) | `flow.record-run`, `flow.forget-run` |
+| Read this device’s automations and latest run outcomes | `flow.list` |
+| Create a disabled automation, turn one off or delete it | `flow.create`, `flow.turn-off`, `flow.delete` |
 
-Turning an automation on, changing it and deleting it are not in this table: they wait for the person (`flow.turn-on`, `flow.change`, `flow.delete`). Input, results and refusals are in the [flow reference](../reference/flow.md). For the steps, see [Let something happen by itself](../guide/automate.md).
+Only a person can enable or edit an automation (`flow.turn-on`, `flow.change`). Orbit records runs and retires older entries itself (`flow.record-run`, `flow.forget-run`). See the [automation reference](../reference/flow.md).
+
+## Project gate guard (`flow-gate`)
+
+Turning off [Automations](#automations-flow) does not remove an approval requirement. If a project’s template requires approval before publishing a note, Orbit still checks it when you publish to GitHub. The same rule can apply to completing a task or archiving a project. Only the actions selected in the template are checked. If one is blocked, Orbit explains what is missing and who can approve.
+
+Only the designated emergency member can grant a one-time exception with a reason and expiry. Orbit creates a follow-up task. An exception cannot bypass permissions or open conflicts, and is unavailable for templates containing human-only steps or steps other than approvals.
+
+Agents cannot approve or send back a step, grant an exception or use one. The guard has no separate controls or agent operations. See the [project gate guard reference](../reference/flow-gate.md).
 
 ## Statistics (`metrics`)
 
-**Statistics** counts writing, tasks, comments, decisions and reviews over a period and compares it with the one before. Choose a number and follow it over 7, 30, 90 or 365 days; **All numbers** opens the whole set, and **Customize** arranges, hides and restores the widgets on this device. **Copy as CSV** takes the daily rows out.
+**Statistics** compares writing, tasks, comments, decisions and reviews with the preceding period. Choose a figure to follow over 7, 30, 90 or 365 days. **All numbers** shows the full set. **Customize** lets you arrange, hide or restore widgets on this device. **Copy as CSV** copies daily rows.
 
-From the page menu, **Metric pages** composes pages of metric questions; a saved page keeps only the questions and the places of its tiles, and opening it asks again. Personal pages stay on this computer, and shared pages are published for the whole workspace.
+Open **Metric pages** from the page menu to arrange several questions on one page. Orbit saves the questions and layout and recalculates the answers when you open it. Personal pages stay on this device. Only maintainers can share a page with the workspace.
 
-Every number comes from one dictionary, each with its name in both languages, version, unit, aggregation, allowed splits, sources and visibility; **What counts** names what is counted, and an agent reads the same definitions. A figure carries one of five states — known, nothing to divide by, incomplete with bounds, its source module off, or unknown — and only a known figure is shown as a number; the other four are never shown as zero. A total for several people is withheld while fewer than four people count, and an individual value is visible only to that person. **Explain** beside a figure shows its formula, definition version, counted numerator and denominator and what is missing, and **Forecast** estimates P50 and P85 completion days from 28 or 56 days of delivery throughput. A day without data is shown as missing, never as a measured zero, and an estimate is labelled **Estimated**. A number whose source module is switched off is shown as such, never as zero.
+**What counts** shows the definitions that both you and your agent use. Each includes names in both languages, version, unit, how to combine or break down the figures, data sources and visibility. **Explain** shows the formula, definition version, numerator, denominator and missing data.
 
-**Words** separates what you typed, what an agent wrote, what came from outside and what was changed in bulk. **Activity score** puts writing, work outside the editor, checks, tasks and rhythm into one figure and shows its parts, weights, daily limit and points beside it.
+A metric query returns a number only for a known value. It distinguishes an empty denominator, incomplete data with bounds, a disabled source module and an unknown value. None counts as zero. Days without data are marked missing and estimates are labeled **Estimated**.
+
+**Forecast** uses the daily work completed over the last 28 or 56 days. P50 and P85 are dates by which 50% and 85% of the simulations finish, respectively. They are estimates, not deadlines. Without a day of completed work, there is no forecast.
+
+**Words** separates your typing from agent writing, external changes and bulk edits. **Activity score** combines writing, work outside the editor, checks, tasks and rhythm. It shows each component’s weight, daily limit and points.
 
 ### Alone and in a team
 
-In a personal workspace the figures are yours and your agents'. In a team you switch between **Everyone** and **Me**, and you can look at another member when the team allows it. Without Git the counts come from this device; a computer of the same person counts what Git remembers and the numbers arrive with the other records.
+In a personal workspace you see figures for yourself and your agents. In a team, switch between **Everyone** and **Me**. Viewing another member’s figures is off by default and requires team permission. Metric queries are more restrictive: you can request only your own figures or team totals, and totals require at least four eligible people.
+
+Without Git, counts come from this device. A computer with Git can count your commits and sync the results with other records.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Read the numbers of a period, with the one before | `metrics.list` |
-| Read what each number counts | `metrics.list-definitions` |
+| Compare periods; specify `who` for a member if allowed | `metrics.list` |
+| Read metric definitions | `metrics.list-definitions` |
 | Query a metric, explain it or forecast completion | `metrics.query`, `metrics.explain`, `metrics.forecast` |
 | Read saved metric pages | `metrics.page-list`, `metrics.page-get` |
-| Open the statistics at a period or a day | `metrics.open` |
-| Read the figures of a member | `metrics.by-member` |
-| Count the commits that Git has not given yet | `metrics.run-count` |
+| Open a period or day in Statistics | `metrics.open` |
+| Count Git commits not yet included | `metrics.run-count` |
 
-Input, results and refusals are in the [metrics reference](../reference/metrics.md). For the steps, see [Read your numbers](../guide/numbers.md).
+See the [statistics reference](../reference/metrics.md).
 
 ## Related pages
 

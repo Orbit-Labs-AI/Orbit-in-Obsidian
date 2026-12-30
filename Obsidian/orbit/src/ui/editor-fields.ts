@@ -270,8 +270,7 @@ export function createEditorServices(
         app.vault.offref(renamed);
         stopRendering();
         noteHost.deactivate();
-        triggerSuggest.close();
-        triggerSuggest.all.clear();
+        triggerSuggest.dispose();
         unregisterSuggest(triggerSuggest as unknown as EditorSuggest<unknown>);
       };
 

@@ -20,7 +20,7 @@ function visualProbeBundle(): Promise<string> {
       stdin: {
         contents: `
           export { inspect } from "./test/kit/visual/inspect.ts";
-          export { orbitFullTextOf, orbitInspectOptions } from "./test/kit/visual/orbit.ts";
+          export { orbitFailureIssues, orbitFullTextOf, orbitInspectOptions } from "./test/kit/visual/orbit.ts";
         `,
         resolveDir: packageRoot,
         loader: "ts",
@@ -242,10 +242,12 @@ export class Touch extends Hand {
     await this.#ready(before);
     await this.until("Obsidian's device form", kind => document.body.classList.contains("is-" + kind), form === "phone" ? "phone" : "tablet");
     await this.#dismissEmulationMoveNotice();
-    if (form === "split") {
-      await this.#size(...sizes.split);
-      await this.#sized();
-    }
+    if (form === "split") await this.splitView();
+  }
+
+  async splitView() {
+    await this.#size(...sizes.split);
+    await this.#sized();
   }
 
   async turn() {

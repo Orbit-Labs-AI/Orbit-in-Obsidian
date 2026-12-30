@@ -37,11 +37,11 @@ export function gitRuntime(context: Context, getHead?: Parameters<typeof gitHint
       });
     };
     const use = () => desk.use(choice(context, probe), guard, changed, context.signal);
-    context.settings([gitBackup, gitCarries, gitBranch, gitProgram, gitRunner, gitInterval, askGitHubFirst, gitTeamDestination], use);
-    context.items(transferGuard, items => {
+    context.defer(context.settings([gitBackup, gitCarries, gitBranch, gitProgram, gitRunner, gitInterval, askGitHubFirst, gitTeamDestination], use));
+    context.defer(context.items(transferGuard, items => {
       const next = items.find(item => item.module === "guard")?.code ?? null;
       if (next !== guard) { guard = next; use(); }
-    });
+    }));
     const recheck = async (_: unknown, caller: Speaker) => { await desk.now(caller.signal); };
     context.hear(policyChanged, recheck);
     context.hear(deletionDecided, recheck);

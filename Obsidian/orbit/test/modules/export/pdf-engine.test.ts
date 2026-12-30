@@ -32,6 +32,31 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("prints a matching opening H1 only once and keeps its link target without hiding other note titles", { tags: ["export.pdf-engine"] }, async () => {
+    const markup: Record<string, string> = {
+      "Notes/Page.md": '<pre class="frontmatter">title: Page</pre><h1> <em>PAGE</em> </h1><p><a class="internal-link" data-href="#PAGE">Top</a></p>',
+      "Notes/Other.md": "<h1>Another title</h1>",
+      "Notes/Third.md": "<p>Introduction</p><h1>Third</h1>",
+      "Notes/Last.md": "<h2>Last</h2>",
+    };
+    const world = await createMockPdfWorld({
+      files: { ...NOTES, "Notes/Last.md": "## Last" }, useRealEngine: true,
+      renderMarkdown: async (_, container, path) => { container.insertAdjacentHTML("beforeend", markup[path]!); },
+    });
+    const job = new PrintDocument(world.module.engineHost, Object.keys(markup).map(path => world.note(path)), "Report");
+    try {
+      await world.clock.until(job.build(DEFAULT_SETTINGS));
+      await world.clock.until(job.apply(DEFAULT_SETTINGS));
+      world.clock.assertIdle();
+      const root = job.preparedPage().root;
+      assert.deepEqual(Array.from(root.querySelectorAll(".inline-title"), title => title.textContent), ["Other", "Third", "Last"]);
+      const opening = root.querySelector("h1")!;
+      assert.equal(opening.querySelector("em")?.textContent, "PAGE");
+      assert.ok(opening.id);
+      assert.equal(root.querySelector("a.internal-link")?.getAttribute("href"), "#" + opening.id);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
   for (const internalLinks of ["obsidian", "embed", "path"] as const) {
     it(`leaves a private PDF ${internalLinks} link as words without reading its note or showing its path`, { tags: ["export.pdf-links"] }, async () => {
       const { world, job } = await mountedNote('<a class="internal-link" data-href="Local/Diary">Diary</a>', {
@@ -278,6 +303,45 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
+  for (const stage of ["layout", "math", "resize"]) {
+    it(`clears PDF waits when destroyed during ${stage}`, { tags: ["export.pdf-engine"] }, async () => {
+      const { world, job } = await mountedNote('<span class="math math-inline is-loaded"></span>');
+      try {
+        let called = false;
+        world.module.engineHost.finishRenderMath = () => { called = true; return new Promise<void>(() => {}); };
+        world.dom.window.resizeTo = () => { called = true; };
+        let settled = false;
+        const rendering = (stage === "resize" ? job.apply(DEFAULT_SETTINGS) : job.settle()).then(() => { settled = true; });
+        await world.clock.advance(stage === "math" ? 250 : 0);
+        assert.equal(called, stage !== "layout");
+        assert.equal(settled, false);
+        job.destroy();
+        await world.clock.advance(0);
+        world.clock.assertIdle();
+        assert.equal(settled, true);
+        await rendering;
+      } finally { job.destroy(); world.dispose(); }
+    });
+  }
+
+  for (const outcome of ["load", "timeout"]) {
+    it(`releases both PDF image listeners and the deadline on ${outcome}`, { tags: ["export.pdf-engine"] }, async () => {
+      const { world, job, page } = await mountedNote('<img src="example.png">');
+      try {
+        const img = page.querySelector("img")!;
+        const listeners = () => world.dom.listeners().filter(entry => entry.element === img).map(entry => entry.type).sort();
+        const rendering = job.settle();
+        await world.clock.advance(250);
+        assert.deepEqual(listeners(), ["error", "load"]);
+        if (outcome === "load") world.dom.loadImage(img);
+        await world.clock.advance(outcome === "load" ? 0 : 10_000);
+        assert.deepEqual(listeners(), []);
+        world.clock.assertIdle();
+        await rendering;
+      } finally { job.destroy(); world.dispose(); }
+    });
+  }
+
   it("skips finishRenderMath when there is no math and bounds waiting when math is present", { tags: ["export.pdf-engine"] }, async () => {
     const world = await createMockPdfWorld({ useRealEngine: true });
     try {
@@ -293,6 +357,7 @@ describe("the standalone PDF print engine", () => {
       await world.clock.advance(500);
       await p1;
       assert.equal(mathCalls, 0);
+      world.clock.assertIdle();
 
       const withMath = new PrintDocument(world.module.engineHost, [], "Math");
       withMath.win = world.dom.window;
@@ -305,6 +370,7 @@ describe("the standalone PDF print engine", () => {
       await world.clock.advance(4000);
       await p2;
       assert.equal(mathCalls, 1);
+      world.clock.assertIdle();
       noMath.destroy();
       withMath.destroy();
     } finally {

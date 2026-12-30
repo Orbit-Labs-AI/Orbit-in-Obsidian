@@ -323,11 +323,18 @@ test("two windows share one draft live and leaving flushes before pause elapses"
 });
 
 function refuseDraftWrites(device: Device, refuse: (attempt: number) => boolean) {
-  const write = device.local.write.bind(device.local);
+  const write = device.local.write.bind(device.local), batch = device.local.writeMany.bind(device.local);
   let attempts = 0;
+  const check = (paths: string[]) => {
+    if (paths.some(path => path.includes("device.editor.drafts")) && refuse(++attempts)) throw new Error("device full");
+  };
   device.local.write = async (path, text) => {
-    if (path.includes("device.editor.drafts") && refuse(++attempts)) throw new Error("device full");
+    check([path]);
     return write(path, text);
+  };
+  device.local.writeMany = async (put, remove) => {
+    check([...put.keys(), ...remove]);
+    return batch(put, remove);
   };
   return () => attempts;
 }
@@ -349,7 +356,9 @@ for (const failure of ["none", "first", "middle", "last", "persistent"] as const
     fake.typeIn(box, "Saved words");
     await world.run(world.now + 200);
     fake.typeIn(box, "Saved words and the last ones");
-    await world.finish(orbit.leaving());
+    const leavingNow = orbit.leaving();
+    await world.run(world.now + 200);
+    await leavingNow;
     assert.equal(attempts(), { none: 3, first: 3, middle: 3, last: 4, persistent: 5 }[failure]);
     assert.equal(orbit.problems.some(problem => problem.where === leaving.id), failure === "persistent");
     await device.close();
@@ -652,11 +661,14 @@ test("editor.composer: words saved while old drafts are cleared out stay, and a 
   await daysOfUse(world, device, 89);
   assert.deepEqual(await previews(world, orbit), ["Due: before", "Due: during", "Due: opened"]);
 
-  const write = device.local.write.bind(device.local);
+  const write = device.local.writeMany.bind(device.local);
   let during: Promise<unknown[]> | undefined;
-  device.local.write = async (path, text) => {
-    if (path.includes("device.editor.drafts") && !text.includes("Due: opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
-    return write(path, text);
+  device.local.writeMany = async (rows, remove) => {
+    await write(rows, remove);
+    const file = rows.get("kernel/device.editor.drafts");
+    if (file && !file.includes("Due: opened")) {
+      during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
+    }
   };
   const before = put("before", "Typed just before");
   await daysOfUse(world, device, 1);
@@ -771,6 +783,28 @@ for (const erase of [false, true]) test(`editor.composer: ${erase ? "private era
   assert.equal(reopened.read(), "");
   assert.equal(keep.size, 0);
   assert.equal((await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.length, 0);
+  await device.close();
+});
+
+test("editor.composer: erasure removes the draft from the rollback file and its pending journal together", async () => {
+  const world = new World(102);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const key = ["comment", "ada", "reply", "thread:priv-99"] as const;
+  const save = (text: string) => fake.store().put({ key, text, at: new Date(world.now).toISOString() });
+  await world.finish(save("private original"));
+  const editing = save("private edit");
+  await world.run(world.now + 50);
+  await editing;
+  const file = "kernel/device.editor.drafts";
+  assert.ok(device.local.peek(file)?.includes("private original"));
+  assert.ok(device.local.peek(file + "/" + JSON.stringify(key))?.includes("private edit"));
+  let scrubber: EraseCopyScrubber | undefined;
+  orbit.me.items(eraseCopies, items => { scrubber = items.find(item => item.module === "editor")?.code; })();
+  assert.ok(scrubber);
+  const result = await world.finish(scrubber.scrub([{ in: "comment.threads", id: key[3] }], new AbortController().signal));
+  assert.equal(result.scrubbed, 1);
+  assert.equal(device.local.names(file + "/").length, 0);
+  assert.doesNotMatch(device.local.peek(file)!, /private original|private edit/);
   await device.close();
 });
 
@@ -1047,8 +1081,9 @@ test("editor.composer: what a person types while a run of an agent is at work in
     const listing = agent.call(listDrafts, {}), words = `Typed ${wait} steps into the run`;
     for (let i = 0; i < wait; i++) await null;
     fake.typeIn(box, words);
-    await world.finish(listing);
-    assert.ok(device.local.peek("kernel/device.editor.drafts")?.includes(words), words);
+    await world.run(world.now + 50);
+    await listing;
+    assert.ok(device.local.peek("kernel/device.editor.drafts/" + JSON.stringify(["comment", "ada", "typed"]))?.includes(words), words);
   }
   await device.close();
 });

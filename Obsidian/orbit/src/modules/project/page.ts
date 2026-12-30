@@ -1,7 +1,7 @@
 import { act, type Choice, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
 import { localRights } from "../../contracts/access.ts";
 import { decisionModule, decisions } from "../../contracts/decision.ts";
-import { flowActions, flowBindings, flowExceptions, flowModule, gateStateOf, type FlowGuardKind } from "../../contracts/flow.ts";
+import { flowActions, flowBindings, flowExceptions, flowModule, flowTemplates, gateStateOf, type FlowGuardKind } from "../../contracts/flow.ts";
 import { reviewModule, reviews } from "../../contracts/review.ts";
 import { taskModule, tasks } from "../../contracts/task.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -59,9 +59,11 @@ export function page(context: Context, asked: Asked): ItemCode {
   const guards: readonly FlowGuardKind[] = ["task-done", "project-close", "note-publish"];
   const gateLinesOf = (row: Project, stay: Stay): readonly Line[] => {
     if (!stay.isOn(flowModule) || !stay.get(flowBindings, row.key)) return [];
+    const shown = new Set<string>();
     return guards.flatMap(kind => {
       const state = gateStateOf(stay, row.key, kind, context.now());
-      if (!state || state.status === "satisfied") return [];
+      if (!state || state.status === "satisfied" || shown.has(state.sentence.en)) return [];
+      shown.add(state.sentence.en);
       return [{ words: state.sentence, ...(state.status === "waived" ? {} : { tone: "warn" as const }) }];
     });
   };
@@ -120,6 +122,7 @@ export function page(context: Context, asked: Asked): ItemCode {
       const gateStops: (() => void)[] = [];
       const followGate = (bound: boolean) => {
         if (!bound || gateStops.length) return;
+        gateStops.push(stay.live(flowTemplates, {}, tell));
         if (stay.isOn(taskModule)) gateStops.push(stay.live(tasks, {}, tell));
         if (stay.isOn(reviewModule)) gateStops.push(stay.live(reviews, {}, tell));
         if (stay.isOn(decisionModule)) gateStops.push(stay.live(decisions, {}, tell));

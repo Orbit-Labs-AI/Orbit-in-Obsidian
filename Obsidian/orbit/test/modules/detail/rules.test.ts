@@ -120,6 +120,8 @@ test("the contract: its examples pass its own checks, and a change can't be made
   const { copyLink, dropBlank, keepBlank, listChanges, openNote } = detailModule.operations;
   deepStrictEqual([copyLink.does, dropBlank.does, keepBlank.does, listChanges.does, openItem.does, openNew.does, openNote.does], ["reach", "write", "write", "read", "read", "read", "read"]);
   ok(listChanges.input.check(listChanges.example.input).ok && !listChanges.input.check({ ...listChanges.example.input, limit: 101 }).ok);
+  // @ts-expect-error a field with no known value type cannot supply a lamp key
+  act(set, { lamp: field("title").type.check("lamp:a", "lamp") }, []);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing
