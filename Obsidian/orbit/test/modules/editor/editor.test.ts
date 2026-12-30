@@ -537,7 +537,7 @@ test("editor.composer: recording a send does not date an undated draft or expire
   const key: DraftKey = ["comment", "undated"];
   await world.finish(fake.store().put({ key, text: "Old words", at: new Date(world.now).toISOString() }));
   await device.close();
-  const path = "kernel/device.editor.drafts";
+  const path = "kernel/device.editor.drafts/" + JSON.stringify(key);
   const file = JSON.parse(device.local.peek(path)!);
   for (const row of file.rows) row[4] = row[4].filter(([field]: [string]) => field !== "at");
   for (const stamp of file.stamps) delete stamp.at;
@@ -652,11 +652,12 @@ test("editor.composer: words saved while old drafts are cleared out stay, and a 
   await daysOfUse(world, device, 89);
   assert.deepEqual(await previews(world, orbit), ["Due: before", "Due: during", "Due: opened"]);
 
-  const write = device.local.write.bind(device.local);
+  const remove = device.local.remove.bind(device.local);
   let during: Promise<unknown[]> | undefined;
-  device.local.write = async (path, text) => {
-    if (path.includes("device.editor.drafts") && !text.includes("Due: opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
-    return write(path, text);
+  device.local.remove = async path => {
+    const result = await remove(path);
+    if (path.includes("device.editor.drafts/") && path.includes("opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
+    return result;
   };
   const before = put("before", "Typed just before");
   await daysOfUse(world, device, 1);
@@ -1048,7 +1049,7 @@ test("editor.composer: what a person types while a run of an agent is at work in
     for (let i = 0; i < wait; i++) await null;
     fake.typeIn(box, words);
     await world.finish(listing);
-    assert.ok(device.local.peek("kernel/device.editor.drafts")?.includes(words), words);
+    assert.ok(device.local.names("kernel/device.editor.drafts/").some(path => device.local.peek(path)?.includes(words)), words);
   }
   await device.close();
 });

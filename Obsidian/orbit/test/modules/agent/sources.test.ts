@@ -57,7 +57,8 @@ for (const how of ["comment", "thread", "synced comment", "new reply"]) test(`wh
     const { out } = await lab.soon(lab.orbit.me.call(viewAnswer, { request }));
     assert.deepEqual([lab.kept(sent)?.state, out.why, out.text], ["kept", "removed", ANSWER]);
     assert.ok(out.seen);
-    assert.ok(!lab.device.local.peek("kernel/device.agent.answers")!.includes(OLD));
+    const answers = [...lab.device.local.names("kernel/device.agent.answers/"), "kernel/device.answers/agent.answers"].map(path => lab.device.local.peek(path) ?? "").join("");
+    assert.ok(!answers.includes(OLD));
     if (reopen) await lab.soon(lab.orbit.me.call(placeAnswer, { request, seen: out.seen }, { press: lab.orbit.press() }));
   }
   assert.equal(note ? lab.notes.files.get(NOTE)!.includes(ANSWER) : lab.said()[0]?.text === ANSWER, true);

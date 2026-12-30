@@ -219,10 +219,14 @@ test("legacy open reservations without a pending mark are treated as left and ne
   await it.until(() => it.providers.answers.length === 1, "legacy send");
   await it.world.finish(a.answer.close());
   await it.here.close();
-  const raw = await it.world.finish(it.here.local.read("kernel/device.model.exchanges"));
-  ok(raw, "device exchanges file exists");
-  const stripped = raw.replace(/"pending":\{[^}]*\},?/g, "").replace(/,"pending":null/g, "");
-  await it.world.finish(it.here.local.write("kernel/device.model.exchanges", stripped));
+  const paths = it.here.local.names("kernel/device.model.exchanges/");
+  ok(paths.length > 0, "device exchanges files exist");
+  for (const path of paths) {
+    const raw = await it.world.finish(it.here.local.read(path));
+    ok(raw, "device exchanges file exists");
+    const stripped = raw.replace(/"pending":\{[^}]*\},?/g, "").replace(/,"pending":null/g, "");
+    await it.world.finish(it.here.local.write(path, stripped));
+  }
   await it.begin();
   await it.settle();
   strictEqual((await it.ask()).terms?.month.used, 983_517);

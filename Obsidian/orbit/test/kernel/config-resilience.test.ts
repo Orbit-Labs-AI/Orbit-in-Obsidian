@@ -116,7 +116,9 @@ test("damaged or checksum-altered device settings file recovers from verified ba
   await world.finish(dev.orbit.me.call(updateSettings, { set: { [deviceWidth.id]: 900 }, for: "device" }));
   assert.equal(dev.orbit.me.setting(deviceWidth), 900);
 
-  const path = "kernel/device." + deviceSettings.id;
+  const prefix = "kernel/device." + deviceSettings.id + "/";
+  const path = dev.local.names(prefix).find(entry => dev.local.peek(entry)?.includes(deviceWidth.id))!;
+  const asidePath = "kernel/aside/" + path.slice("kernel/".length);
   const raw = await world.finish(dev.local.read(path));
   assert.ok(raw && raw.includes('"sum"'), "device settings write must carry a checksum");
   await dev.close();
@@ -125,7 +127,7 @@ test("damaged or checksum-altered device settings file recovers from verified ba
   await dev.open();
 
   assert.equal(dev.orbit.me.setting(deviceWidth), 900);
-  const aside = await world.finish(dev.local.read("kernel/aside/device." + deviceSettings.id));
+  const aside = await world.finish(dev.local.read(asidePath));
   assert.equal(aside, "{damaged-json");
   const health = await world.finish(dev.orbit.health());
   assert.ok(health.aside.some(item => item.path === path), JSON.stringify(health.aside));
@@ -147,12 +149,13 @@ test("damaged device settings with no backup never resets silently and keeps the
   await world.finish(dev.orbit.me.call(updateSettings, { set: { [deviceWidth.id]: 850 }, for: "device" }));
   await dev.close();
 
-  const path = "kernel/device." + deviceSettings.id;
+  const path = dev.local.names("kernel/device." + deviceSettings.id + "/").find(entry => dev.local.peek(entry)?.includes(deviceWidth.id))!;
+  const asidePath = "kernel/aside/" + path.slice("kernel/".length);
   await world.finish(dev.local.remove("kernel/backup/device." + deviceSettings.id));
   await world.finish(writeWhole(dev.local, path, "not-json-at-all"));
   await dev.open();
 
-  assert.equal(await world.finish(dev.local.read("kernel/aside/device." + deviceSettings.id)), "not-json-at-all");
+  assert.equal(await world.finish(dev.local.read(asidePath)), "not-json-at-all");
   const health = await world.finish(dev.orbit.health());
   assert.ok(health.aside.some(item => item.path === path), JSON.stringify(health.aside));
   assert.ok(dev.orbit.problems.some(p => p.where === path));

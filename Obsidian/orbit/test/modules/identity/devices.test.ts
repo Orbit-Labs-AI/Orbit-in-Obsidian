@@ -914,15 +914,18 @@ test("returning from an unsigned build restores only this signed device’s self
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
   await mac.press(removeDevice, { key: pad.host.key! });
-  const key = mac.host.key!, path = "kernel/device." + known.id;
+  const key = mac.host.key!, prefix = "kernel/device." + known.id + "/";
   const before = mac.orbit.me.get(known, key)!;
   assert.equal(before.self, true);
   await mac.orbit.close();
-  const image = JSON.parse(mac.local.data.get(path)!, (_, value) => {
-    if (Array.isArray(value) && value[0] === "self") for (const [, head] of value[1]) head.value = false;
-    return value;
-  });
-  mac.local.data.set(path, JSON.stringify(image));
+  for (const [path, raw] of [...mac.local.data]) {
+    if (!path.startsWith(prefix)) continue;
+    const image = JSON.parse(raw, (_, value) => {
+      if (Array.isArray(value) && value[0] === "self") for (const [, head] of value[1]) head.value = false;
+      return value;
+    });
+    mac.local.data.set(path, JSON.stringify(image));
+  }
   await mac.open();
   const after = mac.orbit.me.get(known, key)!;
   assert.equal(after.self, true);

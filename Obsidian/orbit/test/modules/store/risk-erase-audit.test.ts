@@ -243,9 +243,10 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
   await assert.rejects(async () => ownRun.call(updateMemo, { id: other, title: "Keep this question" }, {
     key: "ask-key-2", expect: orbit.me.get(memos, other)!.$.revision,
   }), { code: "ask-first" });
-  const path = "kernel/device." + questions.id;
-  const questionsFile = local.data.get(path) ?? "";
-  assert.ok(questionsFile.includes(secretPhrase), "precondition: ask-first plan was saved to device ops.questions");
+  const questionsPrefix = "kernel/device." + questions.id + "/";
+  const snapshotQuestions = () => [...local.data].filter(([path]) => path.startsWith(questionsPrefix) || path === "kernel/device.answers/" + questions.id).sort();
+  const questionsFiles = snapshotQuestions();
+  assert.ok(questionsFiles.map(([, value]) => value).join("").includes(secretPhrase), "precondition: ask-first plan was saved to device ops.questions");
 
   const revision = orbit.me.get(memos, id)!.$.revision;
   await orbit.me.call(eraseNow, {
@@ -253,14 +254,16 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     targets: [{ of: memos.id, key: id, revision }],
   }, { press: orbit.press() });
 
-  const afterErase = local.data.get(path) ?? "";
-  assert.ok(afterErase.includes("Keep this question"));
+  const afterErase = snapshotQuestions();
+  const afterText = afterErase.map(([, value]) => value).join("");
+  assert.ok(afterText.includes("Keep this question"));
   assert.deepEqual([...orbit.me.all(questions)].map(row => row.plan.records[0]?.id), [other]);
-  assert.equal(afterErase.includes(secretPhrase), false);
+  assert.equal(afterText.includes(secretPhrase), false);
 
   await orbit.close();
-  local.data.set(path, questionsFile);
+  for (const [path] of snapshotQuestions()) local.data.delete(path);
+  for (const [path, value] of questionsFiles) local.data.set(path, value);
   orbit = await open();
   await orbit.caughtUp();
-  assert.equal(local.data.get(path), afterErase, "opening a stale device image must scrub the same approval");
+  assert.deepEqual(snapshotQuestions(), afterErase, "opening a stale device image must scrub the same approval");
 });

@@ -88,7 +88,7 @@ for (const action of ["automatic", "place", "undo"]) test(`a note deleted just b
 test("a kept unclear row from before Undo settles when its note is gone", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), sent = await desk.askNote("instead");
   await desk.go();
-  const path = "kernel/device.agent.answers", snapshot = JSON.parse(desk.device.local.peek(path)!), row = snapshot.rows[0];
+  const path = desk.device.local.names("kernel/device.agent.answers/")[0]!, snapshot = JSON.parse(desk.device.local.peek(path)!), row = snapshot.rows[0];
   const fields = new Map<string, unknown>(row[4]);
   fields.delete("inverse");
   fields.set("why", [[0, { value: "unclear" }]]);

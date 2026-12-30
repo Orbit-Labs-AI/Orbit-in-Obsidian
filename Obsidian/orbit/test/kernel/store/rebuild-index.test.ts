@@ -22,8 +22,10 @@ async function populated() {
 
 test("replaying unsent records replaces the approved index, never a device collection or its request receipt", async () => {
   const { a, disk, local, id } = await populated();
-  const original = image(local), pending = [...disk.data], draft = local.data.get("kernel/device.drafts");
-  ok(draft?.includes("an unsent draft") && draft.includes("pending"));
+  const original = image(local), pending = [...disk.data];
+  const deviceFiles = () => [...local.data].filter(([path]) => path.startsWith("kernel/device.")).sort();
+  const draft = deviceFiles();
+  ok(draft.some(([, value]) => value.includes("an unsent draft")) && draft.some(([, value]) => value.includes("pending")));
   const plan = await a.store.prepareIndexRebuild(signal);
   equal(plan.bytes, Buffer.byteLength(local.data.get(original)!));
   ok(plan.indexes >= 1);
@@ -32,12 +34,12 @@ test("replaying unsent records replaces the approved index, never a device colle
   ok(image(local) && image(local) !== original);
   equal(local.data.has(original), false);
   deepStrictEqual([...disk.data], pending);
-  equal(local.data.get("kernel/device.drafts"), draft);
+  deepStrictEqual(deviceFiles(), draft);
   equal(a.task(id)?.title, "原文");
   await a.close();
   const after = await open(424, { disk, local });
   equal(after.task(id)?.title, "原文");
-  equal(local.data.get("kernel/device.drafts"), draft);
+  deepStrictEqual(deviceFiles(), draft);
   await after.close();
 });
 

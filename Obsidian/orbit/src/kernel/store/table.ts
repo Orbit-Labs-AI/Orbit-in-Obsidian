@@ -438,7 +438,7 @@ export class Table {
     return this.get(id)?.$.open.flatMap(o => o.is === "other-value" ? [{ field: o.field, value: o.value, stamp: o.wrote }] : []) ?? [];
   }
 
-  *#pieces(rows: Iterable<Row>, batch: number): Generator<string> {
+  *#pieces(rows: Iterable<Row>, batch: number, withAnswers = true): Generator<string> {
     const stamps: Stamp[] = [], at = new Map<string, number>();
     const index = (s: Stamp) => { if (!at.has(s.act)) at.set(s.act, stamps.push(s) - 1); return at.get(s.act)!; };
     const pack = ({ stamp, ...head }: Head): PackedHead => [index(stamp), head];
@@ -459,12 +459,17 @@ export class Table {
     if (prefix !== "," || chunk.length) yield prefix + JSON.stringify(chunk).slice(1, -1);
     yield '],"stamps":[';
     for (let i = 0; i < stamps.length; i += batch * 8) yield (i ? "," : "") + JSON.stringify(stamps.slice(i, i + batch * 8)).slice(1, -1);
-    yield this.answers.size ? '],"answers":' + JSON.stringify([...this.answers]) + "}" : "]}";
+    yield withAnswers && this.answers.size ? '],"answers":' + JSON.stringify([...this.answers]) + "}" : "]}";
   }
 
   toText(ids?: ReadonlySet<string>): string {
     const rows = ids ? [...ids].flatMap(id => this.rows.get(id) ?? []) : this.rows.values();
     return [...this.#pieces(rows, Infinity)].join("");
+  }
+
+  rowText(id: string): string {
+    const row = this.rows.get(id);
+    return row ? [...this.#pieces([row], Infinity, false)].join("") : "";
   }
 
   capture() {

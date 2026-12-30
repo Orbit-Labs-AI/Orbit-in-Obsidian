@@ -36,6 +36,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
 
 ### Fixed
+- **Typing while many drafts are saved**: Each draft is now kept as its own entry in the device store, so a keystroke writes only the draft being typed instead of every saved draft and keeps other drafts safe across a crash.
 - **Archive folder with spacing**: An archive folder setting with surrounding spaces, backslashes or trailing slashes is read the same way by protection and automatic edits as by archiving.
 - **Git ignore update during a sync**: While a sync is running, **Update Orbit .gitignore rules** waits a few seconds for the sync lock and then says the vault is syncing instead of reporting that setup changed.
 
