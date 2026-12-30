@@ -83,7 +83,7 @@ Orbit 最多重试排队中的汇总 14 天。在“设置 → Orbit in Obsidian
 
 ## 技能与外部接入
 
-`skills/` 以中英文配对形式保存八项内置技能，另有来自 `obsidianmd/obsidian-skills`、采用 MIT 许可证并附许可证文件的 `skills/obsidian-skills/`。`src/platform/skills.ts` 以字符串字面量保存同一批文本；修改技能文件时须在同一改动中更新那里。已连接的程序通过 `127.0.0.1` 上的 MCP 使用 `help`、`read` 和 `change` 三个工具访问 Orbit。`agent.mjs` 可以在电脑上从命令行发送请求，并可用票据查询结果，避免重复发送。
+`skills/` 以中英文配对形式保存八项内置技能，另有来自 `obsidianmd/obsidian-skills`、采用 MIT 许可证并附许可证文件的 `skills/obsidian-skills/`。修改技能时只需编辑相应的 Markdown 文件。下次构建时，这些文件会和指南一起打包进 `main.js`。已连接的程序通过 `127.0.0.1` 上的 MCP 使用 `help`、`read` 和 `change` 三个工具访问 Orbit。`agent.mjs` 可以在电脑上从命令行发送请求，并可用票据查询结果，避免重复发送。
 
 ## 第三方许可声明
 

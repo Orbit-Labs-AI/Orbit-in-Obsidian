@@ -34,7 +34,7 @@ Other confirmed devices see this device's name (changed with **Rename**), its co
 
 The first steps above the guide therefore begin with your own name. The others see it beside your tasks and comments. The step after it opens the sync page, where you see whether your changes reach the others.
 
-For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights.
+For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights. There is one exception: in a team, when Orbit started this device anew because another copy of the vault used its key, or because the key was lost, the question at the top says **Yes, confirm** instead. That answer also makes the rules you set on this device before apply again, and **Take it back** undoes both.
 
 Every device that syncs the vault holds a copy of the vault's files, so removing a device in Orbit stops agent requests without removing its files. To stop that device from reading or syncing new files, revoke its access in your Obsidian account or GitHub.
 

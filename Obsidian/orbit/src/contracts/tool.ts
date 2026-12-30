@@ -285,8 +285,12 @@ export const markAccess = operation({
   name: { zh: "记下最近一次使用", en: "Record the last use" }, what: { zh: "只由 Orbit 自己记录，每小时最多一次。", en: "Recorded only by Orbit itself, once an hour at most." },
   input: shape({ access, at: moment() }), writes: [writes(accesses, { fields: ["used"] })], refuses: { "not-allowed": onlyOrbit },
 });
+
+export type SkillTexts = Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
+export const skillTexts: Service<SkillTexts> = service<SkillTexts>("skillTexts", { en: "This package has no skills.", zh: "这个安装包中没有技能。" });
+
 export const saveSkill = operation({
-  id: "tool.save-skill", feature: "tool.skills", does: "reach", agent: "never", uses: [saveAs],
+  id: "tool.save-skill", feature: "tool.skills", does: "reach", agent: "never", uses: [saveAs, skillTexts],
   name: { zh: "保存给外部 Agent 的说明", en: "Save the instructions for outside agents" },
   what: { zh: "把一份简短的说明存到你选的位置，教不支持 MCP 的程序怎样使用 Orbit。", en: "Saves a short text where you choose, which teaches a program without MCP how to use Orbit." },
   input: shape({}), output: shape({ path: orNull(text(1_100)) }),
@@ -356,10 +360,6 @@ export interface LocalDoor {
 export const localDoor: Service<LocalDoor> = service<LocalDoor>("localDoor", {
   en: "Programs can connect to Orbit only on a computer. Ask AlphainO here, or let the program work on your computer.", zh: "只有在电脑上，其他程序才能连接 Orbit。你可以在这里请 AlphainO 做，或在电脑上使用那个程序。",
 }, "named");
-
-/** The files of `Obsidian/orbit/skills`, by name and language, as the package brings them. */
-export type SkillTexts = Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
-export const skillTexts: Service<SkillTexts> = service<SkillTexts>("skillTexts", { en: "This package has no skills.", zh: "这个安装包中没有技能。" });
 
 /** The card of one plan, in front: for a program from outside, from the inbox and from a notice. */
 export const planDialog = dialog({
