@@ -634,6 +634,5 @@ export class Board {
   }
   changedStamp(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name) }
   isChanged(item: Item) { return (): Words => fill(words.saved, { title: item.title }) }
-  changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
   isNow(item: Item) { return (row: Task | undefined): Words => fill(words.came, { title: row?.title ?? item.title, says: pair(statuses[row?.status ?? item.row.status] ?? taskKind.fields.status.none) }) }
 }
