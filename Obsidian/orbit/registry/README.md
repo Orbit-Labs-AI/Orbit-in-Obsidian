@@ -20,7 +20,9 @@ Product feature lists live beside each module at `Obsidian/orbit/src/modules/<mo
 
 Run `node Obsidian/orbit/scripts/registry.ts --show` from the repository root. A feature’s `items` come from its declared operations and other contract entries, including contribution points, contributions and event handlers, or from `registry/tools.jsonl`. A test tag records evidence, not the implementation.
 
-When none of those declarations names the feature, set `code` on its row in `features.ts`. Use the file and its actual symbol, for example `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`. A named function, initialized binding, class or method, or default export in `src/` or `scripts/` can own the behavior. For a layout defined entirely in a stylesheet, give its exact selector after `#`. The check rejects an unlinked row and a missing or renamed target. It does not prove that the chosen code implements the feature; check that against the behavior test.
+If the same declaration also serves a different feature, list its reference on that feature’s row under `refs`, for example `["command:inbox.open", "command:activity.open", "command:notify.send-test"]`. Each reference must identify exactly one declared item. A label or a setting for another feature does not describe the code behind a control.
+
+When no declaration names the feature, set `code` on its row in `features.ts`. Use the file and its actual symbol, for example `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`. Point to a function, initialized binding, class or method, or default export in `src/` or `scripts/`. In `src/contracts/`, use `code` only for exported implementations, not labels or operation and setting descriptions. For a layout defined entirely in a stylesheet, give its exact selector after `#`. The check rejects an unlinked row and a missing or renamed target. It does not prove that the chosen code implements the feature; check that against the behavior test.
 
 ## Platform coverage (`platforms`)
 

@@ -20,7 +20,9 @@
 
 在 Git 仓库根目录运行 `node Obsidian/orbit/scripts/registry.ts --show`。每项功能的 `items` 来自契约中声明的操作、贡献点、贡献、事件处理程序等，或来自 `registry/tools.jsonl`。测试标签指向验证功能的用例，不能代替实现。
 
-如果这些声明都没有指明该功能，就在 `features.ts` 的对应行填写 `code`，写明文件和实际的代码符号，例如 `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`。可以指向 `src/` 或 `scripts/` 下的具名函数、有初始值的变量、类、方法或默认导出。完全由样式表实现的布局，要在 `#` 后写出完整的选择器。缺少对应代码、目标不存在或已改名，都会导致检查失败。选定的代码是否确实实现了该功能，还要对照行为测试核实。
+同一项声明也为其他功能服务时，在其他功能的 `refs` 字段中列出引用，例如 `["command:inbox.open", "command:activity.open", "command:notify.send-test"]`。每个引用必须对应唯一的声明。控件的文字或另一项功能的设置不能代替控件背后的实现。
+
+如果没有声明指明该功能，就在 `features.ts` 的对应行填写 `code`，写明文件和实际的代码符号，例如 `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`。可以指向 `src/` 或 `scripts/` 下的具名函数、有初始值的变量、类、方法或默认导出。对于 `src/contracts/` 下的文件，`code` 只能指向导出的实现，不能指向标签、操作说明或设置说明。完全由样式表实现的布局，要在 `#` 后写出完整的选择器。缺少对应代码、目标不存在或已改名，都会导致检查失败。选定的代码是否确实实现了该功能，还要对照行为测试核实。
 
 ## 平台兼容声明（`platforms`）
 

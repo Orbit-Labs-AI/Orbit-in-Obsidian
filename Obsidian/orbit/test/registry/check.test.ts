@@ -165,6 +165,16 @@ test("a tested feature still needs a real source declaration, not a tag, path, c
   assert.match(formatFeature(result.rows[0]!), /order\.ts#pin/);
 });
 
+test("a label in a contract cannot own a behavior and a reference must resolve to a declaration", () => {
+  const fixture = shelfFixture(), shelf = fixture.modules[0]!;
+  const checkOwner = (owner: Partial<Feature>) => check({
+    ...fixture, modules: [{ ...shelf, features: [{ ...shelf.features[0]!, ...owner }] }],
+    readFile: () => 'const label = said("置顶", "Pin")',
+  });
+  assert.match(checkOwner({ code: "src/contracts/shelf.ts#label" }).errors.join("\n"), /no implementation/);
+  assert.match(checkOwner({ refs: ["command:shelf.missing"] }).errors.join("\n"), /command:shelf\.missing/);
+});
+
 test("the registry projects non-operation owners from the contract and tools before asking for code", () => {
   const base = shelfFixture(), shelf = base.modules[0]!, feature = "shelf.pin";
   const { module } = projectContract({

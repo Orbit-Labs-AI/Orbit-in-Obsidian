@@ -4,14 +4,37 @@ import type { Feature, FeatureId, ItemView, RegistryInput } from "./types.ts";
 
 const target = /^((?:src|scripts)\/(?:[\w-]+\/)*[\w.-]+\.(?:ts|css))#(.+)$/;
 
+export function moduleLoaders(source: string): ReadonlyMap<string, string> {
+  const api = new API(), loaders = new Map<string, string>();
+  try {
+    const lease = api.createSourceFile("src/modules/index.ts", source);
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "load" && ts.isArrowFunction(node.initializer)) {
+        const body = node.initializer.body;
+        if (ts.isCallExpression(body) && body.expression.kind === ts.SyntaxKind.ImportKeyword) {
+          const file = body.arguments[0];
+          const match = file && ts.isStringLiteral(file) ? /^\.\/([\w-]+)\/[\w./-]+\.ts$/.exec(file.text) : null;
+          if (match) loaders.set(match[1]!, "src/modules/" + match[0].slice(2));
+        }
+      }
+      node.forEachChild(visit);
+    };
+    try { visit(lease.sourceFile); } finally { lease.dispose(); }
+    return loaders;
+  } finally { api.close(); }
+}
+
 function declarations(api: API, path: string, source: string): ReadonlySet<string> {
   const lease = api.createSourceFile(path, source), names = new Set<string>();
   try {
+    const contract = path.startsWith("src/contracts/");
     for (const node of lease.sourceFile.statements) {
+      if (contract && !(ts.canHaveModifiers(node) && node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword))) continue;
       if (ts.isExportAssignment(node) && !node.isExportEquals) names.add("default");
       if (ts.isFunctionDeclaration(node) && node.name && node.body) names.add(node.name.text);
       if (ts.isVariableStatement(node)) for (const field of node.declarationList.declarations) {
-        if (field.initializer && ts.isIdentifier(field.name)) names.add(field.name.text);
+        if (!field.initializer || !ts.isIdentifier(field.name)) continue;
+        if (!contract || ts.isArrowFunction(field.initializer) || ts.isFunctionExpression(field.initializer)) names.add(field.name.text);
       }
       if (ts.isClassDeclaration(node) && node.name) {
         names.add(node.name.text);

@@ -76,7 +76,7 @@ Paths are relative to `Obsidian/orbit/`. Within a layer, files can import one an
 
 ## Runtime module registration
 
-A row in `features.ts` describes a feature. Its [code link](../Obsidian/orbit/registry/README.md) comes from a declaration or the row’s own `code` field. Neither loads a module. To see what runs, start with the [runtime registry](../Obsidian/orbit/src/modules/index.ts).
+A row in `features.ts` describes a feature. Its [code link](../Obsidian/orbit/registry/README.md) comes from a declaration, an explicit link to an existing declaration in `refs`, or the row’s `code` field. Neither loads a module. To see what runs, start with the [runtime registry](../Obsidian/orbit/src/modules/index.ts).
 
 - A contract marked `fixed: true` stays enabled. This applies to `access`, `component`, `config`, `docmodel`, `document`, `editor`, `export`, `flow-gate`, `guard`, `identity`, `transfer`, and `ui`. Workspace or personal settings control optional modules.
 - The `runtime`, `ops`, `events`, `jobs`, and `host` folders under `src/modules/` describe kernel and host services. The registry does not load them as optional modules.

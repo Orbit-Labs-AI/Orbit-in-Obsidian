@@ -12,7 +12,7 @@ const idShape = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const kindSet: ReadonlySet<string> = new Set(kinds);
 const uniqueByKind = new Set<Kind>(["operation", "setting", "view"]);
 const freeId = new Set<Kind>(["property", "view", "fence", "link"]);
-const featureFields = new Set(["id", "zh", "en", "what", "code", "solo", "level", "platforms", "platformsZh"]);
+const featureFields = new Set(["id", "zh", "en", "what", "code", "refs", "solo", "level", "platforms", "platformsZh"]);
 const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "from", "fate", "why"]);
 const platformKeys = new Set<string>([...platforms, "mobile"]);
 const platformNote = /^(?:another way|no): \S.*$/;
@@ -824,7 +824,7 @@ export function check(input: RegistryInput, release = false) {
       const at = `${m.id}/features#${f.id}`;
       const extra = Object.keys(f).filter(k => !featureFields.has(k));
       if (extra.length || !text(f.what) || (f.solo !== undefined && !soloProduct.test(f.solo)) || (f.level !== undefined && f.level !== "advanced")) {
-        errors.push(`${at}: keep only id, zh, en, what, optional code, solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
+        errors.push(`${at}: keep only id, zh, en, what, optional code, refs, solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
       }
       if (f.platforms !== undefined) validatePlatforms(f.platforms, at, errors);
       else if (release) errors.push(`${at}: give platforms ("all" or platform exceptions) before release`);
@@ -1180,13 +1180,21 @@ export function check(input: RegistryInput, release = false) {
     for (const target of targets) fromByFeature.set(target, [...fromByFeature.get(target) ?? [], key]);
   }
 
+  const declarations = Map.groupBy([...itemsByFeature.values()].flat(), ({ thing }) => `${thing.kind}:${thing.id}`);
   const links = codeLinks(input, featureById, errors);
   const rows: FeatureView[] = [];
   for (const [id, module] of home) {
     const f = featureById.get(id)!;
     const state = !tests.has(id) ? "open" : tests.get(id) === "passed" ? "proven" : "tested";
     if (release && state !== "proven") errors.push(`${id}: ${state}; no passing test proves it`);
-    const items: ItemView[] = (itemsByFeature.get(id) ?? []).map(({ thing: t, at }) => {
+    const targets = new Set(itemsByFeature.get(id));
+    if (f.refs !== undefined && (!Array.isArray(f.refs) || !f.refs.length)) errors.push(`${id}: refs must be a non-empty list of declared items`);
+    else for (const ref of f.refs ?? []) {
+      const found = declarations.get(ref);
+      if (!found || found.length !== 1) errors.push(`${id}: expected one declaration for ${ref}`);
+      else targets.add(found[0]!);
+    }
+    const items: ItemView[] = [...targets].map(({ thing: t, at }) => {
       const ref: Ref = `${t.kind}:${t.id}`;
       const opRef = operationOf(t);
       const name = t.kind === "command"

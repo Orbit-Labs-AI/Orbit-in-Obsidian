@@ -70,10 +70,23 @@ test("every registered feature names its code, including the native Sync adapter
   assert.match(links("export.pdf-header"), /export\/pdf\//);
 });
 
+test("feature links name real handlers and the controls behind shared settings and commands", async () => {
+  const { result: { rows } } = await loadRepoRegistry(repoRoot);
+  const items = (id: string) => rows.find(row => row.id === id)!.items;
+  const paths = new Set(rows.flatMap(row => row.items.flatMap(item => item.handler ? [item.handler.split("#")[0]!] : [])));
+  assert.deepEqual([...paths].filter(path => !existsSync(join(repoRoot, "Obsidian/orbit", path))), []);
+  assert.ok(items("config.unified-settings").some(item => item.handler?.startsWith("src/modules/config/main.ts#")));
+  assert.ok(items("board.about-note").some(item => item.id === "board.open-about-note"));
+  assert.deepEqual(items("notify.commands").filter(item => item.kind === "command").map(item => item.id).sort(),
+    ["activity.open", "inbox.open", "notify.send-test"]);
+  assert.ok(items("diagram.team-settings").some(item => item.at === "src/platform/diagram-adapter.ts#createObsidianDiagramAdapter"));
+  assert.ok(items("notify.managed-settings").some(item => item.at === "src/modules/config/rows.ts#SettingRowView"));
+});
+
 test("the private folder states when a Git team cannot write privately on a phone or tablet", async () => {
   const { result: { rows } } = await loadRepoRegistry(repoRoot);
   const row = rows.find(row => row.id === "guard.private-folder")!;
-  assert.match(row.platforms === "all" ? "" : row.platforms?.mobile ?? "", /Git.*private|private.*Git/i);
+  assert.match(row.platforms === "all" ? "" : row.platforms?.mobile ?? "", /^another way: .*Git.*private/i);
   assert.match(row.platformsZh?.mobile ?? "", /Git/);
 });
 
