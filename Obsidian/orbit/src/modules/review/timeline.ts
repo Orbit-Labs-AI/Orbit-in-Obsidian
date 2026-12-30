@@ -1,6 +1,6 @@
 import { comments, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
 import { type FileKey } from "../../contracts/document.ts";
-import { moves, outcomes } from "../../contracts/lifecycle.ts";
+import { lifecycleModule, moves, outcomes } from "../../contracts/lifecycle.ts";
 import { reviewLimits, reviewModule, type ReviewRequest, type ReviewStep } from "../../contracts/review.ts";
 import type { Context, Implementation } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
@@ -78,7 +78,7 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
             }
           }
         }
-        for (const move of eye.all(moves)) {
+        if (context.isOn(lifecycleModule)) for (const move of eye.all(moves)) {
           const matches = move.file ? canonicalFileKey(register, move.file, eye) === file : Boolean(path && move.path === path);
           if (!matches) continue;
           const author = authorOf(move.$.made), at = writtenAt(move.$.made), outcome = eye.get(outcomes, move.ticket);

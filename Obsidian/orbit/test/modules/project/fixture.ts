@@ -78,7 +78,7 @@ function signedHost(person: string): { readonly host: ThisDevice; readonly keys:
   return { host, keys };
 }
 
-export async function open({ team = false, person = "ada", world = new World(5), notes = {}, verified, unsigned = false }: { readonly verified?: ReadonlySet<string>; readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>>; readonly unsigned?: boolean } = {}) {
+export async function open({ team = false, person = "ada", world = new World(5), notes = {}, verified, unsigned = false, without = [] }: { readonly verified?: ReadonlySet<string>; readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>>; readonly unsigned?: boolean; readonly without?: readonly string[] } = {}) {
   let emit: (change: FileChange) => void = () => {};
   const vault = new VaultFiles(() => world.now, change => emit(change));
   for (const [path, changed] of Object.entries(notes)) if (path.endsWith("/")) vault.seedFolder(path.slice(0, -1)); else vault.seed(path, "", changed);
@@ -104,7 +104,8 @@ export async function open({ team = false, person = "ada", world = new World(5),
     checkBinaryAttributes: async () => [],
     sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
   };
-  const device = new Device(world, [...modules, signals], person, host ? { device: { id: host.id, ...(unsigned && { key: null }) }, ...(keys && { keys }) } : {}), setup = device.setup.bind(device);
+  const loaded = modules.filter(({ of }) => !without.includes(of.id));
+  const device = new Device(world, [...loaded, signals], person, host ? { device: { id: host.id, ...(unsigned && { key: null }) }, ...(keys && { keys }) } : {}), setup = device.setup.bind(device);
   device.setup = () => {
     const one = setup();
     return {
@@ -121,8 +122,8 @@ export async function open({ team = false, person = "ada", world = new World(5),
   const orbit: Orbit = await device.open(), end = new AbortController(), { me } = orbit;
   let idApi: IdentityReads | undefined;
   me.items(identityReads, ([item]) => { if (item?.code) idApi = item.code; });
-  for (const { of } of [...modules.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
-  for (const name of ["document", "project", "task", "decision", "detail", "board"]) await world.finish(orbit.part(name).start());
+  for (const { of } of [...loaded.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
+  for (const name of ["document", "project", "task", "decision", "detail", "board"].filter(name => loaded.some(({ of }) => of.id === name))) await world.finish(orbit.part(name).start());
   if (team) {
     await world.finish(orbit.part("identity").start());
     await world.finish(orbit.still());
