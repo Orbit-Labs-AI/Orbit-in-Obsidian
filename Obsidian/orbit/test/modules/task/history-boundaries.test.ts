@@ -133,7 +133,7 @@ test("choosing the submission in an offline status conflict preserves the submit
   }
 });
 
-test("an imported task without an author is not credited to the importer, and a known author survives", async t => {
+test("an imported task credits neither the importer nor an unconfirmed earlier author, while its recorded time survives", async t => {
   const world = new World(35), device = new Device(world, taskModules, "gh-importer");
   const orbit = await device.open(), { me, store } = orbit;
   t.after(() => device.close());
@@ -151,7 +151,7 @@ test("an imported task without an author is not credited to the importer, and a 
     const { out } = await world.finish(me.call(listChanges, { item }));
     assert.equal(out.changes.length, 1);
     assert.equal(out.changes[0]?.act, act);
-    assert.equal(out.changes[0]?.by?.person ?? null, by?.person ?? null);
+    assert.equal(out.changes[0]?.by ?? null, null);
     assert.equal(out.changes[0]?.at, at ?? null);
     assert.equal((await world.finish(me.call(getTask, { task: item }))).out.said, null);
   }

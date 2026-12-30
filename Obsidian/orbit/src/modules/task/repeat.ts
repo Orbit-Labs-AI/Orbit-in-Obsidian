@@ -2,8 +2,8 @@ import type { Repeat } from "../../contracts/repeat.ts";
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Eye, type Tx } from "../../kernel/index.ts";
 import { nextRepeat, repeatKey } from "../../shared/days/repeat.ts";
-import { identities } from "../../shared/held.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { proofWho } from "./proof.ts";
 import { rights, stored } from "./rights.ts";
 import { changed, need, type Work } from "./work.ts";
 
@@ -55,8 +55,8 @@ export function follow(work: Work, tx: Tx, row: Task, seen: Repeating) {
   const { following } = nextRepeat(row.repeat, row.due, work.today);
   if (!following?.position) return;
   const { context } = work;
-  const { held } = rights(context, tx, tx.by, row);
-  const who = identities(context.workspace.kind, context.me, context.device);
+  const { held } = rights(context, tx, tx.by, row, false, work.identity);
+  const who = proofWho(context.workspace.kind, context.me, context.device, work.identity, { old: true, private: Boolean(row.$.private) });
   return tx.create(tasks, {
     title: row.title, description: source.description, names: row.names, status: "todo", archived: false,
     priority: row.priority, tags: row.tags, parent: row.parent, project: row.project, rank: row.rank, estimate: row.estimate,

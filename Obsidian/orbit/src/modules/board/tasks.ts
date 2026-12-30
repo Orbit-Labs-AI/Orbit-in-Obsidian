@@ -5,10 +5,11 @@ import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assign
 import type { Look } from "../../kernel/index.ts"
 import { authorOf } from "../../shared/author.ts"
 import { addDays, localDay } from "../../shared/day.ts"
-import { accepted, assigned, identities, type Acceptance, type Wrote } from "../../shared/held.ts"
+import { accepted, assigned, type Acceptance, type Wrote } from "../../shared/held.ts"
 import { rankKey } from "../../shared/rank.ts"
 import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { foldersOf } from "./belongs.ts"
+import { proofWho, type ProofReads } from "./proof.ts"
 import { awayNote, calledOf, type NoteFiles } from "./notes.ts"
 import { Kin } from "./kin.ts"
 import { guardField } from "./rows/fields.ts"
@@ -52,6 +53,8 @@ export interface Asking {
   readonly today: string
   readonly ties?: TieSources
   readonly deleted?: ReadonlyMap<string, DeletedPlace>
+  readonly identity?: ProofReads | null | undefined
+  readonly identityTick?: number | undefined
 }
 
 interface RowFacts {
@@ -128,7 +131,7 @@ export class Tasks {
   }
 }
 
-function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>): RowFacts {
+function makeRowFacts(row: Task, look: Look, who: (id: string, wrote: Wrote, role?: "writer") => string | null): RowFacts {
   const wrote = (field: TaskField, member?: string) => look.wrote(taskRecords, row.key, field, member)
   const resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null
   let assigneesCache: readonly Assignee[] | undefined
@@ -171,8 +174,9 @@ function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>)
   return { assignees, who: whoValues, askedBy, acceptor, finished, canceled }
 }
 
-function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
-  const who = identities(workspace, me, device, { old: true }), sees = new Map<ProjectKey, boolean>()
+function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today, identity }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
+  const whoFor = (row: Task) => proofWho(workspace, me, device, identity, { old: true, private: Boolean(row.$.private) })
+  const sees = new Map<ProjectKey, boolean>()
   const projectOf = (key: TaskKey) => {
     const project = index.project(key)
     if (project && !sees.has(project)) sees.set(project, look.get(projectRecords, project) !== undefined)
@@ -218,7 +222,7 @@ function itemsOf(rows: readonly Task[], index: Index, { look, me, device, worksp
 
   const made = rows.map(row => {
     const prior = incremental ? before?.byKey.get(row.key) : undefined
-    const rf = prior && prior.row === row ? rowFactsOf.get(prior) ?? makeRowFacts(row, look, who) : makeRowFacts(row, look, who)
+    const rf = prior && prior.row === row ? rowFactsOf.get(prior) ?? makeRowFacts(row, look, whoFor(row)) : makeRowFacts(row, look, whoFor(row))
     const status: Item["status"] = row.archived ? "archived" : row.status
     const parent = index.parent(row.key)
     const place = rankKey(row.rank, row.key)

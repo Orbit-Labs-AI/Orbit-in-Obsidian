@@ -42,7 +42,7 @@ export class Work {
     this.context = context;
     this.sources = new TieSources(context);
     this.hooks = hooks;
-    if (context.workspace.kind === "solo") context.items(identityReads, items => { this.#identity = items[0]; });
+    context.items(identityReads, items => { this.#identity = items[0]; });
     context.items(beside, items => {
       this.#offered = items.filter(item => item.data.readable);
       this.#listed.resolve();
@@ -56,6 +56,8 @@ export class Work {
   }
 
   get beside() { return this.#beside; }
+
+  get identity(): IdentityReads | undefined { return this.#identity?.code; }
 
   async agents() {
     const entry = this.#identity, identity = entry?.code ?? await entry?.load();

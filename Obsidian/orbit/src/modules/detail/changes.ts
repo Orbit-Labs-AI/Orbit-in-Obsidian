@@ -1,7 +1,10 @@
 import { items, listChanges, type ItemCode, type ItemData } from "../../contracts/detail.ts";
-import { Refusal, type Act, type Change, type Context, type Eye, type Item, type Json, type Of, type Type } from "../../kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { Refusal, type Act, type Change, type Context, type Eye, type Item, type Json, type Of, type Stamp, type Type } from "../../kernel/index.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { authorOf } from "../../shared/author.ts";
 import { homesOf, type Home } from "./page.ts";
+import { recordStamps, stampProof } from "./proof.ts";
 import { nameOfField } from "./rules.ts";
 
 export type Entry = Of<typeof listChanges.output>["changes"][number];
@@ -45,20 +48,22 @@ function fieldsOf(change: Change, before: Map<string, Change>, home: Home, data:
   });
 }
 
-function entry(act: Act, change: Change, before: Map<string, Change>, home: Home, data: ItemData, context: Context, eye: Eye): Entry {
+function entry(act: Act, change: Change, before: Map<string, Change>, home: Home, data: ItemData, context: Context, eye: Eye, standing: ReadonlyMap<string, Stamp>, identity: Pick<IdentityReads, "proof"> | null | undefined, secret: boolean): Entry {
   const { old } = change, stamp = old ? old.made ?? old : act, by = authorOf(stamp);
-  const solo = context.workspace.kind === "solo";
+  const solo = context.workspace.kind === "solo", fixed = standing.get(act.act);
+  const proven = !fixed || stampProof(fixed, { workspace: context.workspace.kind, private: secret, identity }).state === "proven";
   return {
     act: act.act, did: act.op, at: stamp.at ?? null,
     what: change.made ? "created" : !("$gone" in change.set) ? "changed" : change.set.$gone ? "deleted" : "restored",
     source: old ? "import" : act.device === context.device ? "here" : "away",
-    by: !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null },
+    by: !proven || !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null },
     reason: old ? "" : act.words ?? "", fields: fieldsOf(change, before, home, data, context, eye),
   };
 }
 
 export function changes(context: Context) {
-  let homes = new Map<string, Home>(), kinds: readonly Item<ItemData, ItemCode>[] = [];
+  let homes = new Map<string, Home>(), kinds: readonly Item<ItemData, ItemCode>[] = [], identityNow: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identityNow = code; }).dispose);
   const ready = Promise.all([
     new Promise<void>(done => context.items(items, all => { kinds = all; done(); })),
     new Promise<void>(done => context.modules(all => { homes = homesOf(all); done(); })),
@@ -90,6 +95,9 @@ export function changes(context: Context) {
       }
     }
     if (eye.fate(home.of, item) === "unknown") throw missing();
-    return { changes: lines.map(({ act, change }) => entry(act, change, before, home, kind.data, context, eye)), more: next, partial: since !== null };
+    const row = eye.get(home.of, item) ?? eye.deleted(home.of, item), secret = Boolean(row?.$.private);
+    const standing = new Map<string, Stamp>();
+    for (const stamp of recordStamps(eye, home.of, item)) if (stamp.act) standing.set(stamp.act, stamp);
+    return { changes: lines.map(({ act, change }) => entry(act, change, before, home, kind.data, context, eye, standing, identityNow, secret)), more: next, partial: since !== null };
   };
 }
