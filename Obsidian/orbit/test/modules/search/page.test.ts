@@ -131,6 +131,27 @@ test("every kind has its own sign, the breadcrumb joins with a chevron, and the 
   assert.equal(list.facts[0]!.end, true);
 });
 
+test("each additional passage keeps the note name for readers, not a repeated heading, sign or Markdown", { tags: ["search.excerpts"] }, t => {
+  const env = domHost(), doc = env.win.document, root = doc.createElement("div");
+  doc.body.append(root);
+  const places = [
+    { ...first, excerpt: "## At the harbour", marks: [{ from: 10, to: 17 }] },
+    { ...second, excerpt: "- [ ] 旧港口", marks: [{ from: 7, to: 9 }] },
+  ];
+  const rows = findRows([{ ...note, places }]);
+  const mounted = mount(env.host, root, () => finds(rows, () => {}, kinds));
+  t.after(() => { mounted.end(); env.dispose(); });
+  env.flushFrames();
+  const passages = [...root.querySelectorAll(".orbit-search-excerpt")];
+  const child = root.querySelector('.orbit-list-line[aria-level="2"]')!;
+  assert.equal(child.querySelector(".orbit-stem-sign > *") === null, true);
+  assert.equal(child.querySelector(".orbit-list-words [data-unseen]")?.textContent?.trim(), "Port");
+  assert.equal(child.querySelector(".orbit-list-belongs") === null, true);
+  assert.deepEqual(passages.map(one => one.textContent), ["At the harbour", "旧港口"]);
+  assert.deepEqual(passages.map(one => one.querySelector("mark")?.textContent), ["harbour", "港口"]);
+  assert.equal(openAt(rows[1]!, false).mark, "港口");
+});
+
 test("filter is a quiet tool that counts what is active, and what is active can be taken off as a chip", { tags: ["search.filters"] }, () => {
   const ask = { words: "port", kinds: ["task", "note"], path: "Notes" } as const;
   const active = filters(ask, { task: ["任务", "Task"] }, () => {});

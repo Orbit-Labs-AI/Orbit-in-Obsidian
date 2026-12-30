@@ -45,8 +45,11 @@
     display: none;
   }
 
+  .orbit-search .orbit-list-line[aria-level="2"] {
+    --orbit-sign: 0px;
+  }
+
   .orbit-search-excerpt {
-    display: inline;
     color: var(--orbit-ink);
     white-space: pre-wrap;
   }
