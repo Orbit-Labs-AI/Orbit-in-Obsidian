@@ -48,6 +48,24 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     assert.equal(await hand.run(active), id);
     assert.ok(await hand.run(() => document.querySelector(".orbit-search .orbit-foot-line")!.clientHeight < 60));
     await hand.picture("finds");
+    const reachedAt = () => hand.run(() => {
+      const row = document.querySelector<HTMLElement>('.orbit-search .orbit-list-line[data-id*="Harbour/2.md"]');
+      const after = row?.querySelector<HTMLElement>(".orbit-list-after");
+      if (!row || !after) return null;
+      return { words: after.innerText.trim(), lines: after.getClientRects().length, row: row.innerText.replace(/\s+/g, " "), width: innerWidth };
+    });
+    const wide = await reachedAt();
+    assert.ok(wide?.words && wide.width > 700, JSON.stringify(wide));
+    assert.equal(wide.lines, 1, JSON.stringify(wide));
+    assert.ok(!wide.row.includes("按意思匹配") && !wide.row.includes("By meaning"), JSON.stringify(wide));
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await hand.until("reached at 390 px", () => document.querySelector<HTMLElement>('.orbit-search .orbit-list-line[data-id*="Harbour/2.md"] .orbit-list-after')?.getClientRects().length === 1);
+    const narrow = await reachedAt();
+    assert.ok(narrow?.words && narrow.width <= 390, JSON.stringify(narrow));
+    assert.equal(narrow.lines, 1, JSON.stringify(narrow));
+    await hand.picture("finds-390");
+    await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+    await hand.until("wide again", () => innerWidth > 700);
     await hand.key("Enter", "Enter", 13, 4);
     await hand.until("opens in tab", () => searchWalk.opened.length);
     assert.deepEqual(await hand.run(() => searchWalk.opened), [{ file: "Harbour/1.md", at: "/key", version: "v1", mark: "港口", beside: "tab" }]);
