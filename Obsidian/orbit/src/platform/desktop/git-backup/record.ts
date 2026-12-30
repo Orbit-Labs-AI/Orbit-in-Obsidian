@@ -1,5 +1,6 @@
 import type { Guard } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
+import { confirmed, type Pending } from "../../host/location.ts";
 import type { Local } from "../../host/local.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { ownWorktree, withoutOldSync, type GitCarrierOptions } from "../git-carrier/index.ts";
@@ -17,7 +18,7 @@ export interface RecordHost extends Proof {
   guard: Guard;
   program: string;
   mixed(): boolean;
-  paused(): boolean;
+  paused(): boolean | Pending;
   approved(repo: GitRepository, signal: AbortSignal): Promise<string | null>;
   prepare(signal: AbortSignal): Promise<void>;
 }
@@ -77,8 +78,13 @@ export class Recorder {
   async run(signal: AbortSignal, changes: Changes = {}) {
     const host = this.#host, rescan = this.#rescan;
     this.#rescan = true;
-    signal.throwIfAborted();
-    if (host.paused()) throw new Trouble("held");
+    const confirm = () => {
+      signal.throwIfAborted();
+      const pause = host.paused();
+      if (pause === true) throw new Trouble("held");
+      return pause || undefined;
+    };
+    await confirmed(confirm);
     const owner = this.#owner ??= await this.#open(signal);
     const { repo, release, copy, journal, binding, folder } = owner;
     const { clock } = host.options;
@@ -86,12 +92,11 @@ export class Recorder {
     if (!unlock) throw new Trouble("locked");
     const mixed = host.mixed();
     const check = async () => {
-      signal.throwIfAborted();
-      if (host.paused()) throw new Trouble("held");
+      await confirmed(confirm);
       await Promise.all([release.verify(), unlock.verify()]);
       const settings = await copy.check(signal);
       if (await host.approved(repo, signal) !== binding || host.mixed() !== mixed) throw new Trouble("moved");
-      signal.throwIfAborted();
+      await confirmed(confirm);
       return settings;
     };
     try {
