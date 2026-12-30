@@ -138,7 +138,7 @@ Signed maintainer keys. Orbit trusts maintainer signing keys from the team's own
 1. Give Git access first. A person needs access to the remote repository (on GitHub or your Git host) before Orbit can sync their work. Orbit membership does not open a repository.
 2. Clone and install. Clone with full history, set Git identity, and install only unified Orbit. If old Orbit plugins are still enabled, Orbit stays asleep until you complete [Switch Orbit plugins](guide/earlier.md).
 3. Open identity and devices. Run **Open identity and devices** from the command palette (or open **Identity and devices** in Orbit settings on a phone). Check **My name** and the comparison code under **My devices**.
-4. Mutual confirmation. On an already-confirmed device, press **Confirm as their device** only after comparing codes with the person. On a person's own second device they press **It’s mine** after comparing the two codes. Writing continues before confirmation, but requests to agents wait.
+4. Mutual confirmation. On an already-confirmed device, press **Confirm as their device** only after comparing codes with the person. On a person's own second device they press **It’s mine** after comparing the two codes. Writing continues before confirmation, but requests to agents wait, and a small shield marks the comments, messages and tasks from that device as **Unproven**.
 5. Allow agent requests per agent. Under **Agents here**, press **Allow requests** on an agent row to let confirmed devices ask it, and **Stop answering** to pause it. Both sides must confirm each other and the target agent must allow requests before cross-device agent calls run.
 
 ## Shared work, team chats, and agent calls

@@ -1,7 +1,9 @@
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
+import { pageChanged, type PageChange } from "../../../src/contracts/services.ts";
 import { filesChanged, type FileChange, type Module } from "../../../src/kernel/index.ts";
+import { createSignalBridge, type SignalBridge } from "../../../src/platform/services/index.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { Desk, TEXT } from "./desk.ts";
 
@@ -16,10 +18,13 @@ const modules: readonly Module[] = [
 
 export class NoteDesk extends Desk {
   readonly notes: MemoryPages;
+  readonly bridge: SignalBridge;
   readonly #writes = Promise.withResolvers<void>();
   words = TEXT;
   constructor(notes = new MemoryPages(), hasSecret = false) {
-    super({ notes, more: modules, hasSecret });
+    const bridge = createSignalBridge();
+    super({ notes, more: [...modules, bridge.module], hasSecret });
+    this.bridge = bridge;
     this.notes = notes;
     if (!notes.files.size) notes.files.set(NOTE, NOW);
     const { files } = notes, put = files.set.bind(files), remove = files.delete.bind(files);
@@ -46,5 +51,6 @@ export class NoteDesk extends Desk {
   }
   async go() { this.#writes.resolve(); await this.pass(); }
   type(was: string, now: string) { const pane = this.notes.panes(NOTE)[0]!, from = pane.text.indexOf(was); pane.type({ from, to: from + was.length, insert: now }); }
+  pageChanged(change: PageChange) { this.bridge.emit(pageChanged, change); }
   count() { return this.text.split(TEXT).length - 1; }
 }

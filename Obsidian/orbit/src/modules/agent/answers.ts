@@ -6,7 +6,7 @@ import { isTeamTurn } from "../../contracts/alphaino.ts";
 import { comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { itemRules, type ItemRule } from "../../contracts/comment-items.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
-import { getBlocks, growingAnswers, patchNote, type GrowingAnswers } from "../../contracts/docmodel.ts";
+import { blocksChanged, getBlocks, growingAnswers, patchNote, type GrowingAnswers } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
@@ -89,6 +89,9 @@ export class Answers implements Answering {
       if (this.#changed.size) this.#retry();
     };
     context.hear(filesChanged, changed);
+    context.hear(blocksChanged, () => {
+      for (const draft of this.#drafts.values()) draft.overlay?.dropLost();
+    });
     context.defer(onNoteEditor(changed, changed));
     context.work.once("answers", "soon", async () => {
       if (!await this.#attached()) return;
@@ -240,6 +243,7 @@ export class Answers implements Answering {
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
   }
   watchOverlay(request: RequestKey, show: (active: boolean) => void): () => void {
+    this.#drafts.get(request)?.overlay?.dropLost();
     const all = this.#overlayWatchers.get(request) ?? new Set<(active: boolean) => void>();
     this.#overlayWatchers.set(request, all.add(show));
     this.#showOverlay(show, this.#activeOverlays.has(request));

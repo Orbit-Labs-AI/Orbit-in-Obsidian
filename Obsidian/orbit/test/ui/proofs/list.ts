@@ -748,4 +748,36 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(seen, { nameCut: true, afterWhole: true, afterText: "进行中", factWhole: true });
   } },
+  { name: "a name stays whole before its path is cut, and in a narrow row a name and a name that waits keep six letters", async run({ screen }) {
+    for (const width of [960, 520] as const) {
+      await screen.size(1100, 800, false);
+      await screen.run((width: number) => {
+        const { createElement } = orbit, steps = [
+          { id: "p", name: ["长江口海岸候鸟手册", "Spring bird guide"] as const },
+          { id: "1", name: ["交付《长江口海岸候鸟手册》第一版给印厂", "Hand the first edition of the guide to the printer"] as const },
+          { id: "2", name: ["定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位", "Finish chapter three: 28 species pages, checked one by one"] as const },
+        ];
+        orbit.clear();
+        orbit.stand("path-name", () => orbit.list<string>({
+          label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-name", rows: ["a", "w"], id: row => row,
+          name: row => row === "a" ? "写勺嘴鹬的图注" : "定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位",
+          after: row => row === "a" ? createElement(orbit.StateMark, { state: "in-progress", words: "shown" }) : createElement(orbit.StateMark, { state: "waiting", label: ["等“定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位”完成", "Waits for chapter three to be finished"] }),
+          belongs: () => createElement(orbit.Path, { steps }),
+          facts: [{ id: "due", name: ["截止日期", "Due"] as const, width: 168, end: true, draw: () => "1月2日周六截止" }],
+          onOpen: () => {},
+        }), `width:${width}px`);
+      }, width);
+      await screen.rest(80);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#path-name .orbit-list-line")].map(row => {
+        const name = row.querySelector<HTMLElement>(".orbit-list-words")!, after = row.querySelector<HTMLElement>(".orbit-list-after")!, belongs = row.querySelector<HTMLElement>(".orbit-list-belongs")!;
+        const size = parseFloat(getComputedStyle(name).fontSize);
+        return { id: row.dataset.id!, nameEm: Math.round(name.getBoundingClientRect().width / size * 100) / 100, nameWhole: name.scrollWidth <= name.clientWidth + 1, afterWhole: after.scrollWidth <= after.clientWidth + 1, pathCut: belongs.scrollWidth > belongs.clientWidth + 1 };
+      }));
+      const named = seen.find(row => row.id === "a")!, waits = seen.find(row => row.id === "w")!;
+      assert.ok(named.nameEm >= 6, `at ${width} px the name has ${named.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(waits.nameEm >= 6, `at ${width} px the waiting row's name has ${waits.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(named.afterWhole, `at ${width} px the state is cut: ${JSON.stringify(named)}`);
+      if (width === 960) assert.deepEqual({ nameWhole: named.nameWhole, pathCut: named.pathCut }, { nameWhole: true, pathCut: true }, JSON.stringify(named));
+    }
+  } },
 ];

@@ -8,7 +8,7 @@ import type { Day } from "../../shared/day.ts";
 import { beginningOf, nextStage, stageOf } from "../../shared/due.ts";
 import { accepted, acceptorOf, address, type Who } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
-import { proofWho, stampProof } from "./proof.ts";
+import { isCredited, proofWho } from "../../shared/record-credit.ts";
 import { rights } from "./rights.ts";
 import type { Work } from "./work.ts";
 
@@ -37,10 +37,8 @@ const fromAuthor = (stamp: Stamp | null, solo: boolean) => {
   return { person: author.person, agent, ...(author.agent?.model ? { model: author.agent.model } : {}) };
 };
 
-const provenFrom = (work: Work, stamp: Stamp | null, solo: boolean, secret: boolean) => {
-  if (!stamp) return null;
-  if (!solo && !secret && stampProof(stamp, { workspace: work.context.workspace.kind, private: secret, identity: work.identity }).state !== "proven") return null;
-  return fromAuthor(stamp, solo);
+const creditedFrom = (work: Work, stamp: Stamp | null, solo: boolean, secret: boolean) => {
+  return stamp && isCredited(stamp, { workspace: work.context.workspace.kind, private: secret, identity: work.identity }) ? fromAuthor(stamp, solo) : null;
 };
 
 export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
@@ -63,7 +61,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
           where: row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null,
           since: writtenAt(row.$.last),
           due: row.due,
-          from: provenFrom(work, row.$.last, solo, Boolean(row.$.private)),
+          from: creditedFrom(work, row.$.last, solo, Boolean(row.$.private)),
           revision: row.$.revision,
           private: Boolean(row.$.private),
           hold,
@@ -87,7 +85,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
         entry: `${kind}/${row.key}`, round: kind === "due" ? `${row.due} ${stage}` : contentRound(look, row.key, stamp.act), kind,
         item: row.key, title: row.title, line: priorityLine, where: row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null,
         since: kind === "due" ? null : writtenAt(stamp), due: row.due,
-        from: kind !== "due" ? provenFrom(work, stamp, solo, Boolean(row.$.private)) : null,
+        from: kind !== "due" ? creditedFrom(work, stamp, solo, Boolean(row.$.private)) : null,
         revision: row.$.revision,
         private: Boolean(row.$.private),
       });
@@ -143,7 +141,7 @@ export const progressTasks = (work: Work): WaitingSource => ({
           where,
           since: writtenAt(stamp),
           due: row.due,
-          from: provenFrom(work, stamp, solo, Boolean(row.$.private)),
+          from: creditedFrom(work, stamp, solo, Boolean(row.$.private)),
           revision: row.$.revision,
           private: Boolean(row.$.private),
         });
@@ -162,7 +160,7 @@ export const progressTasks = (work: Work): WaitingSource => ({
             where,
             since: writtenAt(assigned),
             due: row.due,
-            from: provenFrom(work, assigned, false, Boolean(row.$.private)),
+            from: creditedFrom(work, assigned, false, Boolean(row.$.private)),
             revision: row.$.revision,
             private: Boolean(row.$.private),
           });

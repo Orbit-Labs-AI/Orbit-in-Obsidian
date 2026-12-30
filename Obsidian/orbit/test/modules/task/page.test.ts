@@ -580,3 +580,17 @@ test("work-15: choices on an unwatched Stay reflect tasks and tags created after
   ok(code.choices("parent", null, stay).some(one => one.title === "Later task"));
   ctrl.abort();
 });
+
+test("a deleted task from dev.23 says who deleted it; a forged import says unknown", async () => {
+  let why: "old" | "mismatch" = "old";
+  const seat = proofSeat("ada", proofStandIn(wrote => wrote.old ? { state: "unproven", why } : undefined), new Map([["bob", "Bob Chen"]]));
+  const { open, orbit, world } = await desk("ada", Member, undefined, [seat]), key = "task:old-deleted" as TaskKey, at = "2026-09-01T10:00:00.000Z", by = { person: "bob" };
+  const old = { from: "dev23", place: "gone.md", at, by };
+  const set = { title: "Old and gone", status: "todo", priority: "none", rank: "m", archived: false };
+  const first = await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { ...old, sum: await orbit.store.hash(["gone.md", at, by, null, set]) } }] }));
+  await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { ...old, sum: await orbit.store.hash(["gone.md", at, by, null, null]) } }] }));
+  const line = async () => { const now = (await open(key)).seen.now as Extract<ItemNow, { readonly fate: "deleted" }>; return [now.fate, now.lines[0]!.words.en, now.lines[0]!.with!["person"]]; };
+  deepStrictEqual(await line(), ["deleted", "Deleted by {person}: {day}. This is what it said last.", "Bob Chen"]);
+  why = "mismatch";
+  deepStrictEqual(await line(), ["deleted", "Deleted by unknown: {day}. This is what it said last.", undefined]);
+});

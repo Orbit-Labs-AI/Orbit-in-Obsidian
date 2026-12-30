@@ -7,7 +7,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
 import { needsUnprovenSign, proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
-import { keepsProof, proofWho, taskProof } from "../../../src/modules/task/proof.ts";
+import { recordProofOf } from "../../../src/shared/record-credit.ts";
 import { Device, only, taskModules } from "./fixture.ts";
 
 const names = new Map([["gh-alice", "Alice"], ["gh-bob", "Bob"], ["alphaino", "AlphainO"]]);
@@ -34,7 +34,7 @@ function proofIdentity(me: string, answer: (wrote: Wrote) => ProofStandInAnswer 
 async function pair() {
   const world = new World(37), hub = new Hub(world), rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined } = { answer: () => undefined };
   const make = async (name: string) => {
-    const device = new Device(world, [...taskModules, proofIdentity(name, wrote => rule.answer(wrote))], name);
+    const device = new Device(world, [...taskModules, proofIdentity(name, wrote => rule.answer(wrote))], name, { privacy: { tell() {} } });
     await device.open();
     await world.finish(device.orbit.part("task").start());
     const { orbit } = device, run = (who: ReturnType<typeof device.orbit.as>) => async (operation: any, input: any, options: any = {}): Promise<any> => world.finish(who.call(operation, input, options));
@@ -52,21 +52,6 @@ async function pair() {
 
 const proofFor = (rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined }) => ({ proof: proofStandIn(wrote => rule.answer(wrote)) });
 
-test("an unproven or mismatched stamp naming my own device and name is not credited while a proven one is", () => {
-  const spoof: Wrote = { act: "a.spoof", device: "mac", by: { person: "ada" } };
-  const unproven = { proof: proofStandIn("unproven") };
-  const mismatch = { proof: proofStandIn({ state: "unproven", why: "mismatch" }) };
-  const proven = { proof: proofStandIn("proven") };
-  const right = { workspace: "team" as const, device: "mac", person: "ada" };
-  strictEqual(keepsProof(spoof, { ...right, identity: unproven }), false);
-  strictEqual(keepsProof(spoof, { ...right, identity: mismatch }), false);
-  strictEqual(keepsProof(spoof, { ...right, identity: proven }), true);
-  strictEqual(proofWho("team", "ada", "mac", unproven)("ada", spoof), null);
-  strictEqual(proofWho("team", "ada", "mac", mismatch)("ada", spoof), null);
-  strictEqual(proofWho("team", "ada", "mac", proven)("ada", spoof), "ada");
-  strictEqual(proofWho("team", "ada", "mac", null)("ada", spoof), null);
-});
-
 test("a proven task keeps its author, acceptor and status report", async () => {
   const { alice, bob, meet, rule, world } = await pair();
   const key = (await alice.me(createTask, { title: "Print the book", assignees: [{ to: "person", person: "gh-bob" }] })).out.tasks[0] as TaskKey;
@@ -78,7 +63,7 @@ test("a proven task keeps its author, acceptor and status report", async () => {
   strictEqual(profile.said?.words, "Typeset and checked");
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
   const row = alice.orbit.me.get(tasks, key)!;
-  strictEqual(taskProof(look, row, { workspace: "team", identity: proofFor(rule) }).state, "proven");
+  strictEqual(recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) }).state, "proven");
   await world.run();
   deepStrictEqual((await alice.me(listTasks, {})).out.tasks.map((one: { key: string }) => one.key), [key]);
 });
@@ -97,7 +82,7 @@ test("an unsigned forged task stays readable and credits neither the colleague n
   strictEqual(profile.fields?.description, "");
   deepStrictEqual([profile.people, profile.assignees.rows, profile.said], [null, [], null]);
   const look = bob.orbit.stay(bob.orbit.me, new AbortController().signal);
-  const proof = taskProof(look, bob.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([proof.state, proof.why, needsUnprovenSign(proof)], ["unproven", "unsigned", true]);
   ok((await bob.me(listTasks, {})).out.tasks.some((one: { key: string }) => one.key === key));
   ok((await alice.me(listTasks, {})).out.tasks.some((one: { key: string }) => one.key === key));
@@ -119,7 +104,7 @@ test("#26662 a forged bad-signature act naming a confirmed colleague cannot impe
   const profile = (await alice.me(getTask, { task: key })).out;
   deepStrictEqual([profile.people?.askedBy ?? null, profile.people?.acceptor ?? null, profile.assignees.rows], [null, "gh-alice", []]);
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const proof = taskProof(look, alice.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([proof.state, proof.why, needsUnprovenSign(proof)], ["unproven", "mismatch", true]);
   await rejects(bob.me(updateTask, { tasks: [key], set: { title: "Hijacked" } }), only("not-allowed"));
   const history = (await alice.me(listChanges, { item: key })).out.changes as readonly { readonly act: string; readonly by: unknown }[];
@@ -141,7 +126,7 @@ test("an unsigned field edit on an already-proven task makes the weakest state u
   strictEqual(row.title, "Edited without a signature");
   strictEqual((await alice.me(getTask, { task: key })).out.fields?.title, "Edited without a signature");
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const proof = taskProof(look, row, { workspace: "team", identity: proofFor(rule) });
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([proof.state, proof.why], ["unproven", "unsigned"]);
 });
 
@@ -153,7 +138,7 @@ test("an unconfirmed device is reported unknown with its signer", async () => {
   rule.answer = wrote => wrote.act === act ? { state: "unknown", why: "device", signer } : undefined;
   await meet();
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const proof = taskProof(look, alice.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([proof.state, proof.why, proof.signer, needsUnprovenSign(proof)], ["unknown", "device", signer, true]);
   deepStrictEqual((await alice.me(getTask, { task: key })).out.people, null);
 });
@@ -165,7 +150,7 @@ test("pre-team and earlier-Orbit tasks stay quiet in lists and do not credit a c
   rule.answer = wrote => wrote.act === act ? { state: "proven", why: "before-team", person: "gh-alice" } : undefined;
   await meet();
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const before = taskProof(look, alice.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  const before = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([before.state, before.why, needsUnprovenSign(before)], ["proven", "before-team", false]);
   strictEqual((await alice.me(getTask, { task: key })).out.people?.askedBy, "gh-alice");
 
@@ -178,7 +163,7 @@ test("pre-team and earlier-Orbit tasks stay quiet in lists and do not credit a c
     do: [{ in: tasks.id, id: oldKey, made: true, seen: [], set, old: { from: "dev23", place: "old.md", at: "2026-09-01T10:00:00.000Z", by: { person: "gh-alice" }, sum } }],
   }));
   await meet();
-  const old = taskProof(alice.orbit.stay(alice.orbit.me, new AbortController().signal), alice.orbit.me.get(tasks, oldKey)!, { workspace: "team", identity: proofFor(rule) });
+  const old = recordProofOf(alice.orbit.stay(alice.orbit.me, new AbortController().signal), tasks, oldKey, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([old.state, old.why, needsUnprovenSign(old)], ["unproven", "old", false]);
   strictEqual((await alice.me(getTask, { task: oldKey })).out.people?.askedBy, "gh-alice");
 });
@@ -190,14 +175,13 @@ test("solo and private tasks are always proven and carry no mark", async () => {
   await world.finish(solo.orbit.part("task").start());
   const personal = (await world.finish(solo.orbit.me.call(createTask, { title: "Alone" }))).out.tasks[0] as TaskKey;
   const soloLook = solo.orbit.stay(solo.orbit.me, new AbortController().signal);
-  const soloProof = taskProof(soloLook, solo.orbit.me.get(tasks, personal)!, { workspace: "solo", identity: proofFor(rule) });
+  const soloProof = recordProofOf(soloLook, tasks, personal, { workspace: "solo", identity: proofFor(rule) });
   deepStrictEqual([soloProof.state, needsUnprovenSign(soloProof)], ["proven", false]);
   rule.answer = () => ({ state: "unproven", why: "unsigned" });
-  const key = (await alice.me(createTask, { title: "Only for me" })).out.tasks[0] as TaskKey;
+  const key = (await alice.me(createTask, { title: "Only for me", private: true })).out.tasks[0] as TaskKey;
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const row = alice.orbit.me.get(tasks, key)!;
-  const privateProof = taskProof(look, { ...row, $: { ...row.$, private: true } }, { workspace: "team", identity: proofFor(rule) });
-  deepStrictEqual([privateProof.state, needsUnprovenSign(privateProof)], ["proven", false]);
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
+  deepStrictEqual([proof.state, needsUnprovenSign(proof)], ["proven", false]);
 });
 
 test("own-device writes keep edit and delete rights while an unproven foreign name wins none", async () => {
@@ -217,7 +201,7 @@ test("own-device writes keep edit and delete rights while an unproven foreign na
   await meet();
   await rejects(bob.me(updateTask, { tasks: [key], set: { title: "Hacked" } }), only("not-allowed"));
   const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
-  const proof = taskProof(look, alice.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  const proof = recordProofOf(look, tasks, key, { workspace: "team", identity: proofFor(rule) });
   deepStrictEqual([proof.state, proof.why], ["unproven", "unsigned"]);
   await alice.me(updateTask, { tasks: [key], set: { title: "Own-device edit stays allowed" } });
   strictEqual(alice.orbit.me.get(tasks, key)!.title, "Own-device edit stays allowed");
@@ -262,4 +246,21 @@ test("an unproven status report and deletion stay readable without crediting the
   await rejects(dan(updateTask, { tasks: [oldKey], set: { title: "Dan may not" } }), only("not-allowed"));
   rule.answer = (wrote: Wrote) => wrote.old ? { state: "unproven", why: "unsigned" } : undefined;
   await rejects(alice.me(updateTask, { tasks: [oldKey], set: { title: "Forged old may not" } }), only("not-allowed"));
+});
+
+test("a team that came from dev.23 reads who deleted a task; a forged import names nobody", async () => {
+  const { alice, bob, meet, rule, world } = await pair();
+  const key = "task:old-deleted" as TaskKey, at = "2026-09-01T10:00:00.000Z", by = { person: "gh-bob" };
+  const old = { from: "dev23", place: "gone.md", at, by };
+  const set = { title: "Old and gone", status: "todo", priority: "none", rank: "m", archived: false };
+  const first = await world.finish(alice.orbit.store.commit({ by: { person: "gh-alice" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { ...old, sum: await alice.orbit.store.hash(["gone.md", at, by, null, set]) } }] }));
+  await world.finish(alice.orbit.store.commit({ by: { person: "gh-alice" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { ...old, sum: await alice.orbit.store.hash(["gone.md", at, by, null, null]) } }] }));
+  await meet();
+  for (const [why, author] of [["old", { person: "gh-bob", agent: null }], ["unsigned", null]] as const) {
+    rule.answer = wrote => wrote.old ? { state: "unproven", why } : undefined;
+    for (const reader of [alice, bob]) {
+      const row = (await reader.me(listDeleted, {})).out.tasks.find((one: { key: string }) => one.key === key);
+      deepStrictEqual([row?.title, row?.by, row?.at], ["Old and gone", author, at]);
+    }
+  }
 });

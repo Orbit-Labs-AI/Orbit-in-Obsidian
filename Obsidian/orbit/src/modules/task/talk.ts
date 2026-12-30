@@ -1,7 +1,7 @@
 import { talkAbout } from "../../contracts/comment-items.ts";
 import { nameOfAssignee, tasks } from "../../contracts/task.ts";
 import { heldOf } from "../../shared/held.ts";
-import { proofWho } from "./proof.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 import type { Work } from "./work.ts";
 
 export const talk = (work: Work) => talkAbout(tasks, (row, { by, wrote }) => {

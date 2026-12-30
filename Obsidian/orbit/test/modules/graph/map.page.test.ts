@@ -283,17 +283,91 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
           assert.ok(firstCard.length > 0);
           await screen.click(await screen.at(`[data-map] [data-id="${firstCard}"] .orbit-dependency-graph-sign`));
           await until(screen, "solo explanation rendered", () => Boolean(document.querySelector(".orbit-dependency-graph-explains")));
+          await screen.rest(160);
           const mainText = await screen.run(() => document.body.innerText);
           assert.equal(forbidden.test(mainText), false, `solo ${lang} main leaked team word: ${mainText.match(forbidden)?.[0]}`);
 
           await screen.click(await screen.at(".orbit-dependency-graph-change"));
           await until(screen, "solo goal picker open", () => Boolean(document.querySelector(".orbit-layer")));
+          assert.equal(await screen.run(() => Boolean(document.querySelector(".orbit-dependency-graph-explains"))), true, `solo ${lang} explanation stays while the goal list is open`);
           const pickerText = await screen.run(() => document.querySelector<HTMLElement>(".orbit-layer")?.innerText ?? "");
           assert.equal(forbidden.test(pickerText), false, `solo ${lang} picker leaked team word: ${pickerText.match(forbidden)?.[0]}`);
           assert.ok(keys.has("S-001"));
         });
       }
     },
+  );
+
+  test(
+    "the goal button opens the goal list and choosing a goal shows its way, with and without a chosen card, by pointer and by Enter",
+    { timeout: 60_000, tags: ["graph.map", "graph.explain"] },
+    () => openGraphPage({ data: "ugly", team: true, lang: "en", size: [1440, 900] }, async screen => {
+      await until(screen, "due-first goal U-109", () =>
+        Boolean(document.querySelector(".orbit-dependency-graph-heading")?.textContent?.includes("潮沟演变")));
+
+      const choose = async (fragment: string) => {
+        await until(screen, `goal option ${fragment}`, (frag: string) =>
+          [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=option], .orbit-layer button, .orbit-layer [data-id]")]
+            .some(el => el.innerText.includes(frag)), fragment);
+        const point = await screen.run((frag: string) => {
+          const option = [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=option], .orbit-layer button, .orbit-layer [data-id]")]
+            .find(el => el.innerText.includes(frag));
+          if (!option) return null;
+          option.scrollIntoView({ block: "nearest" });
+          const box = option.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        }, fragment);
+        assert.ok(point, `goal option ${fragment} not found`);
+        await screen.click(point);
+        await until(screen, `heading shows ${fragment}`, (frag: string) =>
+          Boolean(document.querySelector(".orbit-dependency-graph-heading")?.textContent?.includes(frag)), fragment);
+        await screen.rest(80);
+      };
+
+      const openGoals = async (by: "pointer" | "Enter", chosen: boolean) => {
+        await screen.rest(160);
+        const point = await screen.run(() => {
+          const button = document.querySelector<HTMLElement>(".orbit-dependency-graph-change");
+          if (!button) return null;
+          button.scrollIntoView({ block: "nearest", inline: "nearest" });
+          const box = button.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+          return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
+        });
+        assert.ok(point?.hit, `goal button reachable by ${by}${chosen ? " with a chosen card" : ""}`);
+        if (by === "pointer") await screen.click(point);
+        else {
+          const focused = await screen.run(() => {
+            const button = document.querySelector<HTMLElement>(".orbit-dependency-graph-change");
+            button?.focus();
+            return document.activeElement === button;
+          });
+          assert.equal(focused, true, "goal button takes the focus");
+          await screen.key("Enter");
+        }
+        await until(screen, `goal list opens by ${by}${chosen ? " with a chosen card" : ""}`, () => Boolean(document.querySelector(".orbit-layer")));
+        assert.equal(await screen.run(() => Boolean(document.querySelector(".orbit-dependency-graph-explains"))), chosen, `explanation ${chosen ? "stays" : "is absent"} while the goal list is open by ${by}`);
+      };
+
+      const chooseCard = async () => {
+        await screen.rest(160);
+        await screen.click(await screen.at("[data-map] [data-id] .orbit-dependency-graph-sign"));
+        await until(screen, "chosen card explained", () => Boolean(document.querySelector(".orbit-dependency-graph-explains")));
+      };
+
+      await openGoals("pointer", false);
+      await choose("候鸟手册");
+
+      await openGoals("Enter", false);
+      await choose("潮沟演变");
+
+      await chooseCard();
+      await openGoals("pointer", true);
+      await choose("候鸟手册");
+
+      await chooseCard();
+      await openGoals("Enter", true);
+      await choose("潮沟演变");
+    }),
   );
 
   test(

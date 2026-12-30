@@ -74,6 +74,18 @@ export interface StampLook<H extends StampedHome, K extends string, S extends Pr
   wrote(of: H, key: K, field: never, member?: string): S | null;
 }
 
+interface OldWords {
+  readonly by?: ProofStamp["by"];
+  readonly made?: { readonly by?: ProofStamp["by"] } | undefined;
+}
+
+/** What `past` tells of one change, as the record itself would carry it: words brought over are the earlier author's, and whoever brought them answers for the import. */
+export function changeStamp(stamp: ProofStamp, old: OldWords | undefined): ProofStamp {
+  if (!old) return stamp;
+  const { by, ...rest } = stamp;
+  return { ...rest, device: null, by: (old.made ?? old).by, old: { ...old, ...by && { broughtBy: by } } };
+}
+
 const stampKey = (stamp: ProofStamp): string =>
   JSON.stringify([stamp.act ?? null, stamp.key ?? null, stamp.group ?? null, stamp.device ?? null, stamp.by?.person ?? null]);
 

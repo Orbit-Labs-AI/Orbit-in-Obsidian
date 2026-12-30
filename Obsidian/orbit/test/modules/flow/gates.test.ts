@@ -114,7 +114,7 @@ test("a bound project blocks task done and project close, the doer cannot approv
   assert.equal(at.me.get(projects, project)?.archived, true);
 });
 
-test("switching the flow interface off hides it but does not open a team gate", { tags: ["flow.gate"] }, async () => {
+test("switching the flow interface off hides it but does not open a team gate", { tags: ["flow.gate", "flow-gate.enforce"] }, async () => {
   const { at, project } = await bound();
   at.orbit.setRole("maintainer");
   await at.call(switchModule, { module: "flow", on: false, for: "team" });

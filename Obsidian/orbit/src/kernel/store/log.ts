@@ -172,6 +172,14 @@ export class Log {
 
   owns(act: Act): boolean { return this.origins.has(act.act); }
 
+  /** Whether another installation with this device's identity wrote this act. In a team anybody can put a file into the shared folder, so there only this device's own key shows it. */
+  #fromCopy(name: string, act: Act): boolean {
+    if (act.device !== this.#device || this.owns(act)) return false;
+    if (this.#writer(name) === this.personal || !this.checkWriter) return true;
+    const key = this.#host.keys?.id;
+    return key !== undefined && this.signers.get(act) === key;
+  }
+
   async retire(sums: readonly string[]): Promise<void> {
     for (const sum of sums) {
       await this.#host.local.remove(ORIGIN + sum);
@@ -443,7 +451,7 @@ export class Log {
         const name = some[k]!;
         if (changed && content === "missing file") { if (this.files.delete(name)) this.changed.add(name); this.unread.delete(name); continue; }
         if (this.#host.device?.renew && !this.copied && name.startsWith(`${this.#writer(name).folder}/${this.#device}/`) && typeof content !== "string"
-          && content.acts.some(a => a.device === this.#device && !this.owns(a))) {
+          && content.acts.some(act => this.#fromCopy(name, act))) {
           this.copied = true;
           await this.#host.device.renew("copied");
         }

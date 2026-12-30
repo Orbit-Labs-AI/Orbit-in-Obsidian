@@ -15,7 +15,7 @@ import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
 import { mentionTaskKey } from "./passages.ts";
-import { proofWho } from "./proof.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
