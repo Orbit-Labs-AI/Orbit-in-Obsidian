@@ -1,9 +1,18 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-zh-dark.svg">
-    <img src="docs/assets/readme/hero-banner-zh-light.svg" alt="Orbit in Obsidian：让人和 Agent 在 Obsidian Markdown 笔记中协作的插件" width="100%">
-  </picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-o-icon-night.svg">
+    <img src="docs/assets/readme/orbit-o-icon.svg" alt="Orbit" width="80" height="80">
+  </picture>&emsp;
+  <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
+  <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
+</p>
+
+<h1 align="center">Orbit in Obsidian</h1>
+
+<p align="center">
+  让人和 Agent 在 Obsidian Markdown 笔记中协作的插件<br>
+  内置 AlphainO · 一个插件，个人与团队通用 · 笔记始终是 Markdown 文件
 </p>
 
 <p align="center">

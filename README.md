@@ -1,9 +1,18 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-en-dark.svg">
-    <img src="docs/assets/readme/hero-banner-en-light.svg" alt="Orbit in Obsidian: an Obsidian plugin for people and agents working together in Markdown notes" width="100%">
-  </picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-o-icon-night.svg">
+    <img src="docs/assets/readme/orbit-o-icon.svg" alt="Orbit" width="80" height="80">
+  </picture>&emsp;
+  <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
+  <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
+</p>
+
+<h1 align="center">Orbit in Obsidian</h1>
+
+<p align="center">
+  An Obsidian plugin for people and agents working together in Markdown notes<br>
+  AlphainO built in · One plugin, solo or team · Notes stay plain Markdown
 </p>
 
 <p align="center">

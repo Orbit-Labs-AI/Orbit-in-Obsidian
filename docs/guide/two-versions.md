@@ -29,6 +29,8 @@ On a canvas with a common base, Orbit joins changes to different cards and can l
 
 For a picture or PDF, Orbit saves separate copies of both versions beside the file so you can use **Open side by side** or **Keep both** (other whole-file conflicts also save copies you can open side by side), and keeps replaced contents on this device for 30 days.
 
+Even after the notice disappears, open **Maintenance** in Orbit settings on the same device. Beside **Local file copies**, choose **Browse**, then **Show copies**. Filter the current page by file or folder, or choose **Older copies**. Select a path to see the time, size and a plain-text preview when available. To put the complete copy back, save and close the note, choose **Restore**, check the path and time, then confirm with **Restore file**. Orbit keeps the current file first.
+
 ## When many files are gone, or a note is empty
 
 If Git holds a batch of deletions, check where the files were deleted and open the list of paths. Choose **Restore the files** to bring them back or **Confirm the deletion** to let the deletion go through. If the batch includes a return to an earlier version, the choices are **Use the server's version** and **Send these changes**.
