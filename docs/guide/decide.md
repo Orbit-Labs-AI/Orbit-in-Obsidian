@@ -14,7 +14,7 @@ Start a decision when you want to weigh options in one place and keep the reason
 
 If you close the window before pressing **Create**, your draft is kept. Next time you run **New decision**, press **Go on with it** to bring it back or **Throw it away** to drop it.
 
-After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, and can draft an answer with its reason and task changes for your turn. What it drafts shows only when you decide and changes no task before you press **Decide**; only you can decide.
+After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. For a multiline option, the first sentence serves as its label. Tables and lists appear below it, as in a note. An agent can prepare questions, options, and points, and can draft an answer with its reason and task changes for your turn. What it drafts shows only when you decide and changes no task before you press **Decide**; only you can decide.
 
 ## Decide, with a reason
 

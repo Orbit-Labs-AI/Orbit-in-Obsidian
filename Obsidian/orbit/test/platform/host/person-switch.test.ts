@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { keyRanges, listKeys } from "./profile.ts";
 import { registerHooks } from "node:module";
 import { after, before, test, type TestContext } from "node:test";
 import { beginStart, type Lines, type PartData } from "../../../src/contracts/config.ts";
@@ -90,17 +91,7 @@ function memoryProfile(t: TestContext, seed = new Map<string, unknown>(), onComm
     getAll: (k: string) => request(rows.has(k) ? [structuredClone(rows.get(k))] : []),
     put: (value: unknown, k: string) => { rows.set(k, structuredClone(value)); written.push(k); },
     delete: (k: string) => { rows.delete(k); written.push("-" + k); },
-    openKeyCursor(from: string) {
-      const keys = [...rows.keys()].filter(k => k >= from).sort();
-      const one: { result: unknown; onsuccess?: () => void } = { result: null };
-      const step = () => {
-        const k = keys.shift();
-        one.result = k === undefined ? null : { key: k, continue: () => queueMicrotask(step) };
-        one.onsuccess?.();
-      };
-      queueMicrotask(step);
-      return one;
-    },
+    getAllKeys: listKeys(rows),
   };
   const db = {
     close() {},
@@ -115,7 +106,7 @@ function memoryProfile(t: TestContext, seed = new Map<string, unknown>(), onComm
       return tx;
     },
   };
-  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (k: string) => k } });
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: keyRanges });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
   return { rows, store };
 }

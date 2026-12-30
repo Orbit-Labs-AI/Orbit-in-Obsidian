@@ -40,6 +40,12 @@ export function creditedPerson(stamp: ProofStamp | null | undefined, context: Cr
   return !creditsProof(proof) ? null : proof.state === "proven" ? proof.person : stamp?.by?.person ?? null;
 }
 
+interface CreditHome { readonly workspace: { readonly kind: "solo" | "team" }; isPrivateAct(act: string): boolean }
+
+/** For a module that names the writer of a record. Until the identity is there, nobody is named. */
+export const creditedBy = (context: CreditHome, identity: () => ProofSource | undefined) => (stamp: ProofStamp & { readonly act: string }): string | null =>
+  creditedPerson(stamp, { workspace: context.workspace.kind, private: context.isPrivateAct(stamp.act), identity: identity() });
+
 export interface CreditedSubject {
   readonly person: string;
   readonly agent?: string | null | undefined;

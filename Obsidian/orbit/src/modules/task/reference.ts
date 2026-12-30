@@ -3,8 +3,7 @@ import { archiveTask, deleteTask, restoreTask, taskRights, tasks, type Task, typ
 import type { Reference, References } from "../../contracts/reference.ts";
 
 import type { Context, Look, May, Revision, Tx, Words } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
-import { TaskIndex } from "../../shared/tasks.ts";
+import { TaskTree } from "../../shared/tasks.ts";
 import { fileRights, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, goingWith, Work } from "./work.ts";
@@ -91,52 +90,72 @@ function returning(context: Context, work: Work, hasFiles: boolean, keys: readon
   return found;
 }
 
-class ArchiveRef implements Reference {
-  readonly id: string;
-  readonly files: readonly FileKey[];
-  readonly stays: Words | null;
-  readonly #row: Task;
-  constructor(row: Task, files: readonly FileKey[], stays: Words | null) {
-    this.id = row.key;
-    this.files = files;
-    this.stays = stays;
-    this.#row = row;
+type Matched = { row: Task; files: readonly FileKey[]; shared: boolean };
+type Revisions = WeakMap<Task, Revision>;
+
+function matchFiles(keys: readonly FileKey[], rows: readonly Task[]) {
+  const selected = new Set(keys), parents = new Set<TaskKey>(), matches: Matched[] = [];
+  const hit = (file: FileKey) => selected.has(file);
+  for (const row of rows) {
+    if (row.parent) parents.add(row.parent);
+    const files = row.home ? [row.home.file, ...row.files] : row.files;
+    if (files.length === 1) {
+      if (selected.has(files[0]!)) matches.push({ row, files, shared: false });
+      continue;
+    }
+    const linked = files.every(hit) ? files : files.filter(hit);
+    if (linked.length) matches.push({ row, files: linked, shared: linked.length !== files.length });
   }
-  get title(): Words { return { en: this.#row.title, zh: this.#row.title }; }
-  get revisions(): readonly Revision[] { return [this.#row.$.revision]; }
-  take(tx: Tx): void {
-    const row = this.#row;
-    if (tx.need(tasks, row.key).$.revision !== row.$.revision) throw changed();
-    tx.do(archiveTask, { tasks: [row.key] });
-  }
+  return { keys: [...keys], rows: [...rows], parents, matches, revisions: new WeakMap<Task, Revision>() };
 }
 
-class DeleteRef implements Reference {
+class TaskRef implements Reference {
   readonly id: string;
   readonly files: readonly FileKey[];
   readonly stays: Words | null;
   readonly #row: Task;
+  readonly #action: "archive" | "delete";
   readonly #along: readonly Task[];
-  #revisions: readonly Revision[] | undefined;
-  constructor(row: Task, files: readonly FileKey[], stays: Words | null, along: readonly Task[]) {
-    this.id = row.key;
-    this.files = files;
+  readonly #seen: Revisions;
+  #revisions?: readonly Revision[];
+
+  constructor(match: Matched, action: "archive" | "delete", stays: Words | null, along: readonly Task[], seen: Revisions) {
+    this.id = match.row.key;
+    this.files = match.files;
     this.stays = stays;
-    this.#row = row;
+    this.#row = match.row;
+    this.#action = action;
     this.#along = along;
+    this.#seen = seen;
   }
   get title(): Words { return { en: this.#row.title, zh: this.#row.title }; }
-  get revisions(): readonly Revision[] { return this.#revisions ??= [this.#row.$.revision, ...this.#along.map(one => one.$.revision)]; }
+  #revision(row: Task): Revision {
+    let value = this.#seen.get(row);
+    if (value === undefined) {
+      value = row.$.revision;
+      this.#seen.set(row, value);
+    }
+    return value;
+  }
+  get revisions(): readonly Revision[] {
+    return this.#revisions ??= [this.#revision(this.#row), ...this.#along.map(one => this.#revision(one))];
+  }
   get along(): readonly Words[] | undefined {
     return this.#along.length ? this.#along.map(one => ({ en: one.title, zh: one.title })) : undefined;
   }
   take(tx: Tx): void {
-    const row = this.#row, current = tx.get(tasks, row.key);
+    const row = this.#row;
+    if (this.#action === "archive") {
+      if (tx.need(tasks, row.key).$.revision !== this.#revision(row)) throw changed();
+      tx.do(archiveTask, { tasks: [row.key] });
+      return;
+    }
+    const current = tx.get(tasks, row.key);
     if (!current) {
       if (tx.deleted(tasks, row.key)) return;
       throw changed();
     }
-    if (current.$.revision !== row.$.revision) throw changed();
+    if (current.$.revision !== this.#revision(row)) throw changed();
     const extra: TaskKey[] = [];
     for (const one of this.#along) {
       const sub = tx.get(tasks, one.key);
@@ -144,7 +163,7 @@ class DeleteRef implements Reference {
         if (tx.deleted(tasks, one.key)) continue;
         throw changed();
       }
-      if (sub.$.revision !== one.$.revision) throw changed();
+      if (sub.$.revision !== this.#revision(one)) throw changed();
       extra.push(one.key);
     }
     tx.do(deleteTask, { tasks: [row.key, ...extra] });
@@ -153,14 +172,22 @@ class DeleteRef implements Reference {
 
 export function taskReferences(context: Context, work = new Work(context)): References {
   let hasFiles = false;
+  const paired = new WeakMap<readonly Task[], ReturnType<typeof matchFiles>>();
   context.defer(context.items(fileRegister, items => { hasFiles = items.length > 0; }));
 
   return (keys, look, action) => {
     const found: Reference[] = [];
     if (!keys.length) return found;
     if (action === "restore") return returning(context, work, hasFiles, keys, look);
-    const matches = new Set<string>(keys);
-    const hit = (file: FileKey) => matches.has(file);
+    const source = look.all(tasks);
+    const rows: readonly Task[] = Array.isArray(source) ? source : [...source];
+    const prior = action === "delete" ? paired.get(rows) : undefined;
+    if (prior) paired.delete(rows);
+    const scan = prior && prior.keys.length === keys.length && keys.every((key, i) => key === prior.keys[i])
+      && prior.rows.length === rows.length && rows.every((row, i) => row === prior.rows[i]) ? prior : matchFiles(keys, rows);
+    if (action === "archive" && Array.isArray(source)) paired.set(rows, scan);
+    if (!scan.matches.length) return found;
+
     const may = fileRights(context, look, action, work.identity);
     const seenPrivate = new Map<FileKey, boolean | null>();
     const isPrivateOf: PrivateOf = file => {
@@ -172,33 +199,9 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
       }
       return personal ?? undefined;
     };
-    const filesOf = (row: Task): readonly FileKey[] => row.home ? [row.home.file, ...row.files] : row.files;
-    if (action === "archive") {
-      for (const row of look.all(tasks)) {
-        const files = filesOf(row);
-        const matched = files.every(hit) ? files : files.filter(hit);
-        if (!matched.length) continue;
-        const allowed = may(row);
-        const stays = !allowed.yes ? allowed.says : row.archived ? stay.archived : row.$.open.length ? stay.open : scopeMismatch(isPrivateOf, matched, Boolean(row.$.private)) ? stay.scope : matched.length !== files.length ? stay.shared : null;
-        found.push(new ArchiveRef(row, matched, stays));
-      }
-      return found;
-    }
-
-    let parentsWithChildren: Set<TaskKey> | undefined;
-    const matchedRows: Task[] = [];
-    for (const row of look.all(tasks)) {
-      if (row.parent) (parentsWithChildren ??= new Set()).add(row.parent);
-      const files = filesOf(row);
-      if (files.length === 1 ? hit(files[0]!) : files.some(hit)) matchedRows.push(row);
-    }
-    if (!matchedRows.length) return found;
-
-    const index = parentsWithChildren && matchedRows.some(row => parentsWithChildren.has(row.key))
-      ? new TaskIndex<Task, Task>(look.all(tasks), { today: localDay(context.now()) })
-      : undefined;
-    const allowedBy = new Map<TaskKey, May>();
+    const allowedBy = action === "delete" && scan.parents.size ? new Map<TaskKey, May>() : undefined;
     const allowedFor = (row: Task): May => {
+      if (!allowedBy) return may(row);
       let allowed = allowedBy.get(row.key);
       if (allowed === undefined) {
         allowed = may(row);
@@ -207,28 +210,21 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
       return allowed;
     };
 
-    for (const row of matchedRows) {
-      const files = filesOf(row);
-      const matched = files.every(hit) ? files : files.filter(hit);
+    let tree: TaskTree<Task> | undefined;
+    for (const match of scan.matches) {
+      const { row, files, shared } = match;
       const allowed = allowedFor(row);
-      const stays = !allowed.yes
-        ? allowed.says
-        : row.archived
-          ? stay.archived
-          : row.$.open.length
-            ? stay.open
-            : scopeMismatch(isPrivateOf, matched, Boolean(row.$.private))
-              ? stay.scope
-              : matched.length !== files.length
-                ? stay.shared
-                : null;
-      const along = !stays && index && parentsWithChildren!.has(row.key)
-        ? goingWith(row, index, (one, act) => {
+      const stays = !allowed.yes ? allowed.says : row.archived ? stay.archived : row.$.open.length ? stay.open
+        : scopeMismatch(isPrivateOf, files, Boolean(row.$.private)) ? stay.scope : shared ? stay.shared : null;
+      let along = noAlong;
+      if (action === "delete" && !stays && scan.parents.has(row.key)) {
+        const index = tree ??= new TaskTree(rows);
+        along = goingWith(row, index, (one, act) => {
           if (act === "delete") return taskRights.delete.from.includes(one.status) && allowedFor(one).yes;
           return index.children.has(one.key) && rights(context, look, look.by, one, false, work.identity).may(act);
-        }).along
-        : noAlong;
-      found.push(new DeleteRef(row, matched, stays, along));
+        }).along;
+      }
+      found.push(new TaskRef(match, action, stays, along, scan.revisions));
     }
     return found;
   };

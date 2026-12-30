@@ -81,7 +81,7 @@ Use only text you are willing to send to the provider. These steps use an API ke
 8. Place the cursor after a claim, run **Cite…** or type `[^`, and choose or enter a reference you checked. Inspect the footnote and bibliography entry. Formatting a reference does not verify it.
 9. Select a fact in the note, run **Remember this** and press **Remember**. Run **Open Memory**, open the new entry and check **Sources** for the excerpt and link back. If **Needs a look** appears, use it to find entries to verify. Choose **Still true** only after checking the source.
 
-After a metered request, check **Use of this month** in **Agents**. To withdraw consent, open **Who receives what you ask** and choose **Stop sending**. See [Talk with AlphainO](../guide/chat.md) and [See what agents remember](../guide/memory.md).
+After a metered request, check **This month’s usage** in **Agents**. To withdraw consent, open **Who receives what you ask** and choose **Stop sending**. See [Talk with AlphainO](../guide/chat.md) and [See what agents remember](../guide/memory.md).
 
 ## 3. Sync two devices and back up with Git
 
@@ -222,7 +222,7 @@ Use an MCP client you trust on the same computer. It can read permitted content 
 3. If you close the dialog too soon, choose **How to connect**, then **Show connection command**. For clients that do not read MCP instructions, use **Instructions for outside agents** to save `orbit.md` where the client reads skills.
 4. Ask the agent to list active modules and create one disposable task. Check that **Waiting for first call** changes to a recent time and that the task appears on the board. Open the completed change, choose **Take back this change** if offered and verify the task is gone.
 5. To try an approval without deleting anything or raising a spending limit, ask the agent to switch the window's appearance. Review the proposed change and choose **Don’t** rather than **Allow**. Confirm that the appearance stayed the same. Review standing choices under **When agents ask me first**.
-6. If the client times out, finish the decision in Orbit and [check the plan or item](api-operations-index.md#mcp-on-this-computer) before retrying. Do not resubmit a batch just because the client stopped waiting.
+6. If the client times out, do not resend the change. If the reply includes a `plan`, check it with `tool.get-steps` in the same session; if not, ask the person to check Orbit. [MCP recovery rules](api-operations-index.md#mcp-on-this-computer) explain when a repeated request counts as a retry.
 7. In **Other programs**, press **Disconnect** next to that client. Orbit revokes its token and signals active requests to stop. Try reading again with the same connection: the request should fail. Remove the client's saved configuration separately.
 
 Disconnecting an MCP client does not disable the command line. See [Calling Orbit from agents and scripts](api-operations-index.md) for connection limits, permissions, previews and refusal codes.

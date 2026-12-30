@@ -47,7 +47,7 @@ Orbit listens only on loopback, using the first program's saved port or a port a
 | `read` | Supply a permitted read operation and its input. A write or external action returns `read-only`. |
 | `change` | Calls `tool.run-steps` in order. If the first step creates a task, a later input that accepts an array of task IDs can use `{ "$step": 1, "get": "tasks" }`. |
 
-A plan may group several changes for approval. Check each step: some may already have run while others wait for a decision or an earlier result. If the reply includes a plan ID, use `tool.get-steps` in the same session. After 45 seconds a change call may return only `waits` and a message. Without a plan ID, check Orbit and the affected item before retrying.
+A plan may group several changes for approval. Check each step: some may already have run while others wait for a decision or an earlier result. If the reply includes a `plan` ID, use `read` to call `tool.get-steps` with that ID in the same session. Do not send the change again. If no plan is available yet, ask the person to check Orbit. In the same session, the same request ID and arguments identify a retry while the change runs and for 5 minutes after it finishes. After that, or after Orbit restarts, the request counts as new.
 
 Skills are instructions, not a connection. Orbit adapts the Markdown files in `Obsidian/orbit/skills/` to the workspace, active modules and language. Agents can request a skill through help. To save the starter file, choose **Instructions for outside agents** in **Other programs**.
 
@@ -149,7 +149,7 @@ When the update completes, run `orbit --input read.json` again. Check that the s
 
 ## If a request fails or times out
 
-A request key identifies an intended change. Reuse it only for that same change. The kernel can replay a saved result, but each CLI submission starts a new session. Repeating a command can return `changed` instead of the original result. Check whether the change took effect before trying again.
+A request key identifies an intended change. Reuse it only for that same change. The kernel can replay a saved result, but each CLI submission starts a new session. Repeating a command can return `changed` instead of the original result. Check whether the change took effect before trying again. For MCP retries, see [MCP on this computer](#mcp-on-this-computer).
 
 The CLI has a 120-second deadline and a further 60 seconds to collect a late reply. If the outcome is unknown after dispatch, use the ticket in `detail.became` before `detail.until`. A ticket retrieves a CLI reply; it is not a plan ID.
 

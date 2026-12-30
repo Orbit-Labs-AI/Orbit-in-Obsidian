@@ -7,14 +7,14 @@ import { Native } from "./native.ts";
 
 const PRESSES = ["click", "auxclick", "keydown"] as const;
 
-export function written(text: string, host: Host): Child {
+export function written(text: string, host: Host, shape: "line" | "short" = "line"): Child {
   return createElement(Native, {
     key: text,
     mount: (element: HTMLElement, life: Life) => {
-      element.classList.add("orbit-written");
+      if (shape === "line") element.classList.add("orbit-written");
       const service = host.writing?.peek();
       if (!service) { element.textContent = withoutMarks(text); return; }
-      service(life).show(element, { text, shape: "line" });
+      service(life).show(element, { text, shape });
       for (const type of PRESSES) life.on(element, type, event => {
         if ((event.target as Element | null)?.closest?.("a")) { event.preventDefault(); event.stopPropagation(); }
       }, { capture: true });

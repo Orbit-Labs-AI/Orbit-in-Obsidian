@@ -304,7 +304,7 @@ export class Board {
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value, this.notes.value, this.at.value))
     let fields: readonly BoardField[] = []
-    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
+    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value, this.at.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => {
       const raw = this.#projects.value, currentTasks = this.tasks.value

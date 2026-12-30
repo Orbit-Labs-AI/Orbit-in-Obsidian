@@ -46,6 +46,15 @@ async function capped(alice: Mac, limit: number) {
 
 const labels = (el: HTMLElement) => [...el.querySelectorAll("button")].map(button => button.textContent ?? "");
 
+test("zero daily remote requests means each request needs approval, not that every request is refused", { tags: ["agent.limits"] }, () => {
+  assert.match(dailyRemote.what.en, /0.*each request.*approval/i);
+  assert.match(dailyRemote.what.zh, /0.*每.*请求.*你.*确认/);
+  assert.match(dailyRemote.says.some!.en, /automatically/);
+  assert.match(dailyRemote.says.some!.zh, /自动/);
+  assert.match(dailyRemote.says.none!.en, /approval.*each request/);
+  assert.match(dailyRemote.says.none!.zh, /每条.*确认/);
+});
+
 test("at the daily limit a request waits for one ask even when the device rule allows the peer", { tags: ["agent.limits", "delivery.check", "delivery.reach"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
