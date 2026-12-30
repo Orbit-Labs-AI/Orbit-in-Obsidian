@@ -78,7 +78,7 @@ Every operation declares one of three agent levels, enforced by the kernel gate 
 | After confirmation (`asks`) | Orbit prepares a plan and asks the person in the window before committing. | Operations marked `asks`, permanent deletions, actions that leave Orbit, permission or cost-limit changes, and shared writes after reading private records. |
 | Never (`never`) | Only a person pressing in the Obsidian window may run it. | Final task acceptance, note review approval, voting and settling decisions, approving pending plans (`ops.agree`) and toggling protected modules. |
 
-Inside `tool.run-steps`, reversible steps run right away and all steps needing confirmation join one plan so the person decides once. If a person takes longer than 45 seconds to confirm an MCP change call, Orbit replies with state `waits` instead of dropping the connection. Poll `tool.get-steps` with the returned plan key instead of sending the changes again.
+In `tool.run-steps`, reversible steps can run before the person decides on the others. If an MCP `change` is still pending after 45 seconds, do not send it again. If the reply includes a `plan`, use `read` to call `tool.get-steps` with that ID in the same session. If there is no plan yet, ask the person to check Orbit.
 
 ## Dry run
 

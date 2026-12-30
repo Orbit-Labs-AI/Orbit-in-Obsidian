@@ -13,7 +13,8 @@ import {
   AlertBar, asWritten, EmptyState, fill, FilterChip, find, h, list, mount, Page, ProofMark, screens, sentence, state, Time, toast,
   type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
-import { messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
   bodyStart, dayBucket, dayBucketName, mayWithdrawBy, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
@@ -378,13 +379,12 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         return one.bucket;
       };
 
-      const present = new Set(filtered.map(groupOf));
       const dayIds = [...new Set(filtered.map(groupOf).filter(id => id.startsWith("day:")))].sort(bucketOrder);
       const groups: Group[] = [
         { id: "updates", name: words.updatesGroup },
         ...dayIds.map(id => ({ id, name: dayBucketName(id) })),
-        { id: "sent", name: words.sentGroup, folded: present.size > 1 },
-        { id: "away", name: words.awayGroup, folded: present.size > 1 },
+        { id: "sent", name: words.sentGroup, folded: true },
+        { id: "away", name: words.awayGroup, folded: true },
         { id: "past", name: words.pastGroup },
       ];
 

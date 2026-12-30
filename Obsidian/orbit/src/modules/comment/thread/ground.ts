@@ -17,7 +17,8 @@ import {
   type Child, type Ground, type Host, type KernelScreen, type Life, type Live, type Surface, type ThreadAuthor, type Words,
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
-import { proofNeedsSign, proofOf as proofOfStamps, type ProofContext } from "../proof.ts";
+import { proofNeedsSign } from "../../../shared/record-proof.ts";
+import { proofOf as proofOfStamps, type CreditContext as ProofContext } from "../../../shared/record-credit.ts";
 import {
   canRestoreComment, commentAuthor, creditFor, resolveIdentity,
   type AuthorCredit, type CommentIdentity, type IdentitySource,
