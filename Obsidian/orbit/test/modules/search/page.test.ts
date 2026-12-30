@@ -15,7 +15,7 @@ const first: Place = { at: "/one", under: ["Quay"], in: "text", excerpt: "At the
 const second: Place = { ...first, at: "/two", excerpt: "旧港口", marks: [{ from: 1, to: 3 }] };
 const note: Found = {
   kind: "note", file: "Port.md", item: null, where: null, title: "Port", state: null,
-  version: "seen", changed: null, matches: 2, places: [first, second],
+  version: "seen", changed: null, matches: 2, places: [first, second], reached: null,
 };
 const empty: Answer = {
   found: [], all: { found: 0, matches: 0 }, complete: false, next: null, looked: { notes: 38, of: 200 },

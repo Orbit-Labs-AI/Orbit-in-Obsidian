@@ -60,7 +60,7 @@
 | [`property`](property.zh-CN.md) | 12 | 11 | 1 | 0 |
 | [`review`](review.zh-CN.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.zh-CN.md) | 9 | 9 | 0 | 0 |
-| [`search`](search.zh-CN.md) | 21 | 15 | 6 | 0 |
+| [`search`](search.zh-CN.md) | 22 | 16 | 6 | 0 |
 | [`split`](split.zh-CN.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.zh-CN.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.zh-CN.md) | 32 | 21 | 11 | 0 |
@@ -71,7 +71,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
-| 合计 | 1069 | 883 | 186 | 0 |
+| 合计 | 1070 | 884 | 186 | 0 |
 
 ## 各模块平台差异
 
@@ -124,7 +124,7 @@
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `board.belongs` | 按项目和笔记找 | 平板、手机 | 换一种方式 | 宽度低于 860 px 时，项目和笔记通过按钮覆盖在列表上方打开 |
-| `board.in-place` | 在行内修改 | 手机 | 换一种方式 | — |
+| `board.in-place` | 在行内修改 | 手机 | 换一种方式 | 长按条目可在菜单中修改，打开任务可修改全部内容 |
 | `board.keyboard` | 键盘和读屏软件 | 平板、手机 | 换一种方式 | 每项键盘操作都能在条目菜单中找到；连接键盘时这些按键同样有效 |
 | `board.layout-table` | 表格 | 手机 | 换一种方式 | 宽度低于 510 px 时，列表取代表格 |
 | `board.swimlanes` | 泳道 | 手机 | 换一种方式 | 宽度低于 510 px 时，各泳道以标题形式显示在唯一展开的列里 |
