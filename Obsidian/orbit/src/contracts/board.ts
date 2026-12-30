@@ -486,7 +486,7 @@ export const listViews = operation({
 })
 
 export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", stays: "here", agent: "may", uses: [clipboard],
   name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "返回视图链接，本人调用时也复制到剪贴板。未保存的视图会带上布局和可共享的筛选条件。", en: "Returns a view link and copies it to the clipboard for a person. Links to unsaved views include the layout and only filters that can be shared." },
   input: shape({ of: kindOf, start, view: maybe(boardView) }),
   output: shape({ link: text(100_000, { zh: "视图的链接", en: "The link to the view" }) }),
@@ -503,7 +503,7 @@ export const refreshBoard = operation({
 })
 
 export const createMemberNote = operation({
-  id: "board.create-member-note", feature: "board.visit-view", does: "reach", agent: "may", uses: [files], when: { workspace: "team" },
+  id: "board.create-member-note", feature: "board.visit-view", does: "reach", stays: "here", agent: "may", uses: [files], when: { workspace: "team" },
   name: { en: "Create board note", zh: "新建看板笔记" },
   what: { en: "Creates a note with a link to a team member’s board and up to 50 open shared tasks. It excludes private tasks and never overwrites a note.", zh: "新建一篇笔记，包含团队成员的看板链接和最多 50 项未完成的共享任务。不列出私有任务，也不覆盖已有笔记。" },
   input: shape({

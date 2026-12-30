@@ -65,7 +65,7 @@ const refuses = {
 const nameIn = (nameOf: (key: string) => string, note: string) => note.startsWith("file:") ? nameOf(note) : note.replace(/^.*\//, "").replace(/\.md$/, "");
 
 const noteWork = <I extends `compose.${string}`>(id: I) =>
-  ({ id, feature: id, does: "reach", resumes: true, agent: "may", uses: [files, noteLinks] } as const);
+  ({ id, feature: id, does: "reach", stays: "here", resumes: true, agent: "may", uses: [files, noteLinks] } as const);
 const sample = { file: "Projects/Delta.md", since: "k3f9x2ab01" };
 const sampleBlocks = { ...sample, blocks: ["/7mq2c1xd"] };
 

@@ -73,7 +73,7 @@ export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "w
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
   readonly does: "write"; readonly silent?: true; readonly writes: readonly [Writes<"device">, ...Writes<"device">[]]; readonly says?: ActionSays<I>; readonly inNotes?: never; readonly properties?: never;
 };
-export type ReachSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "reach"; readonly properties?: readonly AnyProperty[]; readonly resumes?: true };
+export type ReachSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "reach"; readonly properties?: readonly AnyProperty[]; readonly resumes?: true; /** Where all that it does stays: in this vault and on this device, or in one file that it writes into this vault. Without it, something may leave Orbit. */ readonly stays?: "here" | "file" };
 export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | SilentWriteSpec<I, O, P> | ReachSpec<I, O, P>;
 type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;

@@ -7,7 +7,7 @@ export const deviceIndexes = service<{ rebuild(signal: AbortSignal): Promise<num
 }, ["system"]);
 
 export const cleanDevice = operation({
-  id: "system.clean-device", feature, does: "reach", agent: "may", uses: [deviceIndexes],
+  id: "system.clean-device", feature, does: "reach", stays: "here", agent: "may", uses: [deviceIndexes],
   name: { zh: "重建本机缓存", en: "Rebuild device caches" },
   what: { zh: "从记录重建本机索引，保留笔记、草稿、设置和未同步的修改。", en: "Rebuild local indexes from records. Keep notes, drafts, settings and unsynced changes." },
   says: (_, language) => language === "zh" ? "重建本机索引" : "Rebuild local indexes",

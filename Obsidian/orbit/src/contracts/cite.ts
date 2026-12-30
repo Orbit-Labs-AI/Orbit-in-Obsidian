@@ -290,7 +290,7 @@ export const checkReferences = operation({
 });
 
 export const addCitation = operation({
-  id: "cite.add-citation", feature: "cite.set", does: "reach", agent: "may",
+  id: "cite.add-citation", feature: "cite.set", does: "reach", stays: "here", agent: "may",
   name: { zh: "插入文献引用", en: "Cite a reference" },
   what: { zh: "在一句话后面写上引用，并在笔记末尾的参考文献里写好条目，撤销一次即可一起撤回。已有的条目不会重复。", en: "Puts a citation behind the words that are named and its entry into the bibliography at the end of the note, as one step of undo. An entry that is there isn't written again." },
   input: shape({
@@ -316,7 +316,7 @@ export const addCitation = operation({
 });
 
 export const updateCitation = operation({
-  id: "cite.update-citation", feature: "cite.adopt", does: "reach", agent: "may",
+  id: "cite.update-citation", feature: "cite.adopt", does: "reach", stays: "here", agent: "may",
   name: { zh: "让脚注引用文献", en: "Let a footnote cite a reference" },
   what: { zh: "让笔记里的一个脚注引用指定的文献：全文用到它的地方都换成这条文献的写法，条目按样式写好，撤销一次即可撤回。脚注原来的文字保留在条目后面，除非要求去掉。", en: "Makes a footnote of a note cite the reference that is named: every place that uses it gets the label of the reference and the entry is written in the style, as one step of undo. The old words of the footnote stay behind the entry unless they are to be dropped." },
   input: shape({
@@ -333,7 +333,7 @@ export const updateCitation = operation({
 });
 
 export const updateBibliography = operation({
-  id: "cite.update-bibliography", feature: "cite.bibliography", does: "reach", agent: "may",
+  id: "cite.update-bibliography", feature: "cite.bibliography", does: "reach", stays: "here", agent: "may",
   name: { zh: "整理参考文献", en: "Tidy the bibliography" },
   what: { zh: "按样式重写笔记末尾的参考文献：补上缺少的条目，按首次引用排序。条目后面自己写的话会保留；自己改过的条目不动，并列出来。", en: "Writes the bibliography at the end of a note again in its style: missing entries are added and all stand in the order of first use. Words that somebody added behind an entry stay. An entry that somebody reworded isn't touched, and is named." },
   input: shape({
@@ -354,7 +354,7 @@ export const updateBibliography = operation({
 });
 
 export const listCitations = operation({
-  id: "cite.list-citations", feature: "cite.in-files", does: "reach", agent: "may",
+  id: "cite.list-citations", feature: "cite.in-files", does: "reach", stays: "here", agent: "may",
   says: (_, language) => language === "zh" ? "列出笔记引用的文献" : "List the sources cited in this note",
   name: { zh: "列出笔记的文献引用", en: "List the citations of a note" },
   what: { zh: "按首次出现的顺序列出一篇笔记引用的文献、编号、排好的条目和核实情况。", en: "Lists what a note cites in the order of first use, with numbers, entries in a style and how far each is confirmed." },
@@ -376,7 +376,7 @@ export const listCitations = operation({
 });
 
 export const exportReferences = operation({
-  id: "cite.export-references", feature: "cite.files", does: "reach", agent: "asks", uses: [files],
+  id: "cite.export-references", feature: "cite.files", does: "reach", agent: "asks", uses: [files], stays: "file",
   name: { zh: "导出文献文件", en: "Write a reference file" },
   what: { zh: "把文献写成仓库里的 .bib 或 CSL JSON 文件，供 Zotero、LaTeX 和 Pandoc 使用。", en: "Writes references into the vault as a .bib or CSL JSON file, for Zotero, LaTeX and Pandoc." },
   input: shape({

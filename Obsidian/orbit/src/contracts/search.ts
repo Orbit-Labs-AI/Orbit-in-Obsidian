@@ -209,7 +209,7 @@ export const openPlace = operation({
 });
 
 export const copyFound = operation({
-  id: "search.copy", feature: "search.copy", does: "reach", agent: "may", uses: [files, workers, clipboard],
+  id: "search.copy", feature: "search.copy", does: "reach", stays: "here", agent: "may", uses: [files, workers, clipboard],
   name: { zh: "复制搜索结果", en: "Copy what was found" },
   what: { zh: "在本人窗口中，把找到的笔记和条目复制为链接。Agent 只能拿到有权查看的链接，不会修改剪贴板。", en: "Copies links in the person's window. Agents receive only links they may see, without changing the clipboard." },
   input: shape({ ...asked, after: find.input.fields.after }),
@@ -308,7 +308,7 @@ export const searchStatus = operation({
 });
 
 export const rebuildIndex = operation({
-  id: "search.rebuild", feature: "search.status", does: "reach", agent: "may", uses: [files, workers],
+  id: "search.rebuild", feature: "search.status", does: "reach", stays: "here", agent: "may", uses: [files, workers],
   name: { zh: "重建索引", en: "Build the index again" },
   what: { zh: "丢掉这台设备上的索引，重新读入。笔记和条目不受影响，期间仍可搜索。", en: "Throws away the index on this device and reads everything again. Notes and items stay as they are, and searching goes on meanwhile." },
   input: shape({}),

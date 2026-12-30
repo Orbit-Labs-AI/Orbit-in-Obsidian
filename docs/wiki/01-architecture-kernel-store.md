@@ -289,8 +289,8 @@ When a note is no longer needed, its tasks, decisions and attachments should not
 <!-- markdownlint-disable MD033 -->
 <!-- picture: vault-care -->
 <p align="center">
-  <img src="../assets/readme/plate-vault-care-en.png" alt="Trash lists deleted tasks with dates and status. Switch Orbit plugins shows the older plugins still installed but disabled. Maintenance reports storage health, and the log identifies each change by author and time." width="100%"><br>
-  <em>Check the trash for deleted tasks and the log for who made a change.</em>
+  <img src="../assets/readme/plate-vault-care-en.png" alt="Trash lists deleted tasks with dates and status. Switch Orbit plugins shows the older plugins still installed but disabled. Maintenance reports storage health. The preview for archiving the autumn report names its new place and lists the 5 tasks that go with it, each with a checkbox." width="100%"><br>
+  <em>The preview shows where a note goes and what goes with it before anything is moved.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

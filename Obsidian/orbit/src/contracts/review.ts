@@ -604,7 +604,7 @@ export const listSteps = operation({
 });
 
 export const handIn = operation({
-  id: "review.hand-in", feature: "review.agent-notice", does: "reach", agent: "may", uses: [files],
+  id: "review.hand-in", feature: "review.agent-notice", does: "reach", stays: "here", agent: "may", uses: [files],
   name: { zh: "交付并请人核对", en: "Hand in finished work" },
   what: { zh: "Agent 完成工作后调用一次：用一句话总结，列出要看的笔记、任务和决策。笔记会逐篇提交审阅，没能提交的会说明原因；任务和决策只列出，不改变状态。", en: "Called once by an agent that has finished: one sentence of summary with the notes, tasks and decisions to look at. Each note is submitted for review, and one that couldn’t be says why. Tasks and decisions are only named." },
   input: shape({

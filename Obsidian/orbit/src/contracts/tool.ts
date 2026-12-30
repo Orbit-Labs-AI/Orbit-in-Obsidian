@@ -66,6 +66,8 @@ export const asksBecause = {
   limits: { zh: "会改变 Agent 可以做什么或花多少钱", en: "It changes what the agent can do or spend" },
   link: { zh: "这项修改来自外部链接", en: "An external link requests this change" },
   irreversible: { zh: "这项修改不能完整撤销", en: "This change cannot be undone in full" },
+  file: { zh: "会在这个仓库里写入一个文件，Orbit 不能撤销", en: "It writes a file into this vault, which Orbit can’t take back" },
+  here: { zh: "在这个仓库或这台设备上进行，Orbit 不一定能撤销", en: "It happens in this vault or on this device, and Orbit may not be able to take it back" },
 } as const satisfies Record<string, Name>;
 export type Reason = keyof typeof asksBecause;
 
@@ -218,11 +220,13 @@ export const staysBecause = {
   changed: { zh: "之后又有修改，保持现在的样子", en: "It was changed again since, so it stays as it is" },
   "not-allowed": { zh: "你现在不能修改它", en: "You may not change it now" },
   leaves: { zh: "已发到 Orbit 之外，不能撤回", en: "It left Orbit and can’t be taken back" },
+  file: { zh: "文件已写入这个仓库，不需要时请自己删除", en: "The file is in this vault; delete it yourself if you don’t need it" },
+  here: { zh: "它是直接在这个仓库或这台设备上进行的，不能在这里撤销", en: "It happened directly in this vault or on this device, so it can’t be taken back here" },
   unclear: { zh: "不确定当时是否已完成，请先查看", en: "Nobody can say whether it was done; look first" },
   failed: { zh: "这次没有成功，可以再试", en: "It didn’t work this time; you can try again" },
 } as const satisfies Record<string, Name>;
 export const undoSteps = operation({
-  id: "tool.undo-steps", feature: "tool.changes", does: "reach", agent: "asks",
+  id: "tool.undo-steps", feature: "tool.changes", does: "reach", stays: "here", agent: "asks",
   name: { zh: "撤销一个回答的全部修改", en: "Take back all changes of an answer" },
   what: { zh: "从最后一项开始，逐项撤销仍保持原样的修改，并说明哪些没有撤销、为什么；again 为 true 时重新做一遍刚撤销的修改。", en: "Takes back, the latest first, each change that still stands as the agent left it, and says what stayed and why. With `again` it brings back what was taken back." },
   input: either(

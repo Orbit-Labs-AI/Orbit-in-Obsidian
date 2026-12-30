@@ -165,7 +165,7 @@ export const cardMoved = event({
 
 const chosen = list(item, graphLimits.canvas, { zh: "看板上的哪些条目，最多 200 项", en: "Which of what the board shows, 200 at most" });
 export const createCanvas = operation({
-  id: "graph.create-canvas", feature: "graph.canvas-export", does: "reach", agent: "may", uses: [files],
+  id: "graph.create-canvas", feature: "graph.canvas-export", does: "reach", agent: "may", uses: [files], stays: "file",
   name: { zh: "导出为白板", en: "Export to a canvas" },
   what: { zh: "把选中的任务和其他条目连同笔记和前置关系写成一个新的 Obsidian 白板。从不覆盖已有文件，之后的修改也不会回到任务里。", en: "Writes the chosen tasks and other items with their notes and prerequisites into a new Obsidian canvas. It never overwrites a file, and what is changed there doesn't come back into the tasks." },
   input: shape({ items: chosen, name: text(graphLimits.name, { zh: "白板的名称", en: "Name of the canvas" }), folder: maybe(text(400, { zh: "放在哪个文件夹；不写就用新笔记的位置", en: "In which folder; without it where new notes go" })) }),

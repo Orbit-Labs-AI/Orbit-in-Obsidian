@@ -22,7 +22,7 @@ import {
 import { drawAskSteps, operationsMap } from "../../../src/modules/tool/view/shared.ts";
 import { dateText, stampText } from "../../../src/shared/day.ts";
 import { mount, screens, state, type Screens } from "../../../src/ui/index.ts";
-import { add, deskModule, notes, rename, stamp, start, words as kw } from "../../kernel/review/desk.ts";
+import { add, deskModule, notes, rename, send, stamp, start, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -63,6 +63,17 @@ const makePlan = (overrides: Partial<Plan> = {}): Plan => ({
     private: false,
   } as unknown as Plan["$"],
   ...overrides,
+});
+
+/** Writes a file into this vault and nothing else, as an export of references does. */
+const saveList = operation({
+  id: "detail.save-list", feature: "detail.open", does: "reach", agent: "may", stays: "file", name: kw("save the list"), what: kw("save the list"),
+  input: shape({}), says: () => "save the list",
+});
+/** Changes a note where it stands, as a citation in a sentence does. */
+const markNote = operation({
+  id: "detail.mark-note", feature: "detail.open", does: "reach", agent: "may", stays: "here", name: kw("mark the note"), what: kw("mark the note"),
+  input: shape({}), says: () => "mark the note",
 });
 
 const fieldsOfStep = (step: Step, operations: Operations, nameOf?: (key: Key) => string) => readChange(step, operations, { nameOf }).fields;
@@ -284,7 +295,7 @@ async function openDesk() {
   const testDetail = contract({
     id: "detail",
     name: kw("test detail"),
-    operations: { openItem, openNote },
+    operations: { openItem, openNote, saveList, markNote },
   });
   const mod = <C extends Parameters<typeof implement>[0]>(of: C, code: Parameters<typeof implement<C>>[1]): Module => ({
     of,
@@ -305,6 +316,8 @@ async function openDesk() {
       operations: {
         openItem: async input => { openedItems.push(input); return { shown: "dialog" as const }; },
         openNote: async input => { openedNotes.push(input); return { shown: "place" as const }; },
+        saveList: { run: async () => {} },
+        markNote: { run: async () => {} },
       },
     })),
   ];
@@ -416,13 +429,67 @@ function drawn(steps: readonly Step[], options: { readonly all?: boolean } = {})
 }
 
 test("a change that deletes, leaves Orbit or moves a limit says so itself, unless every change waits for that same reason", { tags: ["agent.approval"] }, () => {
-  for (const danger of ["deletes", "leaves", "limits"] as const) {
+  for (const danger of ["deletes", "leaves", "file", "here", "limits"] as const) {
     const says = reasonsLine([danger])![1], tells = (...because: Step["because"][]) => drawn(because.map(one => makeStep({ because: one }))).words.map(line => line.includes(says));
     assert.deepEqual(tells([danger], []), [true, false], danger);
     assert.deepEqual([tells([danger], [danger]), tells(["kind", danger], [danger, "kind"])], [[false, false], [false, false]], "what all share stands above them, in whatever order it was found");
     assert.deepEqual([[["kind", danger], ["kind"]], [["kind", danger], [danger, "kind"]], [[danger], []]].map(all => reasonsAbove(all.map(because => makeStep({ because: because as Step["because"] })))), [["kind"], [danger, "kind"], []], "above them stands nothing that only one of them has, so nothing is said twice");
     assert.equal(drawn([makeStep({ because: [danger, "kind"] }), makeStep({ because: ["kind"] })]).words[1]!.includes(reasonsLine(["kind"])![1]), false, "the usual reason stands above once");
   }
+});
+
+test("each change says where it happens, before and after; only what goes outside leaves Orbit", { tags: ["agent.approval", "tool.changes", "alphaino.undo-run"] }, async () => {
+  const desk = await openDesk();
+  try {
+    const noteId = await desk.makeNote(), signal = new AbortController().signal;
+    const all = desk.entry.run({ run: desk.actor(), key: "k-where", on: "request:where", steps: [{ operation: saveList.id, input: {} }, { operation: markNote.id, input: {} }, { operation: send.id, input: { id: noteId } }] }, signal);
+    await desk.pass();
+    assert.deepEqual(desk.rows()[0]!.steps.map(step => step.because), [["file"], ["here"], ["leaves"]], "all are asked for, each for its own reason");
+    const below = desk.mountBelow("request:where"), order = (says: Readonly<Record<string, { readonly en: string }>>) => ["file", "here", "leaves"].map(why => below.el.textContent!.indexOf(says[why]!.en));
+    await desk.pass();
+    desk.dom.clock.pass(GUARD_MS);
+    desk.dom.flushFrames();
+    const asked = order(asksBecause);
+    assert.ok(asked[0]! > 0 && asked[0]! < asked[1]! && asked[1]! < asked[2]!, below.el.textContent!);
+    assert.equal(findButton(below.el, "Allow")!.dataset["tone"], "danger");
+    findButton(below.el, "Allow")!.click();
+    await desk.pass();
+    assert.equal((await desk.world.finish(all)).state, "done");
+    await settle(desk.dom.flushFrames);
+    [...below.el.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-expanded") === "false")!.click();
+    await settle(desk.dom.flushFrames);
+    findButton(below.el, "Take back all 3")!.click();
+    await desk.pass();
+    await settle(desk.dom.flushFrames);
+    const stayed = order(staysBecause);
+    assert.ok(stayed[0]! > 0 && stayed[0]! < stayed[1]! && stayed[1]! < stayed[2]!, below.el.textContent!);
+    assert.equal(below.el.textContent!.includes(staysBecause.changed.en), false, "nobody has changed them since");
+    below.close();
+
+    const alone = desk.entry.run({ run: desk.actor(), key: "k-file", on: null, steps: [{ operation: saveList.id, input: {} }] }, signal);
+    await desk.pass();
+    const view = desk.mountDialog(desk.rows().find(row => row.state === "waits")!.plan);
+    await desk.pass();
+    desk.dom.flushFrames();
+    assert.equal(findButton(view.el, "Allow")!.dataset["tone"], "main", "a file in one's own vault is no danger");
+    findButton(view.el, "Don’t allow")!.click();
+    await desk.pass();
+    assert.equal((await desk.world.finish(alone)).state, "declined");
+    view.close();
+  } finally {
+    desk.dispose();
+  }
+});
+
+test("whatever an agent may call says that it stays here, or it can reach outside", { tags: ["agent.approval"] }, () => {
+  const outside = new Set(["net", "web", "processes", "transport", "secrets", "host.git-backup", "system.builds"]), silent: string[] = [];
+  for (const one of allDeclaredOperations().values()) {
+    if (one.does !== "reach" || one.agent === "never") continue;
+    const services = (one.uses ?? []).map(({ id }) => id).filter(id => outside.has(id));
+    if (one.stays) assert.deepEqual(services, [], one.id + " says that it stays here");
+    else if (!services.length) silent.push(one.id);
+  }
+  assert.deepEqual(silent.sort(), ["alphaino.send-question", "board.refresh", "card.get", "guard.copy-invite", "mention.resend", "sync.release", "sync.settle", "tool.run-steps"], "of these a person reads that they leave Orbit: they ask a model, sync, fetch, invite, write to others or run other operations");
 });
 
 test("one change has no box and no second sentence; of many the first eight stand there, with whatever nobody can take back", { tags: ["agent.approval", "tool.changes"] }, () => {

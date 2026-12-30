@@ -311,7 +311,11 @@ export class Stage {
     await this.size(width + 2 * DIALOG_EDGE, 1000);
     await (typeof shown === "string" ? this.call("detail.open", { item: shown }) : shown());
     await this.hand.until("the dialog", (dialog: string) => document.querySelector(dialog), DIALOG);
-    await this.hand.run((dialog: string, height: number) => { document.querySelector<HTMLElement>(dialog)!.style.minHeight = height + "px"; }, DIALOG, atLeast);
+    await this.still();
+    await this.hand.run((dialog: string, atLeast: number) => {
+      const shown = document.querySelector<HTMLElement>(dialog)!;
+      shown.style.minHeight = Math.ceil(Math.max(atLeast, shown.getBoundingClientRect().height)) + "px";
+    }, DIALOG, atLeast);
     await this.still();
     const at = await this.rect(DIALOG);
     if (at.width !== width) throw new Error(`the dialog is ${at.width} px wide, not ${width}`);

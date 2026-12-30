@@ -77,7 +77,7 @@ export const folderMoves = collection({
 
 const byOrbit = { feature: "identity.member-folders", agent: "may", when: team } as const;
 export const keepFolders = operation({
-  ...byOrbit, id: "identity.keep-folders", does: "reach", uses: [files],
+  ...byOrbit, id: "identity.keep-folders", does: "reach", stays: "here", uses: [files],
   name: { zh: "整理我的文件夹", en: "Keep my folders in place" },
   what: { zh: "由 Orbit 自己调用：记下我的文件夹，改名后把它们移到新名字下。只移动本人的文件夹。", en: "Called by Orbit itself: notes where my folders are and moves them when my name has changed. It moves nobody else’s." },
   input: shape({}),

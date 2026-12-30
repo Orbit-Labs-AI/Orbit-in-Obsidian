@@ -14,7 +14,7 @@ To set a default style, run **Find in settings** and open **Agents**, then **Ans
 
 ## Give it files and passages
 
-Use **Ask AlphainO about this** from the editor or file menu to ask about a selection or a whole note. The passage stays highlighted in open panes while the chat is in front, even after an edit. The highlight doesn’t change the note. On a phone, look above the question field for the passage.
+Use **Ask AlphainO about this** from the editor or file menu to ask about a selection or a whole note. The passage stays highlighted in open panes while the chat is in front, even after an edit. The highlight doesn’t change the note. On a phone, the selected passage appears below the question field.
 
 Use `@` to add a note or **Attach** to bring in up to 20 files. On a phone, choose photos or files in the system picker. If a file won’t go with the question, the reason appears beside its name. For example, Orbit leaves out pictures the model can’t see and scans it can’t read as text.
 

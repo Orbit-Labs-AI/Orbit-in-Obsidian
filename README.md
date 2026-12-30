@@ -119,7 +119,7 @@ Computer, tablet and phone run the same plugin. The first time you open the boar
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->
 <p align="center">
-  <img src="docs/assets/readme/plate-everywhere-en.png" alt="Three windows. Top left: the settings search with “Link cards don’t appear”; it says that this device stays offline for link cards and offers the button “Go online”. Bottom left: the page Today with the guide card “New task”, step 1 of 2, which points at the button of the same name. Right: the same tasks on a phone." width="100%"><br>
+  <img src="docs/assets/readme/plate-everywhere-en.png" alt="Three windows. Top left: the settings search with “Link cards don’t appear”; it says that this device stays offline for link cards and offers the button “Go online”. Bottom left: the page Today with the guide card “Switch the layout”, step 1 of 4, which points at the views below the title. Right: the same tasks on a phone." width="100%"><br>
   <em>Settings are found with everyday words, a small card explains a place the first time you open it, and the phone runs the same Orbit.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

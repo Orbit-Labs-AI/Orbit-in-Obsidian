@@ -83,7 +83,7 @@ test("a remembered yes applies only at its place or conversation; unconditional 
   assert.deepEqual(reasonsFor(orbit.me, { ...same, place: "project:b", conversation: "chat:two" }, ["private", "rights"]), ["private", "rights"]);
   assert.deepEqual(reasonsFor(orbit.me, { ...same, operation: "task.put" }, ["rights"]), ["rights"]);
   assert.deepEqual(reasonsFor(orbit.me, { ...same, origin: "link" }, []), ["link"]);
-  const must = ["kind", "leaves", "deletes", "irreversible"] as const;
+  const must = ["kind", "leaves", "deletes", "irreversible", "file", "here"] as const;
   assert.deepEqual(reasonsFor(orbit.me, same, must), must);
   await assert.rejects(alter({ kind: "private", conversation: " " }), { code: "invalid" });
   await assert.rejects(alter({ kind: "limits", place: "", operation }), { code: "invalid" });

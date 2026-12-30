@@ -20,6 +20,9 @@ const refusalReason: Readonly<Record<string, StayReason>> = {
   uncertain: "unclear",
 };
 
+/** Where a step went beyond the records, as the person was told before it. */
+const beyondRecords = ({ because }: Step): StayReason | undefined => (["leaves", "file", "here"] as const).find(why => because.includes(why));
+
 function mapRefusal(error: unknown): StayReason {
   if (error instanceof Refusal) return refusalReason[error.code] ?? "failed";
   return "failed";
@@ -144,7 +147,8 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
 
       for (const originalPlan of orderedPlans) {
         const steps = originalPlan.steps.slice();
-        const links = await undoLinks(context, await originalActs(context, steps), speaker.signal);
+        const originals = await originalActs(context, steps), links = await undoLinks(context, originals, speaker.signal);
+        const recorded = new Set(originals.flatMap(({ act, do: changes }) => changes.length ? [act] : []));
         const indices = steps.map((_, index) => index);
         if (!again) indices.reverse();
         let mutated = false;
@@ -167,7 +171,7 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
             const file = readNoteFile(step.input);
             const noteOut = readNoteOut(step.out);
             if (!file || !noteOut || !noteOut.back.length) {
-              if (!again) stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "leaves" });
+              if (!again) stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "here" });
               continue;
             }
             const nextRound = (noteOut.round ?? 0) + 1;
@@ -193,9 +197,10 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
             continue;
           }
 
-          if (!step.act) {
+          const beyond = beyondRecords(step);
+          if (!step.act || beyond && !recorded.has(step.act)) {
             if (!again && step.state === "done") {
-              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "leaves" });
+              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: beyond ?? "here" });
             }
             continue;
           }
