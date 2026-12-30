@@ -738,6 +738,110 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog .orbit-disclosure-body textarea.standin-field")?.value === "Keep this comment draft");
   }, { query: "&comments" }));
 
+  test("a changed checklist keeps repeated draft titles and duplicate steps until a fresh split", { tags: ["task.split"] }, t => use(t, async ({ screen, make, open, press, until }) => {
+    const description = "- [ ] Keep\n- [ ] Send\n- [ ] Keep\n- [ ] Archive\n";
+    const [parent] = await make({ title: "Print run", description });
+    await open(parent!);
+    await press("Subtasks");
+    const choose = async (type: boolean) => {
+      await press("Split into subtasks");
+      await until(() => document.activeElement?.matches("textarea") === true);
+      if (type) await screen.type("校对\n校对");
+      const left = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].filter(el => el.getClientRects().length).map(el => el.innerText.trim()));
+      deepStrictEqual(left, ["Send", "Archive"]);
+      await screen.click(await screen.run(() => {
+        const r = document.querySelector(".orbit-checkbox label")!.getBoundingClientRect();
+        return { x: r.left + 8, y: r.top + r.height / 2 };
+      }));
+    };
+    await choose(true);
+    const changed = description + "Edited on the train.\n";
+    await screen.run((key: TaskKey, description: string) => detail.change(key, { description }), parent!, changed);
+    await press("Create 3 subtasks");
+    await until(() => document.body.innerText.includes("changed elsewhere"));
+    strictEqual(await screen.run(() => detail.all().length), 1);
+    const read = () => screen.run(async (key: TaskKey) => (await detail.me.text(detail.tasks, key, "description")).text, parent!);
+    strictEqual(await read(), changed);
+    await screen.key("Escape");
+    await choose(false);
+    await press("Create 3 subtasks");
+    await until(() => detail.all().length === 4);
+    strictEqual(await read(), changed.replace("- [ ] Send\n", ""));
+    deepStrictEqual(await screen.run((key: TaskKey) => detail.all().map(k => detail.get(k)!).filter(r => r.parent === key).map(r => r.title).sort(), parent!), ["Send", "校对", "校对"]);
+  }));
+
+  test("the split preview distinguishes a completed and an open step named alike", { tags: ["task.split"] }, t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title: "Two runs", description: "- [x] Deliver\n- [ ] Deliver" });
+    await open(key!);
+    await press("Subtasks");
+    await press("Split into subtasks");
+    await until(() => document.activeElement?.matches("textarea") === true);
+    const labels = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].filter(el => el.getClientRects().length).map(el => el.innerText.trim()));
+    ok(labels.some(text => text.includes("Deliver")));
+    strictEqual(new Set(labels).size, labels.length, JSON.stringify(labels));
+    deepStrictEqual(labels, ["Deliver"]);
+    await screen.click(await screen.at(".orbit-checkbox label"));
+    await press("Create 1 subtask");
+    await until(() => document.querySelector('.orbit-dialog [data-fold="subtasks"]')?.textContent?.includes("0/1") === true);
+    strictEqual(await screen.run(async (key: TaskKey) => (await detail.me.text(detail.tasks, key, "description")).text, key!), "- [x] Deliver");
+    deepStrictEqual(await screen.run((parent: TaskKey) => detail.all().map(id => detail.get(id)!).filter(row => row.parent === parent).map(row => [row.title, row.status]), key!), [["Deliver", "todo"]]);
+  }));
+
+  test("Subtasks previews typed titles and only the chosen checklist steps, then splits once", { tags: ["task.split", "detail.subtasks"] }, t => use(t, async ({ screen, make, open, press, until }) => {
+    const guide = "Before\n- [ ] Keep in the note\n- [ ] 核对图例\n- [ ] Print maps\n\n```\n- [ ] Example\n```";
+    const [parent] = await make({ title: "Field guide", description: guide });
+    await open(parent!);
+    await press("Subtasks");
+    ok(await screen.run(() => [...document.querySelectorAll(".orbit-dialog button")].some(one => one.getAttribute("aria-label") === "Split into subtasks" || one.textContent?.trim() === "Split into subtasks")), "Split into subtasks belongs next to Add a subtask");
+    await press("Split into subtasks");
+    await until(() => document.activeElement?.matches("textarea") === true);
+    const steps = () => [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].filter(row => row.getClientRects().length).map(row => row.innerText.trim());
+    deepStrictEqual(await screen.run(steps), ["Keep in the note", "核对图例", "Print maps"]);
+    await screen.type("Book a van\n\nCall the printer");
+    await screen.key("Escape");
+    strictEqual(await screen.run(() => detail.all().length), 1);
+    await press("Split into subtasks");
+    await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-writing-field textarea")?.value === "Book a van\n\nCall the printer");
+    for (const index of [1, 2]) await screen.click(await screen.run((i: number) => {
+      const box = document.querySelectorAll(".orbit-checkbox label")[i]!.getBoundingClientRect();
+      return { x: box.left + 10, y: box.top + box.height / 2 };
+    }, index));
+    await until(() => document.body.innerText.includes("Create 4 subtasks"));
+    strictEqual(await screen.run(() => detail.all().length), 1);
+    await press("Create 4 subtasks");
+    await until(() => document.querySelector('.orbit-dialog [data-fold="subtasks"]')?.textContent?.includes("0/4") === true);
+    const result = await screen.run(async (parent: TaskKey) => {
+      const children = detail.all().map(key => detail.me.get(detail.tasks, key)!).filter(row => row.parent === parent);
+      return {
+        titles: children.map(row => row.title).sort(),
+        acts: new Set(children.map(row => row.$.made.act)).size,
+        description: (await detail.me.text(detail.tasks, parent, "description")).text,
+      };
+    }, parent!);
+    deepStrictEqual(result.titles, ["Book a van", "Call the printer", "Print maps", "核对图例"]);
+    strictEqual(result.acts, 1);
+    strictEqual(result.description, guide.replace("- [ ] 核对图例\n- [ ] Print maps\n", ""));
+  }));
+
+  test("Subtasks keeps titles for review when the parent changes and retries the whole list once", { tags: ["task.split", "detail.subtasks"] }, t => use(t, async ({ screen, make, open, press, until }) => {
+    const [parent] = await make({ title: "Prepare maps", description: "- [ ] Archive" });
+    await open(parent!);
+    await press("Subtasks");
+    await press("Split into subtasks");
+    await until(() => document.activeElement?.matches("textarea") === true);
+    await screen.type("Bind\nDeliver");
+    await screen.run(async (key: TaskKey) => { await detail.change(key, { title: "Updated maps" }); }, parent!);
+    await press("Create 2 subtasks");
+    await until(() => document.body.innerText.includes("changed elsewhere"));
+    strictEqual(await screen.run(() => detail.all().length), 1);
+    await screen.key("Escape");
+    await press("Split into subtasks");
+    await press("Create 2 subtasks");
+    await until(() => document.querySelector('.orbit-dialog [data-fold="subtasks"]')?.textContent?.includes("0/2") === true);
+    deepStrictEqual(await screen.run((parent: TaskKey) => detail.all().map(key => detail.get(key)!).filter(row => row.parent === parent).map(row => row.title).sort(), parent!), ["Bind", "Deliver"]);
+    strictEqual(await screen.run(async (parent: TaskKey) => (await detail.me.text(detail.tasks, parent, "description")).text, parent!), "- [ ] Archive");
+  }));
+
   test("dialog redraw 2.2: forty subtasks typed one after another all appear and count as 0/40", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Forty children", estimate: 2 });
     await open(key!);
