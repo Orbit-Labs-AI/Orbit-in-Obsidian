@@ -69,11 +69,14 @@ The person opening the pull request is responsible for every line. Before reques
 
 Agents may not approve their own pull requests, publish releases, apply remote branch rulesets, or weaken checks to make a build pass.
 
+## Before submitting
+
+Inspect the diff for secrets, real paths, private notes, and temporary files. Use the [pull request template](.github/pull_request_template.md), with English first and complete Simplified Chinese below. Link the issue with `Refs #123` so a partial fix does not close it. Describe risks, compatibility, and agent assistance. List the exact commands, results, skipped checks, and unverified platforms.
+
 ## Review and merge
 
-1. Inspect the diff for secrets, real paths, private notes, and temporary files. Use the [pull request template](.github/pull_request_template.md), with English first and complete Simplified Chinese below. Link the issue with `Refs #123` so a partial fix does not close it. Describe risks, compatibility, and agent assistance. List the exact commands, results, skipped checks, and unverified platforms.
-2. Check [what triggers CI](docs/contributing-checks.md#continuous-integration). Opening a pull request alone does not start `Verify`. Maintainers request Windows and macOS checks when needed. Confirm required runs passed; a skipped run is not a pass. See [hosted CI status](GOVERNANCE.md#pre-public-release-gates).
-3. We aim to respond within 7 days. Dependency changes and [protected changes](GOVERNANCE.md#protected-and-high-risk-changes) may take longer. Do not force-push after review begins.
-4. After checks and review, a [maintainer](MAINTAINERS.md) merges with a merge commit. Delete the topic branch afterward.
+1. Check [what triggers CI](docs/contributing-checks.md#continuous-integration). Opening a pull request alone does not start `Verify`. Maintainers request Windows and macOS checks when needed. Confirm required runs passed; a skipped run is not a pass. See [hosted CI status](GOVERNANCE.md#pre-public-release-gates).
+2. We aim to respond within 7 days. Dependency changes and [protected changes](GOVERNANCE.md#protected-and-high-risk-changes) may take longer. Do not force-push after review begins.
+3. After checks and review, a [maintainer](MAINTAINERS.md) merges with a merge commit. Delete the topic branch afterward.
 
 Follow the [code of conduct](.github/CODE_OF_CONDUCT.md). For help and platform status, see [Support](SUPPORT.md). Contribute only material you may distribute under the [MIT license](LICENSE).
