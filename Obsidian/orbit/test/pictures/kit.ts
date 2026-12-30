@@ -493,6 +493,21 @@ export class Stage {
   }
 }
 
+export async function stationRepository(stage: Stage, folder: string) {
+  const { vault } = stage.session;
+  const server = join(folder, "server.git");
+  const env = { PATH: process.env["PATH"], HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+  const git = (cwd: string, args: readonly string[], day?: string) => promisify(execFile)("git", args, { cwd, timeout: 20_000, env: { ...env, ...day && { GIT_AUTHOR_DATE: day, GIT_COMMITTER_DATE: day } } });
+  const person = async (cwd: string) => {
+    for (const [key, value] of [["user.name", stage.say("林青", "Qing Lin")], ["user.email", "qing@station.invalid"], ["commit.gpgSign", "false"]] as const) await git(cwd, ["config", key, value]);
+  };
+  await git(folder, ["init", "-q", "--bare", "-b", "main", server]);
+  await git(vault, ["init", "-q", "-b", "main"]);
+  await person(vault);
+  await git(vault, ["remote", "add", "origin", server]);
+  return { git, server, person };
+}
+
 export async function pageRows(stage: Stage, selector: string) {
   await quietNotices(stage);
   return stage.hand.run((selector: string) => {
