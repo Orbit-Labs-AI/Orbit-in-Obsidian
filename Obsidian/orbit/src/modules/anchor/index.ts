@@ -7,6 +7,8 @@ import {
   type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
 import { implement, Refusal, type Context, type Eye, type Look, type Moment } from "../../kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { creditedBy } from "../../shared/record-credit.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import { choicesOf, projectWas } from "../../shared/passage/report.ts";
@@ -55,8 +57,11 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       }
     };
 
+    let identity: IdentityReads | undefined;
+    context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+    const nameOf = creditedBy(context, () => identity);
     const sharing = shareSteps(context, notes);
-    const keeper = keepPlaces(context, notes, sharing, getHistory, async keys => {
+    const keeper = keepPlaces(context, notes, sharing, getHistory, nameOf, async keys => {
       const judged: Judged[] = [];
       await resolveBatch(keys, context, judged);
       return judged;
@@ -215,7 +220,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return { anchor: item.anchor, file: null, was: null, choices: [], now: { is: fate === "here" ? "unknown" : fate } };
         }
         const { row, state, standing, target } = item;
-        const choices = choicesOf(row, eye.wrote(passages, row.key, "chosen"), rivalChoices(row)), was = projectWas(row);
+        const choices = choicesOf(row, eye.wrote(passages, row.key, "chosen"), rivalChoices(row), nameOf), was = projectWas(row, nameOf);
         const here = state?.is === "here" ? state.snapshot : null;
         const now: PassageNow = here && standing ? projectNow(
           here, standing, target, eye.get(seen, item.anchor), item.historyState, item.lastInfo,
