@@ -226,7 +226,7 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(locked, { checked: "true", disabled: "true", desc: "林澈已为团队锁定此项。" });
     await screen.run(() => { delete (window as unknown as { sw?: unknown }).sw; });
   } },
-  { name: "checkbox handles mixed state, Shift+Click range signal, blocked guard, and zero-shift validation error", async run({ screen }) {
+  { name: "checkbox handles mixed state, Shift+Click range signal, blocked guard, and a problem that collapses when ticked", async run({ screen }) {
     await screen.run(() => {
       const a = orbit.state(false), b = orbit.state(false), c = orbit.state(false), consent = orbit.state(false);
       const events: [boolean, boolean][] = [];
@@ -234,7 +234,7 @@ export const fields: readonly Proof[] = [
       orbit.stand("cb", () => [
         orbit.h(orbit.Checkbox, { label: ["全选任务", "Select all"], checked: a, mixed: !a.value, onChange: (next, shift) => { events.push([next, shift]); } }),
         orbit.h(orbit.Checkbox, { label: ["同步到公共仓库", "Sync public"], checked: b, blocked: ["目录含私有笔记。", "Contains private notes."] }),
-        orbit.h(orbit.Checkbox, { label: ["确认移除缓存", "Confirm remove"], checked: consent, reserve: true, problem: consent.value ? undefined : ["请先勾选确认。", "Tick to confirm."] }),
+        orbit.h(orbit.Checkbox, { label: ["确认移除缓存", "Confirm remove"], checked: consent, problem: consent.value ? undefined : ["请先勾选确认。", "Tick to confirm."] }),
         orbit.h(orbit.Chip, { label: ["下方参照行", "Anchor below"] }),
       ], "width:360px;padding:16px");
     });
@@ -260,11 +260,13 @@ export const fields: readonly Proof[] = [
     const after = await screen.run(() => ({
       top: Math.round(document.querySelector("#cb .orbit-chip")!.getBoundingClientRect().top),
       invalid: document.querySelectorAll<HTMLInputElement>("#cb input")[2]!.getAttribute("aria-invalid"),
+      problem: document.querySelector("#cb .orbit-checkbox-problem")?.textContent ?? "",
     }));
-    assert.deepEqual(after, { top: beforeTop, invalid: null });
+    assert.deepEqual([after.invalid, after.problem], [null, ""]);
+    assert.ok(after.top <= beforeTop - 10, "the problem line leaves with its problem");
     await screen.run(() => { delete (window as unknown as { cb?: unknown }).cb; });
   } },
-  { name: "plain field aligns label, value, help and error without shifting neighbors, guards IME Escape, auto-masks secrets on blur, and never writes invalid values", async run({ screen }) {
+  { name: "plain field aligns label, value, help and error, moves neighbors by the problem line, guards IME Escape, auto-masks secrets on blur, and never writes invalid values", async run({ screen }) {
     await screen.run(() => {
       const num = orbit.state("30"), secret = orbit.state("tok_12345"), slide = orbit.state("900"), locked = orbit.state("Attachments/orbit"), conflict = orbit.state("60");
       const solved = orbit.state(false);
@@ -307,9 +309,13 @@ export const fields: readonly Proof[] = [
     const afterBad = await screen.run((s: string) => ({
       top: Math.round(document.querySelector("#pf .orbit-chip")!.getBoundingClientRect().top),
       invalid: document.querySelector<HTMLInputElement>(s)!.getAttribute("aria-invalid"),
+      problem: document.querySelector("#pf .orbit-field-frame-problem")?.textContent ?? "",
       commits: (window as unknown as { pf: { commits: string[] } }).pf.commits.slice(),
     }), numInput);
-    assert.deepEqual(afterBad, { top: beforeTop, invalid: "true", commits: [] });
+    assert.equal(afterBad.invalid, "true");
+    assert.equal(afterBad.problem, "请输入有效数字。");
+    assert.deepEqual(afterBad.commits, []);
+    assert.ok(afterBad.top >= beforeTop + 10, "the problem line moves what follows down");
 
     await screen.run((s: string) => {
       const el = document.querySelector<HTMLInputElement>(s)!;
@@ -381,6 +387,164 @@ export const fields: readonly Proof[] = [
       return { boxOverflow: box.scrollWidth > box.clientWidth + 1, inputScrolls: input.scrollWidth > input.clientWidth };
     });
     assert.deepEqual(fits, { boxOverflow: false, inputScrolls: true });
+  } },
+  { name: "fields keep no empty line for a problem: the explanation stands under the field and gives way to the problem, which appears on leave or act rather than at every letter", async run({ screen }) {
+    await screen.run(() => {
+      const quietProblem = orbit.state<readonly [string, string] | undefined>(undefined), number = orbit.state("30"), text = orbit.state("");
+      Object.assign(window, { quietFields: { quietProblem, number, text } });
+      orbit.stand("quiet-fields", () => orbit.createElement("div", { style: "display:grid;gap:14px" },
+        orbit.h(orbit.Field, { label: ["标题", "Title"], place: "dialog", note: ["字段下方的说明。", "Explanation under the field."], problem: quietProblem.value },
+          orbit.createElement("div", { class: "orbit", tabIndex: 0, role: "textbox" }, "值")),
+        orbit.h(orbit.Chip, { label: ["说明字段之后", "After explained field"] }),
+        orbit.h(orbit.PlainField, { label: ["间隔", "Interval"], kind: "number", value: number, min: 10, max: 120, onCommit() {} }),
+        orbit.h(orbit.Chip, { label: ["数字字段之后", "After number field"] }),
+        orbit.h(orbit.TextField, { label: ["名称", "Name"], value: text, problem: text.value.includes("/") ? ["不能包含斜杠。", "No slash allowed."] : undefined }),
+        orbit.h(orbit.Chip, { label: ["文字字段之后", "After text field"] }),
+        orbit.h(orbit.Button, { label: ["保存", "Save"], blocked: ["请先修正内容。", "Fix the content first."], onPress() {} }),
+      ), "width:520px;padding:16px");
+    });
+    await screen.rest(60);
+    const marks = () => screen.run(() => {
+      const box = document.querySelector("#quiet-fields")!;
+      const frame = box.querySelector(".orbit-field-frame[data-place=dialog]")!;
+      const control = frame.querySelector(".orbit-field-frame-control")!.getBoundingClientRect();
+      const note = frame.querySelector(".orbit-field-frame-note");
+      const numberFrame = box.querySelector(".orbit-plain-field")!;
+      const textField = box.querySelector(".orbit-text-field")!;
+      return {
+        noteBelow: Boolean(note && Math.round(note.getBoundingClientRect().top) >= Math.round(control.bottom) - 1),
+        problemBoxes: [
+          frame.querySelector(".orbit-field-frame-problem")!.getBoundingClientRect().height,
+          numberFrame.querySelector(".orbit-field-frame-problem")!.getBoundingClientRect().height,
+          textField.querySelector(".orbit-text-field-problem")!.getBoundingClientRect().height,
+        ].map(one => Math.round(one)),
+        chips: [...box.querySelectorAll<HTMLElement>(".orbit-chip")].map(one => Math.round(one.getBoundingClientRect().top)),
+      };
+    });
+    const rest = await marks();
+    assert.equal(rest.noteBelow, true, "the explanation stands under its field");
+    assert.ok(rest.problemBoxes.every(one => one < 2), "no empty line is kept for a problem: " + JSON.stringify(rest.problemBoxes));
+
+    await screen.run(() => { (window as unknown as { quietFields: { quietProblem: { value: unknown } } }).quietFields.quietProblem.value = ["这里有错。", "Something is wrong."]; });
+    await screen.rest(40);
+    const wrong = await screen.run(() => {
+      const box = document.querySelector("#quiet-fields")!, frame = box.querySelector(".orbit-field-frame[data-place=dialog]")!;
+      const control = frame.querySelector(".orbit-field-frame-control")!.getBoundingClientRect(), problem = frame.querySelector(".orbit-field-frame-problem")!.getBoundingClientRect();
+      const note = frame.querySelector(".orbit-field-frame-note");
+      return {
+        text: frame.querySelector(".orbit-field-frame-problem")!.textContent,
+        noteShown: Boolean(note && note.getBoundingClientRect().height > 0),
+        below: Math.round(problem.top) >= Math.round(control.bottom) - 1 && Math.round(problem.top) <= Math.round(control.bottom) + 8,
+        role: frame.querySelector(".orbit-field-frame-problem")!.getAttribute("role"),
+        chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[0]!.getBoundingClientRect().top),
+      };
+    });
+    assert.deepEqual([wrong.text, wrong.noteShown, wrong.below, wrong.role], ["这里有错。", false, true, "status"]);
+    assert.ok(Math.abs(wrong.chip - rest.chips[0]!) <= 1, "the problem takes the place of the explanation without moving what follows");
+
+    const numInput = "#quiet-fields .orbit-plain-field input";
+    await screen.click(await screen.at(numInput));
+    await screen.key("End");
+    await screen.key("Backspace");
+    await screen.key("Backspace");
+    await screen.type("5");
+    await screen.rest(40);
+    const typing = await screen.run((s: string) => {
+      const box = document.querySelector("#quiet-fields")!;
+      return {
+        problem: box.querySelector(".orbit-plain-field .orbit-field-frame-problem")!.textContent,
+        invalid: document.querySelector<HTMLInputElement>(s)!.getAttribute("aria-invalid"),
+        chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[1]!.getBoundingClientRect().top),
+      };
+    }, numInput);
+    assert.deepEqual([typing.problem, typing.invalid], ["", null], "no problem appears while typing");
+    assert.ok(Math.abs(typing.chip - rest.chips[1]!) <= 1, "typing keeps what follows where it stands");
+
+    await screen.key("Tab");
+    await screen.rest(60);
+    const left = await screen.run((s: string) => {
+      const box = document.querySelector("#quiet-fields")!, input = document.querySelector<HTMLInputElement>(s)!;
+      const problem = box.querySelector(".orbit-plain-field .orbit-field-frame-problem")!;
+      const message = document.getElementById(input.getAttribute("aria-errormessage") ?? "");
+      return {
+        problem: problem.textContent, invalid: input.getAttribute("aria-invalid"), role: problem.getAttribute("role"),
+        described: message === problem, chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[1]!.getBoundingClientRect().top),
+      };
+    }, numInput);
+    assert.deepEqual([left.problem, left.invalid, left.role, left.described], ["不能小于 10。", "true", "status", true], "leaving the field shows the problem and names it for a screen reader");
+    assert.ok(left.chip >= rest.chips[1]! + 10, "the problem line moves what follows down");
+
+    await screen.click(await screen.at(numInput));
+    await screen.key("End");
+    await screen.type("0");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => {
+      const box = document.querySelector("#quiet-fields")!;
+      return [box.querySelector(".orbit-plain-field .orbit-field-frame-problem")!.textContent, Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[1]!.getBoundingClientRect().top)];
+    }), ["", rest.chips[1]!], "a valid value clears the problem and brings what follows back");
+
+    await screen.key("Backspace");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(40);
+    const acted = await screen.run(() => {
+      const box = document.querySelector("#quiet-fields")!;
+      return { problem: box.querySelector(".orbit-plain-field .orbit-field-frame-problem")!.textContent, chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[1]!.getBoundingClientRect().top) };
+    });
+    assert.equal(acted.problem, "不能小于 10。", "pressing the act shows the problem without leaving the field");
+    assert.ok(acted.chip >= rest.chips[1]! + 10);
+    await screen.type("0");
+
+    const textInput = "#quiet-fields .orbit-text-field input";
+    await screen.click(await screen.at(textInput));
+    await screen.type("ab/");
+    await screen.rest(50);
+    const textTyping = await screen.run((s: string) => {
+      const box = document.querySelector("#quiet-fields")!;
+      return {
+        problem: box.querySelector(".orbit-text-field-problem")!.textContent,
+        invalid: document.querySelector<HTMLInputElement>(s)!.getAttribute("aria-invalid"),
+        chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[2]!.getBoundingClientRect().top),
+      };
+    }, textInput);
+    assert.deepEqual([textTyping.problem, textTyping.invalid], ["", null], "a problem computed while typing waits");
+    assert.equal(textTyping.chip, rest.chips[2]);
+
+    await screen.key("Tab");
+    await screen.rest(60);
+    const textLeft = await screen.run((s: string) => {
+      const box = document.querySelector("#quiet-fields")!, input = document.querySelector<HTMLInputElement>(s)!;
+      const problem = box.querySelector(".orbit-text-field-problem")!;
+      return {
+        problem: problem.textContent, invalid: input.getAttribute("aria-invalid"), described: (input.getAttribute("aria-describedby") ?? "").split(/\s+/).includes(problem.id),
+        chip: Math.round(box.querySelectorAll<HTMLElement>(".orbit-chip")[2]!.getBoundingClientRect().top),
+      };
+    }, textInput);
+    assert.deepEqual([textLeft.problem, textLeft.invalid, textLeft.described], ["不能包含斜杠。", "true", true]);
+    assert.ok(textLeft.chip >= rest.chips[2]! + 10);
+
+    await screen.click(await screen.at(textInput));
+    await screen.key("End");
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => {
+      const box = document.querySelector("#quiet-fields")!;
+      return [box.querySelector(".orbit-text-field-problem")!.textContent, document.querySelector<HTMLInputElement>("#quiet-fields .orbit-text-field input")!.getAttribute("aria-invalid")];
+    }), ["", null], "a fixed value clears the problem");
+    await screen.type("/");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelector("#quiet-fields .orbit-text-field-problem")!.textContent), "", "the problem waits again while typing");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelector("#quiet-fields .orbit-text-field-problem")!.textContent), "不能包含斜杠。", "Enter shows the problem");
+
+    const blocked = await screen.run(() => {
+      const button = document.querySelector<HTMLButtonElement>("#quiet-fields .orbit-button[aria-disabled=true]")!;
+      const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+      return [button.getAttribute("aria-disabled"), why?.textContent ?? "", why?.hidden];
+    });
+    assert.deepEqual(blocked, ["true", "请先修正内容。", true], "a blocked button still says why");
+    await screen.run(() => { delete (window as unknown as { quietFields?: unknown }).quietFields; });
   } },
   { name: "picker searches hundreds of entries by Chinese, pinyin and typo, shows away in team, hides colleagues alone, refuses loops, creates missing tags, and keeps Space out of inline completion", async run({ screen }) {
     await screen.run(() => {

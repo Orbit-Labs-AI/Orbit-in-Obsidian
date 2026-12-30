@@ -761,7 +761,6 @@
     color: var(--orbit-warn);
   }
 
-  .orbit-field-frame[data-place="slip"] .orbit-field-frame-problem,
   .orbit-root:has(> .orbit-page),
   .orbit-dependency-graph-map,
   .orbit-dialog[data-page] .orbit-diagram-fullview {
