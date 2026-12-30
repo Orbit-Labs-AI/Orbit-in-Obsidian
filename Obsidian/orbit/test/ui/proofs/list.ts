@@ -84,15 +84,19 @@ export const list: readonly Proof[] = [
               : orbit.sentence(["{what}", "{what}"], { what }, "side");
           },
           facts: [{ id: "time", name: ["时间", "Time"], width: 104, end: true, draw: () => "Just now" }],
+          actions: () => [{ id: "archive", icon: "archive", label: ["收起", "Put away"], onPress: () => {} }], onOpen: () => {},
         }), "width:" + (width - 48) + "px");
       }, width);
       await screen.rest(60);
       const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#events .orbit-list-line")].map(row => {
+        row.focus();
         const after = row.querySelector<HTMLElement>(".orbit-list-after")!, sentence = after.firstElementChild!;
         const range = document.createRange();
         range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
         const box = range.getBoundingClientRect(), frame = after.getBoundingClientRect();
-        return box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
+        const actions = row.querySelector(".orbit-list-actions")?.getBoundingClientRect();
+        const clear = !actions || actions.bottom <= box.top + 1 || actions.left >= box.right - 1;
+        return clear && box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
       }));
       assert.deepEqual(seen, [true, true, true], "at " + width);
     }

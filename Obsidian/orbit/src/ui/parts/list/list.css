@@ -126,7 +126,7 @@
   }
 
   /* Under a finger what one can do has a column of its own. A pointer calls it: it comes before the facts, over the quiet words, and only a long name is cut a little earlier for it, so that nothing moves and the facts end at the edge of the page. */
-  .orbit-list-name[data-acts] > .orbit-list-words {
+  .orbit-list-name[data-acts]:not(:has(.orbit-sentence-pattern)) > .orbit-list-words {
     max-inline-size: calc(100% - 8px - var(--orbit-acts) * var(--orbit-act));
   }
 
@@ -157,7 +157,11 @@
       background: var(--orbit-bed);
     }
 
-    .orbit-list-under ~ .orbit-list-actions {
+    .orbit-list-line:has(.orbit-list-after > .orbit-sentence-pattern) > .orbit-list-name {
+      padding-inline-end: calc(8px + var(--orbit-acts) * var(--orbit-act));
+    }
+
+    .orbit-list-under:not(:has(.orbit-list-after > .orbit-sentence-pattern)) ~ .orbit-list-actions {
       grid-area: 2 / 1 / 3 / 3;
     }
 
