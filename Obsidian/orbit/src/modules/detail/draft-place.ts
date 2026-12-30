@@ -1,10 +1,10 @@
-import { blanks, items, openItem, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
+import { blanks, openItem, type BlankKey, type ItemData, type Values } from "../../contracts/detail.ts";
 import { fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
 import type { DraftKey, DraftPlaceCode } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Item, type Key, type Name, type Stay } from "../../kernel/index.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { screens } from "../../ui/host.ts";
-import { homesOf } from "./page.ts";
+import type { ItemCatalog } from "./page.ts";
 import { nameOfField, sameDraft } from "./rules.ts";
 
 const STEP_NAMES: Readonly<Record<string, Name>> = {
@@ -28,10 +28,8 @@ function slotLabel(data: ItemData, slot: string, workspace: "solo" | "team", lab
   return labels?.[raw] ?? data.name;
 }
 
-export function detailDraftPlace(context: Context): DraftPlaceCode {
-  let kinds: readonly Item<ItemData, ItemCode>[] = [];
+export function detailDraftPlace(context: Context, catalog: ItemCatalog): DraftPlaceCode {
   let regItem: Item<unknown, FileRegister> | undefined;
-  let homes = homesOf([]);
   let liveStay: Stay | undefined;
 
   const stay = (): Stay | undefined => {
@@ -41,9 +39,7 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
   };
 
   context.defer(() => { liveStay = undefined; });
-  context.defer(context.items(items, all => { kinds = all; }));
   context.defer(context.items(fileRegister, all => { regItem = all[0]; }));
-  context.defer(context.modules(all => { homes = homesOf(all); }));
 
   const parse = (parts: DraftKey) => {
     if (parts.length < 5 || parts[0] !== "detail") return null;
@@ -56,7 +52,7 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
   const blankOf = (key: string) => {
     const row = context.get(blanks, key as BlankKey);
     if (!row || !sameDraft(row, context.me, context.workspace.name)) return null;
-    const kind = kinds.find(one => one.data.creates?.by.id === row.by);
+    const kind = catalog.creator(row.by);
     if (!kind?.data.creates) return null;
     const titleField = Object.entries(kind.data.fields).find(([, field]) => field.in === "title")?.[0];
     const title = titleField ? String((row.values as Values)[titleField] ?? "").trim() : "";
@@ -65,10 +61,10 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
 
   const itemOf = (item: string) => {
     const prefix = item.split(":", 1)[0] ?? "";
-    const kind = kinds.find(one => one.data.kind === prefix);
+    const kind = catalog.kind(prefix);
     if (!kind) return null;
     const look = stay() ?? context;
-    const home = homes.get(prefix);
+    const home = catalog.homes.get(prefix);
     if (home) {
       let row: unknown;
       try { row = look.get(home.of, item); } catch { return null; }
@@ -82,7 +78,7 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
           if (about.is !== "here" || !about.path || reg.privacy(about.path, look) !== "shared") return null;
           return { kind, home, title: noteTitle(about.path) || about.path };
         }
-        const filesHome = homes.get("file");
+        const filesHome = catalog.homes.get("file");
         let fileRow: { readonly path?: string; readonly gone?: boolean } | undefined;
         if (filesHome) {
           try { fileRow = look.get(filesHome.of, file) as typeof fileRow; } catch { return null; }
@@ -123,7 +119,7 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
         if (!blankOf(parsed.item)) return false;
       } else {
         const prefix = parsed.item.split(":", 1)[0] ?? "";
-        const kind = kinds.find(one => one.data.kind === prefix);
+        const kind = catalog.kind(prefix);
         if (!kind) return false;
         if (!kind.code) {
           try { await kind.load(); } catch { return false; }
