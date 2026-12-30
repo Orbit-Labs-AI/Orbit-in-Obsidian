@@ -7,13 +7,14 @@ import { createLeavingFlush, markShownRead, readCachedSnapshot } from "../../../
 import { createTask, finishSeen, finishTask, moveTask, setPermission, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, Refusal, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
 
 const HOUR = 3_600_000;
-const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null }) }) };
+const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null, identity: { author: wrote => wrote.by?.person ?? null, proof: proofStandIn("proven") } }) }) };
 const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
 const modules = [...taskModules, comment, inbox];
 const note: Key = "file:k7m2q9xd4p";

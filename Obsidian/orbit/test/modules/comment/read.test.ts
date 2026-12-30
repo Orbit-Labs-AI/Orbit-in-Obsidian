@@ -22,6 +22,7 @@ import { createCommentModule, type CommentOptions } from "../../../src/modules/c
 import { readOneThread } from "../../../src/modules/comment/read/get.ts";
 import { readThreadList } from "../../../src/modules/comment/read/list.ts";
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
@@ -608,6 +609,7 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
           return { you: !wrote.by?.agent && p === "gh-ann", name, person: p, agent };
         },
         mine: () => ["gh-ann"],
+        proof: proofStandIn("proven"),
       },
     },
   });

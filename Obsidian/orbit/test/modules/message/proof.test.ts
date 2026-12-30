@@ -461,8 +461,8 @@ test("message ownership: unsigned claim of me is not from-me; tampered self mess
 });
 
 
-test("messageProofPart subscribes to identityReads so opening before identity loads still renders ProofMark", async () => {
-  const states = new Map<string, ProofStandInAnswer>([["ada", "proven"], ["bob", { state: "unproven", why: "unsigned" }]]);
+test("messageProofPart subscribes to identityReads: unproven before identity loads, cleared once identity proves it", async () => {
+  const states = new Map<string, ProofStandInAnswer>([["ada", "proven"], ["bob", "proven"]]);
   const { world, device, send, row, reads } = await setup(states);
   const dom = domHost();
   const controller = new AbortController();
@@ -472,7 +472,7 @@ test("messageProofPart subscribes to identityReads so opening before identity lo
     const msg = (await send("bob", { to: [{ to: "person", person: "ada" }], title: "Late identity", text: "Still here" })).out.message;
     await settle(world);
     const source = row(msg);
-    states.set(source.$.made.act!, { state: "unproven", why: "unsigned" });
+    states.set(source.$.made.act!, "proven");
     await settle(world);
     const realStay = device.orbit.stay(device.orbit.me, controller.signal);
     let deliver: ((items: readonly unknown[]) => void) | undefined;
@@ -487,11 +487,11 @@ test("messageProofPart subscribes to identityReads so opening before identity lo
     const screen = { el: root, signal: controller.signal, host: dom.host, input: { item: msg, at: null }, title: () => {}, close: () => {}, pressed: () => device.orbit.press() };
     part.draw(screen as any, customStay as any);
     await settle(world, dom);
-    assert.equal(root.textContent?.includes(UNPROVEN_SENTENCE[1]) ?? false, false, "no mark before identity arrives");
+    assert.ok(root.textContent?.includes(UNPROVEN_SENTENCE[1]), "unproven mark appears before identity loads because the stamp has no key");
     assert.ok(deliver, "messageProofPart subscribed to identityReads");
     deliver!([{ code: reads }]);
     await settle(world, dom);
-    assert.ok(root.textContent?.includes(UNPROVEN_SENTENCE[1]), "proof line appears once identity loads");
+    assert.equal(root.textContent?.includes(UNPROVEN_SENTENCE[1]) ?? false, false, "mark clears once identity proves the stamp");
   } finally {
     controller.abort();
     root.remove();
