@@ -140,7 +140,7 @@ test("two people who chose at the same time are both named with what they chose,
   await lin.meet();
   const row = () => h.me.get(passages, h.anchor)!;
   assert.equal(row().$.open.length, 1);
-  await h.tell({ span: null, choices: choicesOf(row(), h.me.wrote(passages, h.anchor, "chosen"), rivalChoices(row())), standing: { is: "unsure", why: "two-choices", among: [] }, now: { is: "unsure", version: SINCE, why: "two-choices", among: [] } });
+  await h.tell({ span: null, choices: choicesOf(row(), h.me.wrote(passages, h.anchor, "chosen"), rivalChoices(row()), stamp => stamp.by?.person ?? null), standing: { is: "unsure", why: "two-choices", among: [] }, now: { is: "unsure", version: SINCE, why: "two-choices", among: [] } });
   await h.open(h.thread);
   await h.view.press("Two different passages were chosen");
   const [mine, hers] = ["words 11", "words 40"].map(words => h.view.all(".orbit-action-row").find(one => one.textContent!.includes(words))!);
