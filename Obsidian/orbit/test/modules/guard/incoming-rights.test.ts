@@ -612,7 +612,7 @@ test("editing one end of a held rename before push invalidates the whole take-ba
   const { world, alice } = await heldRename(t);
   const path = "Open/Draft.md", other = "Locked/Draft.md";
   const target = (await alice.press(syncHeld, {})).files.find(row => row.path === path);
-  assert.ok(target?.actions.includes("send"));
+  assert.ok(target && target.actions.includes("send"));
   alice.onNextBuild(() => alice.write(path, "Edited during the decision\n"));
   const answer = await alice.press(syncChoose, { path, version: target.version, action: "send" });
   assert.equal(answer.accepted, false);
