@@ -1,40 +1,21 @@
-import { cannot, codeOnly, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import { cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import { without } from "../../contracts/agent-state.ts";
 import type { Answering, Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
-import { without } from "../../contracts/agent-state.ts";
-import { askProgram, crewCannot, crewLimits, noteModels, OWN_MODEL, programs, type Assignment, type CostRecord, type PartPlace, type PartWorker, type PartWork, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
-import type { Ask, NewRequest, RequestKey } from "../../contracts/mention.ts";
-import { processes } from "../../contracts/services.ts";
+import { askProgram, crewCannot, crewLimits, noteModels, OWN_MODEL, type Assignment, type PartPlace, type PartWork, type PartWorker, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
+import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
 import { isConfirmed, questionFor, Readings, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
-import { Line, TooMuch, type Harness, type Launch, type Question, type Said } from "./harness.ts";
+import { converse, report, whyRefused } from "./converse.ts";
+import type { Harness, Launch, Question } from "./harness.ts";
 import { piAccount } from "./pi-profile.ts";
 import type { Programs } from "./programs.ts";
+import type { Starts } from "./starts.ts";
 
 const MOST_READ = 60_000;
 const ownModel = (program: ProgramSummary): string | undefined => program.models.find(one => one.model === OWN_MODEL)?.model ?? program.models[0]?.model;
-/** The moment in which a program that is stopped can cancel what it has under way with its provider. */
-const LEAVES = 500;
-
-/** What the confirmed runs start. The kernel records that a question goes out before it lets one begin, and none begins twice. */
-export class Starts {
-  readonly #all = new Map<RunKey, () => Promise<void>>();
-  readonly #running = new Set<RunKey>();
-  set(run: RunKey, start: () => Promise<void>): void { this.#all.set(run, start); }
-  forget(run: RunKey): void { this.#all.delete(run); this.#running.delete(run); }
-  isRunning(run: RunKey): boolean { return this.#running.has(run); }
-  async begin(run: RunKey): Promise<void> {
-    const start = this.#all.get(run);
-    if (!start) throw cannot("over");
-    this.#all.delete(run);
-    this.#running.add(run);
-    await start();
-  }
-}
 
 export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
-type Heard = Extract<Said, { readonly kind: "answered" | "failed" }>;
-interface Asked { readonly request: RequestKey; readonly run: RunKey; readonly signal: AbortSignal; readonly terms: Terms; readonly as?: Reader }
 
 /** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
 export class ProgramDriver implements Driver {
@@ -66,6 +47,12 @@ export class ProgramDriver implements Driver {
       model: model ?? OWN_MODEL, thinking: level, account: this.#kind === "pi" ? piAccount(program.notice.id) : `program:${this.#kind}`, destination: program.provider ?? model?.split("/")[0] ?? program.name,
       seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model ?? OWN_MODEL, level])),
     };
+  }
+
+  #stands(launch: Launch, terms: Terms): boolean {
+    const { programs: known } = this.#parts, now = known.about(this.#kind);
+    return now.connected && now.executable === launch.executable
+      && (this.#kind !== "pi" || piAccount(now.notice.id) === terms.account && known.piDetails()?.folder === launch.folder && now.models.some(model => model.model === terms.model));
   }
 
   async terms(request: NewRequest, as: Reader): Promise<Terms> {
@@ -103,8 +90,8 @@ export class ProgramDriver implements Driver {
       return reading.isCurrent() ? reading : { why: "changed" } as const;
     };
     const ready = () => work.run({ lane: "now", signal }, compose).catch((error: unknown) => {
-      if (!signal.aborted) this.#report(error);
-      return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
+      if (!(error instanceof Refusal)) report(this.#context, error);
+      return { why: whyRefused(error) };
     });
     let draft: Draft | undefined, shared: Set<string> | undefined;
     const question: Question = async () => {
@@ -117,11 +104,17 @@ export class ProgramDriver implements Driver {
     };
     const first = await ready();
     if ("why" in first) return first.why;
-    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text), cost => handoff.used(cost));
+    const launch: Launch = { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking };
+    const heard = await converse(this.#context, {
+      handoff, launch, harness, starts, may, question, say: text => { draft?.say(text); },
+      stands: () => this.#stands(launch, terms),
+      door: life => known.door(this.#kind, as, life),
+      offers: models => this.#note(run, models),
+    });
     if (heard.kind === "failed") return heard.why;
     if (!draft) return "no-answer";
     draft.say(heard.text);
-    const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
+    const latest = await read().catch((error: unknown) => { if (!signal.aborted) report(this.#context, error); });
     handoff.unread(newer.size);
     if (signal.aborted) return "interrupted";
     return draft.finish(shared && sharedAtPublication(ask, shared, latest));
@@ -144,68 +137,29 @@ export class ProgramDriver implements Driver {
   }
 
   async #part(part: PartWork): Promise<{ readonly text: string }> {
-    const { programs: known } = this.#parts, program = known.about(this.#kind);
+    const { programs: known, harness, starts } = this.#parts, program = known.about(this.#kind);
     if (!program.connected || !program.executable) throw without("changed");
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
     if (folder === null) throw without("signed-out");
     const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
     const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
     await part.progress(activity);
-    const heard = await this.#ask(
-      { request: part.request, run: part.run, signal: part.signal, terms },
-      { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking },
-      me => me.may(askProgram, { request: part.request, run: part.run }).yes,
-      async () => ({ text: part.prompt }),
-      () => undefined,
-      cost => { void part.progress(activity, cost); },
-    );
+    const launch: Launch = { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking };
+    const heard = await converse(this.#context, {
+      handoff: { request: part.request, run: part.run, signal: part.signal, used: cost => { void part.progress(activity, cost); } },
+      launch, harness, starts,
+      may: me => me.may(askProgram, { request: part.request, run: part.run }).yes,
+      stands: () => this.#stands(launch, terms),
+      question: async () => ({ text: part.prompt }),
+      say: () => undefined,
+      offers: models => this.#note(part.run, models),
+    });
     if (heard.kind === "failed") throw without(heard.why);
     return { text: heard.text };
   }
 
-  /** Starts the program, hears it to its last word and ends it, also when he disconnects it meanwhile. */
-  async #ask(asked: Asked, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void, used: (cost: CostRecord) => void): Promise<Heard> {
-    const { request, run, signal, terms } = asked, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController(), over = new AbortController();
-    const later = (then: () => void): void => { if (open.aborted) then(); else work.after(LEAVES, `leaves:${run}`, then); };
-    let line: Line | undefined;
-    const current = () => {
-      const program = known.about(this.#kind);
-      return program.connected && program.executable === launch.executable
-        && (this.#kind !== "pi" || piAccount(program.notice.id) === terms.account && known.piDetails()?.folder === launch.folder && program.models.some(model => model.model === terms.model));
-    };
-    const unwatch = this.#context.live(programs, {}, () => { if (!current()) cut.abort(); });
-    const life = AbortSignal.any([signal, cut.signal, over.signal]);
-    starts.set(run, async () => {
-      const door = asked.as && await known.door(this.#kind, asked.as, life);
-      if (!current()) { cut.abort(); return; }
-      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
-      await line.started();
-    });
-    try {
-      const begins = await work.run({ lane: "now", signal }, async me => may(me) && !!await me.call(askProgram, { request, run }, { key: run, signal }));
-      if (!begins || !line) return { kind: "failed", why: "rule" };
-      for await (const said of harness.talk(line, launch, question)) {
-        if (said.kind === "text") say(said.text);
-        else if (said.kind === "usage") used(said.cost);
-        else if (said.kind === "offers") await this.#note(run, said.models);
-        else return said;
-      }
-      return { kind: "failed", why: cut.signal.aborted ? "changed" : await line.ending() };
-    } catch (error) {
-      if (signal.aborted) return { kind: "failed", why: "interrupted" };
-      if (error instanceof TooMuch) return { kind: "failed", why: "cut" };
-      if (!cut.signal.aborted) this.#report(error);
-      return { kind: "failed", why: cut.signal.aborted ? "changed" : "program" };
-    } finally {
-      unwatch();
-      starts.forget(run);
-      line?.close();
-      over.abort();
-    }
-  }
   async #note(run: RunKey, models: readonly ProgramModel[]): Promise<void> {
     if (JSON.stringify(models) === JSON.stringify(this.#parts.programs.models(this.#kind))) return;
-    await this.#context.work.run({ lane: "now" }, me => me.call(noteModels, { run, kind: this.#kind, models: [...models] })).catch((error: unknown) => { this.#report(error); });
+    await this.#context.work.run({ lane: "now" }, me => me.call(noteModels, { run, kind: this.#kind, models: [...models] })).catch((error: unknown) => { report(this.#context, error); });
   }
-  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw codeOnly(error); }); }
 }

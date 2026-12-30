@@ -10,7 +10,9 @@ import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
 import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { Line, type Launch, type Said } from "../../../src/modules/agent/harness.ts";
 import { programLines } from "../../../src/modules/agent/programs-view.ts";
+import { rpc } from "../../../src/modules/agent/rpc.ts";
 import { LINE } from "../alphaino/harbour.ts";
 import { begun, desk, gone, type Desk } from "./program-lab.ts";
 
@@ -221,6 +223,51 @@ test("a run that only answers can look things up through the door and change not
   assert.ok(await gone(pid));
   await t.waitFor(() => assert.equal(at.programs.stats.active, 0), { timeout: 3_000 });
   assert.equal(existsSync(last(at).cwd!), false);
+});
+
+test("tools of the agent that asks come back over Pi's own line, wait for as long as he thinks, and any other question at Pi is cancelled", { tags: ["agent.programs"] }, async () => {
+  const told: Record<string, unknown>[] = [], heard: Said[] = [], called: unknown[] = [], answered = Promise.withResolvers<{ text: string; isError: boolean }>();
+  const records = new TransformStream<Uint8Array, Uint8Array>(), out = records.writable.getWriter(), waiting = new Map<unknown, (value: unknown) => void>();
+  const say = (record: object) => { void out.write(new TextEncoder().encode(JSON.stringify(record) + "\n")); };
+  const input = (title: string, placeholder: string) => new Promise<unknown>(done => {
+    const id = `q${waiting.size}`;
+    waiting.set(id, done);
+    say({ type: "extension_ui_request", id, method: "input", title, placeholder });
+  });
+  const launch: Launch = { kind: "pi", executable: "/opt/bin/pi", folder: "~/.orbit-pi-abcdefghij0123456789", model: "openai-codex/pro", thinking: null, voice: { says: "You are AlphainO.", tools: {
+    offered: [{ name: "ask", description: "Ask the person", parameters: { type: "object" } }],
+    invoke: call => { called.push(call); return answered.promise; },
+  } } };
+  const { args, files } = rpc.command(launch), own = new Map<string, { execute(...given: unknown[]): Promise<unknown> }>();
+  assert.deepEqual(args.slice(args.indexOf("--extension"), args.indexOf("--model")), ["--extension", "orbit.mjs", "--tools", "orbit_ask", "--system-prompt", "You are AlphainO."]);
+  (await import(`data:text/javascript,${encodeURIComponent(files!["orbit.mjs"]!)}`)).default({ registerTool: (tool: { name: string; execute(): Promise<unknown> }) => { own.set(tool.name, tool); } });
+  let result: unknown;
+  const line = new Line(() => ({
+    out: records.readable, err: Promise.resolve(""), ended: Promise.resolve(0), folder: Promise.resolve("/tmp/empty"),
+    write: async text => {
+      const record = JSON.parse(String(text));
+      told.push(record);
+      if (record.type === "get_state") say({ type: "response", id: "state", data: { model: { provider: "openai-codex", id: "pro" } } });
+      if (record.type === "extension_ui_response") waiting.get(record.id)?.(record.cancelled ? undefined : record.value);
+      if (record.type !== "prompt") return;
+      say({ type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+      void (async () => {
+        assert.equal(await input("Trust this folder?", ""), undefined);
+        result = await own.get("orbit_ask")!.execute("t1", { question: "Which?" }, undefined, undefined, { ui: { input } });
+        say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "The north quay." }], stopReason: "stop" } });
+        say({ type: "agent_settled" });
+      })();
+    },
+  }), new AbortController().signal, run => { run(); });
+  const talking = (async () => { for await (const said of rpc.talk(line, launch, async () => ({ text: "Which quay?", pictures: [{ data: "AAAA", mimeType: "image/png" }] }))) heard.push(said); })();
+  while (!called.length) await new Promise(done => setImmediate(done));
+  assert.equal(heard.length, 0);
+  answered.resolve({ text: "North", isError: false });
+  await talking;
+  assert.deepEqual(called, [{ name: "ask", input: { question: "Which?" } }]);
+  assert.deepEqual(result, { content: [{ type: "text", text: "North" }], details: {} });
+  assert.deepEqual(told.find(one => one.type === "prompt")?.images, [{ type: "image", data: "AAAA", mimeType: "image/png" }]);
+  assert.deepEqual(heard.at(-1), { kind: "answered", text: "The north quay." });
 });
 
 test("Stop empties what waits before it breaks off what Pi is at", { tags: ["agent.programs", "agent.stop"] }, async t => {

@@ -1,10 +1,10 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Look, type Of, type Rec, type Words,
+  type Key, type Look, type Of, type Rec, type Speaker, type Words,
 } from "../kernel/index.ts";
-import type { RunKey } from "./agent.ts";
-import { reasons, states } from "./agent-state.ts";
-import type { RequestKey } from "./mention.ts";
+import type { Handoff, RunKey, Terms } from "./agent.ts";
+import { reasons, states, type Why } from "./agent-state.ts";
+import type { Ask, RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
 export const crewLimits = {
@@ -160,6 +160,7 @@ export const programModel = shape({
   name: text(120),
   levels: list(text(40), 16),
   blocked: orNull(wordsShape),
+  sees: maybe(flag({ zh: "能否读图片", en: "Whether it reads pictures" })),
 });
 export type ProgramModel = Of<typeof programModel>;
 
@@ -611,4 +612,54 @@ export const listParts = operation({
 export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly ProgramSummary[] }
 export const programsHere = point<Record<never, never>, ProgramsHere>({
   id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
+});
+
+const ofPi = /^pi-(\d{1,3})\/(.+)$/;
+/** A model as one sign-in of the person's own Pi offers it to AlphainO: `pi-1/openai-codex/gpt-6.2`. What stands before the first slash is the sign-in, so the same model elsewhere is another choice. */
+export const piModel = (slot: number, model: string): string => `pi-${slot}/${model}`;
+export function piModelOf(name: string | null | undefined): { readonly slot: number; readonly model: string } | null {
+  const [, slot, model] = ofPi.exec(name ?? "") ?? [];
+  return slot && model ? { slot: Number(slot), model } : null;
+}
+
+/** One sign-in of the person's own Pi. `blocked` says why it can't answer now, and then it has no models. */
+export interface PiAccount {
+  readonly slot: number;
+  readonly provider: string;
+  readonly account: Key<"account">;
+  readonly label: string;
+  readonly receives: Words;
+  readonly notice: Words;
+  readonly models: readonly ProgramModel[];
+  readonly blocked: { readonly why: string; readonly says: Words } | null;
+}
+export interface PiTool { readonly name: string; readonly description: string; readonly parameters: Readonly<Record<string, unknown>> }
+export interface PiPicture { readonly data: string; readonly mimeType: string }
+export interface PiCall { readonly name: string; readonly input: Readonly<Record<string, unknown>> }
+/** What Pi gets instead of a door: the tools of the agent that asks. Each call comes back to it, and Pi waits for as long as that takes. */
+export interface PiTools {
+  readonly offered: readonly PiTool[];
+  invoke(call: PiCall, signal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }>;
+}
+/** `question` is asked when Pi is ready to take it, so that nothing leaves that was withdrawn while Pi started. */
+export interface PiErrand {
+  readonly handoff: Handoff;
+  readonly says: string;
+  readonly tools: PiTools | null;
+  may(me: Speaker): boolean;
+  question(): Promise<{ readonly text: string; readonly pictures?: readonly PiPicture[] } | { readonly why: Why }>;
+  say(whole: string): void;
+}
+/** The way by which AlphainO answers with a sign-in that only the person's own Pi holds. It serves his own questions on his own computer and nobody else's. */
+export interface OwnPi {
+  /** Why no Pi can answer on this device (such as on a phone), or null. */
+  readonly blocked: Words | null;
+  accounts(seen: Pick<Look, "get" | "all">): readonly PiAccount[];
+  /** Why a chosen Pi model can't answer now, or null when it can. */
+  whyNot(seen: Pick<Look, "get" | "all">, wanted: { readonly model: string; readonly level?: string | null | undefined; readonly pictures?: number | undefined }): { readonly why: string; readonly says: Words } | null;
+  terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }): Terms;
+  answer(errand: PiErrand): Promise<{ readonly text: string } | { readonly why: Why }>;
+}
+export const ownPi = point<Record<never, never>, OwnPi>({
+  id: "agent.own-pi", feature: "agent.programs", name: { zh: "用自己在 Pi 中的登录回答", en: "Answering with one’s own sign-in in Pi" }, eager: true,
 });

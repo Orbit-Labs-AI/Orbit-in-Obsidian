@@ -9,7 +9,8 @@ import { incidentDays, logsModule } from "../../../src/contracts/logs.ts";
 import { isWhole, type NewRequest } from "../../../src/contracts/mention.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Refusal, switchModule, type Context, type Module } from "../../../src/kernel/index.ts";
-import { ProgramDriver, Starts } from "../../../src/modules/agent/program-driver.ts";
+import { ProgramDriver } from "../../../src/modules/agent/program-driver.ts";
+import { Starts } from "../../../src/modules/agent/starts.ts";
 import { Bench, TASK } from "./bench.ts";
 
 setFlagsFromString("--expose-gc");
