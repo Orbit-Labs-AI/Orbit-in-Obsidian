@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { replaceVaultFile } from "../../../src/platform/desktop/replace-file.ts";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
 import { systemModule } from "../../../src/contracts/system.ts";
 import { contract, implement, offer, Orbit, settings, updateSettings, type Setting } from "../../../src/kernel/index.ts";
@@ -59,6 +62,38 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       await next.awake();
       d.files.set(plugins, JSON.stringify(["outside", ...ids, "orbit"]));
       assert.equal(await d.start().sleep(), true);
+    });
+  }
+  for (const race of ["one write", "two writes", "list becomes shared"]) {
+    it("an intervening plugin list is never overwritten: " + race, async t => {
+      const { root, write } = await lab(t), d = setup(["orbit-board"]), waits: number[] = [];
+      const list = () => readFile(join(root, plugins), "utf8");
+      await write(plugins, d.files.get(plugins)!);
+      let attempts = 0;
+      const gate = new Switch({
+        ...d.machine,
+        read: path => path === plugins ? list() : d.machine.read(path),
+        async replace(path, before, after, check) {
+          attempts++;
+          if (attempts === 1 || race === "two writes") await write(plugins, JSON.stringify([...JSON.parse(before), "other-" + attempts]));
+          await replaceVaultFile(root, path, before, after, check);
+        },
+        async wait(ms) {
+          waits.push(ms);
+          assert.deepEqual(JSON.parse(await list()), ["outside", "orbit-board", "orbit", "other-1"]);
+          if (race === "list becomes shared") d.machine.support.listIsLocal = () => false;
+        },
+      });
+      if (race === "one write") await gate.take();
+      else if (race === "two writes") await assert.rejects(gate.take(), {
+        name: "Refusal", says: { zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more." },
+      });
+      else await assert.rejects(gate.take(), { code: "shared" });
+      assert.deepEqual(waits, [300]);
+      assert.equal(attempts, race === "list becomes shared" ? 1 : 2);
+      assert.deepEqual(d.puts, race === "one write" ? ["reload"] : []);
+      assert.deepEqual(JSON.parse(await list()), race === "one write" ? ["outside", "orbit", "other-1"]
+        : ["outside", "orbit-board", "orbit", "other-1", ...race === "two writes" ? ["other-2"] : []]);
     });
   }
   for (const proof of ["carrierReady", "recordsReady", "allSent", "listIsLocal"] as const) {

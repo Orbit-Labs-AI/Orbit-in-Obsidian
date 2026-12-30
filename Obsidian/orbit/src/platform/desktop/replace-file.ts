@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { markUnpublished } from "../../kernel/index.ts";
+import { markUnpublished, Refusal } from "../../kernel/index.ts";
 import { byTarget, partial } from "../host/disk.ts";
 import { retryBusy, type Retry } from "./busy.ts";
 
@@ -152,7 +152,12 @@ export async function replaceVaultFile(basePath: string, relativePath: string, b
   const target = join(basePath, relativePath);
   await replaceFile(target, new TextEncoder().encode(text), fs, {
     beforeCommit: async () => {
-      if (await fs.readFile(target, "utf8") !== before) throw new Error("Plugin settings changed while switching");
+      if (await fs.readFile(target, "utf8") !== before) {
+        if (relativePath.endsWith("/community-plugins.json")) throw new Refusal("plugin-list-changed", {
+          zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more.",
+        });
+        throw new Refusal("settings-changed", { zh: "插件设置刚刚有变化。", en: "The plugin settings have just changed." });
+      }
       check();
     },
   });

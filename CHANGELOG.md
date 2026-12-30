@@ -16,6 +16,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ### Fixed
 
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
