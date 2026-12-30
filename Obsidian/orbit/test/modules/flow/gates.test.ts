@@ -492,4 +492,3 @@ test("a rule stops firing when its setter loses lead rights, and disabled or sta
   assert.ok(!deadlineRules.includes(loopRuleId));
   assert.ok(deadlineRules.includes(keepRuleId));
 });
-
