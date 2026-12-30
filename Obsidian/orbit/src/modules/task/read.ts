@@ -13,7 +13,7 @@ import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
 import { previewText, stripPreview } from "../../shared/whole-text.ts";
 import { taskPassageFiles, visiblePassages } from "./passages.ts";
-import { stampProof } from "./proof.ts";
+import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, missing as missingTask, need, type Work } from "./work.ts";
@@ -128,12 +128,12 @@ export async function report(work: Work, key: Key, stay: Stay): Promise<Line | n
   const said = row && await handoff(stay, row);
   if (!said || said.did !== submitTask.id && said.did !== updateTask.id) return null;
   const solo = stay.workspace.kind === "solo", stamp = stay.wrote(tasks, key as TaskKey, "status");
-  const proven = stampProof(stamp, { workspace: stay.workspace.kind, private: Boolean(row?.$.private), identity: work.identity }).state === "proven";
+  const credited = isCredited(stamp, { workspace: stay.workspace.kind, private: row.$.private, identity: work.identity });
   const named = (input: Parameters<typeof nameAuthor>[0]): { zh: string; en: string } => {
     const [zh, en] = authorLabel(nameAuthor(input, { me: stay.me, workspace: stay.workspace.kind, device: work.context.device, identity: work.identity, nameOf: id => stay.nameOf(id) }));
     return { zh, en };
   };
-  const who = !proven ? { zh: "未知作者", en: "Unknown author" }
+  const who = !credited ? { zh: "未知作者", en: "Unknown author" }
     : said.by.agent || !solo ? named(stamp ?? { person: said.by.person, ...said.by.agent && { agent: said.by.agent.id } })
     : stay.say(work.context.device === said.device ? { zh: "这台设备", en: "This device" } : { zh: "你的另一台设备", en: "Your other device" });
   const signs = Array.from(said.words);
@@ -172,10 +172,10 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const { title, status, priority, start, due, estimate, archived } = row;
   const waiting = !part || part === "waiting" ? index.waiting(key) : [];
   const saidStamp = said ? eye.wrote(tasks, key, "status") : null;
-  const saidProven = !said || stampProof(saidStamp, { workspace: context.workspace.kind, private: Boolean(row.$.private), identity: work.identity }).state === "proven";
+  const saidCredited = !said || isCredited(saidStamp, { workspace: context.workspace.kind, private: row.$.private, identity: work.identity });
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
-    said: said && { did: said.did, at: said.at, words: said.words, by: !saidProven || context.workspace.kind === "solo" && !said.by.agent ? null : { person: said.by.person, agent: said.by.agent?.id ?? null } },
+    said: said && { did: said.did, at: said.at, words: said.words, by: !saidCredited || context.workspace.kind === "solo" && !said.by.agent ? null : { person: said.by.person, agent: said.by.agent?.id ?? null } },
     fields: part ? null : {
       title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: shown.whole, descriptionPreview: shown.preview,
@@ -273,9 +273,9 @@ export function reads(work: Work): Reads {
       return {
         tasks: found.map(row => {
           const { key, title, status, $: { revision, last } } = row, by = authorOf(last), at = writtenAt(last), { along, stays } = trash.plan(row);
-          const proven = stampProof(last, { workspace: context.workspace.kind, private: Boolean(row.$.private), identity: work.identity }).state === "proven";
+          const credited = isCredited(last, { workspace: context.workspace.kind, private: row.$.private, identity: work.identity });
           return {
-            key, title, status, revision, at, by: !proven || !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
+            key, title, status, revision, at, by: !credited || !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
             along: along.map(({ key, $: { revision } }) => ({ key, revision })),
             stays: stays.slice(0, limits.atOnce).map(({ key, title }) => ({ key, title })),
           };

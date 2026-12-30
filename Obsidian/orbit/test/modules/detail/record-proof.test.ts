@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { after, before, describe, test, type TestContext } from "node:test";
 import { BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, UNPROVEN_CHECK_DEVICE, UNPROVEN_SENTENCE, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
 import type { TaskKey } from "../../../src/contracts/task.ts";
@@ -196,5 +196,36 @@ describe("detail record proof in Chrome", { concurrency: 1 }, () => {
       return title?.by ?? null;
     }, parent!);
     deepStrictEqual(provenEdit, { person: "ada", agent: null });
+  });
+
+  test("the history of a task from dev.23 names its author; a forged import names nobody", async t => {
+    const { screen, open, close } = await openBench(t);
+    const keys = await screen.run(async () => {
+      const { orbit, tasks } = detail, at = "2026-09-01T10:00:00.000Z", by = { person: "bob" };
+      await orbit.store.load(tasks);
+      const make = async (key: string) => {
+        const set = { title: key, status: "todo", priority: "none", rank: "m", archived: false }, place = key.slice(5) + ".md";
+        const sum = await orbit.store.hash([place, at, by, null, set]);
+        await orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place, at, by, sum } }] } as never);
+        return key as TaskKey;
+      };
+      const imported = await make("task:old-imported"), forged = await make("task:old-forged");
+      const answers: Record<string, ProofStandInAnswer> = {};
+      for (const act of detail.acts(imported)) answers[act] = { state: "unproven", why: "old" };
+      for (const act of detail.acts(forged)) answers[act] = { state: "unproven", why: "unsigned" };
+      detail.setProof(answers, "proven");
+      return { imported, forged };
+    });
+    const history = async (key: TaskKey) => {
+      await open(key);
+      const fold = await screen.run(() => { const at = [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="detail.history"]')].at(-1)!; at.scrollIntoView({ block: "center" }); const box = at.getBoundingClientRect(); return { x: box.x + 20, y: box.y + box.height / 2, open: at.getAttribute("aria-expanded") === "true" }; });
+      if (!fold.open) await screen.click(fold);
+      await until(screen, "the imported line", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Imported from an earlier version"));
+      const text = await screen.run(() => /Imported from an earlier version[^{}]{0,60}/.exec(document.querySelector(".orbit-dialog")?.textContent ?? "")?.[0] ?? "");
+      await close();
+      return text;
+    };
+    match(await history(keys.imported), /version, written by Bob Chen at /);
+    match(await history(keys.forged), /version, dated /);
   });
 });

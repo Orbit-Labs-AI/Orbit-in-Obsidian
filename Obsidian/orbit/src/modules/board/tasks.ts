@@ -9,7 +9,7 @@ import { accepted, assigned, type Acceptance, type Wrote } from "../../shared/he
 import { rankKey } from "../../shared/rank.ts"
 import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { foldersOf } from "./belongs.ts"
-import { proofWho, type ProofReads } from "./proof.ts"
+import { proofWho, type ProofSource } from "../../shared/record-credit.ts"
 import { awayNote, calledOf, type NoteFiles } from "./notes.ts"
 import { Kin } from "./kin.ts"
 import { guardField } from "./rows/fields.ts"
@@ -53,8 +53,7 @@ export interface Asking {
   readonly today: string
   readonly ties?: TieSources
   readonly deleted?: ReadonlyMap<string, DeletedPlace>
-  readonly identity?: ProofReads | null | undefined
-  readonly identityTick?: number | undefined
+  readonly identity?: ProofSource | null | undefined
 }
 
 interface RowFacts {

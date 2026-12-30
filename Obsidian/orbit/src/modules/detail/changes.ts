@@ -1,10 +1,10 @@
 import { items, listChanges, type ItemCode, type ItemData } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { Refusal, type Act, type Change, type Context, type Eye, type Item, type Json, type Of, type Stamp, type Type } from "../../kernel/index.ts";
+import { Refusal, type Act, type Change, type Context, type Eye, type Item, type Json, type Of, type Type } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { authorOf } from "../../shared/author.ts";
 import { homesOf, type Home } from "./page.ts";
-import { recordStamps, stampProof } from "./proof.ts";
+import { changeStamp, isCredited } from "../../shared/record-credit.ts";
 import { nameOfField } from "./rules.ts";
 
 export type Entry = Of<typeof listChanges.output>["changes"][number];
@@ -48,37 +48,16 @@ function fieldsOf(change: Change, before: Map<string, Change>, home: Home, data:
   });
 }
 
-function entry(act: Act, change: Change, before: Map<string, Change>, home: Home, data: ItemData, context: Context, eye: Eye, proven: boolean): Entry {
+function entry(act: Act, change: Change, before: Map<string, Change>, home: Home, data: ItemData, context: Context, eye: Eye, credited: boolean): Entry {
   const { old } = change, stamp = old ? old.made ?? old : act, by = authorOf(stamp);
   const solo = context.workspace.kind === "solo";
   return {
     act: act.act, did: act.op, at: stamp.at ?? null,
     what: change.made ? "created" : !("$gone" in change.set) ? "changed" : change.set.$gone ? "deleted" : "restored",
     source: old ? "import" : act.device === context.device ? "here" : "away",
-    by: !proven || !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null },
+    by: !credited || !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null },
     reason: old ? "" : act.words ?? "", fields: fieldsOf(change, before, home, data, context, eye),
   };
-}
-
-async function provedOf(
-  act: Act,
-  change: Change,
-  standing: ReadonlyMap<string, Stamp>,
-  home: Home,
-  item: string,
-  context: Context,
-  eye: Eye,
-  identity: Pick<IdentityReads, "proof"> | null | undefined,
-  secret: boolean,
-): Promise<boolean> {
-  const check = { workspace: context.workspace.kind, private: secret, identity };
-  const fixed = standing.get(act.act);
-  if (fixed) return stampProof(fixed, check).state === "proven";
-  const snap = await eye.asOf(home.of, item, act.act);
-  const hist = snap?.$.last?.act === act.act ? snap.$.last : snap?.$.made?.act === act.act ? snap.$.made : null;
-  if (hist !== null) return stampProof(hist, check).state === "proven";
-  if (change.old) return stampProof({ act: act.act, device: act.device, by: act.by, old: change.old }, check).state === "proven";
-  return false;
 }
 
 export function changes(context: Context) {
@@ -97,9 +76,9 @@ export function changes(context: Context) {
     if (eye.fate(home.of, item) === "unknown") throw missing();
     const { acts, next, since } = await eye.past({ records: [item], most: limit ?? 20, ...after && { before: after }, ...act && { acts: [act] } });
     const target = (act: Act) => act.do.find(c => c.in === home.of.id && c.id === item);
-    const lines = acts.flatMap(({ act }) => {
+    const lines = acts.flatMap(({ act, stamp }) => {
       const change = target(act);
-      return change ? [{ act, change }] : [];
+      return change ? [{ act, change, stamp }] : [];
     });
     const before = new Map(lines.map(({ act, change }) => [act.act, change]));
     const needed = new Set<string>();
@@ -115,14 +94,9 @@ export function changes(context: Context) {
       }
     }
     if (eye.fate(home.of, item) === "unknown") throw missing();
-    const row = eye.get(home.of, item) ?? eye.deleted(home.of, item), secret = Boolean(row?.$.private);
-    const standing = new Map<string, Stamp>();
-    for (const stamp of recordStamps(eye, home.of, item)) if (stamp.act) standing.set(stamp.act, stamp);
-    const teamProof = context.workspace.kind === "team" && !secret;
-    const changes = await Promise.all(lines.map(async ({ act, change }) => {
-      const proven = !teamProof || await provedOf(act, change, standing, home, item, context, eye, identityNow, secret);
-      return entry(act, change, before, home, kind.data, context, eye, proven);
-    }));
+    const row = eye.get(home.of, item) ?? eye.deleted(home.of, item), check = { workspace: context.workspace.kind, private: row?.$.private, identity: identityNow };
+    const changes = lines.map(({ act, change, stamp }) =>
+      entry(act, change, before, home, kind.data, context, eye, isCredited(changeStamp(stamp, change.old), check)));
     return { changes, more: next, partial: since !== null };
   };
 }

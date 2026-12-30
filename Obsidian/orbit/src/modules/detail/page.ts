@@ -5,7 +5,7 @@ import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection,
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
-import { recordProofOf, recordStamps, stampProof, type ProofReads } from "./proof.ts";
+import { isCredited, proofOf, recordProofOf, recordStamps, type CreditContext, type ProofSource } from "../../shared/record-credit.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
@@ -172,18 +172,17 @@ export class Page {
   get item(): Seen | null { return shownOf(this.now.peek())?.item ?? null; }
   get title(): string { return this.item?.title ?? ""; }
   get writable(): boolean { return this.now.value?.fate === "here"; }
-  proof(identity?: ProofReads | null): RecordProof | null {
-    if (!this.#home) return null;
-    return recordProofOf(this.stay, this.#home.of, this.key, { workspace: this.stay.workspace.kind, identity, private: Boolean(shownOf(this.now.peek())?.private) });
-  }
-  proofOfItem(key: Key, identity?: ProofReads | null): RecordProof | null {
+  proof(identity?: ProofSource | null): RecordProof | null { return this.proofOfItem(this.key, identity); }
+  proofOfItem(key: Key, identity?: ProofSource | null): RecordProof | null {
     const prefix = key.split(":", 1)[0]!, home = this.#homes.get(prefix);
     if (!home) return null;
     return recordProofOf(this.stay, home.of, key, { workspace: this.stay.workspace.kind, identity });
   }
-  proofOfStamp(stamp: Stamp | null | undefined, identity?: ProofReads | null): RecordProof {
-    return stampProof(stamp, { workspace: this.stay.workspace.kind, identity, private: Boolean(shownOf(this.now.peek())?.private) });
+  #creditedBy(identity: ProofSource | null | undefined): CreditContext {
+    return { workspace: this.stay.workspace.kind, identity, private: shownOf(this.now.peek())?.private };
   }
+  proofOfStamp(stamp: Stamp | null | undefined, identity?: ProofSource | null): RecordProof { return proofOf(stamp, this.#creditedBy(identity)); }
+  credits(stamp: Stamp | null | undefined, identity?: ProofSource | null): boolean { return isCredited(stamp, this.#creditedBy(identity)); }
   stampForAct(act: string): Stamp | null {
     const home = this.#home;
     if (!home) return null;

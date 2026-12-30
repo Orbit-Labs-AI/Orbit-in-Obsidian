@@ -243,6 +243,10 @@ export class PageView extends View {
     void this.#identityTick.value;
     return this.page.proofOfStamp(stamp, this.#identity.value);
   }
+  credits(stamp: Stamp | null | undefined): boolean {
+    void this.#identityTick.value;
+    return this.page.credits(stamp, this.#identity.value);
+  }
   inspectDevice(key: KeyText): void {
     void Promise.resolve(this.page.stay.call(openIdentity, { source: key })).catch(error => {
       if (!(error instanceof Refusal)) this.screen.ui.host.report(error);
@@ -253,9 +257,7 @@ export class PageView extends View {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
     const when = at ? momentOf(at) : null;
-    const proof = this.proofOfStamp(stamp);
-    const hidden = this.workspace !== "solo" && proof.state !== "proven";
-    if (!by || hidden) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
+    if (!by || !this.credits(stamp)) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
     const named = this.#author(stamp);
     if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
     const who = authorLabel(named);
@@ -731,8 +733,7 @@ export class PageView extends View {
     const kept = now.open.find((one): one is Extract<Open, { readonly is: "deleted-unseen" }> => one.is === "deleted-unseen");
     if (!kept) return null;
     const del = now.steps.find(step => step.id === "delete");
-    const proof = this.proofOfStamp(kept.wrote);
-    const who = this.workspace === "solo" || proof.state === "proven" ? authorLabel(this.#author(kept.wrote)) : words.unknownOrigin, at = writtenAt(kept.wrote);
+    const who = this.credits(kept.wrote) ? authorLabel(this.#author(kept.wrote)) : words.unknownOrigin, at = writtenAt(kept.wrote);
     return h(KeptAfterDelete, {
       key: `deleted-unseen:${kept.wrote.act}`,
       who,
