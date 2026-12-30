@@ -11,8 +11,15 @@ import { outline } from "../../../src/ui/outline.ts"
 import { Heights, seen } from "../../../src/ui/rows.ts"
 import { seeded } from "../../kit/world/world.ts"
 import { recordOf, type Raw } from "./world.ts"
+import { identityReads, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts"
+import { proofStandIn } from "../../../src/shared/record-proof.ts"
 
 const around: Around = { again() {}, lines: () => [], pressed: () => undefined, stay() { throw new Error("unused") } }
+const identity = {
+  proof: proofStandIn("proven"), author: (input: Wrote) => input.by?.person ?? null,
+  byline: ({ by }: Wrote) => ({ you: by?.person === "ann" && !by?.agent, name: "", person: by?.person ?? null, agent: by?.agent ? { name: "", model: null, mine: by.person === "ann" } : null, sure: "known" }),
+  mine: () => ["ann"], localAgents: () => [],
+} as unknown as IdentityReads
 const people = { agents: [{ id: "helper", name: "Helper", of: "ann" }], workspace: { me: "ann", solo: false } }
 
 function makeProjects(): readonly Project[] {
@@ -57,7 +64,8 @@ function makeBoard(initialTasks: readonly Task[], initialProjects: readonly Proj
     by: { person: "ann" },
     workspace: { kind: "team" as const },
     all: () => [],
-    get: (_of: unknown, key: string) => projectsByKey.get(key),
+    get: (_of: unknown, key: string) => projectsByKey.get(key) ?? taskRows.find(row => row.key === key),
+    deleted: () => undefined,
     fate: () => "here" as const,
     wrote: (_of: unknown, key: string, field: string) => {
       wroteCounts.total++
@@ -77,7 +85,7 @@ function makeBoard(initialTasks: readonly Task[], initialProjects: readonly Proj
       if (op === deletedPlaces) cb({ all: 0, places: [] })
       return () => {}
     },
-    items: (_point: unknown, cb: (all: readonly unknown[]) => void) => { cb([]); return () => {} },
+    items: (point: unknown, cb: (all: readonly unknown[]) => void) => { cb(point === identityReads ? [{ code: identity }] : []); return () => {} },
     rights: () => () => {},
     on: () => () => {},
     leaving: () => () => {},

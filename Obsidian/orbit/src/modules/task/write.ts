@@ -12,9 +12,10 @@ import { Refusal, type Day, type Eye, type Implementation, type Of, type Tx } fr
 import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
-import { accepted, identities, people } from "../../shared/held.ts";
+import { accepted, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
 import { mentionTaskKey } from "./passages.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -52,11 +53,11 @@ function checkEdges(index: TaskIndex<Task>, kind: "parent" | "blocks", affected:
 }
 
 export function writes(work: Work): Writes {
-  const { context } = work, who = identities(context.workspace.kind, context.me, context.device, { old: true });
-  const solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
+  const { context } = work, solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
+  const whoFor = (secret = false) => proofWho(context.workspace.kind, context.me, context.device, work.identity, { old: true, private: secret });
 
   function check(tx: Tx, row: Task, action: TaskAction) {
-    const { may, refusal } = rights(context, tx, tx.by, row, action === "restore");
+    const { may, refusal } = rights(context, tx, tx.by, row, action === "restore", work.identity);
     if (!may(action)) throw refusal(action);
   }
 
@@ -96,7 +97,7 @@ export function writes(work: Work): Writes {
   }
 
   function resolved(ids: readonly string[]) {
-    return (people([], who, context.device, () => null, { add: ids }) ?? raise(unknownPerson())).add;
+    return (people([], whoFor(), context.device, () => null, { add: ids }) ?? raise(unknownPerson())).add;
   }
 
   function destination(tx: Tx, key: TaskKey) {
@@ -182,9 +183,9 @@ export function writes(work: Work): Writes {
     if (input.repeat) checkRepeat(input.repeat);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
-    const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
+    const inherited = parent?.$ ? rights(context, tx, tx.by, parent, false, work.identity).held : parent;
     const offered = assignees ?? (!solo ? (inherited?.assignees ?? []) : (inherited?.assignees.length === 1 ? inherited.assignees : []));
-    const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
+    const assigneesToStore = assignments([], whoFor(), () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, due: defaultDueDay(input, parent), title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
       rank: rank ?? "", archived: false, askedBy: attached ? attached.askedBy : tx.by.person, parent: parent?.key ?? null,
@@ -312,7 +313,7 @@ export function writes(work: Work): Writes {
       async checkUndo(act, eye) {
         for (const step of act.do) if (step.in === tasks.id && !eye.deleted(tasks, step.id as TaskKey)) {
           const row = need(eye, step.id as TaskKey);
-          const { may, refusal } = rights(context, eye, eye.by, row);
+          const { may, refusal } = rights(context, eye, eye.by, row, false, work.identity);
           if (!may("update")) throw refusal("update");
         }
       },
@@ -368,7 +369,7 @@ export function writes(work: Work): Writes {
       async checkUndo(act, eye) {
         for (const { id } of act.do) {
           const row = need(eye, id as TaskKey);
-          const { may, refusal } = rights(context, eye, eye.by, row);
+          const { may, refusal } = rights(context, eye, eye.by, row, false, work.identity);
           if (!may("update")) throw refusal("update");
         }
       },
@@ -423,7 +424,7 @@ export function writes(work: Work): Writes {
           : mergedSet.files;
         changeLine(tx, row, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
         if (!tx.by.agent) for (const end of holding(tx, row, mergedSet)) {
-          if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
+          if (rights(context, tx, tx.by, end, false, work.identity).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
       }
       const scope = tx.private ? undefined : "shared";
@@ -475,7 +476,7 @@ export function writes(work: Work): Writes {
       unique(keys);
       for (const key of keys) {
         const row = needVisible(tx, key);
-        const { may, change, refusal } = rights(context, tx, tx.by, row);
+        const { may, change, refusal } = rights(context, tx, tx.by, row, false, work.identity);
         if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
         changeLine(tx, row, { assignees: change(add, remove) });
       }
@@ -554,7 +555,7 @@ export function writes(work: Work): Writes {
     setPermission(tx, { tasks: keys, editing, add, remove }) {
       return apply(tx, keys, "permission", row => ({
         ...(editing && { editing: editing === "team" ? null : editing }),
-        editors: people(row.editors, who, context.device, member => tx.wrote(tasks, row.key, "editors", member), { add, remove }) ?? raise(unknownPerson()),
+        editors: people(row.editors, whoFor(Boolean(row.$.private)), context.device, member => tx.wrote(tasks, row.key, "editors", member), { add, remove }) ?? raise(unknownPerson()),
       }));
     },
     deleteTask(tx, { tasks: keys, reason }) {
@@ -582,7 +583,7 @@ export function writes(work: Work): Writes {
         }
         const nearest = placement?.parents(key).at(-1);
         const parent = nearest && placement?.rows.get(nearest);
-        if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
+        if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent, false, work.identity).may("attach")) {
           const seen = tx.visible.get(tasks, parent.key) ?? (keys.includes(parent.key) ? tx.visible.deleted(tasks, parent.key) : undefined);
           if (!seen) throw missing();
           if (!parent.archived && !closed(parent)) throw denied();

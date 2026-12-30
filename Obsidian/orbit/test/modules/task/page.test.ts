@@ -10,7 +10,8 @@ import { dataset, encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as Member, taskModules } from "./fixture.ts";
-import { named } from "../identity/named.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { proofSeat } from "./fixture.ts";
 
 type Here = Extract<ItemNow, { readonly fate: "here" }>;
 async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11), more: readonly Module[] = []) {
@@ -92,7 +93,7 @@ test("the open page pairs Accept with a 280-character report and replaces it wit
 });
 
 test("one entry covers the whole edit; the before value can be taken as a fresh change and an old press is refused", { tags: ["task.history"] }, async () => {
-  const { make, me, world, orbit, code } = await desk("ada", Member);
+  const { make, me, world, orbit, code } = await desk("ada", Member, undefined, [proofSeat("ada")]);
   const key = (await make({ title: "First", description: "Long ".repeat(5000), tags: ["initial"] }))[0]!;
   const change = await world.finish(me.call(updateTask, { tasks: [key], set: { title: "Second", priority: "high", tags: { add: ["added"], remove: ["initial"] } }, reason: "The schedule changed." }));
   const read = (after?: string) => world.finish(me.call(listChanges, { item: key, limit: 1, ...(after && { after }) }));
@@ -339,7 +340,7 @@ test("deleting takes along what is open below and says what stays; Restore bring
 });
 
 test("in a team only who asked for it or made it may delete, others' open subtasks stay, and the page names who deleted", async () => {
-  const world = new World(23), hub = new Hub(world), ada = await desk("ada", Member, world), bob = await desk("bob", Member, world), meet = async () => { for (let turn = 0; turn < 2; turn++) for (const { device } of [ada, bob]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  const world = new World(23), hub = new Hub(world), ada = await desk("ada", Member, world, [proofSeat("ada")]), bob = await desk("bob", Member, world, [proofSeat("bob")]), meet = async () => { for (let turn = 0; turn < 2; turn++) for (const { device } of [ada, bob]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
   const [book] = await ada.make({ title: "Book" }) as [TaskKey];
   await meet();
   const [page] = await bob.make({ title: "Page", parent: book }) as [TaskKey];
@@ -351,7 +352,7 @@ test("in a team only who asked for it or made it may delete, others' open subtas
   await meet();
   const { now } = there.seen;
   if (now.fate !== "deleted") throw new Error(now.fate);
-  deepStrictEqual([now.steps, now.lines[0]!.with!["person"]], [[], { person: "ada" }]);
+  deepStrictEqual([now.steps, now.lines[0]!.with!["person"]], [[], "Ada"]);
   strictEqual(bob.me.get(tasks, page)!.parent, book);
 });
 
@@ -416,8 +417,8 @@ test("open work below a finished task stays when that is deleted, because Restor
 
 test("a page that is open names people as soon as it is known who is who, and one that was closed before hears nothing of it", async () => {
   let starts = 0;
-  const names = named(new Map([["gh-bob", "Bob Chen"]]), "ada", () => ++starts > 1 ? Promise.resolve() : new Promise(() => {}));
-  const { open, orbit, world, me } = await desk("ada", Member, undefined, [names]), end = new AbortController();
+  const seat = proofSeat("ada", proofStandIn("proven"), new Map([["gh-bob", "Bob Chen"]]), () => ++starts > 1 ? Promise.resolve() : new Promise(() => {}));
+  const { open, orbit, world, me } = await desk("ada", Member, undefined, [seat]), end = new AbortController();
   const [key] = (await world.finish(orbit.as({ person: "gh-bob" }, "window").call(createTask, { title: "Report" }))).out.tasks, { act } = me.get(tasks, key!)!.$.last;
   await world.finish(orbit.store.commit({
     by: { person: "gh-bob", agent: { id: "alphaino" } }, via: "agent", op: "task.delete",
@@ -428,8 +429,8 @@ test("a page that is open names people as soon as it is known who is who, and on
   end.abort();
   orbit.retry("identity");
   const { seen } = await open(key!);
-  deepStrictEqual(seen.all.map(who), ["尚未识别的人的 AlphainO", "Bob Chen的 AlphainO"]);
-  deepStrictEqual([closed.all.length, who(closed.now)], [heard, "尚未识别的人的 AlphainO"]);
+  deepStrictEqual(seen.all.map(who), [undefined, "Bob Chen的 AlphainO"]);
+  deepStrictEqual([closed.all.length, who(closed.now)], [heard, undefined]);
 });
 
 test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
@@ -578,4 +579,18 @@ test("work-15: choices on an unwatched Stay reflect tasks and tags created after
   ok(code.choices("tags", null, stay).some(one => one.title === "later-tag"));
   ok(code.choices("parent", null, stay).some(one => one.title === "Later task"));
   ctrl.abort();
+});
+
+test("a deleted task from dev.23 says who deleted it; a forged import says unknown", async () => {
+  let why: "old" | "mismatch" = "old";
+  const seat = proofSeat("ada", proofStandIn(wrote => wrote.old ? { state: "unproven", why } : undefined), new Map([["bob", "Bob Chen"]]));
+  const { open, orbit, world } = await desk("ada", Member, undefined, [seat]), key = "task:old-deleted" as TaskKey, at = "2026-09-01T10:00:00.000Z", by = { person: "bob" };
+  const old = { from: "dev23", place: "gone.md", at, by };
+  const set = { title: "Old and gone", status: "todo", priority: "none", rank: "m", archived: false };
+  const first = await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { ...old, sum: await orbit.store.hash(["gone.md", at, by, null, set]) } }] }));
+  await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { ...old, sum: await orbit.store.hash(["gone.md", at, by, null, null]) } }] }));
+  const line = async () => { const now = (await open(key)).seen.now as Extract<ItemNow, { readonly fate: "deleted" }>; return [now.fate, now.lines[0]!.words.en, now.lines[0]!.with!["person"]]; };
+  deepStrictEqual(await line(), ["deleted", "Deleted by {person}: {day}. This is what it said last.", "Bob Chen"]);
+  why = "mismatch";
+  deepStrictEqual(await line(), ["deleted", "Deleted by unknown: {day}. This is what it said last.", undefined]);
 });

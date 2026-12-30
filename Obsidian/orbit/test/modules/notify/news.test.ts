@@ -71,7 +71,7 @@ test("notify.news: each of two people hears the other once, never their own acts
   await write(ann, "Earlier");
   await meet();
   await ann.close(); await bob.close();
-  parts.push({ of: notifyModule, load: () => import("../../../src/modules/notify/index.ts") });
+  for (const device of [ann, bob]) device.modules = [...device.modules, { of: notifyModule, load: () => import("../../../src/modules/notify/index.ts") }];
   await ann.open(); await bob.open();
   assert.deepEqual([ann.sent.length, bob.sent.length], [0, 0]);
   await write(ann, "Paper"); await write(bob, "Ink");

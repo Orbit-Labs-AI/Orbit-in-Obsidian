@@ -40,7 +40,13 @@ const proofMod = {
   load: async () => ({ default: implement(proofContract, () => ({})) }),
 };
 
+const hiding = (key: string) => {
+  const of = contract({ id: "sight", name: { en: "Sight", zh: "可见范围" }, guards: true });
+  return { of, load: async () => ({ default: implement(of, () => ({ guard: { may: () => ({ yes: true as const }), sees: (_by: unknown, _of: unknown, id: string) => id !== key } })) }) };
+};
+
 async function openPeer(opts: {
+  hidden?: string;
   seed: number;
   person: string;
   disk?: Disk;
@@ -82,7 +88,7 @@ async function openPeer(opts: {
       hash: async s => hash(s),
       random: len => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
     },
-    [proofMod],
+    [proofMod, ...opts.hidden ? [hiding(opts.hidden)] : []],
     { workspace: { kind: opts.team === false ? "solo" : "team", name: "Team" }, person: opts.person },
   );
   if (opts.prover) {
@@ -331,4 +337,36 @@ test("field-level proven blocks unsigned changes to binding fields while allowin
   assert.equal(bob.orbit.store.lookUp.wrote(bindings, "proj1", "name")?.key, undefined);
   assert.equal(bob.orbit.store.lookUp.wrote(bindings, "proj1", "branches", "o/r")?.key, alice.dev.key);
   assert.ok(bob.orbit.store.unconfirmed().some(u => u.act.act === "forgedbranch.1" && u.reason === "signature"));
+});
+
+test("past gives the stamp of each act as the records carry it: signed, own, from before the team, cut and imported", async t => {
+  const alice = await openPeer({ seed: 40, person: "alice" }), solo = await openPeer({ seed: 41, person: "carol", team: false, unsigned: true });
+  const make = (peer: typeof alice, person: string, ...ids: string[]) => peer.orbit.store.commit({
+    op: "proof.create", via: "window", by: { person }, do: ids.map(id => ({ in: notes.id, id, made: true as const, seen: [], set: { title: id } })),
+  });
+  const signed = await make(alice, "alice", "signed", "secret"), hidden = await make(alice, "alice", "secret-2"), before = await make(solo, "carol", "before");
+  const old = { from: "dev23", place: "old.md", sum: sha20("old"), made: { by: { person: "dan" } } };
+  const imported = await alice.orbit.store.commit({ op: "proof.import", via: "window", by: { person: "alice" }, do: [{ in: notes.id, id: "imported", made: true, seen: [], set: { title: "imported" }, old }] });
+  await Promise.all([alice.orbit.still(), solo.orbit.still()]);
+  const disk = new Disk();
+  for (const [path, words] of [...logFiles(alice.disk), ...logFiles(solo.disk)]) disk.data.set(path, words);
+  await Promise.all([alice.orbit.close(), solo.orbit.close()]);
+  const bob = await openPeer({ seed: 42, person: "bob", disk, hidden: "secret" });
+  t.after(() => bob.orbit.close());
+  const own = await make(bob, "bob", "own");
+  await bob.orbit.still();
+
+  const { acts } = await bob.orbit.me.past({ most: 100 }), stampAt = (act: string) => acts.find(one => one.act.act === act)?.stamp;
+  for (const [act, id] of [[signed, "signed"], [before, "before"], [own, "own"], [hidden, "secret-2"]] as const) {
+    assert.deepEqual(stampAt(act.act), bob.orbit.me.get(notes, id)!.$.made, id);
+  }
+  assert.equal(stampAt(signed.act)!.key, alice.dev.key);
+  assert.equal(stampAt(own.act)!.key, bob.dev.key);
+  assert.ok(!stampAt(before.act)!.key && stampAt(before.act)!.group);
+  assert.deepEqual(acts.find(one => one.act.act === signed.act)!.act.do.map(change => change.id), ["signed"]);
+
+  const row = bob.orbit.me.get(notes, "imported")!.$.made, stamp = stampAt(imported.act)!;
+  assert.deepEqual([row.by, row.old?.broughtBy, row.key], [old.made.by, { person: "alice" }, alice.dev.key]);
+  assert.deepEqual([stamp.by, stamp.old, stamp.key], [{ person: "alice" }, undefined, alice.dev.key]);
+  assert.deepEqual((await bob.orbit.me.past({ most: 100, records: ["secret"] })).acts, []);
 });

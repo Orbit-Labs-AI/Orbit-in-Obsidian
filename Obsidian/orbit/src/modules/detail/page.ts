@@ -1,9 +1,11 @@
 import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
+import type { RecordProof } from "../../contracts/identity.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
+import { isCredited, proofOf, recordProofOf, recordStamps, type CreditContext, type ProofSource } from "../../shared/record-credit.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
@@ -170,6 +172,23 @@ export class Page {
   get item(): Seen | null { return shownOf(this.now.peek())?.item ?? null; }
   get title(): string { return this.item?.title ?? ""; }
   get writable(): boolean { return this.now.value?.fate === "here"; }
+  proof(identity?: ProofSource | null): RecordProof | null { return this.proofOfItem(this.key, identity); }
+  proofOfItem(key: Key, identity?: ProofSource | null): RecordProof | null {
+    const prefix = key.split(":", 1)[0]!, home = this.#homes.get(prefix);
+    if (!home) return null;
+    return recordProofOf(this.stay, home.of, key, { workspace: this.stay.workspace.kind, identity });
+  }
+  #creditedBy(identity: ProofSource | null | undefined): CreditContext {
+    return { workspace: this.stay.workspace.kind, identity, private: shownOf(this.now.peek())?.private };
+  }
+  proofOfStamp(stamp: Stamp | null | undefined, identity?: ProofSource | null): RecordProof { return proofOf(stamp, this.#creditedBy(identity)); }
+  credits(stamp: Stamp | null | undefined, identity?: ProofSource | null): boolean { return isCredited(stamp, this.#creditedBy(identity)); }
+  stampForAct(act: string): Stamp | null {
+    const home = this.#home;
+    if (!home) return null;
+    for (const stamp of recordStamps(this.stay, home.of, this.key)) if (stamp.act === act) return stamp;
+    return null;
+  }
   text(name: string): Text | null {
     const now = shownOf(this.now.peek());
     return !now ? null : this.data.fields[name]?.in === "title" ? { text: now.item.title, revision: now.item.revision } : now.texts[name] ?? null;

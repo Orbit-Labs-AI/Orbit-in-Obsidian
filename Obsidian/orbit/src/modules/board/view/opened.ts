@@ -42,12 +42,12 @@ export class Opened {
   #deleting: string | null = null
   #lastTab = ""
 
-  constructor(stay: Stay, life: Life, call: Send, device: string, input: { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, tab?: TabKeep) {
+  constructor(stay: Stay, life: Life, call: Send, device: string, input: { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, tab?: TabKeep, identity?: () => ViewContext["identity"]) {
     this.#stay = stay
     this.#life = life
     this.#call = call
     this.#tab = tab?.keep ? tab : null
-    const context = this.#context = { workspace: stay.workspace.kind, me: stay.me, device }
+    const context = this.#context = { workspace: stay.workspace.kind, me: stay.me, device, get identity() { return identity?.() } }
     this.start = state("all")
     this.today = state(false)
     this.view = state(ALL)

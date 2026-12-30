@@ -109,6 +109,7 @@ export const stays = [
   { kind: "operation", id: "board.import-views", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import saved board views with their original authors into the team workspace." },
   { kind: "operation", id: "board.import-views-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can import saved board views with their original authors into a personal vault." },
   { kind: "operation", id: "calendar.announce", gate: "never", zone: "work", rule: "internal", why: "Records the day of the notification on this device so no agent can consume it before delivery." },
+  { kind: "operation", id: "calendar.ring", gate: "never", zone: "work", rule: "internal", why: "Records when the calendar reads itself again on this device so a watched calendar answers after identity arrives or changes." },
   { kind: "operation", id: "card.copy-link", gate: "never", zone: "content", rule: "only-person-knows", why: "Only the person decides when to replace the clipboard with this link." },
   { kind: "operation", id: "card.load", gate: "never", zone: "content", rule: "only-person-knows", why: "Only a press can request a preview on a device with automatic loading off." },
   { kind: "operation", id: "card.open-menu", gate: "never", zone: "content", rule: "only-person-knows", why: "Opens the menu at the person's current selection; agents call the individual actions instead." },

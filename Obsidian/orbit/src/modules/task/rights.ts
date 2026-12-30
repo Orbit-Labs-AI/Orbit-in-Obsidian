@@ -1,10 +1,12 @@
 import { localRights, type Actor as GuardActor, type Known, type RecordChange } from "../../contracts/access.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
 import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type May, type Name } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
 
@@ -110,9 +112,7 @@ export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && 
 export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly Assignee[] =>
   assignees.filter(one => one.person === by.person && (!by.agent || one.to === "agent" && one.agent === by.agent.id));
 
-function authority(by: By, device: string, solo: boolean, maintains: boolean) {
-  const live = identities(solo ? "solo" : "team", by.person, device);
-  const who = identities(solo ? "solo" : "team", by.person, device, { old: true });
+function heldAuthority(by: By, solo: boolean, maintains: boolean, live: Who, who: Who) {
   const actor = { ...actorOf(by), maintains, solo };
   const stood = (wrote: KnownTask["wrote"]): By | undefined => {
     const now = wrote("status"), author = authorOf(now), person = now && author ? live(author.person, now, "writer") : null;
@@ -124,9 +124,23 @@ function authority(by: By, device: string, solo: boolean, maintains: boolean) {
   return { who, actor, stood, heldBy };
 }
 
-export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
+function authority(by: By, device: string, solo: boolean, maintains: boolean, identity?: Pick<IdentityReads, "proof"> | null, secret?: boolean) {
+  const workspace = solo ? "solo" : "team";
+  return heldAuthority(by, solo, maintains,
+    proofWho(workspace, by.person, device, identity, { private: secret }),
+    proofWho(workspace, by.person, device, identity, { old: true, private: secret }));
+}
+
+function guardAuthority(by: GuardActor) {
+  const workspace = by.solo ? "solo" : "team";
+  return heldAuthority(by, by.solo, by.maintains,
+    identities(workspace, by.person, by.device),
+    identities(workspace, by.person, by.device, { old: true }));
+}
+
+export function rights(context: Context, look: Look, by: By, row: Task, deleted = false, identity?: Pick<IdentityReads, "proof"> | null) {
   const { solo, maintains } = localRights(context, by);
-  const { who, actor, heldBy } = authority(by, context.device, solo, maintains);
+  const { who, actor, heldBy } = authority(by, context.device, solo, maintains, identity, Boolean(row.$.private));
   const wrote: KnownTask["wrote"] = (field, member) => look.wrote(tasks, row.key, field, member);
   const held = { ...heldBy({ before: row, wrote }), deleted };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
@@ -142,12 +156,14 @@ export type TaskRecordChange = RecordChange<typeof tasks>;
 
 const yes: May = { yes: true };
 const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" } };
-export function fileRights(context: Context, look: Look, action: "archive" | "delete") {
+export function fileRights(context: Context, look: Look, action: "archive" | "delete", identity?: Pick<IdentityReads, "proof"> | null) {
   const { solo, maintains } = localRights(context, look.by);
-  const { actor, heldBy } = authority(look.by, context.device, solo, maintains);
-  return (before: Task): May => eligibleByRole(action, actor, before.editing, () => heldBy({
-    before, wrote: (field, member) => look.wrote(tasks, before.key, field, member),
-  })) ? yes : notYours;
+  return (before: Task): May => {
+    const { actor, heldBy } = authority(look.by, context.device, solo, maintains, identity, Boolean(before.$.private));
+    return eligibleByRole(action, actor, before.editing, () => heldBy({
+      before, wrote: (field, member) => look.wrote(tasks, before.key, field, member),
+    })) ? yes : notYours;
+  };
 }
 
 const byField = {
@@ -167,7 +183,7 @@ export function checkTaskRestoreParent(row: Task, parent: Task | null | undefine
 export const wasAccepted = (row: Task) => row.status === "done" && accepted(row, false) !== null;
 
 export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
-  const { who, actor, stood, heldBy } = authority(by, by.device, by.solo, by.maintains);
+  const { who, actor, stood, heldBy } = guardAuthority(by);
   const under = (parent: TaskKey | null | undefined): boolean => {
     if (!parent) return true;
     const at = change.other(tasks, parent);
