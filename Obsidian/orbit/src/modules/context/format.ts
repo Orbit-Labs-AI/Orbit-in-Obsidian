@@ -5,11 +5,13 @@ import { registeredFiles } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
 import { tasks, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Look } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
+import { writtenAt } from "../../shared/author.ts";
+import { creditedAuthor, type CreditContext } from "../../shared/record-credit.ts";
 
-function line(row: Comment, anchors: Discussion["anchors"], visible?: ReadonlySet<string>): Discussion["lines"][number] {
-  const stamp = row.$.made, by = authorOf(stamp);
-  const author = by?.agent ? `${by.person}/${by.agent.id}` : by?.person ?? "unknown author";
+function line(row: Comment, anchors: Discussion["anchors"], credit: Pick<CreditContext, "workspace" | "identity">, visible?: ReadonlySet<string>): Discussion["lines"][number] {
+  const stamp = row.$.made, by = creditedAuthor(row.$.made, row.$.last, { ...credit, private: row.$.private });
+  const author = by ? by.agent ? `${by.person}/${by.agent}` : by.person : "unknown author";
   const reply = row.after && visible?.has(row.after) ? ` reply to ${row.after}` : "", on = row.about ? anchors.indexOf(row.about) + 1 : 0;
   return {
     key: row.comment, private: row.$.private,
@@ -26,7 +28,8 @@ export const revisionNow = (look: Pick<Look, "get">, { key, lines }: Discussion)
   return key.startsWith("comment:") ? digest(rows[0]?.$.revision ?? "") : revised(look.get(threads, key as ThreadKey), rows);
 };
 
-export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
+export function discussions(context: Context, eye: Eye, on: Key, identity?: IdentityReads | null): Discussion[] {
+  const credit = { workspace: context.workspace.kind, identity };
   if (!context.isOn(commentModule)) throw new Refusal("off", "Comments are off");
   const groups = new Map<ThreadKey, { thread: Thread; rows: Comment[] }>();
   const add = (thread: Thread) => groups.set(thread.thread, { thread, rows: [] });
@@ -38,7 +41,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
       if (!row) return [];
       if (!row.thread) return [{
         key: row.comment, on: null, revision: digest(row.$.revision), current: [digest(row.$.revision)], private: row.$.private,
-        anchors: [], resolved: false, lines: [line(row, [])],
+        anchors: [], resolved: false, lines: [line(row, [], credit)],
       }];
       on = row.thread;
     }
@@ -59,7 +62,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
     }
     return {
       current, key: thread.thread, on: thread.on, anchors: [...thread.anchors], resolved: !!thread.resolved,
-      private: thread.$.private, lines: rows.map(row => line(row, thread.anchors, visible)),
+      private: thread.$.private, lines: rows.map(row => line(row, thread.anchors, credit, visible)),
       revision: revised(thread, rows),
     };
   });

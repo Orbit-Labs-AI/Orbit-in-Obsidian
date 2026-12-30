@@ -140,7 +140,7 @@ export async function collectTimelineSteps(
     });
   }
 
-  const remarks = remarksOn(stay, register, file, "");
+  const remarks = remarksOn(stay, register, file, "", { workspace: context.workspace.kind, identity: reads.identity });
   for (const remark of remarks) {
     push({
       id: `cmt:${remark.thread}:${remark.at}`,
@@ -211,17 +211,18 @@ export function toTimelineSteps(
     const actor = step.agent
       ? `agent:${step.person ?? ""}:${step.agent}`
       : step.person ?? "system";
+    const unknownPerson = step.kind === "comment" || step.kind === "reply" || step.kind === "file";
     const actorKind: TimelineStep["actorKind"] = step.agent
       ? "agent"
       : step.person === stay.me
         ? "me"
-        : step.person
+        : step.person || unknownPerson
           ? "person"
           : "system";
     const actorName = step.agent
       ? stay.say(names.of(step.person ?? stay.me, step.agent))
-      : step.person
-        ? (solo && step.person === stay.me ? stay.say(names.of(step.person)) : stay.say(names.of(step.person)))
+      : step.person || unknownPerson
+        ? stay.say(names.of(step.person))
         : stay.say({ zh: WORDS.system[0], en: WORDS.system[1] });
 
     const isComment = (step.kind === "comment" || step.kind === "reply") && Boolean(step.opens);

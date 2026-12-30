@@ -1,4 +1,5 @@
 import type { RecordProof, Wrote as Written } from "../contracts/identity.ts";
+import { authorOf } from "./author.ts";
 import { identities, type Who } from "./held.ts";
 import { recordProof, type ProofStamp } from "./record-proof.ts";
 
@@ -42,6 +43,18 @@ export function creditedPerson(stamp: ProofStamp | null | undefined, context: Cr
 export interface CreditedSubject {
   readonly person: string;
   readonly agent?: string | null | undefined;
+}
+
+export interface CreditedAuthor {
+  readonly person: string;
+  readonly agent: string | null;
+}
+
+/** Who a record counts as: its made and last stamps must both be credited, and the proof may name the person as it is now. */
+export function creditedAuthor(made: ProofStamp | null | undefined, last: ProofStamp | null | undefined, context: CreditContext): CreditedAuthor | null {
+  const by = authorOf(made), person = creditedPerson(made, context);
+  if (!by || person === null || last && !isCredited(last, context)) return null;
+  return { person, agent: by.agent?.id ?? null };
 }
 
 /** A record from before the team says "me" in its stamp and in its own fields, while its proof names the owner: both are him. */
