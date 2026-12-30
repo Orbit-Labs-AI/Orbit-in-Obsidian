@@ -1,3 +1,4 @@
+import { svgIsolator } from "../shared/diagram/svg.ts";
 import type { Language, Words } from "./words.ts";
 
 export type ChartTone = "ink" | "here" | "ai" | "warn" | "good" | "crit" | "soft";
@@ -414,34 +415,7 @@ export function heatScale(values: readonly number[]): HeatScale {
   };
 }
 
-const URL_REF = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
-let svgCopySerial = 0;
-
-function rewriteStyleId(css: string, from: string, to: string): string {
-  if (!css || !from || from === to) return css;
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return css.replace(new RegExp(`#${escaped}(?![\\w-])`, "g"), `#${to}`);
-}
-
-/** Isolates DOM id, url(#...), href, aria-labelledby, and <style> references across duplicate SVG copies. */
-export function isolateSvgText(svg: string, tag = `orbit-svg-c${++svgCopySerial}`): string {
-  const map = new Map<string, string>();
-  const out = svg.replace(/(<[^>]*?\s)id=(["'])([^"']+)\2/g, (_match, pre: string, q: string, id: string) => {
-    const next = id.startsWith(`${tag}-`) ? id : `${tag}-${id}`;
-    map.set(id, next);
-    return `${pre}id=${q}${next}${q}`;
-  });
-  if (!map.size) return svg;
-  return out
-    .replace(URL_REF, (m, id: string) => (map.has(id) ? `url(#${map.get(id)})` : m))
-    .replace(/(\b(?:xlink:)?href=["'])#([^"']+)(["'])/g, (m, a: string, id: string, b: string) => (map.has(id) ? `${a}#${map.get(id)}${b}` : m))
-    .replace(/(\baria-(?:labelledby|describedby)=["'])([^"']+)(["'])/g, (_m, a: string, v: string, b: string) => `${a}${v.split(/\s+/).map(id => map.get(id) ?? id).join(" ")}${b}`)
-    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, a: string, css: string, b: string) => {
-      let nextCss = css;
-      for (const [from, to] of map) nextCss = rewriteStyleId(nextCss, from, to);
-      return `${a}${nextCss}${b}`;
-    });
-}
+export const isolateSvgText = svgIsolator("orbit-svg-c");
 
 /** Normalizes HTML void elements and common named entities inside <foreignObject> so strict XML SVG parsing keeps Mermaid htmlLabels intact. */
 export function normalizeSvgForeignObjects(svg: string): string {
