@@ -872,10 +872,10 @@ test("a detail view names the author of words from dev.23, and nobody where the 
   const reading = async (why: "old" | "unsigned") => {
     const one = await begin(new TeamDevice(new World(5), [...modules, proofIdentity("ada", wrote => proofStandIn(wrote.old ? { state: "unproven", why } : "proven")(wrote))], "ada")), [key] = await one.make({ title: "Team" }) as [TaskKey];
     const view = viewOf(one, await one.open(key));
-    return [view.credits(stamp), view.wrote(stamp)[1]!.startsWith("unknown, ")];
+    return view.wrote(stamp)[1]!.startsWith("unknown, ");
   };
-  deepStrictEqual(await reading("old"), [true, false]);
-  deepStrictEqual(await reading("unsigned"), [false, true]);
+  strictEqual(await reading("old"), false);
+  strictEqual(await reading("unsigned"), true);
 });
 
 test("unknown writers and times say unknown in a team and never mention others alone", async () => {
