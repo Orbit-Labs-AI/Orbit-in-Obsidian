@@ -145,9 +145,9 @@
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    scroll-padding-block-end: calc(var(--orbit-target) + 24px);
+    scroll-padding-block: 4px calc(var(--orbit-target) + 24px);
     --orbit-foot: 20px;
-    padding: 2px 24px var(--orbit-foot);
+    padding: 4px 24px var(--orbit-foot);
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
