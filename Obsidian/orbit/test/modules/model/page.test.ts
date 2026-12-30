@@ -1,10 +1,12 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { accountsPart, checkServer, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, spending, status } from "../../../src/contracts/model.ts";
 import { modelDoor, type ModelDoor } from "../../../src/contracts/door.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { dialogs, offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
+import { drawPartRow } from "../../../src/modules/config/rows.ts";
+import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
 import { linesOf, localRemoveName, searchAction } from "../../../src/modules/model/page.ts";
@@ -85,8 +87,8 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
   };
 }
 
-test("a desktop server survives reopening, edits and failed saves, and only Check asks for models", { tags: ["model.own-server", "auth.ways"] }, async t => {
-  const it = await openOwn(t), orbit = it.here.orbit, dom = domHost(), end = new AbortController();
+async function serverPage(t: TestContext, keychain = true) {
+  const it = await openOwn(t, { keychain }), orbit = it.here.orbit, dom = domHost(), end = new AbortController();
   t.after(() => { end.abort(); dom.dispose(); });
   const page = async () => {
     const life = new AbortController(), stay = orbit.stay(orbit.me, AbortSignal.any([end.signal, life.signal]));
@@ -104,13 +106,18 @@ test("a desktop server survives reopening, edits and failed saves, and only Chec
       first: () => lines.find(one => one.kind === "state")?.act,
     };
   };
-  const dialog = async (act: Press | undefined) => {
-    ok(act && "opens" in act);
+  const clickIn = (el: HTMLElement) => async (label: string) => {
+    const button = [...el.querySelectorAll("button")].find(one => one.textContent?.trim() === label);
+    ok(button, `Missing ${label}: ${el.textContent}`);
+    button.click();
+    await it.settle();
+  };
+  const show = async (id: string, inputValue: unknown) => {
     const closed = new AbortController(), signal = AbortSignal.any([closed.signal, end.signal]), stay = orbit.stay(orbit.me, signal);
     const el = dom.win.document.createElement("div");
     dom.win.document.body.append(el);
-    const screen = { el, signal, host: dom.host, input: act.input, title() {}, close: () => { closed.abort(); el.remove(); }, pressed: () => orbit.press() };
-    stay.items(dialogs, items => { void items.find(one => one.id === act.opens.id)!.load().then(draw => draw(screen, stay)); });
+    const screen = { el, signal, host: dom.host, input: inputValue, title() {}, close: () => { closed.abort(); el.remove(); }, pressed: () => orbit.press() };
+    stay.items(dialogs, items => { void items.find(one => one.id === id)!.load().then(draw => draw(screen, stay)); });
     await it.settle();
     const input = (type: string) => el.querySelector<HTMLInputElement>(`input[type="${type}"]`)!;
     return {
@@ -121,14 +128,114 @@ test("a desktop server survives reopening, edits and failed saves, and only Chec
         field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
         field.blur();
       },
-      async click(label: string) {
-        const button = [...el.querySelectorAll("button")].find(one => one.textContent?.trim() === label);
-        ok(button, `Missing ${label}`);
-        button.click();
-        await it.settle();
-      },
+      click: clickIn(el),
     };
   };
+  const dialog = (act: Press | undefined) => {
+    ok(act && "opens" in act);
+    return show(act.opens.id, act.input);
+  };
+  const render = async () => {
+    const life = new AbortController(), stay = orbit.stay(orbit.me, AbortSignal.any([end.signal, life.signal]));
+    const root = dom.win.document.createElement("div");
+    dom.win.document.body.append(root);
+    const forms: ReturnType<typeof show>[] = [];
+    const settings = settingsStay(stay, {
+      device: { form: "computer", carrier: null }, note: () => null, pressed: () => orbit.press(),
+      async open(what, input) { forms.push(show(what.id, input)); },
+    });
+    const off = settings.parts(parts => {
+      const part = parts.find(one => one.id === accountsPart.id);
+      ok(part);
+      const unmount = drawPartRow(dom.host, settings, part)(root);
+      stay.leaving(unmount);
+    });
+    await it.settle();
+    const click = clickIn(root);
+    return {
+      root, click,
+      close() { off(); life.abort(); root.remove(); },
+      async open(label: string) { await click(label); const form = forms.shift(); ok(form, label); return form; },
+    };
+  };
+  return { it, orbit, dom, page, dialog, render };
+}
+
+test("clearing the optional server name when editing an address uses the new address for its name", { tags: ["model.own-server"] }, async t => {
+  const { it, page, dialog } = await serverPage(t), settings = await page();
+  const add = await dialog(settings.add());
+  add.type("url", "http://localhost:1234");
+  add.type("text", "Old office");
+  await add.click("Save");
+  const edit = await dialog(settings.row()?.acts?.find(act => act.name?.en === "Edit"));
+  edit.type("url", it.server.origin);
+  edit.type("text", "");
+  await edit.click("Save");
+  ok(edit.signal.aborted);
+  settings.close();
+  const reopened = await page();
+  strictEqual(it.web.requests.length, 0);
+  match(reopened.row()?.beside?.en ?? "", /localhost:11434/);
+  strictEqual(reopened.row()?.name.en, "Ollama");
+});
+
+test("a refused server removal leaves both the server and its account in place without another request", { tags: ["model.own-server", "auth.api-key"] }, async t => {
+  const { it, orbit, page, dialog } = await serverPage(t);
+  const { server } = await it.add(it.server.origin, { keyed: true });
+  const before = it.web.requests.length, settings = await page();
+  const remove = await dialog(settings.row()?.acts?.find(act => act.name?.en === "Remove"));
+  await remove.click("Remove");
+  match(remove.el.textContent!, /Remove its key first/);
+  ok(!remove.signal.aborted);
+  await remove.click("Cancel");
+  strictEqual(settings.row()?.id, server);
+  strictEqual([...orbit.me.all(accounts)].filter(one => one.provider === server).length, 1);
+  strictEqual(it.web.requests.length, before);
+});
+
+test("desktop settings without a keychain can retry an offline check, choose a model and leave consent pending", { tags: ["model.own-server", "model.disclosure"] }, async t => {
+  const { it, orbit, dom, render } = await serverPage(t, false);
+  const first = await render(), add = await first.open("Add");
+  add.type("url", "http://localhost:1234");
+  await add.click("Save");
+  match(first.root.textContent!, /LM Studio/);
+  const cancel = await first.open("Edit");
+  cancel.type("url", "https://cancel.example.org");
+  await cancel.click("Cancel");
+  first.close();
+  const next = await render(), edit = await next.open("Edit");
+  strictEqual(edit.input("url").value, "http://localhost:1234/v1");
+  edit.type("url", it.server.origin);
+  edit.type("text", "书桌");
+  await edit.click("Save");
+  match(next.root.textContent!, /书桌/);
+  strictEqual(it.web.requests.length, 0);
+  it.server.mood = "gone";
+  await next.click("Check");
+  match(next.root.textContent!, /Unreachable/);
+  next.close();
+  it.server.mood = "answers";
+  const again = await render();
+  match(again.root.textContent!, /Unreachable/);
+  strictEqual(it.web.requests.length, 1);
+  await again.click("Check");
+  match(again.root.textContent!, /3 models/);
+  const chooser = await again.open("Choose a model");
+  await chooser.click("Use llama3.3:8b");
+  strictEqual((await it.ask()).blocked?.why, "consent");
+  match(again.root.textContent!, /Read and decide/);
+  strictEqual([...orbit.me.all(consents)].length, 0);
+  const remove = await again.open("Remove");
+  match(remove.el.textContent!, /书桌/);
+  await remove.click("Remove");
+  ok(!again.root.textContent!.includes("书桌"));
+  deepStrictEqual(it.web.requests.map(r => [r.url, r.body]), Array(2).fill([it.server.origin + "/v1/models", undefined]));
+  deepStrictEqual(dom.errors, []);
+  again.close();
+});
+
+test("a desktop server survives reopening, edits and failed saves, and only Check asks for models", { tags: ["model.own-server", "auth.ways"] }, async t => {
+  const { it, orbit, dom, page, dialog } = await serverPage(t);
   let settings = await page();
   const create = await dialog(settings.add());
   create.type("text", "Desk");
