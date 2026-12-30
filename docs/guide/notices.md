@@ -15,9 +15,9 @@ On phones and tablets Orbit uses notices inside Obsidian. There’s no banner te
 
 ## Choose what may disturb you
 
-Under **Notification events**, [task due reminders](waiting.md#be-reminded-in-time), **Task updates**, **New comments**, **Review requests** and **Agent status alerts** start on. Turning one off silences alerts without removing inbox entries. Turning it back on won’t replay them.
+Under **Notification events**, [task due reminders](waiting.md#be-reminded-in-time), **Task updates**, **New comments**, **Review requests** and **Agent status alerts** start on. In a shared vault, more switches appear, and people who manage the vault can suggest or lock them. Turning one off silences its alerts without removing inbox entries, and turning it back on won’t replay items silenced while it was off.
 
-Version conflicts bypass these switches but still respect banner and quiet-hour settings. Orbit can also notify you of activity such as a completed task or pull request update, skipping your own actions and duplicate inbox notices.
+Version conflicts bypass these switches, but still follow **System banners** and **Quiet hours** and stay silent while you’re already viewing the inbox or that item. Orbit can also notify you of activity such as a completed task or pull request update, skipping your own actions and duplicate inbox notices.
 
 For a locked screen, choose **No banners**, **Banners without the text** or **Banners with the text**. Even without text, a banner can show an item’s title or note location and who acted. A private item reveals only that something private is waiting, even with text enabled.
 

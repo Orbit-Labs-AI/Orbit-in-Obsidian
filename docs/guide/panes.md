@@ -26,9 +26,9 @@ Select a pane title to fold it to one row, or run **Collapse or expand the upper
 
 The strip beside the title shows top-level folders by icon or initial. Select one to show just that folder or drop files on it to [move them](files.md#move-files). Scroll for more folders, or open the overflow list to see their names.
 
-Under **Pane options**, **Sort by**, **Expand all** and **Collapse all** affect one pane. Obsidian’s toolbar controls all panes. In settings, **Hidden file extensions** hides specified types across panes. **Newest dates first** puts date-prefixed files and folders first.
+Under **Pane options**, **Sort by**, **Expand all** and **Collapse all** affect one pane. Obsidian’s toolbar controls all panes. In settings, **Hidden file extensions** hides specified types across panes. **Newest dates first** is on by default under Settings → Files. It lists files and folders whose names begin with a date (such as 2026-12-29) newest first among their existing positions, without moving them above other items or changing the order of items without dates.
 
-To see `Orbit-Ob` and the older `Collaboration` folder in split view, turn on **Show Orbit's folder of records**.
+By default, split view hides `Orbit-Ob` and the older `Collaboration` folder. Turn on **Show Orbit's folder of records** (Settings → Files → Advanced settings) to show them in split view on this device; switch it off to hide them again.
 
 ## Make new notes in the right place
 

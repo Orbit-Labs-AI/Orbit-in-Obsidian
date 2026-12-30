@@ -10,7 +10,7 @@ Choose 7, 30, 90 or 365 days. If the preceding period of the same length has com
 
 In the page menu, choose **All numbers** → **Customize**. Move, resize, hide or bring back charts, or restore the original layout on this device. Choose **Done** to finish.
 
-To track selected figures together, open **Metric pages** → **New metric page**. A page saves which questions to ask and where to show each answer. Orbit recalculates the answers when you open it. Personal pages stay on this device. Shared pages require permission to publish and appear across the workspace.
+To track selected figures together, open **Metric pages** → **New metric page**. A page saves which questions to ask and where to show each answer. Orbit recalculates the answers when you open it. Personal pages stay on this device and never sync to your other devices. Shared pages exist only in a shared vault; only people who can manage the vault can publish or change them, and anyone with access there can view them.
 
 Choose **Explain** beside a figure to see the formula, definition version, numerator, denominator and missing data. Under **Forecast**, enter **Items remaining** and choose 28 or 56 days of past task completions. P50 and P85 are the dates by which 50% and 85% of simulated runs finish. They’re estimates, not deadlines.
 

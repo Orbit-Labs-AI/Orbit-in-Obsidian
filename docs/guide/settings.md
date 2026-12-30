@@ -14,13 +14,13 @@ Try an English or Chinese name, pinyin, a former name or a few words about the p
 
 Read the explanation beside each switch, choice, number or text field. On narrow screens, look below it too. Changes save immediately; for text, leave the field to save. On a phone, **More** beside a model account lets you check it, replace its key, rename it or remove it.
 
-Device settings stay here. Personal settings follow you when the vault syncs. Expand **Advanced settings** at the bottom for less common options. The arrow beside a setting clears your change and restores the inherited value, or the default if none was set. Locked settings can’t be changed here.
+Device settings stay here. Personal settings follow you when the vault syncs. Expand **Advanced settings** at the bottom for less common options. The arrow beside a changed, unlocked setting clears your change and restores the inherited value above it, or the built-in default if none is set. Locked settings can’t be changed here.
 
 ## Switch a feature off
 
 In Features, turn off a module to stop it on this device without deleting notes or records. The notice lists any modules that stopped because they depend on it. Choose Undo there, or enable them later in Features, starting with the ones they need.
 
-Built-in modules that Orbit requires stay on. Agents can switch ordinary modules. Only you can change protected modules, such as those for permissions, agents, models or storage, and modules that depend on them.
+Built-in modules that Orbit requires stay on. Agents can switch ordinary modules on or off, but never permission, storage-guard, agent, model, tool, sign-in, context, mention, memory or log modules, or modules that depend on them. Only you can switch those in a window.
 
 ## Your name and your devices
 
@@ -46,7 +46,7 @@ On a computer, disabling a feature removes its ribbon and status bar icons. To h
 
 Under General, let Orbit follow Obsidian’s language or choose Simplified Chinese or English. Views, commands and dialogs update immediately. Open threads stay open and note text doesn’t change.
 
-Switch looks in General, or run **Use Orbit's own look** or **Go back to my own theme**. Obsidian controls light and dark mode. The **Workspace** row identifies who uses this vault from its files. On a computer, start setup there to share a personal vault with others.
+In General’s window look, choose Orbit’s own light and dark look (which follows Obsidian’s light/dark setting) or your own theme. You can also run **Use Orbit's own look** or **Go back to my own theme**. Switching back to Orbit’s look restores the theme you had before. The **Workspace** row identifies who uses this vault from its files. On a computer, start setup there to share a personal vault with others.
 
 Set **Default text width** to 700–1700 px on this device. With a note open, use the desktop status bar slider or run **Make text wider**, **Make text narrower** or **Reset text width**. A note’s `editor-width` property takes precedence.
 

@@ -21,7 +21,7 @@ Entries leave **Waiting** when the underlying work is settled. Look here for:
 - Unresolved threads where your agent replied last in a personal workspace. In a shared vault, someone else must have replied last in a thread you joined or were mentioned in. Reply or resolve the thread to clear it.
 - Open tasks overdue or due within three days, excluding archived, canceled and completed tasks and those awaiting acceptance.
 
-You may also see requests to revise a note, [GitHub reviews](github.md), decisions, mentions, messages, agent reports or approval requests. A blocked task, conflicting file, device awaiting confirmation or maintenance warning can also need your attention.
+Other possible entries include tasks given to you in a shared vault, requests to revise a note, [GitHub reviews](github.md), decisions or approval requests, mentions, messages, agent completion reports, reviews with nobody left or given back, unreadable tasks, conflicting files, devices awaiting confirmation and maintenance items. Note mentions in a shared vault can also wait for you.
 
 In **More**, choose **Only mentions and decisions** to find pending requests by note. **Progress** shows task handoffs, completions and decision outcomes without adding to the waiting count.
 

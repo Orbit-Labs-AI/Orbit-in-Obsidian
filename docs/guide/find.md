@@ -8,7 +8,7 @@ You discussed the ferry fare last week. Was it in a note, task or comment? Searc
 
 Select the magnifier on the left (in the left drawer on a phone). If it opens Obsidian’s search, run **Open search** from the command palette or enable **Orbit search in the magnifier** in Orbit settings.
 
-Type `ferry fare` for both words or `"ferry fare"` for the exact phrase. Results update as you type. Orbit searches note names, headings, paragraphs and table rows, plus nonprivate tasks, comments, projects and decisions you can read.
+Type `ferry fare` for both words or `"ferry fare"` for the exact phrase. Results update as you type. Orbit searches note names, headings, paragraphs and table rows, plus non-private tasks, comments, projects and decisions you may read. Items marked private are left out of this search view.
 
 Try another name for the note, pinyin or Chinese initials. A small typo can still match a name. To search from a note, select words and choose **Search selected text** in the editor menu.
 
@@ -22,7 +22,7 @@ Set **Go on from the finds** to one or two steps to include notes connected by l
 
 You can also type conditions:
 
-- `heading:Fare` looks for “Fare” in headings.
+- `heading:Fare` finds “Fare” in headings.
 - `links:Ferry` finds notes linking to Ferry.
 - `linked-from:"Trips/Ferry.md"` finds notes linked from Trips/Ferry.md.
 
@@ -56,6 +56,6 @@ Clear the query and filters to see **Saved searches** and **Recent searches**. C
 
 “No matches yet” means the search isn’t complete. Select the note count at the bottom for **What was searched**. Check what was skipped and why. Retry unavailable sources later.
 
-In Orbit settings, open Files → Advanced settings → **Folders left out of search**. Your list syncs to your devices. An agent needs your permission to change it. Searches by you or an agent skip these folders, private folders, hidden paths and files excluded by Obsidian.
+In Orbit settings, open Files → Advanced settings → **Folders left out of search**. Your list syncs to your devices. An agent needs your permission to change it. Searches by you or an agent skip these folders, private folders that aren’t shared, hidden paths and files excluded by Obsidian.
 
 On the same page, **Search index** shows how many notes are ready. **Build the index again** rereads them on this device without changing them. You can still search while it runs.

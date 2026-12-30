@@ -14,7 +14,7 @@ Before opening its views or writing records, Orbit checks which plugins are enab
 4. Save all edits, send pending changes and wait for sync to finish. If Orbit cannot read an older format yet or reports a sync problem, keep using the old plugins.
 5. When the checks pass, choose **Switch and reload**. This turns off the earlier Orbit plugins and Obsidian Git on this computer, then reloads Obsidian. The old plugins stay installed.
 
-Orbit cannot migrate Personal 0.0.1 or installations identified by `orbit-service`, `orbit-core-service`, `Orbit/store-v1.json` or `.orbit-personal-v1`.
+Orbit cannot migrate the earliest Personal release or installations identified by `orbit-service`, `orbit-core-service`, `Orbit/store-v1.json` or `.orbit-personal-v1`.
 
 ## What comes along
 
@@ -28,7 +28,7 @@ Orbit copies recognized records from `Orbit/` into `Orbit-Ob/` once, leaving ori
 - Cards retain their positions. Tasks use the completion date from their history when available. Daily totals count the same work once, even if both history and statistics recorded it. Earlier personal word counts stay private.
 - Imported reviews follow the note’s privacy setting. Old approvals remain in history but don’t approve today’s text or satisfy a task awaiting that review. Existing `orbit-decision` and `orbit-choice` blocks still display without rewriting notes.
 - On first startup after switching, Orbit adopts supported settings and shortcuts without overwriting existing Orbit or unrelated shortcuts. It can add shortcuts later as commands become available.
-- PDF export uses `orbit-pdf/data.json` until you save new layout and format options. Missing fields use the earlier defaults, including A4 and the theme background. If there was no saved layout, Orbit also checks Obsidian’s PDF preferences. Saving a layout leaves custom PDF CSS and the choice to replace Obsidian’s PDF export unchanged until you change or reset each one.
+- PDF export uses `orbit-pdf/data.json` until you save new layout and format options. Missing fields use the earlier defaults, including A4 and the theme background. If there was no saved layout, Orbit also checks Obsidian’s PDF preferences. Saving a layout leaves custom PDF CSS and the choice of whether Orbit replaces Obsidian’s built-in PDF export unchanged until you change or reset each one.
 
 If you import a shared note on more than one device, keep it at the same path until the devices sync. Renaming it on just one device during the import can leave two note keys and conflicting references.
 

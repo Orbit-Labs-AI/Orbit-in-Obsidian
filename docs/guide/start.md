@@ -26,7 +26,7 @@ With a plugin-only ZIP, verify its own `SHA256SUMS` entry and [copy the `orbit` 
 
 Orbit starts immediately. On a new device, **Orbit is ready** shows where to find it. Choose **Take the first steps** for the guide or **Start** to open the first Orbit item on the ribbon. Escape or the close button dismisses the window. If Obsidian quits before you dismiss it, it can appear once more.
 
-If you used an earlier Orbit here, it skips the welcome. Some builds also offer a [usage data setting](settings.md#what-usage-data-is-sent). After you finish this page, it returns only for new options, under **Orbit was updated**. Choose **Continue** to close it. Run **Open the guide** from the command palette at any time.
+If you used an earlier Orbit here, it skips the welcome. On builds that include usage data, the first run can also list the [usage data setting](settings.md#what-usage-data-is-sent); it stays off unless you turn it on. Once this page has been finished on a device, it returns only for a setting or section marked for this page that has not been shown yet, under **Orbit was updated**, listing only unshown items. Choose **Continue** to close it. Run **Open the guide** from the command palette at any time.
 
 Installation and updates leave your theme alone. If a new vault isn’t using Orbit’s look, a notice offers **Try it** once, then **Undo** if you try it. The notice disappears on its own. You can [switch themes later](settings.md#language-look-and-text-width).
 
