@@ -46,6 +46,7 @@ describe("a round of real files", { concurrency: true }, () => {
     assert.equal(code, 1, output);
     assert.match(kept.commit, /^[0-9a-f]{40}$/);
     assert.equal(kept.clean, true);
+    assert.ok((of("good").peakMiB ?? 0) > 0, "keep the child’s peak for the next run");
     assert.deepEqual(kept.files.map(({ file, status, cases }) => [file.slice(5, -8), status, cases]), [["borrowed", "fail", 1], ["broken", "fail", 0], ["good", "pass", 2], ["left", "skip", 1], ["wrong", "fail", 2]]);
     const [{ at, name, cause, text }] = of("wrong").red as [{ at: string; name: string; cause: string; text: string }];
     assert.deepEqual([at, name, cause], ["test/wrong.test.ts:2:25", "adds up", "wrong"]);

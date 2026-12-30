@@ -228,7 +228,9 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     process.exit(isGood(round) ? 0 : 1);
   }
   const [part, of] = values.share.split("/").map(Number) as [number, number];
-  const times = values.times ? timesOf(values.times) : new Map<string, number>();
+  const prior = values.times ? kept(values.times).files : [];
+  const times = timesOf(prior);
+  const history = new Map(prior.map(row => [row.file, row]));
   const chosen = shares(files, times, of)[part - 1];
   if (!chosen) throw new Error("--share takes 1/3, 2/3 or 3/3");
   const began = Date.now(), judged: Verdict[] = [], stop = new AbortController(), { signal } = stop;
@@ -242,7 +244,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   if (values.lines) begin();
   const { jobs, unjudged } = values.on.length
     ? await handOut(dir, chosen, { on: values.on, times, args: ["--at-once", String(atOnce), "--limit", values.limit], signal, told })
-    : { jobs: [], unjudged: await runTests(dir, chosen, { atOnce, limit, signal, told }) };
+    : { jobs: [], unjudged: await runTests(dir, chosen, { atOnce, limit, signal, told, history }) };
   const round: Round = { at: new Date(began).toISOString(), seconds: Math.round((Date.now() - began) / 1000), jobs, files: judged, unjudged };
   if (values.out) keep({ commit: git("rev-parse", "HEAD").trim(), clean: !git("status", "--porcelain", "--untracked-files=no"), ...round }, values.out);
   if (!values.lines) console.log(report(round));

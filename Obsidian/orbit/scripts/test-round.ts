@@ -28,8 +28,8 @@ export function shares(files: readonly string[], times: Times, count: number): s
   return parts.map(part => part.files);
 }
 
-export function timesOf(file: string): Times {
-  return new Map(kept(file).files.filter(({ durationMs }) => durationMs > 0).map(({ file, durationMs }) => [file, durationMs]));
+export function timesOf(files: readonly Verdict[]): Times {
+  return new Map(files.filter(({ durationMs }) => durationMs > 0).map(({ file, durationMs }) => [file, durationMs]));
 }
 
 export const begin = () => console.log(MARK + "{}");

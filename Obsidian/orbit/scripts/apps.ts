@@ -7,8 +7,10 @@ import { API } from "typescript/sync";
 import { listProcesses, onInterrupt, ownsProfile, stopProcessSync } from "../../orbit-collab-core/e2e/host.mjs";
 import { removeFolder } from "../test/e2e/cleanup.ts";
 import { paths } from "./imports.ts";
+import { limits, type Measurement } from "./test-run.ts";
 
 type Attempt = {
+  peakMiB?: number;
   seconds: number; exit: number | null; signal: NodeJS.Signals | null; timedOut: boolean; log: string; pictures: string[];
 };
 export type AppCase = { file: string; part: string | null };
@@ -16,6 +18,7 @@ export type Check = {
   file: string; part: string | null; state: "passed" | "moody" | "failed" | "missing"; why: string | null; tries: Attempt[];
 };
 type Options = {
+  history?: readonly Check[]; signal?: AbortSignal;
   atOnce: number; on?: string | undefined; json?: string | undefined;
   packageDir?: string | undefined; shard?: string | undefined; previousDir?: string; selection?: readonly AppCase[];
 };
@@ -355,7 +358,19 @@ function kill(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, stop: AbortSignal, log: string) {
+export function treeMiB(root: number, rows: readonly { pid: number; ppid: number; rssBytes: number }[]) {
+  const owned = new Set([root]);
+  let bytes = 0;
+  for (const parent of owned) {
+    for (const row of rows) {
+      if (row.pid === parent) bytes += row.rssBytes;
+      if (row.ppid === parent) owned.add(row.pid);
+    }
+  }
+  return Math.ceil(bytes / 1024 ** 2);
+}
+
+export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, stop: AbortSignal, log: string, mib?: number) {
   stop.throwIfAborted();
   const start = performance.now();
   const fd = openSync(log, "wx+");
@@ -369,6 +384,22 @@ export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv
         force = setTimeout(() => kill(-child.pid!, "SIGKILL"), 2000);
       }
     }
+    let peakMiB = 0, measuring = false, measurementError: unknown;
+    const watch = mib && child.pid ? setInterval(async () => {
+      if (measuring) return;
+      measuring = true;
+      try {
+        const rows = await listProcesses();
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        peakMiB = Math.max(peakMiB, treeMiB(child.pid!, rows));
+        if (peakMiB > mib) terminate();
+      } catch (error) {
+        measurementError = error;
+        terminate();
+      } finally {
+        measuring = false;
+      }
+    }, 1000) : undefined;
     const timer = setTimeout(() => { timedOut = true; terminate(); }, timeout);
     stop.addEventListener("abort", terminate, { once: true });
     try {
@@ -382,8 +413,11 @@ export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv
       const lines = bytes.toString().trim().split("\n");
       const failures = lines.slice(0, -50).filter((line, index) => /^(?:✔|ORBIT_(?:RED|SWEEP) |SKIP )/.test(line) || failureLine.test(line) || (index > 0 && failureLine.test(lines[index - 1]!)));
       const tail = [...failures, ...lines.slice(-50)].join("\n");
-      return { ...result, seconds: elapsed(start), timedOut, tail };
+      if (measurementError) throw measurementError;
+      if (mib && peakMiB > mib) throw new Error(`${args.join(" ")} used ${peakMiB} MiB (limit ${mib} MiB)`);
+      return { ...result, seconds: elapsed(start), timedOut, tail, ...peakMiB ? { peakMiB } : {} };
     } finally {
+      clearInterval(watch);
       clearTimeout(timer);
       clearTimeout(force);
       stop.removeEventListener("abort", terminate);
@@ -434,7 +468,18 @@ function diagnosis(tail: string, attempt: Attempt) {
   return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
-export async function runApps(dir: string, { atOnce, json, on = "desktop", packageDir, shard, previousDir, selection }: Options) {
+export function appLimits(history: readonly Check[]) {
+  const previous = new Map<string, Measurement>();
+  for (const check of history) {
+    const last = check.tries.at(-1);
+    if (!last || last.exit !== 0 || last.timedOut) continue;
+    previous.set(caseKey(check), { durationMs: last.seconds * 1000, ...last.peakMiB ? { peakMiB: last.peakMiB } : {} });
+  }
+  return (check: AppCase) => limits(previous.get(caseKey(check)), 320_000, 8192);
+}
+
+export async function runApps(dir: string, { atOnce, json, on = "desktop", packageDir, shard, previousDir, selection, history = [], signal }: Options) {
+  const budget = appLimits(history);
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const commit = process.env.ORBIT_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000 }).trim();
@@ -446,7 +491,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
   const build = packageDir ? resolve(dir, packageDir) : join(scratch, "build");
   const output = json ? dirname(resolve(json)) : scratch;
   const controller = new AbortController();
-  const stop = controller.signal;
+  const stop = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const off = onInterrupt(signal => controller.abort(new Error(`Stopped by ${signal}.`)));
   const save = () => {
     run.seconds = elapsed(start);
@@ -471,7 +516,8 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
       };
       if (previousDir) Object.assign(env, { ORBIT_PREVIOUS_BUILD: resolve(dir, previousDir) });
       const args = check.part ? [file, check.part] : [file];
-      const { tail, ...result } = await launch(dir, args, env, on === "android" ? 300_000 : file === walk || file === "test/e2e/package/update.ts" || file === "test/ui/centre.app.check.ts" ? 320_000 : 210_000, stop, join(profile, "output"));
+      const { ms, mib } = budget(check);
+      const { tail, ...result } = await launch(dir, args, env, ms, stop, join(profile, "output"), mib);
       const record: Attempt = { ...result, log, pictures: [] };
       check.tries.push(record);
       writeFileSync(join(output, log), tail + "\n");
