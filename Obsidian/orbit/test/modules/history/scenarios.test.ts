@@ -335,6 +335,9 @@ test("the timeline shows the mark its provider gives for the selected version an
   const first = ui.win.document.createElement("div");
   ui.win.document.body.appendChild(first);
   const pages = await open(first);
+  const markedRow = first.querySelector<HTMLElement>(`.orbit-list-line[data-id="git:${c1}"]`);
+  assert.ok(markedRow, "the version with a comment mark is listed");
+  assert.equal(markedRow.querySelector(".orbit-list-after"), null, "a mark count stands in no row without words");
   assert.doesNotMatch(first.textContent ?? "", /Task history/, "a task line in this note is not the note's task");
   pages.end();
 
