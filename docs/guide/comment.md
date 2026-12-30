@@ -38,6 +38,8 @@ When a thread points to several passages, press the passage count beside the com
 
 Open the thread and type in **Write a reply**. The underline changes color when the box has focus. When the draft is ready to send, the **Reply** button fills with color. Press it to send. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
 
+In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
+
 Open the menu on your own comment and choose **Edit**. On a phone, press and hold the comment. With a keyboard, focus the comment and press Shift+F10. **Save** replaces the text. If someone changed the same words, compare the two versions before saving. Press **Edited** to read earlier versions.
 
 **Cancel** keeps unfinished changes on this device. In the same menu, choose **Resume editing** or **Discard edit**. If you discard a draft by mistake, press **Undo** in the message that appears.
