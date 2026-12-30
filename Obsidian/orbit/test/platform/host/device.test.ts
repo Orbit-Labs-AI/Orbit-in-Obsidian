@@ -306,6 +306,7 @@ test("a crash on either side of a change of author keeps each profile's keys and
   assert.notEqual(replacement.key, first.key);
   assert.equal(replacement.previous, undefined);
   assert.ok(replacement.former?.some(f => f.key === first.key && f.id === first.id));
+  assert.ok(replacement.former!.every(f => f.held === undefined), "after a change of person a key counts for the name only");
   assert.equal((await replacement.sign("identity", "back")).key, replacement.key);
   await changePerson(root, { kind: "signIn", name: "alice" });
   const claimed = await view();

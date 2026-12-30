@@ -26,7 +26,7 @@ STATIC DATA ATTRIBUTIONS
 
 3. obsidianmd/obsidian-skills (1.2.4)
    Used in: Obsidian/orbit/skills/obsidian-skills/, Obsidian/orbit/src/platform/skills.ts
-   Data: Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets; SKILL.md texts are also bundled in src/platform/skills.ts.
+   Data: Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets. The build embeds the SKILL.md texts in main.js.
    Source: https://github.com/obsidianmd/obsidian-skills
    License: MIT
    Copyright:
