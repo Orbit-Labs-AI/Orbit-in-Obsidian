@@ -148,12 +148,13 @@ function conflictRun(options: {
   };
   const here = makeReport(plan, "here", looks("here"));
   const mini = makeReport(plan, "mini", looks("mini"));
-  mini.shared = { revision: "b".repeat(40), blame: { [TARGET_NOTE]: [{ line: MINI_WORDS, author: "bob" }] } };
+  const lines = miniNote.slice(0, -1).split("\n").map(line => ({ line, author: line === miniAfterConflict.choice?.wording ? "bob" : "maint" }));
+  mini.shared = { revision: "b".repeat(40), blame: { [TARGET_NOTE]: lines } };
   if (options.unproven) {
     here.unproven = options.unproven;
     mini.unproven = options.unproven;
   }
-  return { here, mini };
+  return { here, mini, lines };
 }
 
 test("same-sentence resolution: passes when both Macs show both wordings in .orbit-pair-half, one chooses, and both hold byte-identical chosen notes", () => {
@@ -168,13 +169,20 @@ test("same-sentence resolution: passes when both Macs show both wordings in .orb
   assert.equal(checks.get("sync-honesty"), "passed");
 });
 
+test("same-sentence resolution: the shared branch must not retain the rejected wording beside the chosen line", () => {
+  const { here, mini, lines } = conflictRun();
+  lines.splice(3, 0, { line: HERE_WORDS, author: "maint" });
+  const verdict = judge(plan, [here, mini], makePair());
+  assert.equal(verdict.word, "failed", verdict.reason);
+  assert.match(verdict.reason, /git blame.*different.*line 4/);
+});
+
 test("same-sentence resolution: the chooser owns the final line even when choosing the other person's words", () => {
   const run = conflictRun({
     afterNotes: { here: withSentence(HERE_WORDS), mini: withSentence(HERE_WORDS) },
     after: { here: { total: 0 }, mini: { total: 0, choice: { chosen: "first", wording: HERE_WORDS, dialogClosed: true, afterTotal: 0 } } },
   });
-  const line = { line: HERE_WORDS, author: "bob" };
-  run.mini.shared = { revision: "b".repeat(40), blame: { [TARGET_NOTE]: [line] } };
+  const line = run.lines.find(entry => entry.line === HERE_WORDS)!;
   const check = () => judge(plan, [run.here, run.mini], makePair());
   const selected = check();
   assert.equal(selected.word, "passed", selected.reason);

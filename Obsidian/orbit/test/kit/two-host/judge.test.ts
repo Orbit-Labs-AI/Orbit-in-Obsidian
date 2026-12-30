@@ -3,8 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { test } from "node:test";
+import { dirname, join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
 import { git } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor, readSharedNotes, scanSharedVault } from "./app.ts";
 import { buildDayOfWorkSteps, dayReadPaths, DEFAULT_ORDER_SEED, diffVaultFiles, makeDayActions } from "./day-of-work.ts";
@@ -133,6 +133,23 @@ function commentVerdict(change: (run: CommentRun) => unknown[] | void) {
   return judge(run.plan, reports, run.pair);
 }
 
+test("comment-reply: shared notes use the final answer and preserve blank lines and properties", () => {
+  const { plan, here, mini, pair } = goodCommentRun();
+  here.adapter = mini.adapter = "orbit";
+  const note = "---\nstatus: ready\n---\n\n" + BASE_NOTE;
+  for (const report of [here, mini]) report.looks.answer!.note = note;
+  const lines = note.slice(0, -1).split("\n").map(line => ({ line, author: "maint" }));
+  mini.shared = { revision: "c".repeat(40), blame: { [TARGET_NOTE]: lines } };
+  const check = () => judge(plan, [here, mini], pair);
+  const good = check();
+  assert.equal(good.word, "passed", good.reason);
+  lines[1]!.line = "status: changed";
+  assert.match(check().reason, /git blame.*different.*line 2/);
+  lines[1]!.line = "status: ready";
+  lines.splice(3, 1);
+  assert.match(check().reason, /git blame.*different.*line 4/);
+});
+
 test("comment-reply: clean two-Mac run passes", () => {
   const verdict = commentVerdict(() => {});
   assert.equal(verdict.word, "passed");
@@ -259,7 +276,8 @@ test("paragraphs: both edits merged with right authors and identical text passes
 
 function useSharedNote(here: Report, mini: Report) {
   here.adapter = mini.adapter = "orbit";
-  const lines = mini.looks.after!.blame.map(line => ({ ...line }));
+  const { note, blame } = mini.looks.after!;
+  const lines = note.slice(0, -1).split("\n").map(line => ({ line, author: blame.find(entry => entry.line === line)?.author ?? "maint" }));
   mini.shared = { revision: "d".repeat(40), blame: { [TARGET_NOTE]: lines } };
   return lines;
 }
@@ -268,11 +286,12 @@ test("Orbit paragraphs: a wrong name in the shared branch fails even when both l
   const { here, mini, plan, pair } = goodParagraphsRun();
   const lines = useSharedNote(here, mini);
   const check = () => judge(plan, [here, mini], pair);
-  lines[0]!.author = "bob";
+  const paragraph = lines.find(entry => entry.line === plan.words.here.note)!;
+  paragraph.author = "bob";
   const wrong = check();
   assert.equal(wrong.word, "failed", wrong.reason);
   assert.match(wrong.reason, /bob instead of maint/);
-  lines[0]!.author = "maint";
+  paragraph.author = "maint";
   for (const report of [here, mini]) {
     const after = report.looks.after!;
     after.blame = [];
@@ -960,21 +979,28 @@ test("orbit adapter pauses and resumes through real sync.pause and sync.resume o
   assert.deepEqual(adapter.unproven(), []);
 });
 
-test("Orbit reads collab revision and line authors from the bare repository despite a stale local HEAD", async t => {
+async function sharedRepository(t: TestContext, note: string) {
   const root = await mkdtemp(join(tmpdir(), "orbit-shared-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const remote = join(root, "shared.git");
   const writer = join(root, "writer");
-  const vault = join(root, "vault");
-  const note = "周会 纪要.md";
+
   await git(root, ["init", "--bare", "-b", "collab", remote], root);
   await git(root, ["init", "-b", "collab", writer], root);
+  await mkdir(dirname(join(writer, note)), { recursive: true });
   const publish = async (author: string, text: string) => {
     await writeFile(join(writer, note), text);
     await git(writer, ["add", note], root);
     await git(writer, ["-c", `user.name=${author}`, "-c", `user.email=${author}@example.invalid`, "commit", "-m", author], root);
     await git(writer, ["push", remote, "collab"], root);
   };
+  return { root, remote, writer, publish };
+}
+
+test("Orbit reads collab revision and line authors from the bare repository despite a stale local HEAD", async t => {
+  const note = "周会 纪要.md";
+  const { root, remote, writer, publish } = await sharedRepository(t, note);
+  const vault = join(root, "vault");
   await publish("maint", "第一段\n");
   await git(root, ["clone", remote, vault], root);
   await publish("bob", "第一段\n第二段\n");
@@ -1131,7 +1157,7 @@ test("orbit: incoming-notes gap marks remote note arrival unproven (carrier-note
   assert.match(qLoss.reason, /missing maint's note change/);
 });
 
-test("while-asleep: passes when online peer writes while other Obsidian is closed and both converge on wake", () => {
+function whileAsleepRun() {
   const plan = makePlan("while-asleep", {
     here: {},
     mini: { note: "对方休眠期间在第二段补充了第 hhh111 项纪要。", comment: "休眠期间批注：请上线后核对第 hhh222 步。" },
@@ -1159,6 +1185,31 @@ test("while-asleep: passes when online peer writes while other Obsidian is close
     whileOtherAsleep: afterLook(),
     after: afterLook(),
   });
+  return { here, mini, plan, updated };
+}
+
+test("while-asleep: shared Git history drops an untouched paragraph but still credits the edit to bob", async t => {
+  const { here, mini, plan, updated } = whileAsleepRun();
+  here.adapter = mini.adapter = "orbit";
+  here.looks.after!.blame = [];
+  mini.looks.after!.blame = [];
+  const { root, remote, publish } = await sharedRepository(t, TARGET_NOTE);
+  await publish("maint", BASE_NOTE);
+  await publish("bob", updated);
+  const check = async () => {
+    mini.shared = await readSharedNotes(remote, root, [TARGET_NOTE]);
+    return judge(plan, [here, mini], makePair());
+  };
+  const intact = await check();
+  assert.equal(intact.word, "passed", intact.reason);
+  await publish("bob", updated.replace(ANCHOR_P1 + "\n", ""));
+  const lost = await check();
+  assert.equal(lost.word, "failed", lost.reason);
+  assert.match(lost.reason, /git blame.*different.*line 3/);
+});
+
+test("while-asleep: passes when online peer writes while other Obsidian is closed and both converge on wake", () => {
+  const { here, mini, plan } = whileAsleepRun();
   assert.equal(judge(plan, [here, mini], makePair()).word, "passed");
 
   useSharedNote(here, mini);
@@ -1320,13 +1371,29 @@ test("day-of-work: judge verifies vault-equal, all 20 changes, lid-closed precon
   const blame: Record<string, BlameLine[]> = {};
   for (const action of actions) {
     if (action.kind === "edit-note" || action.kind === "new-note") {
+      if (action.kind === "new-note") blame[action.path!] = [{ line: "# new", author: plan.people[action.side] }];
       (blame[action.path!] ??= []).push({ line: action.words!, author: plan.people[action.side] });
     }
   }
   orbitMini.shared = { revision: "d".repeat(40), blame };
   const evaluate = () => judge(plan, [orbitHere, orbitMini], makePair());
   assert.equal(evaluate().word, "passed");
-  const sharedNote = Object.values(blame).find(lines => lines.length === 2)!;
+  const sharedNote = Object.values(blame).find(lines => lines.length === 2 && lines[0]!.author !== lines[1]!.author)!;
+  sharedNote.reverse();
+  const reordered = evaluate();
+  assert.equal(reordered.word, "failed", reordered.reason);
+  assert.match(reordered.reason, /git blame.*different.*line 1/);
+  sharedNote.reverse();
+  const created = actions.find(action => action.kind === "new-note")!.path!;
+  const original = notes[created]!;
+  for (const report of [orbitHere, orbitMini]) {
+    const finalFiles = report.looks.after!.notes!;
+    finalFiles[created] = original.replace("# new", "# changed");
+    const changed = evaluate();
+    assert.equal(changed.word, "failed", changed.reason);
+    assert.ok(changed.reason.includes(created) && changed.reason.includes(report.side), changed.reason);
+    finalFiles[created] = original;
+  }
   sharedNote[1]!.author = sharedNote[0]!.author;
   const wrong = evaluate();
   assert.equal(wrong.word, "failed", wrong.reason);

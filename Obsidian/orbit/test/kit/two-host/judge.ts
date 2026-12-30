@@ -1,4 +1,4 @@
-import { journeys } from "./journeys.ts";
+import { journeys, type JourneyDefinition } from "./journeys.ts";
 import type {
   AdapterName, BallotSummary, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, ReviewSummary, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
@@ -280,6 +280,37 @@ function syncHonestyCheck(plan: Plan, reports: Record<Side, Report>): NamedCheck
   return { name: "sync-honesty", word: "passed", reason: "neither app claimed synced while changes were only local" };
 }
 
+function sharedNotesCheck(reports: Record<Side, Report>, spec: JourneyDefinition): NamedCheck | null {
+  const shared = reports.mini.shared;
+  if (!shared) return null;
+  const name = "shared-notes";
+  if ("error" in shared) return { name, word: "failed", reason: `cannot read the shared branch: ${shared.error}` };
+  const files = Object.entries(shared.blame);
+  if (!files.length) return { name, word: "failed", reason: "git blame reported no shared notes" };
+  let gap: string | undefined;
+  for (const [path, blame] of files) {
+    const source = `git blame ${shared.revision} -- ${path}`;
+    for (const side of sides) {
+      const report = reports[side];
+      const final = report.looks[spec.moments[side].at(-1)!]!;
+      const text = spec.id === "day-of-work" ? final.notes?.[path] : path === spec.note ? final.note : undefined;
+      if (text === undefined) return { name, word: "failed", reason: `${source}: no final file on ${side}` };
+      const lines = text.split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      const mismatch = blame.findIndex((entry, index) => entry.line !== lines[index]);
+      if (mismatch < 0 && lines.length === blame.length) continue;
+      const incoming = report.unproven?.find(entry => entry.capability === "incoming-notes");
+      if (!incoming) {
+        const line = (mismatch < 0 ? blame.length : mismatch) + 1;
+        return { name, word: "failed", reason: `${source}: different from the final file on ${side} at line ${line}` };
+      }
+      gap = incoming.reason;
+    }
+  }
+  return gap ? { name, word: "unproven", reason: gap }
+    : { name, word: "passed", reason: `all shared note lines at ${shared.revision} match both final files in order` };
+}
+
 function carrierCapabilitiesCheck(reports: Record<Side, Report>, spec: { capabilities?: readonly Capability[] }): NamedCheck | null {
   const needed = spec.capabilities ? new Set(spec.capabilities) : null;
   const reasons: string[] = [];
@@ -338,8 +369,9 @@ export function judge(plan: Plan, reports: readonly unknown[], pair: unknown, op
 
   const honesty = syncHonestyCheck(plan, pairReports);
   const evaluated = spec.check(plan, pairReports);
+  const shared = sharedNotesCheck(pairReports, spec);
   const capabilities = carrierCapabilitiesCheck(pairReports, spec);
-  const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(capabilities ? [capabilities] : [])];
+  const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(shared ? [shared] : []), ...(capabilities ? [capabilities] : [])];
   const placesField = evaluated.places ? { places: evaluated.places } : {};
 
   const firstFailed = checks.find(check => check.word === "failed");
