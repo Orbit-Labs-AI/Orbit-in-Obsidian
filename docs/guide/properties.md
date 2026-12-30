@@ -23,9 +23,9 @@ Run **Tidy the properties of this note** from the command palette. Orbit updates
 ## Tidy all notes
 
 1. In Orbit settings, open **Maintenance** and press **Tidy** in the row **Tidy the properties of notes**.
-2. If you only want one folder, set **Limit to folder** in the advanced section.
-3. Press **Preview notes**. The changes appear in groups under **Notes that change**.
-4. Under **What to remove**, choose redundant tags or custom properties. Orbit preselects only tags repeated in the title, folder or other properties and unused in the body, queries or Bases.
-5. Press Tidy N to begin; nothing is written before that. Press **Stop** to pause and **Go on** to resume. Unsaved notes and those edited after the scan appear under **Notes left unchanged**.
+2. Orbit scans the vault automatically. Expand a group of proposed changes to see which notes it covers.
+3. To tidy just one folder, expand **Advanced settings**, enter its path in **Limit to folder** and press **Preview selection**.
+4. Expand the row that counts redundant tags or custom properties to choose which to remove. Orbit preselects only tags repeated in the title, folder or other properties and unused in the body, queries or Bases.
+5. Press Tidy N to begin; nothing is written before that. Press **Stop** to pause and **Go on** to resume. The results list unsaved notes and those edited after the scan by the reason they were skipped.
 
 Orbit saves a record on this device before the first edit and keeps up to 50 runs. Press **Undo** in the notice or results, or run **Undo property tidying…** to inspect and reverse a past run. Notes edited or tidied again since then stay unchanged, grouped by reason.
