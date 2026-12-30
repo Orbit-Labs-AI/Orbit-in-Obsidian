@@ -175,6 +175,7 @@ export const createCanvas = operation({
     private: { zh: "这些内容仅自己可见，不能写进别人能读到的文件", en: "Only you can see these, so they can't go into a file that others read" }, "not-written": { zh: "没有写成，请再试一次", en: "It could not be written; try again" },
   },
   says: ({ name, items: which }, language) => language === "zh" ? `把 ${which.length} 项导出为白板“${name}”` : `Export ${which.length} ${which.length === 1 ? "item" : "items"} to the canvas ${name}`,
+  saysField: "name",
   replaces: ["team/orbit-identity/operation/workspace.canvas", "personal/orbit-personal/operation/workspace.canvas"],
 });
 export const canvasDialog = dialog({
