@@ -101,7 +101,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
 - Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
-- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
+- Set **Templates of folders** in Settings. Creating an empty note from the folder menu in Obsidian now opens the selected template for preview.
 
 #### AlphainO, agents and connected programs
 

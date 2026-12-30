@@ -595,7 +595,9 @@ test("an explicit vault path previews and inserts even without a general templat
   const path = "Daily/New.md";
   dev.pages.files.set(path, "");
   await dev.world.finish(dev.orbit.part(dev.bridge.module.of.id).start());
-  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "typed" } }], moved: [] });
+  const local = new Set([path]);
+  dev.hostConfig.takeLocalCreation = name => local.delete(name);
+  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "other" } }], moved: [] });
   await settle();
   const box = ui.dom.document.body;
   assert.match(box.textContent ?? "", /Preview: # Plan for today/);

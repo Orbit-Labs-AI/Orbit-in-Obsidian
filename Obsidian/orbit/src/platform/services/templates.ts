@@ -1,4 +1,4 @@
-import type { App } from "obsidian";
+import type { App, TFile } from "obsidian";
 import type { TemplateHost } from "../../contracts/template.ts";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -72,7 +72,8 @@ interface ObsidianAppWithPlugins extends App {
 export function createObsidianTemplateHost(
   app: ObsidianAppWithPlugins,
   momentFn?: (at: number) => { format(fmt: string): string },
-): TemplateHost & { reserved(path: string): boolean } {
+): TemplateHost & { reserved(path: string): boolean; created(file: TFile): void } {
+  const newlyCreated = new WeakMap<TFile, string>();
   const internal = app.internalPlugins;
   const community = app.plugins;
 
@@ -80,6 +81,13 @@ export function createObsidianTemplateHost(
   const templaterSettings = () => community?.plugins?.["templater-obsidian"]?.settings;
 
   return {
+    created(file) { newlyCreated.set(file, file.path); },
+    takeLocalCreation(path) {
+      const file = app.vault.getFileByPath(path);
+      if (!file || newlyCreated.get(file) !== path) return false;
+      newlyCreated.delete(file);
+      return file.stat.size === 0;
+    },
     reserved(path) {
       const under = (folder: string) => !folder || path.normalize("NFC").toLowerCase().startsWith(folder.normalize("NFC").toLowerCase() + "/");
       const tp = templaterSettings();
