@@ -182,7 +182,7 @@ export default implement(diagramModule, context => {
     gives: {
       "diagram.redraw-open": (_, show) => show([{
         kind: "row", id: redrawDiagrams.id, name: redrawDiagrams.name, what: redrawDiagrams.what,
-        control: { words: { zh: "重绘", en: "Redraw" }, act: { by: redrawDiagrams, input: {} } },
+        control: { words: { zh: "重绘", en: "Redraw" }, act: { by: redrawDiagrams, input: { all: true } } },
       }]),
       "diagram.heatmap-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountHeatmap(screen.el, text, screen.signal); },
       "diagram.folders-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountFolderMap(screen.el, text, screen.signal); },

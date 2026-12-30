@@ -28,6 +28,7 @@ export interface RegisterSetting {
     readonly multiline?: boolean;
     readonly options?: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
     readonly of?: RegisterSetting["type"];
+    readonly names?: RegisterSetting["type"];
   };
   readonly normal: unknown;
   readonly name: { readonly zh: string; readonly en: string };
@@ -457,7 +458,10 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         break;
       case "folder-templates":
         if (!val || typeof val !== "object" || Array.isArray(val) || Object.keys(val).length > (type.max ?? Infinity)) fail(`${ctx}: invalid folder mappings`);
-        else for (const [folder, entry] of Object.entries(val)) checkValueMatchesType(entry, type.of, `${ctx}.${folder}`);
+        else for (const [folder, entry] of Object.entries(val)) {
+          checkValueMatchesType(folder, type.names, `${ctx} folder`);
+          checkValueMatchesType(entry, type.of, `${ctx}.${folder}`);
+        }
         break;
       case "list":
         if (!Array.isArray(val) || val.length > (type.max ?? Infinity)) fail(`${ctx}: normal list invalid or > max`);

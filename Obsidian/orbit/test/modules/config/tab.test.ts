@@ -352,14 +352,8 @@ function writingPage(env: ReturnType<typeof domHost>, stay: ReturnType<typeof cr
   return stop;
 }
 
-test("Writing pairs folders with templates, preserves refused edits and reopens the saved pairs", { tags: ["template.for-folder", "config.search"] }, async t => {
-  const env = domHost(), box = env.dom.document.body;
-  t.after(() => env.dispose());
-  const { id } = folderTemplates;
-  const workspace = { kind: "team", role: "maintainer", name: "Harbour" } as const;
-  const stand = createStandinStay({ workspace, refuse: (_, value) => JSON.stringify(value).includes("Refused")
-    ? Object.assign(new Error("refused"), { says: { zh: "无法保存。", en: "Save refused." } }) : null });
-  let stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+function folderForm(env: ReturnType<typeof domHost>) {
+  const box = env.dom.document.body, id = folderTemplates.id;
   const row = () => box.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
   const field = (index: number) => row().querySelectorAll<HTMLInputElement>("input")[index]!;
   const enter = (index: number, value: string) => {
@@ -376,6 +370,54 @@ test("Writing pairs folders with templates, preserves refused edits and reopens 
     action.click();
     await settle();
   };
+  return { row, field, enter, press, settle };
+}
+
+test("Writing submits the pair with Enter and cancels an edit with Escape without catching composition", async t => {
+  const env = domHost(), stand = createStandinStay({ workspace: { kind: "team", role: "maintainer", name: "Harbour" } });
+  const stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  t.after(() => { stop(); env.dispose(); });
+  const { enter, field, press, settle } = folderForm(env);
+  const key = (key: string, isComposing = false) => {
+    const event = new env.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing });
+    field(1).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  enter(0, "Daily"); enter(1, "Templates/Day.md");
+  assert.equal(key("Enter", true), false);
+  assert.equal(key("Enter"), true);
+  await settle();
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Day.md" });
+  await press("Edit Daily");
+  enter(1, "Draft.md");
+  assert.equal(key("Escape"), true);
+  await settle();
+  assert.deepEqual([field(0).value, field(1).value], ["", ""]);
+  assert.equal(key("Escape"), false);
+  assert.equal(stand.stats.updateCalls.length, 1);
+});
+
+test("Writing compares existing folder paths with the same normalization used when adding a pair", async t => {
+  const env = domHost(), stand = createStandinStay({ initial: { [folderTemplates.id]: { "Work//Daily": "One.md" } } });
+  const stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  t.after(() => { stop(); env.dispose(); });
+  const { enter, press, row } = folderForm(env);
+  enter(0, "Work/Daily"); enter(1, "Two.md");
+  await press("Add");
+  assert.match(row().textContent ?? "", /already has a template/);
+  assert.equal(stand.stats.updateCalls.length, 0);
+});
+
+test("Writing pairs folders with templates, preserves refused edits and reopens the saved pairs", { tags: ["template.for-folder", "config.search"] }, async t => {
+  const env = domHost();
+  t.after(() => env.dispose());
+  const { id } = folderTemplates;
+  const workspace = { kind: "team", role: "maintainer", name: "Harbour" } as const;
+  let refuseRemoval = false;
+  const stand = createStandinStay({ workspace, refuse: (_, value) => refuseRemoval || JSON.stringify(value).includes("Refused")
+    ? Object.assign(new Error("refused"), { says: { zh: "无法保存。", en: "Save refused." } }) : null });
+  let stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  const { row, field, enter, press, settle } = folderForm(env);
   await settle();
   assert.equal(row().querySelectorAll("input").length, 2);
   for (const [folder, template] of [["Daily", "Templates/Day.md"], ["会议", "Templates/Meeting.md"]] as const) {
@@ -393,6 +435,12 @@ test("Writing pairs folders with templates, preserves refused edits and reopens 
   enter(1, "Refused");
   await press("Save");
   assert.match(row().textContent ?? "", /Save refused/);
+  enter(1, "");
+  await press("Save");
+  assert.match(field(1).closest(".orbit-plain-field")?.textContent ?? "", /vault root/i);
+  assert.doesNotMatch(row().textContent ?? "", /Save refused/);
+  enter(1, "Refused");
+  await press("Save");
   stop();
   stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
   await settle();
@@ -401,6 +449,11 @@ test("Writing pairs folders with templates, preserves refused edits and reopens 
   enter(1, "Templates/Plan.md");
   await press("Save");
   assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md", 会议: "Templates/Meeting.md" });
+  refuseRemoval = true;
+  await press("Remove 会议");
+  assert.doesNotMatch(row().textContent ?? "", /Save refused/);
+  assert.equal(stand.stay.setting(folderTemplates)["会议"], "Templates/Meeting.md");
+  refuseRemoval = false;
   await press("Remove 会议");
   assert.ok(env.dom.document.activeElement === field(0));
   assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md" });

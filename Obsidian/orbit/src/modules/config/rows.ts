@@ -410,7 +410,7 @@ export const SettingRowView = component({
       : isTyped ? h(SettingField, { setting, stored, keep, ...locked && { locked }, ...changedBy(foreignExplain, stay), onSave: next => commit(next, false, true) })
       : kind === "folder-templates" ? h(FolderTemplates, {
           items: isTemplateMap(exp.value) ? exp.value : {}, keep: local, ...locked && { locked },
-          onSave: next => commit(next, false, true),
+          onSave: (next, typed) => commit(next, false, typed),
         })
       : h(SettingListEditor, {
           label, entry, keep, ...entriesOf(setting), items: Array.isArray(exp.value) ? exp.value as readonly string[] : [], ...locked && { locked },

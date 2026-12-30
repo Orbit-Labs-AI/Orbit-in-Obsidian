@@ -227,7 +227,7 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
       buttons[0]!.click();
       await world.run();
       ui.flushFrames();
-      assert.deepEqual(calls, ["redraw:true", "redraw:false"]);
+      assert.deepEqual(calls, ["redraw:true", "redraw:true"], "manual redraw must include diagrams not yet wrapped");
       assert.deepEqual(preferences(), before);
       assert.deepEqual(ui.errors, []);
     } finally {

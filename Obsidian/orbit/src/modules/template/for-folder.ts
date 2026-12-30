@@ -1,7 +1,8 @@
 import { folderTemplates, openTemplates, templateRuns } from "../../contracts/template.ts";
 import { files, filesChanged, type Context } from "../../kernel/index.ts";
 import { asWritten, fill, screens, toast } from "../../ui/index.ts";
-import { cleanPath, getTemplateHost } from "./list.ts";
+import { normalizeVaultPath } from "../../shared/path.ts";
+import { getTemplateHost } from "./list.ts";
 
 function folderOf(path: string): string {
   const idx = path.lastIndexOf("/");
@@ -38,7 +39,7 @@ export function startFolderTemplates(context: Context): void {
     if (!context.has(files)) return;
     const store = context.use(files);
     const host = getTemplateHost(context);
-    const templaterFolders = new Set(Object.keys(host.ofFolders).map(cleanPath));
+    const templaterFolders = new Set(Object.keys(host.ofFolders).map(normalizeVaultPath));
 
     for (const entry of change.files) {
       if (entry.is !== "created") continue;
@@ -46,13 +47,13 @@ export function startFolderTemplates(context: Context): void {
       if (!entry.path.endsWith(".md")) continue;
       const info = store.get(entry.path);
       if (!info || info.folder || info.bytes > 4) continue;
-      const dir = cleanPath(folderOf(entry.path));
+      const dir = normalizeVaultPath(folderOf(entry.path));
       if (!dir || templaterFolders.has(dir)) continue;
 
       let matchedTemplate: string | undefined;
       let bestLen = -1;
       for (const [folder, tpl] of Object.entries(map)) {
-        const cleanFolder = cleanPath(folder);
+        const cleanFolder = normalizeVaultPath(folder);
         if (!cleanFolder || templaterFolders.has(cleanFolder)) continue;
         if (dir === cleanFolder || dir.startsWith(cleanFolder + "/")) {
           if (cleanFolder.length > bestLen) {
@@ -62,7 +63,7 @@ export function startFolderTemplates(context: Context): void {
         }
       }
       if (!matchedTemplate) continue;
-      await from.call(openTemplates, { as: "insert", path: entry.path, template: matchedTemplate });
+      await from.call(openTemplates, { as: "insert", path: entry.path, template: normalizeVaultPath(matchedTemplate) });
     }
   });
 }

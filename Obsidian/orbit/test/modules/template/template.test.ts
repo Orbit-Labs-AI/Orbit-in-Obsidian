@@ -514,9 +514,10 @@ test("template.insert merges missing frontmatter, undoes cleanly, works with tas
   await dev.close();
 });
 
-async function templateWindow(t: import("node:test").TestContext, template?: string, extra?: Readonly<Record<string, string>>) {
+async function templateWindow(t: import("node:test").TestContext, template?: string, extra?: Readonly<Record<string, string>>, folders?: readonly string[]) {
   const ui = domHost();
   const dev = new TemplateDevice(new World());
+  if (folders) dev.hostConfig = { ...dev.hostConfig, folders };
   if (template) dev.pages.files.set("Templates/Plan.md", template);
   for (const [path, text] of Object.entries(extra ?? {})) dev.pages.files.set(path, text);
   const presses: unknown[] = [];
@@ -586,6 +587,25 @@ test("a folder template saved in Settings opens for a new empty note and leaves 
   assert.deepEqual(ui.errors, []);
   assert.equal(dev.pages.files.get(path)?.trim(), "# Agenda\n\nNext steps.");
   assert.equal(dev.pages.files.get("Daily/Existing.md"), "Already written");
+});
+
+test("an explicit vault path previews and inserts even without a general template folder", { tags: ["template.for-folder"] }, async t => {
+  const { ui, dev, settle } = await templateWindow(t, undefined, { "Shared/Day.md": "# Plan for today" }, []);
+  await dev.world.finish(dev.orbit.me.call(updateSettings, { for: "team", set: { [folderTemplates.id]: { Daily: "Shared/Day.md" } } }));
+  const path = "Daily/New.md";
+  dev.pages.files.set(path, "");
+  await dev.world.finish(dev.orbit.part(dev.bridge.module.of.id).start());
+  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "typed" } }], moved: [] });
+  await settle();
+  const box = ui.dom.document.body;
+  assert.match(box.textContent ?? "", /Preview: # Plan for today/);
+  assert.doesNotMatch(box.textContent ?? "", /No matching templates|No templates in your template folder/);
+  const insert = [...box.querySelectorAll("button")].find(button => button.textContent === "Insert template");
+  assert.ok(insert);
+  insert.click();
+  await settle();
+  assert.equal(dev.pages.files.get(path)?.trim(), "# Plan for today");
+  assert.deepEqual(ui.errors, []);
 });
 
 test("Open template on an interrupted run uses the person's press to show the saved template", { tags: ["template.undo"] }, async t => {
