@@ -104,3 +104,49 @@ test("Pdf.render keeps the refusal codes of PDF loading and cleanup, refuses wit
   const dirtyPdf = createPdf(async () => dirty.lib as never, dirty.makeCanvas);
   await assert.rejects(dirtyPdf.render!(Uint8Array.of(1), [1], new AbortController().signal), (e: unknown) => e instanceof Refusal && e.code === "damaged");
 });
+
+test("Pdf.render wires abort and a per-page render timeout to task.cancel()", async () => {
+  let cancelled = 0;
+  const lib = {
+    getDocument() {
+      return {
+        promise: Promise.resolve({
+          numPages: 1,
+          async getPage() {
+            return {
+              async getTextContent() { return { items: [] }; },
+              getViewport({ scale }: { readonly scale: number }) { return { width: 600 * scale, height: 800 * scale }; },
+              render() {
+                let reject!: (e: unknown) => void;
+                const promise = new Promise<unknown>((_r, rej) => { reject = rej; });
+                return {
+                  promise,
+                  cancel() { cancelled++; reject(new Error("cancelled by pdf.js")); },
+                };
+              },
+              cleanup() {},
+            };
+          },
+          destroy() {},
+        }),
+      };
+    },
+  };
+  const canvas = {
+    width: 10, height: 10,
+    getContext: () => ({ fillStyle: "", fillRect() {} }),
+    toDataURL: () => "data:image/png;base64,AAAA",
+  };
+  const pdf = createPdf(async () => lib as never, () => canvas, { renderTimeoutMs: 40 });
+  const outer = new AbortController();
+  const aborting = pdf.render!(Uint8Array.of(1), [1], outer.signal).then(() => "resolved", (e: unknown) => e);
+  setTimeout(() => outer.abort(), 15);
+  const r1 = await Promise.race([aborting, new Promise<string>(r => setTimeout(() => r("HUNG"), 800))]);
+  assert.notEqual(r1, "HUNG", "render rejected after outer abort");
+  assert.equal(r1 instanceof Refusal ? r1.code : "", "stopped", "outer abort keeps stopped refusal");
+  assert.ok(cancelled >= 1, "renderTask.cancel() was called on outer abort");
+
+  const timed = await Promise.race([pdf.render!(Uint8Array.of(1), [1], new AbortController().signal).then(() => "resolved", (e: unknown) => e), new Promise<string>(r => setTimeout(() => r("HUNG"), 800))]);
+  assert.notEqual(timed, "HUNG", "stalled render timed out");
+  assert.ok(cancelled >= 2, "renderTask.cancel() was called on timeout too");
+});

@@ -206,3 +206,67 @@ test("desktop OCR support is local-only: false on Linux, cached once, and false 
   assert.equal(await win.supported(), true);
   assert.equal(win.kind, "winrt-ocr-1");
 });
+
+test("desktop OCR times out a stalled recognizer and advances chain only after process ended and temp folder gone", async () => {
+  const { createDesktopOcr } = await loadDesktopOcr();
+  let opened = 0, active = 0, peak = 0;
+  const processes: Processes = {
+    async run() { throw new Error("no run"); },
+    open(_command, signal) {
+      opened++; active++; peak = Math.max(peak, active);
+      let done = false;
+      const ended = new Promise<number>(resolve => {
+        signal.addEventListener("abort", () => {
+          setTimeout(() => { if (!done) { done = true; active--; resolve(1); } }, 30);
+        }, { once: true });
+      });
+      const out = (async function* () { await new Promise(() => {}); })();
+      return { ended, out, async write() {}, async closeInput() {} };
+    },
+  };
+  const ocr = createDesktopOcr({
+    processes, binary: "/usr/bin/osascript", platform: "darwin", exists: async () => true, timeoutMs: 50,
+    command: image => ({ program: "osascript", files: { "input.png": image }, args: [] }),
+  });
+  const one = ocr.recognize(Uint8Array.of(1), new AbortController().signal).then(() => "resolved", () => "rejected");
+  const two = ocr.recognize(Uint8Array.of(2), new AbortController().signal).then(() => "resolved", () => "rejected");
+  const outcomes = await Promise.race([Promise.all([one, two]), new Promise<string>(r => setTimeout(() => r("HUNG"), 1500))]);
+  assert.notEqual(outcomes, "HUNG", "stalled OCR process timed out and both queued calls settled");
+  assert.equal(opened, 2);
+  assert.equal(active, 0, "all child processes ended before their recognize() calls settled");
+  assert.equal(peak, 1, "queued process never overlapped the previous one");
+});
+
+test("desktop OCR rejects oversize output only after the child has ended and its temp folder is gone", async () => {
+  const { createDesktopOcr } = await loadDesktopOcr();
+  let active = 0, peak = 0, folderGone = false;
+  const processes: Processes = {
+    async run() { throw new Error("no run"); },
+    open(_command, signal) {
+      active++; peak = Math.max(peak, active);
+      folderGone = false;
+      const ended = new Promise<number>(resolve => {
+        signal.addEventListener("abort", () => {
+          setTimeout(() => { folderGone = true; active--; resolve(1); }, 40);
+        }, { once: true });
+      });
+      const out = (async function* () { yield new TextEncoder().encode("x".repeat(600_000)); await new Promise(() => {}); })();
+      return { ended, out, async write() {}, async closeInput() {} };
+    },
+  };
+  const ocr = createDesktopOcr({
+    processes, binary: "/usr/bin/osascript", platform: "darwin", exists: async () => true,
+    command: image => ({ program: "osascript", files: { "input.png": image }, args: [] }),
+  });
+  let folderGoneAtReject = false, activeAtReject = -1;
+  const outcome = ocr.recognize(Uint8Array.of(1), new AbortController().signal).catch((error: unknown) => {
+    folderGoneAtReject = folderGone;
+    activeAtReject = active;
+    return error;
+  });
+  const res = await Promise.race([outcome, new Promise<string>(r => setTimeout(() => r("HUNG"), 1500))]);
+  assert.notEqual(res, "HUNG");
+  assert.equal(folderGoneAtReject, true, "temp folder already gone when recognize() rejected");
+  assert.equal(activeAtReject, 0, "child already ended when recognize() rejected");
+  assert.equal(peak, 1);
+});

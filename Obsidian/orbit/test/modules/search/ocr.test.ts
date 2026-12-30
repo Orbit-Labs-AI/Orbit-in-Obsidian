@@ -366,14 +366,14 @@ test("opening a picture hit at page=1 counts as an exact place, while a PDF hit 
   assert.deepEqual(shown, [{ path: "P/a.png", page: undefined }, { path: "D/a.pdf", page: 2 }]);
 });
 
-test("searchFiles gives SearchFiles the gate of the host ocr service, never making its own DOM gate", async () => {
-  let gateRuns = 0;
-  const fakeGate = {
-    paused: false,
-    pause() {},
-    async run<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> { gateRuns++; return fn(signal); },
+test("searchFiles gives SearchFiles the gate of the host ocr service and foreground reads never park on it", async () => {
+  const gateLife = new AbortController();
+  gateLife.abort();
+  let ocrCalls = 0;
+  const service = {
+    ...fakeOcr(() => { ocrCalls++; return "gated words"; }, []),
+    gate: { paused: true, signal: gateLife.signal, pause() {}, onOpen() { return () => {}; } },
   };
-  const service = Object.assign(fakeOcr(() => "gated words", []), { gate: fakeGate });
   const life = new AbortController(), vault = new VaultMem();
   const meta = vault.seed("P/gated.png", Uint8Array.of(4, 5));
   const context = Object.assign({} as Context, {
@@ -383,8 +383,9 @@ test("searchFiles gives SearchFiles the gate of the host ocr service, never maki
     defer: () => {}, items: (_p: Point<unknown, unknown>, cb: (items: readonly Item<unknown, unknown>[]) => void) => { cb([]); return () => {}; },
   }) as Context;
   const found = searchFiles(context, { closed: () => false });
-  assert.equal((await found.words(meta, life.signal)).text, "gated words");
-  assert.equal(gateRuns, 1, "picture OCR went through the injected ocr service gate");
+  const out = await Promise.race([found.words(meta, life.signal, false), new Promise<string>(r => setTimeout(() => r("HUNG"), 250))]);
+  assert.equal(out !== "HUNG" && typeof out !== "string" ? out.text : null, "gated words");
+  assert.equal(ocrCalls, 1);
   life.abort();
 });
 
@@ -517,5 +518,75 @@ test("words from a private picture stay private: never OCR'd or stored, evicted 
   assert.equal(storeMap.size, 0, "turning private clears cached words");
   assert.deepEqual(await files.words(pub, life.signal), { text: null, why: "closed" });
   assert.equal(calls.length, 1, "no second OCR after it became private");
+  life.abort();
+});
+
+test("Windows no-reader is remembered for the session and mixed PDF typed pages stay found", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  let ocrAttempts = 0;
+  const pdfService = fakePdf(["", "Quarterly budget report typed text"], { images: new Map([[1, Uint8Array.of(12)]]) });
+  const engine: Ocr = {
+    kind: "win-no-lang",
+    async supported() { return true; },
+    async recognize() { ocrAttempts++; throw new Refusal("no-reader", { en: "no reader", zh: "no reader" }); },
+  };
+  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, pdf: pdfService, ocr: engine });
+  const m1 = vault.seed("Docs/mixed-one.pdf", Uint8Array.of(101));
+  const w1 = await files.words(m1, life.signal, false);
+  assert.ok(w1.text?.includes("Quarterly budget report typed text"), "typed page words survive missing OCR engine: " + JSON.stringify(w1));
+  const list1 = await files.listExcerpts({ file: "Docs/mixed-one.pdf" }, life.signal);
+  assert.ok(list1.excerpts.some(row => row.page === 2 && row.text.includes("Quarterly budget report typed text")));
+  assert.equal(ocrAttempts, 1);
+
+  const m2 = vault.seed("Docs/mixed-two.pdf", Uint8Array.of(102));
+  await files.words(m2, life.signal, false);
+  assert.equal(ocrAttempts, 1, "no-reader remembered for the session: no second OCR call for the next file");
+  life.abort();
+});
+
+test("pdf.read refusals like locked never log search.ocr and never disable OCR for other files", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  const reports: string[] = [];
+  const ocrCalls: Uint8Array[] = [];
+  const pdfService: Pdf = {
+    async *read(bytes) {
+      if (bytes[0] === 9) throw new Refusal("locked", listExcerpts.refuses.locked);
+      yield { page: 1, text: "" };
+    },
+    async render(_bytes, pages) { return pages.map(page => ({ page, image: Uint8Array.of(55) })); },
+  };
+  const engine = fakeOcr(() => "fresh scanned beacon", ocrCalls);
+  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, pdf: pdfService, ocr: engine, report: (w: string) => { reports.push(w); } } as ConstructorParameters<typeof SearchFiles>[0]);
+  vault.seed("Docs/locked.pdf", Uint8Array.of(9));
+  await assert.rejects(files.listExcerpts({ file: "Docs/locked.pdf" }, life.signal), (e: unknown) => e instanceof Refusal && e.code === "locked");
+  assert.equal(reports.length, 0, "locked PDF refusal is not an OCR engine failure and is not logged under search.ocr");
+
+  const good = vault.seed("Scans/good-scan.pdf", Uint8Array.of(8));
+  assert.equal((await files.words(good, life.signal, false)).text, "fresh scanned beacon");
+  assert.equal(ocrCalls.length, 1);
+  life.abort();
+});
+
+test("OCR page cap bounds OCR calls and one render pass, and pages beyond cap are reported in file unread state", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  let renders = 0, ocrCalls = 0;
+  const pdfService: Pdf = {
+    async *read() { for (let i = 0; i < 45; i++) yield { page: i + 1, text: "" }; },
+    async render(_bytes, asked) { renders++; return asked.map(page => ({ page, image: Uint8Array.of(page) })); },
+  };
+  const engine: Ocr = {
+    kind: "cap-test",
+    async supported() { return true; },
+    async recognize() { ocrCalls++; return "page word " + ocrCalls; },
+  };
+  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, pdf: pdfService, ocr: engine });
+  vault.seed("Scans/big-scan.pdf", Uint8Array.of(1, 2, 3));
+  const list = await files.listExcerpts({ file: "Scans/big-scan.pdf" }, life.signal);
+  assert.ok(ocrCalls <= 40, "at most 40 scanned pages OCR'd per pass, got " + ocrCalls);
+  assert.equal(renders, 1, "PDF rendered in one pass for the cap batch, got " + renders);
+  assert.ok(list.excerpts.length > 0, "recognized pages are searchable");
+  const listed = new Set(list.unread.map(row => row.page));
+  for (let p = ocrCalls + 1; p <= 45; p++) assert.ok(listed.has(p), "page " + p + " beyond cap is listed as unread");
+  assert.ok(list.unread.every(row => row.page <= ocrCalls || row.why !== "no-text"), "pages beyond cap are not called pages with no words");
   life.abort();
 });
