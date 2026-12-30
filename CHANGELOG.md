@@ -64,6 +64,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
 - Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
