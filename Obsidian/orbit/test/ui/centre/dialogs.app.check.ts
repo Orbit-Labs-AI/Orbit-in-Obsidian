@@ -36,8 +36,12 @@ class Dialogs extends Full {
   longTask = "";
   thread = "";
   person = "";
+  static override async open(language: "zh" | "en", shots?: string) {
+    const app = await openOrbitApp({ name: "dialogs-" + language, deadlineMs: 300_000, seedFiles: { "Guide.md": "# Guide\n" } });
+    return new Dialogs(app, new Hand((method, params) => app.host.cdp!.send(method, params), shots, 15_000), language);
+  }
   override async fill() {
-    await super.fill();
+    const paper = await super.fill();
     assert.equal(TITLE_120.length, 120, "the long task title has 120 characters");
     await this.call("identity.update", { called: PERSON });
     const { tasks: [title120] } = await this.call("task.create", { title: TITLE_120, due: day(6), priority: "high" });
@@ -57,6 +61,7 @@ class Dialogs extends Full {
     this.thread = thread;
     const identity = await this.call("identity.get", {});
     this.person = identity.person;
+    return paper;
   }
   async openDeep() {
     await this.hand.run(async (path: string) => {
@@ -442,7 +447,7 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
   if (opened !== null) {
     await at.hand.until(entry.id + " opens", (sel: string) => {
       const one = [...document.querySelectorAll<HTMLElement>(sel)].filter(el => el.getClientRects().length).at(-1);
-      return Boolean(one) && !one.querySelector(".orbit-loading-state");
+      return one !== undefined && !one.querySelector(".orbit-loading-state");
     }, surface).catch(async error => {
       if (entry.id === "dialog/export") await at.hand.until(entry.id + " opens", (sel: string) => Boolean([...document.querySelectorAll<HTMLElement>(sel)].filter(el => el.getClientRects().length).at(-1)), surface);
       else throw error;
