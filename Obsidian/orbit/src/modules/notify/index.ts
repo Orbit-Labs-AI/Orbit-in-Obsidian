@@ -34,7 +34,12 @@ export default implement(notifyModule, context => {
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
-  context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
+  const unseen = ({ item }: Matter) => !item || !open.has(item);
+  context.hear(showing, ({ item, open: shown }) => {
+    if (!shown) return void open.delete(item);
+    open.add(item);
+    keep(unseen);
+  });
   context.hear(reminded, value => { daily = reminder(context, value); schedule(); });
   context.live(here, {}, rows => {
     if (blocked && !rows[0]?.refused) { blocked = undefined; schedule(); }
@@ -77,7 +82,7 @@ export default implement(notifyModule, context => {
     const byMatter = new Map<string, Listed>(), live = new Set<string>();
     const consider = (one: Matter, skip: boolean, entry?: Listed) => {
       if (context.own.get(told, one.matter)) return;
-      if (skip || looking || front && one.item && open.has(one.item) || !front && mode === "off" || one.kind !== "always" && !context.setting(one.kind)) quiet.push(one);
+      if (skip || looking || front && !unseen(one) || !front && mode === "off" || one.kind !== "always" && !context.setting(one.kind)) quiet.push(one);
       else {
         fresh.push(one);
         if (entry) byMatter.set(one.matter, entry);
@@ -139,7 +144,7 @@ export default implement(notifyModule, context => {
       await caller.call(rememberTold, { told: receipts });
       if (context.signal.aborted) return;
       const source = entry && sources.find(item => item.id === entry.source);
-      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, current, async () => {
+      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, one => (!front || unseen(one)) && current(one), async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
       })) {
         if (!context.signal.aborted && !context.own.get(here, thisDevice)?.receipts) await caller.call(rememberTold, { told: [], receipts: true });

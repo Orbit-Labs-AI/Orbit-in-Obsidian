@@ -119,7 +119,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
     const frameRect = frame?.getBoundingClientRect();
     const titleInputs = [...dlg.querySelectorAll<HTMLInputElement>("input")].filter(i => i.getClientRects().length > 0);
     return {
-      hasReadsLine: text.includes("Readers:"),
+      hasReadsLine: text.includes("Only the recipients can read it.") && !text.includes("Readers:"),
       accentCount: accentButtons.length,
       accentLabels: accentButtons.map(b => b.innerText.trim()),
       askBelowFrame: Boolean(frame && under && askSlot && foot && frame.contains(foot) && !frame.contains(askSlot) && under.contains(askSlot) && frame.nextElementSibling === under),
@@ -285,7 +285,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.until("recipient re-selected", () => document.querySelectorAll(".orbit-dialog .orbit-filter-chip").length === 1);
 
   await hand.reach("leave agent as reader without waking it", () => {
-    return [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-slot='ask'] button")].find(b => b.innerText.includes("keep only the name"));
+    return [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-slot='ask'] button")].find(b => b.innerText.includes("Don’t ask for an answer"));
   });
   await hand.until("no model account ask-slot clears after leaving the agent out", () => {
     const slot = document.querySelector<HTMLElement>(".orbit-dialog [data-slot='ask']");
@@ -347,7 +347,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.press("open Write a message in zh", "写消息");
   await waitDialog();
   const zhCheck = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-  assert.ok(zhCheck.includes("读者："), "zh who-reads summary line shown");
+  assert.ok(zhCheck.includes("只有收件人能读到。") && !zhCheck.includes("读者："), "zh who-reads summary line shown");
   assert.ok(zhCheck.includes("添加标题"), "zh Add a title button shown");
   assert.ok(zhCheck.includes("发送"), "zh Send button shown");
   await checkNoColleagueWords(".orbit-dialog", "compose zh");

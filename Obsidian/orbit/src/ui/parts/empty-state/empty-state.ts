@@ -72,7 +72,7 @@ export const EmptyState = component({
     createElement("p", { ...ui.at("reason"), id: ui.id("reason") }, ui.say(reason)),
     note && createElement("p", ui.at("detail"), ui.say(note)),
     hasActions && createElement("div", ui.at("exits"),
-      primary && createElement(Button, { label: primary.label, tone: kind === "empty" ? "main" : "quiet", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
+      primary && createElement(Button, { label: primary.label, tone: kind === "empty" || kind === "off" && density === "page" && !primary.blocked ? "main" : "quiet", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
       quiet.map((exit, index) => createElement(Button, { key: index, label: exit.label, tone: "quiet", icon: exit.icon, blocked: exit.blocked, onPress: exit.onPress }))));
   });
 });

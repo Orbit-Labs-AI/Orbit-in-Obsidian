@@ -17,7 +17,9 @@ function repository(t, files = {}) {
   for (const file of ["public-readiness.mjs", "provenance-guard.mjs", "rulesets.mjs"]) {
     cpSync(join(import.meta.dirname, file), join(root, "scripts", file));
   }
-  cpSync(resolve(import.meta.dirname, "../.github/rulesets"), join(root, ".github/rulesets"), { recursive: true });
+  for (const path of [".github/rulesets", "Obsidian/orbit/skills", "Obsidian/orbit/THIRD_PARTY_NOTICES.txt"]) {
+    cpSync(resolve(import.meta.dirname, "..", path), join(root, path), { recursive: true });
+  }
   symlinkSync(resolve(import.meta.dirname, "../Obsidian/orbit/scripts"), join(root, "Obsidian/orbit/scripts"), "junction");
   const run = (...args) => spawnSync(process.execPath, ["scripts/public-readiness.mjs", ...args],
     { cwd: root, encoding: "utf8", timeout: 15000 });

@@ -29,7 +29,7 @@ export const words = {
   stuck: ["{agent} 现在无法工作。不请求它，文字才能发出。", "{agent} can’t work now. Leave it out to send the words."],
   pasted: ["{agent} 只是被提到，不会请求它。要请求，用 @ 重新选择。", "{agent} is only named and won’t be asked. To ask it, pick it with @."],
   lost: ["{agent} 不会收到请求：名字位于代码或引用中，或与相邻文字连在一起。请重新选择它，或删去这个名字。", "{agent} won’t be asked because its name is inside code or a quotation, or runs into adjacent text. Pick it again or remove the name."],
-  leaveOut: ["不请求它，只留下名字", "Don’t ask it, keep only the name"],
+  leaveOut: ["不请它回答", "Don’t ask for an answer"],
   ask: ["请求它", "Ask it"],
   askHere: ["提问", "Ask"],
   saveAndAsk: ["保存并请求", "Save and ask"],

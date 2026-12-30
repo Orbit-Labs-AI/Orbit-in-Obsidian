@@ -546,6 +546,42 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(blocked, ["true", "请先修正内容。", true], "a blocked button still says why");
     await screen.run(() => { delete (window as unknown as { quietFields?: unknown }).quietFields; });
   } },
+  { name: "a picker leads with available choices and skips refusals by pointer, keyboard and search", tags: ["ui.field-pickers"], async run({ screen }) {
+    await screen.run(() => {
+      const query = orbit.state("");
+      orbit.stand("folders", () => orbit.h(orbit.PickerList, { spec: {
+        label: ["文件夹", "Folder"], kind: "generic", workspace: "personal", wakeableOnly: false,
+        query, showSearch: true, inline: false, multiple: true, selectedIds: () => [],
+        options: [
+          { id: "same", label: ["原处", "Here"], refused: ["已经在这里。", "Already here."] },
+          { id: "", label: ["仓库根目录", "Vault root"] },
+          { id: "reserved", label: ["保留", "Reserved"], refused: ["只读", "Read only"] },
+          { id: "desk", label: ["桌面", "Desk"] },
+        ],
+        onSelect: option => { document.body.dataset.into = option.id; }, onClose: () => {},
+      } }));
+    });
+    const rows = () => screen.run(() => [...document.querySelectorAll<HTMLElement>("#folders [role=option]")].map(row => row.dataset.opt));
+    const active = () => screen.run(() => {
+      const input = document.querySelector("#folders input")!;
+      return document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.dataset.opt ?? null;
+    });
+    assert.deepEqual(await rows(), ["", "desk", "same", "reserved"]);
+    await screen.click(await screen.at("#folders input"));
+    assert.equal(await active(), "");
+    await screen.key("Enter");
+    assert.equal(await screen.run(() => document.body.dataset.into), "");
+    await screen.key("ArrowUp");
+    await screen.move(await screen.at('#folders [data-opt="same"]'));
+    assert.equal(await active(), "desk");
+    await screen.key("Enter");
+    assert.equal(await screen.run(() => document.body.dataset.into), "desk");
+    await screen.type("Reserved");
+    assert.deepEqual(await rows(), ["reserved"]);
+    assert.equal(await active(), null);
+    await screen.key("Enter");
+    assert.equal(await screen.run(() => document.body.dataset.into), "desk");
+  } },
   { name: "picker searches hundreds of entries by Chinese, pinyin and typo, shows away in team, hides colleagues alone, refuses loops, creates missing tags, and keeps Space out of inline completion", async run({ screen }) {
     await screen.run(() => {
       const many = [

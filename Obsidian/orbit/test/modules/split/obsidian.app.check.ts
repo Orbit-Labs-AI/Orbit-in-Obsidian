@@ -121,13 +121,6 @@ const phone = async (width: number, height: number) => {
   await settle();
   await hand.until("Files visible after resizing", () => { const r = document.querySelector(".orbit-split")?.getBoundingClientRect(); return r && r.width > 0 && r.left >= -1; });
 };
-const touch = async (from: { x: number; y: number }, dx: number) => {
-  const send = (type: string, x?: number) => session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: from.y }] });
-  await send("touchStart", from.x);
-  for (let i = 1; i <= 8; i++) { await send("touchMove", from.x + dx * i / 8); await new Promise(done => setTimeout(done, 16)); }
-  await send("touchEnd");
-};
-
 if (scenario === "solo-private") {
   step("a solo vault keeps both choices inside Private across a rename and restart", async () => {
     await sidebar();
@@ -303,6 +296,15 @@ if (scenario === "solo-private") {
   const all = ["Drafts", "Maps", "Notes", "Photos", "Reports", "Rings", "Species", "Stations", "Volunteers", "Weather"], species = ["Species/species-autumn.md", "Species/species-spring.md"];
   step("a click on a folder above the pane lists only its files, and another click all of them", async () => {
     await sidebar();
+    const letters = () => hand.run(() => {
+      const one = document.querySelector<HTMLElement>("#orbit-split-head-middle .orbit-icon-row-letters")!;
+      return [getComputedStyle(one).opacity, one.getBoundingClientRect().left];
+    });
+    await hand.until("the first initials", () => document.querySelector("#orbit-split-head-middle .orbit-icon-row-letters"));
+    const [opacity, left] = await letters();
+    assert.equal(opacity, "0");
+    await hand.run(() => { document.querySelector<HTMLElement>("#orbit-split-head-middle button")!.focus(); });
+    assert.deepEqual(await letters(), ["1", left]);
     await withIcons();
     await lists("all folders", "middle", all);
     const agent = await names("agent");
@@ -418,35 +420,30 @@ if (scenario === "solo-private") {
     await hand.until("all folded again", () => !document.querySelector('[data-orbit-pane="middle"] .nav-file-title[data-path^="Group"]'));
   });
 } else if (scenario === "finger") {
-  step("by finger: the row is swiped, each sign has 44 px and +N opens the rest by name", async () => {
+  step("by finger: Pane options lists all folders by name and a second press restores the list", async () => {
     for (const [width, height] of [[390, 844], [820, 1180]] as const) {
       await phone(width, height);
       if (width === 390) await withIcons();
-      await hand.until("the row stands", selector => document.querySelector(selector), icon("Stations"));
       await settle();
-      const row = await hand.run(() => {
-        const track = document.querySelector<HTMLElement>("#orbit-split-head-middle .orbit-icon-row-track")!, box = track.getBoundingClientRect();
-        const sizes = [...document.querySelectorAll("#orbit-split-head-middle button")].map(button => { const { width, height } = button.getBoundingClientRect(); return [Math.round(width), Math.round(height)]; });
-        return { x: box.right - 12, y: box.top + box.height / 2, room: track.scrollWidth - track.clientWidth, sizes, more: document.querySelector("#orbit-split-head-middle .orbit-icon-row-more")?.textContent ?? "" };
-      });
-      console.log("Finger", width, JSON.stringify(row));
+      const sizes = await hand.run(() => [...document.querySelectorAll("#orbit-split-head-middle button")].map(button => {
+        const { width, height } = button.getBoundingClientRect();
+        return [Math.round(width), Math.round(height)];
+      }));
+      assert.equal(sizes.length, 2);
+      assert.ok(sizes.every(([w, h]) => w! >= 44 && h! >= 44), JSON.stringify(sizes));
       await hand.picture(String(width));
-      assert.ok(row.sizes.every(([w, h]) => w! >= 44 && h! >= 44), JSON.stringify(row.sizes));
-      if (!row.room) continue;
-      await touch(row, -120);
-      await hand.until("the row has moved", () => document.querySelector("#orbit-split-head-middle .orbit-icon-row-track")!.scrollLeft > 40);
-      assert.equal(await hand.run(() => (window as any).app.workspace.leftSplit.collapsed), false, "the drawer stays open");
-      await settle();
-      await hand.clickOn("#orbit-split-head-middle .orbit-icon-row-more");
-      await hand.until("the rest by name", () => document.querySelector(".orbit-menu"));
+      await hand.clickOn("#orbit-split-head-middle .orbit-unfolding-action");
+      await hand.press("Show one folder", "Show one folder");
+      await hand.until("all folders by name", () => document.querySelector('.orbit-menu [data-line="Stations"]'));
       await hand.picture(width + "-more");
-      const rest = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu [data-line]")].map(line => line.dataset.line!));
-      assert.ok(rest.includes("Stations"), rest.join());
+      const folders = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu [data-line]")].map(line => line.dataset.line!));
+      for (const name of Object.keys(FOLDERS)) assert.ok(folders.includes(name), folders.join());
       await hand.press("Stations", "Stations");
       await lists("only Stations", "middle", ["Stations/stations-autumn.md", "Stations/stations-spring.md"]);
+      assert.equal(await hand.run(() => (window as any).app.workspace.leftSplit.collapsed), false);
       await settle();
       await hand.picture(width + "-chosen");
-      await hand.clickOn(icon("Stations"));
+      await options("middle", "Show one folder", "Stations");
       await hand.until("all again", () => document.querySelector('[data-orbit-pane="middle"] [data-path="Weather"]'));
     }
   });
@@ -928,7 +925,7 @@ if (scenario === "solo-private") {
         return { text: body.textContent!, overflow: body.scrollWidth - body.clientWidth };
       });
       assert.ok(shown.overflow <= 1 && shown.text.includes(path) && shown.text.includes(before.summary), shown.text);
-      assert.match(shown.text, zh ? /默认归入人工分区/ : /workspace.*agent.*Agent section/);
+      assert.match(shown.text, zh ? /默认归入“资料”/ : /workspace.*agent.*“Agent”/);
       await hand.picture(zh ? "why-folder-zh-light" : "why-file-en-dark");
       await hand.key("Escape", "Escape", 27);
       await hand.until("explanation closed", () => !document.querySelector(".orbit-dialog"));

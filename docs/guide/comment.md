@@ -47,7 +47,7 @@ Open the menu on your own comment and choose **Edit**. On a phone, press and hol
 
 **Cancel** keeps unfinished changes on this device. In the same menu, choose **Resume editing** or **Discard edit**. If you discard a draft by mistake, press **Undo** in the message that appears.
 
-Press **Like** or **Dislike** below a comment. Press the same button again to remove your reaction, or the other button to switch. In a shared thread, **Who reacted** lists the names behind the counts. In a personal workspace, only your own choice appears, without numbers.
+Point at a comment and press **Like** or **Dislike**; on a touch screen, hold the comment and choose from its menu. The reaction then stands beside the name and the time. Press it there to remove yours, or choose the other one to switch. In a shared thread, **Who reacted** in the same place as **Like** lists the names behind the counts. In a personal workspace, only your own choice appears, without numbers.
 
 In a comment’s menu, choose **Copy as Markdown**. If you can share the comment and create tasks, **Make a task of it** starts a [new task](tasks.md).
 
