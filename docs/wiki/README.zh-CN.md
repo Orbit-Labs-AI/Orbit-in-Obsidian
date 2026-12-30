@@ -63,7 +63,7 @@ Orbit 让你在 Obsidian 仓库里管理任务、评论和审阅，也可以请�
 | [项目](03-tasks-board-workflow.zh-CN.md#项目project) | 将同一目标下的文件夹、笔记、任务、Git 仓库和成员归在一起。 | [`project`](../reference/project.zh-CN.md) |
 | [GitHub](03-tasks-board-workflow.zh-CN.md#githubforge) | 将项目的 GitHub 议题和拉取请求关联到任务，也可将笔记发布到 GitHub。 | [`forge`](../reference/forge.zh-CN.md) |
 | [流程与自动化](03-tasks-board-workflow.zh-CN.md#自动化flow) | 按项目流程逐步审批，或在本机发生指定事件时请求 Agent 处理。 | [`flow`](../reference/flow.zh-CN.md) |
-| [项目关口守卫](03-tasks-board-workflow.zh-CN.md#自动化flow) | 在完成任务、结束项目或发布笔记前检查模板规则，即使停用流程模块也会检查。 | [`flow-gate`](../reference/flow-gate.zh-CN.md) |
+| [项目关口守卫](03-tasks-board-workflow.zh-CN.md#项目关口守卫flow-gate) | 在完成任务、结束项目或发布笔记前检查模板规则，即使停用流程模块也会检查。 | [`flow-gate`](../reference/flow-gate.zh-CN.md) |
 | [统计](03-tasks-board-workflow.zh-CN.md#统计metrics) | 汇总写作、任务、评论、决策、审阅和 Agent 工作，并说明统计口径。 | [`metrics`](../reference/metrics.zh-CN.md) |
 
 ### [第 4 章：写作、富内容与导出](04-writing-rich-content-export.zh-CN.md)

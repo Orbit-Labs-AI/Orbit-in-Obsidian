@@ -63,7 +63,7 @@ Choose a module name to read how it works. Its identifier opens the generated [r
 | [Projects](03-tasks-board-workflow.md#projects-project) | Groups folders, notes, tasks, Git repositories and members under one goal. | [`project`](../reference/project.md) |
 | [GitHub](03-tasks-board-workflow.md#github-forge) | Links a project's GitHub issues and pull requests to tasks and can publish notes to GitHub. | [`forge`](../reference/forge.md) |
 | [Flows and automations](03-tasks-board-workflow.md#automations-flow) | Runs project approval steps or asks your agent to act when an event occurs on this device. | [`flow`](../reference/flow.md) |
-| [Project gate guard](03-tasks-board-workflow.md#automations-flow) | Checks template rules before task completion, project closure or note publication, even when flows are off. | [`flow-gate`](../reference/flow-gate.md) |
+| [Project gate guard](03-tasks-board-workflow.md#project-gate-guard-flow-gate) | Checks template rules before task completion, project closure or note publication, even when flows are off. | [`flow-gate`](../reference/flow-gate.md) |
 | [Statistics](03-tasks-board-workflow.md#statistics-metrics) | Summarizes writing, tasks, comments, decisions, reviews and agent work with counting rules. | [`metrics`](../reference/metrics.md) |
 
 ### [Chapter 4: Writing, rich content and export](04-writing-rich-content-export.md)
