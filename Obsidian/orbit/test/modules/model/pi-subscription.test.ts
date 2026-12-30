@@ -344,7 +344,7 @@ test("PickModel renders the Pi sign-in group first with Included in your plan an
   (env.host.language as { value: "zh" | "en" }).value = "en";
   const termsDialog = await mountDialog(reader(() => []));
   match(termsDialog.place.textContent ?? "", /using your ChatGPT 1 sign-in in Pi/);
-  match(termsDialog.place.textContent ?? "", /disconnect Pi under Agent programs/);
+  match(termsDialog.place.textContent ?? "", /disconnect Pi under Agent programs on this computer/);
   termsDialog.end();
   deepStrictEqual(env.errors, []);
 });

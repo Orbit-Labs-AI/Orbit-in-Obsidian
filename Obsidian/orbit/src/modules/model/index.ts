@@ -203,10 +203,8 @@ export default implement(modelModule, async context => {
         }
         const [allSupplies, own] = await Promise.all([sources(), work === "answers" ? piOf() : Promise.resolve(undefined)]);
         const before = accountsFrom(allSupplies, eye), hasPi = work === "answers" && piPayers(own, eye).length > 0, ownWork = asksOwn(eye, wanted);
-        if ("why" in before && !ownWork) {
-          if (hasPi && !wanted.model && !choice) return { choice, terms: null, blocked: blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.") };
-          return { choice, terms: null, blocked: before };
-        }
+        if (hasPi && !wanted.model && !choice) return { choice, terms: null, blocked: blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.") };
+        if ("why" in before && !ownWork) return { choice, terms: null, blocked: before };
         const catalogue = ownWork ? unlisted : await catalogueOr(eye.signal);
         if ("why" in catalogue) return { choice, terms: null, blocked: catalogue };
         const { terms, blocked } = stands(eye, { all: await sources(), catalogue }, wanted);
