@@ -52,6 +52,7 @@ function* pictureLines(root: Element, clip?: Rect) {
     if (!text || !parent || parent.closest("script, style, [hidden]")) continue;
     const style = getComputedStyle(parent);
     if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+    if (style.clipPath === "inset(50%)" || /^inset\([^)]*\b100%/.test(style.clipPath)) continue;
     const body = clip && parent.closest(".orbit-page-body")?.getBoundingClientRect();
     const top = Math.max(clip?.y ?? -Infinity, body?.top ?? -Infinity);
     const bottom = Math.min(clip ? clip.y + clip.height : Infinity, body?.bottom ?? Infinity);
@@ -500,6 +501,31 @@ export class Stage {
     const { allPidsGone, dirGone } = await this.session.close();
     await this.#server?.close();
     if (!allPidsGone || !dirGone) throw new Error("Obsidian did not end");
+  }
+}
+
+export async function pageRows(stage: Stage, selector: string) {
+  await quietNotices(stage);
+  return stage.hand.run((selector: string) => {
+    const view = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.getClientRects().length);
+    const body = view?.querySelector<HTMLElement>(".orbit-page-body");
+    if (!view || !body || body.scrollTop) throw new Error("expected the top of the page at " + selector);
+    const page = view.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+    const rows = [...body.querySelectorAll<HTMLElement>('[role="row"][data-id]')].filter(row => row.getClientRects().length).map(row => {
+      const box = row.getBoundingClientRect();
+      return { id: row.dataset["id"]!, top: box.top - page.top, bottom: box.bottom - page.top, padding: parseFloat(getComputedStyle(row).paddingTop) };
+    });
+    if (!rows.length) throw new Error("no rows at " + selector);
+    return { rows, top: viewport.top - page.top, end: viewport.bottom - page.top, inset: page.bottom - viewport.bottom };
+  }, selector);
+}
+
+export async function checkPageEnd(stage: Stage, selector: string, through?: string): Promise<void> {
+  const { rows, top, end } = await pageRows(stage, selector);
+  const last = through ?? rows.at(-1)!.id;
+  const shown = rows.filter(row => row.top + row.padding < end - 0.5);
+  if (shown.at(-1)?.id !== last || shown.some(row => row.top < top - 0.5 || row.bottom > end + 0.5)) {
+    throw new Error(`${selector} must end after the whole row ${last}; saw ${JSON.stringify(shown.at(-1))} at ${end}`);
   }
 }
 
