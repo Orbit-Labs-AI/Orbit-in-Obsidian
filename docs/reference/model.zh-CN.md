@@ -537,6 +537,7 @@
 | --- | --- | --- | --- |
 | `choice` | `object \| null` | 是 | — |
 | `terms` | `object \| null` | 是 | — |
+| `signIn` | `object` | 否 | — |
 | `blocked` | `object \| null` | 是 | — |
 
 #### 示例

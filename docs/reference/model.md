@@ -537,6 +537,7 @@ Which model and account would be used now, where text would go and at which pric
 | --- | --- | --- | --- |
 | `choice` | `object \| null` | Yes | — |
 | `terms` | `object \| null` | Yes | — |
+| `signIn` | `object` | No | — |
 | `blocked` | `object \| null` | Yes | — |
 
 #### Example
