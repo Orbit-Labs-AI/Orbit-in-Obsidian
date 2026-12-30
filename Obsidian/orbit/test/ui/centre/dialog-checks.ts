@@ -15,6 +15,8 @@ const checks: readonly Check[] = [
     ["contract:guard.begin-team-dialog"]],
   ["test/modules/guard/found-ui.test.ts", "the founding dialog shows every Git state, blocks until it is ready and sends the wish",
     ["contract:guard.found-team-dialog"]],
+  ["test/modules/guard/team-ui.test.ts", "a verified maintainer reviews the exact team plugin build before approving or removing it",
+    ["contract:guard.plugin-build-dialog"]],
   ["test/modules/guard/team-ui.test.ts", "paths use a personal press, handover denies peers, and signing keys come only from the offered list",
     ["contract:guard.hand-over-dialog", "contract:guard.paths-dialog", "contract:guard.signers-dialog"]],
   ["test/modules/mention/convert.app.check.ts", null,

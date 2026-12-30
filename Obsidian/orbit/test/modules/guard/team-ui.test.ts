@@ -244,7 +244,7 @@ test("a verified maintainer reviews the exact team plugin build before approving
     call(op, input, options) {
       if (op.id === teamGuardStatus.id) return Promise.resolve({ out: snapshot }) as never;
       writes.push([op.id, input, !!options?.press, options?.expect]);
-      return Promise.resolve({ out: { pluginId, approved: !input.remove } }) as never;
+      return Promise.resolve({ out: { pluginId, approved: !current } }) as never;
     },
   };
   const offered = (s: Status) => {
@@ -261,7 +261,7 @@ test("a verified maintainer reviews the exact team plugin build before approving
   assert.ok(draw);
   const settle = async () => { await world.run(); dom.flushFrames(); };
   const click = async (label: string) => {
-    const button = [...doc.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+    const button = [...doc.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith(label));
     assert.ok(button, label + ": " + doc.body.textContent);
     button.click();
     await settle();

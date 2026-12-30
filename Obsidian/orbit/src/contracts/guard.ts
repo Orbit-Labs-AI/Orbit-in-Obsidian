@@ -10,7 +10,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, copyInvite, forgetHeldConfig, foundTeam, foundTeamStatus, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
-  foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
+  foundTeamDialog, handOverDialog, pluginBuildDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -313,6 +313,7 @@ export const guardModule = contract({
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
     give(oldKinds, { id: "guard.old-protected", feature: "guard.protected-paths", data: { feature: "guard.protected-paths" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    pluginBuildDialog,
     protectedPathsDialog,
     give(placeRules, { id: "guard.places", feature: "guard.protected-paths", data: {} }),
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },

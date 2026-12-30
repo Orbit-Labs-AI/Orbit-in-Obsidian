@@ -343,6 +343,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/detail/view.ts#PageView.waiting.onPress", zone: "work", rule: "only-person-knows", why: "Only the person knows that the missing device cannot sync again. Confirm before all devices proceed without its changes." },
   { kind: "confirm", id: "src/modules/guard/copies.ts#browseCopies", zone: "core", rule: "only-person-knows", why: "Only the person can confirm which local copy should replace the file at its original path." },
   { kind: "confirm", id: "src/modules/guard/team-ui.ts#handOverOf", zone: "core", rule: "rights", why: "Confirms who will be super administrator and who will retain maintainer access." },
+  { kind: "confirm", id: "src/modules/guard/team-ui.ts#pluginBuilds.review", zone: "core", rule: "rights", why: "A verified maintainer reviews the exact plugin files and digests before changing which build the team accepts." },
   { kind: "confirm", id: "src/modules/guard/team-ui.ts#signers.action", zone: "core", rule: "rights", why: "Changes which maintainer signatures this device trusts by accepting a commit, pinning a key or clearing the pin." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
