@@ -1,6 +1,6 @@
 import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,7 +39,7 @@ interface Started {
 }
 
 /** A computer with llama-server beside the vault and the model in its cache. The program that starts is a real server on the port and with the key it was given. */
-async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false, listenGate = undefined as Promise<void> | undefined } = {}) {
+async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false, listenGate = undefined as Promise<void> | undefined, neverListen = false } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "orbit-llama-"))), old = process.env.HOME;
   process.env.HOME = home;
   const vault = join(home, "vault"), dir = join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault));
@@ -49,7 +49,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
     await writeFile(join(dir, sha + ".gguf"), weights);
     await writeFile(join(home, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
   }
-  const life = new AbortController(), started: Started[] = [];
+  const life = new AbortController(), started: Started[] = [], healthKeys: (string | undefined)[] = [];
   const net = createFakeNet({
     signal: life.signal,
     handler: async ({ url }) => {
@@ -88,9 +88,9 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
         server = http.createServer((request, response) => {
           record.requests++;
           const keyed = request.headers.authorization === `Bearer ${record.key}`;
+          if (request.url === "/health") { healthKeys.push(request.headers.authorization as string | undefined); if (silent) response.writeHead(503).end("{}"); else response.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}'); return; }
           if (request.url === "/props") { response.writeHead(keyed || open ? 200 : 401, { "content-type": "application/json" }).end("{}"); return; }
           if (!keyed) { response.writeHead(401).end(); return; }
-          if (request.url === "/health") { if (!silent) response.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}'); return; }
           if (fails) { response.writeHead(500).end("{}"); return; }
           let body = "";
           request.on("data", chunk => { body += chunk; });
@@ -105,8 +105,10 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
         record.port = port;
         if (listenGate) await listenGate;
         if (signal.aborted) return over();
-        line = `srv  server_on_li: listening on http://127.0.0.1:${port}\n`;
-        note();
+        if (!neverListen) {
+          line = `0.00.035.064 I srv  server_on_li: listening on http://localhost:${port}\n`;
+          note();
+        }
       })().catch(error => { stopStream(); ended.reject(error); });
       return { async write() {}, ended: ended.promise, out: (async function* () {})(), errStream };
     },
@@ -118,10 +120,10 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
     if (old === undefined) delete process.env.HOME; else process.env.HOME = old;
     await rm(home, { recursive: true, force: true });
   });
-  const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs, build).for({
+  const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs, build, { revision: "1".repeat(40), file: "embeddinggemma-2-Q8_0.gguf", bytes: weights.length, sha256: sha, licence: "apache-2.0" }).for({
     module: "model", by: { person: "me" }, signal: life.signal, pressed, operation: "model.manage-local", takePress: () => true,
   });
-  return { dir, home, life, net, processes, programs, started, use, vault };
+  return { dir, healthKeys, home, life, net, processes, programs, started, use, vault };
 }
 
 /** On the test's clock: lets what waits for a moment go by until the work is done. */
@@ -232,7 +234,7 @@ test("with no llama.cpp on the computer the official build is fetched with the m
   for await (const received of here.install(offer.ticket)) seen.push(received);
   deepEqual(seen.at(-1), offer.bytes + build.bytes);
   deepEqual((await readdir(join(dir, "llama.cpp"))).sort(), [build.sha256]);
-  deepEqual((await readdir(join(dir, "llama.cpp", build.sha256))).sort(), ["LICENSE", "libllama.so", "libllama.so.1", "llama-server"]);
+  deepEqual((await readdir(join(dir, "llama.cpp", build.sha256))).sort(), [".orbit-checked", "LICENSE", "libllama.so", "libllama.so.1", "llama-server"]);
   equal((await here.inspect()).sha, sha);
   await here.embed(sha, ["one"], asking);
   equal(started.length, 2);
@@ -245,6 +247,7 @@ test("with no llama.cpp on the computer the official build is fetched with the m
 test("only the pinned build folder in the cache is a llama.cpp that Orbit will start", desktop, async t => {
   const { dir, vault } = await computer(t), builds = join(dir, "llama.cpp"), other = "a".repeat(64);
   await mkdir(join(builds, build.sha256), { recursive: true });
+  await writeFile(join(builds, build.sha256, ".orbit-checked"), build.sha256);
   await mkdir(join(builds, other), { recursive: true });
   await writeFile(join(builds, other, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
   deepEqual(await fetchedBuilds(vault, build), [join(builds, build.sha256)]);
@@ -298,6 +301,35 @@ test("the key is sent to nobody before the child names its port in its own outpu
   gate.resolve();
   equal((await work).length, 1);
   ok(started[0]!.requests > 0);
+});
+
+test("/health is asked without the key and a child that never prints the b13805 localhost line is stopped at the startup timeout", desktop, async t => {
+  const first = await computer(t), here = first.use(), asking = { signal: new AbortController().signal, leaves: () => true };
+  await here.embed(sha, ["one"], asking);
+  ok(first.healthKeys.length > 0);
+  ok(first.healthKeys.every(key => key === undefined), "no Authorization header on /health");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { started, use } = await computer(t, { neverListen: true }), stuck = use();
+  const work = stuck.embed(sha, ["one"], asking);
+  void work.catch(() => undefined);
+  let failed = false;
+  void work.catch(() => { failed = true; });
+  for (let turn = 0; turn < 400 && !failed; turn++) { t.mock.timers.tick(1000); await new Promise(setImmediate); }
+  ok(failed, "startup gave up instead of hanging forever");
+  for (let turn = 0; turn < 20 && !started[0]?.ended; turn++) { t.mock.timers.tick(1000); await new Promise(setImmediate); }
+  equal(started[0]!.ended, true);
+});
+
+test("an unverified pre-existing build folder is never listed as fetched nor kept over the verified download", desktop, async t => {
+  const { dir, vault, use } = await computer(t, { installed: false, build }), here = use(true), builds = join(dir, "llama.cpp", build.sha256);
+  await mkdir(builds, { recursive: true });
+  await writeFile(join(builds, "llama-server"), "PREEXISTING_UNVERIFIED_PROGRAM", { mode: 0o755 });
+  deepEqual(await fetchedBuilds(vault, build), []);
+  const work = here.install((await here.review()).ticket);
+  for (let step = await work.next(); !step.done; step = await work.next()) void step.value;
+  equal(Buffer.compare(await readFile(join(builds, "llama-server")), Buffer.from([127, 69, 76, 70])), 0);
+  equal((await readdir(builds)).includes("PREEXISTING"), false);
 });
 
 test("the loaded server is only llama-server with exactly the arguments of its own, bound to the loopback, its key only in the environment", desktop, async t => {

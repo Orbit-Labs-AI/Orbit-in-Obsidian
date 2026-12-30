@@ -31,6 +31,7 @@ function fixture() {
     requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[], present: true, programSha: program.sha256,
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
     pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
+    metaRevision: "1".repeat(40), metaSha: hash, metaBytes: bytes.length,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
   };
   const files: GemmaFiles = {
@@ -70,7 +71,7 @@ function fixture() {
   }, async (url, offset, most, signal) => {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
-      const card = { sha: "1".repeat(40), cardData: { license: state.license }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: hash, size: bytes.length } }] };
+      const card = { sha: state.metaRevision, cardData: { license: state.license }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: state.metaSha, size: state.metaBytes } }] };
       return { status: 200, headers: {}, out: (async function* () { yield new TextEncoder().encode(state.raw || JSON.stringify(card)); })() };
     }
     match(url, /\/resolve\/1{40}\/embeddinggemma-2-Q8_0\.gguf$/);
@@ -92,7 +93,7 @@ function fixture() {
     async fetch(url, most) { state.order.push("fetch"); equal(url, program.url); equal(most, program.bytes); return programBytes; },
     async install() { state.order.push("install"); },
     async remove() { state.order.push("remove-program"); },
-  });
+  }, { revision: "1".repeat(40), file: "embeddinggemma-2-Q8_0.gguf", bytes: bytes.length, sha256: hash, licence: "apache-2.0" });
   const pressed = (signal = new AbortController().signal) => {
     let fresh = true;
     return local.for({ by: { person: "me" }, module: "model", signal, pressed: true, operation: "model.manage-local", takePress() { const yes = fresh; fresh = false; return yes; } });
@@ -307,6 +308,32 @@ test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file
   equal((await work.next()).value, bytes.length);
   await rejects(work.next(), { code: "checksum" });
   deepEqual([state.staged, state.partial, state.installed], [false, [], ""]);
+});
+
+test("model weights come only from the revision and SHA-256 pinned in source, never metadata that names another file", tags, async () => {
+  const { pressed, state } = fixture();
+  state.metaRevision = "2".repeat(40);
+  await rejects(pressed().review(), { code: "broken" });
+  state.metaRevision = "1".repeat(40);
+  state.metaSha = "3".repeat(64);
+  await rejects(pressed().review(), { code: "broken" });
+  state.metaSha = hash;
+  state.metaBytes = bytes.length + 1;
+  await rejects(pressed().review(), { code: "broken" });
+  deepEqual(state.requests, ["details", "details", "details"]);
+  state.metaBytes = bytes.length;
+  state.corrupt = true;
+  const work = pressed().install((await pressed().review()).ticket);
+  await rejects((async () => { for await (const part of work) void part; })(), { code: "checksum" });
+  deepEqual([state.staged, state.installed, state.order], [false, "", ["release", "discard"]]);
+});
+
+test("the source pins the official EmbeddingGemma 2 revision, size and SHA-256", tags, async () => {
+  const { gemmaWeights } = await import("../../../src/platform/desktop/gemma.ts");
+  deepEqual(gemmaWeights, {
+    revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71", file: "embeddinggemma-2-Q8_0.gguf",
+    bytes: 309855456, sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135", licence: "apache-2.0",
+  });
 });
 
 test("what holds the model for the trial run is ended before the file is published", tags, async () => {

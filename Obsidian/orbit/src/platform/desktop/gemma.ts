@@ -6,6 +6,11 @@ import { llamaBuild, type LlamaBuild } from "./llama-builds.ts";
 
 const repo = "ggml-org/embeddinggemma-2-GGUF";
 const host = "https://huggingface.co/";
+export interface GemmaWeights { readonly revision: string; readonly file: string; readonly bytes: number; readonly sha256: string; readonly licence: string }
+export const gemmaWeights: GemmaWeights = {
+  revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71", file: "embeddinggemma-2-Q8_0.gguf",
+  bytes: 309855456, sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135", licence: "apache-2.0",
+};
 const reserve = 512 * 1024 * 1024;
 const changed = () => new Refusal("changed", { en: "The model or permission changed. Check the details again.", zh: "模型或许可已变，请重新查看详情。" });
 const broken = () => new Refusal("broken", { en: "Could not verify the model file or run it on this computer. Search by words still works.", zh: "无法验证模型文件或在这台电脑上运行。仍然可以按文字查找。" });
@@ -56,7 +61,7 @@ export interface GemmaProgram {
 
 interface Offer extends LocalOffer { readonly sha: string; readonly url: string; readonly build?: LlamaBuild }
 
-async function manifest(response: NetAnswer) {
+async function manifest(response: NetAnswer, weights: GemmaWeights) {
   const decoder = new TextDecoder();
   let json = "";
   for await (const part of response.out) json += decoder.decode(part, { stream: true });
@@ -67,11 +72,10 @@ async function manifest(response: NetAnswer) {
   };
   try { data = JSON.parse(json + decoder.decode()); } catch { throw broken(); }
   if (!Array.isArray(data?.siblings)) throw broken();
-  const file = data.siblings.find(one => typeof one?.rfilename === "string" && /^[\w.-]*embeddinggemma-2[\w.-]*[.-]q8_0\.gguf$/i.test(one.rfilename) && !/mmproj/i.test(one.rfilename));
-  if (data.cardData?.license !== "apache-2.0" || !data.sha || !/^[a-f0-9]{40}$/.test(data.sha) || !file?.lfs) throw broken();
-  const { sha256: sha, size: bytes } = file.lfs;
-  if (!/^[a-f0-9]{64}$/.test(sha) || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 400_000_000) throw broken();
-  return { sha, bytes, url: `${host}${repo}/resolve/${data.sha}/${file.rfilename}` };
+  const file = data.siblings.find(one => one?.rfilename === weights.file);
+  if (data.cardData?.license !== weights.licence || data.sha !== weights.revision || !file?.lfs
+    || file.lfs.sha256 !== weights.sha256 || file.lfs.size !== weights.bytes) throw broken();
+  return { sha: weights.sha256, bytes: weights.bytes, url: `${host}${repo}/resolve/${weights.revision}/${weights.file}` };
 }
 
 async function verify(files: GemmaFiles, path: string, sha: string, signal: AbortSignal) {
@@ -96,7 +100,7 @@ async function bring(program: GemmaProgram | undefined, build: LlamaBuild, signa
   return bytes.length;
 }
 
-export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"], program?: GemmaProgram) {
+export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"], program?: GemmaProgram, weights: GemmaWeights = gemmaWeights) {
   let offer: Offer | undefined, verified: string | undefined;
   let working: { signal: AbortSignal; done: Promise<void> } | undefined;
   let installed = new AbortController();
@@ -130,7 +134,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         offer = undefined;
         const { supported, free, sha } = await inspect();
         if (!supported || sha) throw changed();
-        const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal));
+        const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal), weights);
         signal.throwIfAborted();
         const build = await runtime.installed() ? undefined : program?.build;
         const seen = {

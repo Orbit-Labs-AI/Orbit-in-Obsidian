@@ -7,7 +7,7 @@ import type { LlamaBuild } from "./llama-builds.ts";
 import { embeddingProgram, serverProgram, type EmbeddingPrograms } from "./program.ts";
 
 /** How long the model stays loaded without being asked, how often its readiness is asked for, and for how long. */
-const IDLE = 3 * 60_000, EVERY = 200, ATTEMPTS = 300, WIDTH = 768, MOST = 512_000;
+const IDLE = 3 * 60_000, EVERY = 200, ATTEMPTS = 300, WIDTH = 768, MOST = 512_000, STARTUP = 60_000;
 
 const unavailable = () => new Refusal("unavailable", { en: "llama.cpp could not run the model on this computer.", zh: "llama.cpp 无法在这台电脑上运行这个模型。" });
 const changed = () => new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
@@ -25,7 +25,7 @@ export function embeddings(raw: string, count: number) {
   });
 }
 
-const LISTENING = /^srv {2}server_on_li: listening on http:\/\/127\.0\.0\.1:(\d+)$/;
+const LISTENING = /^(?:\S+ I )?srv {2}server_on_li: listening on http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
 
 /** The port the child itself names on its standard error after binding, and nothing before that line. */
 function listening(child: ProcessHandle, signal: AbortSignal): Promise<number> {
@@ -115,7 +115,7 @@ async function up(port: number, key: string, signal: AbortSignal): Promise<void>
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     let status = 0;
-    try { status = (await call(port, "/health", key, undefined, signal)).status; }
+    try { status = (await call(port, "/health", undefined, undefined, signal)).status; }
     catch (error) { if (signal.aborted || error instanceof Refusal) throw error; }
     if (status === 200) {
       const mine = await call(port, "/props", key, undefined, signal), bare = await call(port, "/props", undefined, undefined, signal);
@@ -166,8 +166,10 @@ export function loadedServer(processes: Processes, serve: EmbeddingPrograms["ser
     const key = randomBytes(32).toString("hex"), stop = new AbortController();
     const child = processes.open(serve(file, 0, key), stop.signal);
     const gone = child.ended.then(() => { throw unavailable(); }, () => { throw unavailable(); });
-    const ready = Promise.race([listening(child, stop.signal).then(port => up(port, key, stop.signal).then(() => port)), gone]);
-    void ready.catch(() => undefined);
+    const timer = setTimeout(() => stop.abort(unavailable()), STARTUP);
+    timer.unref?.();
+    const ready = Promise.race([listening(child, stop.signal).then(port => up(port, key, stop.signal).then(() => port)), gone]).finally(() => clearTimeout(timer));
+    void ready.catch(() => { stop.abort(unavailable()); });
     void (async () => { for await (const chunk of child.out) void chunk; })().catch(() => undefined);
     const now: Loaded = { file, key, child, ready, stop };
     const over = () => { clearTimeout(now.idle); now.stop.abort(); if (loaded === now) loaded = undefined; };

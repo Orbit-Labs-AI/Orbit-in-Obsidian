@@ -167,7 +167,15 @@ export function manageProcesses(options: {
       const errStream: AsyncIterable<Uint8Array> = {
         async *[Symbol.asyncIterator]() {
           const handle = await opened;
-          if (handle.errStream) yield* handle.errStream;
+          if (!handle.errStream) return;
+          const it = handle.errStream[Symbol.asyncIterator]();
+          try {
+            for (;;) {
+              const next = await it.next();
+              if (next.done) return;
+              yield next.value;
+            }
+          } finally { await it.return?.(); }
         },
       };
       void folder.catch(() => undefined);

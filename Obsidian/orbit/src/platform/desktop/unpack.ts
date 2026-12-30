@@ -82,11 +82,12 @@ export function unpack(archive: Uint8Array): readonly Entry[] {
     seen.add(one.name);
     return { one, parts };
   }).filter(({ parts }) => !parts.at(-1)!.startsWith("._"));
-  const top = valid[0]?.parts[0];
-  if (!top || valid.some(({ parts }) => parts.length < 2 || parts[0] !== top)) throw outside();
+  if (!valid.length) throw outside();
+  const rootFlat = valid.every(({ parts }) => parts.length === 1), top = valid[0]!.parts[0];
+  if (!rootFlat && valid.some(({ parts }) => parts.length < 2 || parts[0] !== top)) throw outside();
   const entries = new Map<string, Entry>();
   for (const { one, parts } of valid) {
-    const name = parts.slice(1).join("/");
+    const name = rootFlat ? parts[0]! : parts.slice(1).join("/");
     if (entries.has(name)) throw new Error("a name that comes twice in the archive");
     entries.set(name, { ...one, name });
   }

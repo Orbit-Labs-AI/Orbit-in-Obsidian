@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Processes } from "../../contracts/services.ts";
 import type { NetController } from "../services/net.ts";
-import { gemma, unsupported, type GemmaFiles, type GemmaProgram } from "./gemma.ts";
+import { gemma, unsupported, type GemmaFiles, type GemmaProgram, type GemmaWeights } from "./gemma.ts";
 import { llamaRuntime } from "./llama.ts";
 import { buildFor, type LlamaBuild } from "./llama-builds.ts";
 import type { EmbeddingPrograms } from "./program.ts";
@@ -13,6 +13,7 @@ import { release } from "./release.ts";
 import { unpack } from "./unpack.ts";
 
 const partial = /^(?:([1-9]\d{0,9})-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/;
+const marker = ".orbit-checked";
 
 function abandoned(name: string) {
   const match = partial.exec(name);
@@ -99,10 +100,15 @@ function store(vault: string, build: LlamaBuild | undefined) {
     if (await root(builds) !== builds) return [];
     const entries = await readdir(builds, { withFileTypes: true });
     for (const item of entries) {
-      if (item.isDirectory() && partial.test(item.name) && abandoned(item.name)) await rm(join(builds, item.name), { recursive: true, force: true });
+      if (!item.isDirectory()) continue;
+      const dir = join(builds, item.name);
+      if (partial.test(item.name)) { if (abandoned(item.name)) await rm(dir, { recursive: true, force: true }); continue; }
+      if (!/^[0-9a-f]{64}$/.test(item.name)) continue;
+      const sum = await readFile(join(dir, marker), "utf8").catch(() => "");
+      if (!build || item.name !== build.sha256 || sum !== build.sha256) await rm(dir, { recursive: true, force: true });
     }
-    const sha = build?.sha256;
-    return sha && entries.some(item => item.isDirectory() && item.name === sha) ? [join(builds, sha)] : [];
+    const after = await readdir(builds, { withFileTypes: true }), sha = build?.sha256;
+    return sha && after.some(item => item.isDirectory() && item.name === sha) ? [join(builds, sha)] : [];
   }
   async function removeBuild() {
     if (!build || await root(builds) !== builds) return;
@@ -122,12 +128,16 @@ function store(vault: string, build: LlamaBuild | undefined) {
     return {
       path,
       async publish(sha: string) {
-        try { await rename(path, join(builds, sha)); }
-        catch (error) {
-          if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-          await rm(path, { recursive: true, force: true });
+        const target = join(builds, sha), away = join(builds, `${process.pid}-${randomUUID()}.part`);
+        let moved = false;
+        try {
+          try { await rename(target, away); moved = true; }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+          await rename(path, target);
+          published = true;
+        } finally {
+          if (moved) await rm(away, { recursive: true, force: true });
         }
-        published = true;
       },
       async discard() { if (!published) await rm(path, { recursive: true, force: true }); },
     };
@@ -138,24 +148,27 @@ function store(vault: string, build: LlamaBuild | undefined) {
 export const fetchedBuilds = (vault: string, build: LlamaBuild | undefined = buildFor()) => store(vault, build).fetched();
 
 /** Writes what a build holds for Orbit into its folder. */
-async function fill(directory: string, archive: Uint8Array) {
-  for (const one of unpack(archive)) {
+async function fill(directory: string, archive: Uint8Array, sha: string) {
+  const ones = unpack(archive);
+  if (!ones.some(one => !one.link && /^llama-(?:server|embedding)(?:\.exe)?$/.test(one.name))) throw new Error("the build holds no program that runs the model");
+  for (const one of ones) {
     if (one.link) await symlink(one.link, join(directory, one.name));
     else await writeFile(join(directory, one.name), one.data, { mode: one.mode | 0o600, flag: "wx" });
   }
+  await writeFile(join(directory, marker), sha, { mode: 0o600, flag: "wx" });
 }
 
-export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, programs: EmbeddingPrograms, build: LlamaBuild | undefined) {
+export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, programs: EmbeddingPrograms, build: LlamaBuild | undefined, weights?: GemmaWeights) {
   const { files, stage, removeBuild } = store(vault, build);
   const program: GemmaProgram = {
     build,
     fetch: (url, most, signal) => release(net, url, most, signal),
     async install(archive, sha) {
       const staged = await stage();
-      try { await fill(staged.path, archive); await staged.publish(sha); }
+      try { await fill(staged.path, archive, sha); await staged.publish(sha); }
       finally { await staged.discard(); }
     },
     remove: removeBuild,
   };
-  return gemma(files, llamaRuntime(vault, processes, programs, build), net.downloadModel, program);
+  return gemma(files, llamaRuntime(vault, processes, programs, build), net.downloadModel, program, weights);
 }

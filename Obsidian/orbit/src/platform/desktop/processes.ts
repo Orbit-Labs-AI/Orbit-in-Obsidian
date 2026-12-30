@@ -1,8 +1,9 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { Refusal } from "../../kernel/index.ts";
@@ -202,6 +203,118 @@ async function ownFolder(files: ProcessOpenCommand["files"] = {}): Promise<strin
   }
 }
 
+
+interface Kept {
+  readonly pid: number;
+  readonly start: string;
+  readonly folder: string;
+  readonly pgid: number;
+  readonly owner: { readonly pid: number; readonly start: string };
+}
+
+const tidy = (text: string) => text.trim().replace(/\s+/g, " ");
+const psEnv = { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" };
+
+function psField(pid: number, field: string): string | undefined {
+  try {
+    const out = execFileSync("ps", ["-o", field + "=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, env: psEnv });
+    return tidy(out) || undefined;
+  } catch { return undefined; }
+}
+const startOf = (pid: number): string | undefined => psField(pid, "lstart");
+
+function cwdOf(pid: number): string | undefined {
+  if (process.platform === "linux") {
+    try { return realpathSync(readlinkSync("/proc/" + pid + "/cwd")); } catch { return undefined; }
+  }
+  for (const tool of ["lsof", "/usr/sbin/lsof"]) {
+    try {
+      const out = execFileSync(tool, ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 });
+      const line = out.split("\n").find(one => one.startsWith("n"));
+      if (line) return realpathSync(line.slice(1));
+    } catch {}
+  }
+  return undefined;
+}
+
+function isOwnFolder(folder: unknown): folder is string {
+  if (typeof folder !== "string" || !folder || basename(folder).indexOf("orbit-program-") !== 0) return false;
+  try { return join(dirname(folder), basename(folder)) === folder && realpathSync(dirname(folder)) === realpathSync(tmpdir()); }
+  catch { return false; }
+}
+
+class Running {
+  readonly #file: string | undefined;
+  readonly #kept: Map<number, Kept>;
+  constructor(file: string | undefined) {
+    this.#file = file;
+    this.#kept = new Map(file ? Running.#read(file).map(one => [one.pid, one]) : []);
+  }
+  static #read(file: string): Kept[] {
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return []; }
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap(one => {
+      if (one === null || typeof one !== "object") return [];
+      const item = one as Record<string, unknown>, owner = item.owner as Record<string, unknown> | undefined;
+      if (typeof item.pid !== "number" || !Number.isInteger(item.pid) || item.pid <= 1 || typeof item.pgid !== "number" || item.pgid !== item.pid) return [];
+      if (!isOwnFolder(item.folder) || typeof item.start !== "string" || !item.start) return [];
+      if (!owner || typeof owner.pid !== "number" || !Number.isInteger(owner.pid) || owner.pid <= 1 || typeof owner.start !== "string" || !owner.start) return [];
+      return [{ pid: item.pid, start: item.start, folder: item.folder, pgid: item.pgid, owner: { pid: owner.pid, start: owner.start } }];
+    });
+  }
+  all(): readonly Kept[] { return [...this.#kept.values()]; }
+  #write(): void {
+    if (!this.#file) return;
+    if (!this.#kept.size) { rmSync(this.#file, { force: true }); return; }
+    mkdirSync(dirname(this.#file), { recursive: true });
+    const temp = this.#file + "." + process.pid + ".part";
+    writeFileSync(temp, JSON.stringify([...this.#kept.values()]), { mode: 0o600 });
+    renameSync(temp, this.#file);
+  }
+  keep(one: Kept): void {
+    if (this.#file) for (const item of Running.#read(this.#file)) if (!this.#kept.has(item.pid)) this.#kept.set(item.pid, item);
+    this.#kept.set(one.pid, one);
+    this.#write();
+  }
+  drop(pid: number): void {
+    this.#kept.delete(pid);
+    if (!this.#file) return;
+    const rest = new Map(Running.#read(this.#file).filter(one => one.pid !== pid).map(one => [one.pid, one]));
+    this.#kept.clear();
+    for (const [key, value] of rest) this.#kept.set(key, value);
+    this.#write();
+  }
+}
+
+async function reapOrphans(running: Running): Promise<void> {
+  for (const one of running.all()) {
+    const { pid, folder, owner } = one;
+    if (pid === process.pid || pid === process.ppid || pid === owner.pid) { running.drop(pid); continue; }
+    if (!signalPid(pid, 0)) { running.drop(pid); if (isOwnFolder(folder)) rmSync(folder, wholly); continue; }
+    if (!signalPid(owner.pid, 0) || startOf(owner.pid) !== owner.start) {
+      let real: string | undefined;
+      try { real = realpathSync(folder); } catch { real = undefined; }
+      const sure = real !== undefined && startOf(pid) === one.start && Number(psField(pid, "pgid")) === one.pgid && one.pgid === pid && cwdOf(pid) === real;
+      if (sure) {
+        signalGroup(pid, "SIGTERM");
+        signalPid(pid, "SIGTERM");
+        for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
+          if (!signalPid(pid, 0) && signalGroup(pid, 0) === "gone") break;
+          await delay(ms);
+        }
+        if (signalPid(pid, 0) || signalGroup(pid, 0) !== "gone") {
+          signalGroup(pid, "SIGKILL");
+          signalPid(pid, "SIGKILL");
+          await delay(32);
+        }
+      }
+    }
+    if (!signalPid(pid, 0)) { running.drop(pid); if (isOwnFolder(folder)) rmSync(folder, wholly); }
+    else if (!signalPid(owner.pid, 0) || startOf(owner.pid) !== owner.start) running.drop(pid);
+  }
+}
+
 /** The end of what a program says beside its answer. A character that arrives in two pieces stays whole. */
 function lastWords() {
   const decoder = new StringDecoder("utf8");
@@ -216,9 +329,12 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly vault?: string;
   readonly home?: string;
-}): ProcessesController & { programs: EmbeddingPrograms } {
+}): ProcessesController & { programs: EmbeddingPrograms; reap(): Promise<void> } {
   const { vault } = options;
   const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]), undefined, vault ? () => fetchedBuilds(vault) : undefined);
+  const record = process.platform === "win32" || !vault ? undefined : join(homedir(), ".cache", "orbit", "processes", createHash("sha256").update(vault).digest("hex").slice(0, 16) + ".json");
+  const running = new Running(record), ownStart = record ? startOf(process.pid) : undefined;
+  let orphanReap: Promise<void> | undefined;
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
@@ -234,7 +350,13 @@ export function createDesktopProcesses(options: {
     }
 
     const pid = child.pid;
-    if (pid) trackGroup(pid, child, own);
+    if (pid) {
+      trackGroup(pid, child, own);
+      if (record && own && ownStart && child.exitCode === null && child.signalCode === null) {
+        const start = startOf(pid);
+        if (start) running.keep({ pid, start, folder: own, pgid: Number(psField(pid, "pgid")) || pid, owner: { pid: process.pid, start: ownStart } });
+      }
+    }
     let failure: Refusal | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reaping: Promise<boolean> | undefined;
@@ -286,6 +408,7 @@ export function createDesktopProcesses(options: {
               : new Refusal("failed", { en: "Could not start the external process.", zh: "无法启动外部进程。" }, why ?? null);
           }
           untrackGroup(pid);
+          running.drop(pid);
         }
         // What can't be removed now goes when the system clears its temporary files; the answer of the program counts all the same.
         if (own) await rm(own, wholly).catch(() => undefined);
@@ -314,17 +437,28 @@ export function createDesktopProcesses(options: {
     },
     async open(command, signal, receive) {
       const words = lastWords(), chunks: Buffer[] = [], waiting: (() => void)[] = [];
-      let closed = false;
+      let closed = false, readers = 0;
       const wake = () => { for (const run of waiting.splice(0)) run(); };
-      const stderr = (chunk: Buffer) => { words.take(chunk); chunks.push(Buffer.from(chunk)); wake(); };
+      const stderr = (chunk: Buffer) => {
+        words.take(chunk);
+        if (!readers) return;
+        chunks.push(Buffer.from(chunk));
+        wake();
+      };
       const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), stderr);
-      const finish = () => { closed = true; wake(); };
+      const finish = () => { closed = true; chunks.length = 0; wake(); };
       const errStream: AsyncIterable<Uint8Array> = {
         async *[Symbol.asyncIterator]() {
-          for (;;) {
-            while (chunks.length) yield chunks.shift()!;
-            if (closed) return;
-            await new Promise<void>(resolve => waiting.push(resolve));
+          readers++;
+          try {
+            for (;;) {
+              while (chunks.length) yield chunks.shift()!;
+              if (closed) return;
+              await new Promise<void>(resolve => waiting.push(resolve));
+            }
+          } finally {
+            readers--;
+            if (!readers) chunks.length = 0;
           }
         },
       };
@@ -348,8 +482,11 @@ export function createDesktopProcesses(options: {
     },
   });
   const dispose = controller.dispose;
-  return Object.assign(controller, {
+  const result = Object.assign(controller, {
     programs: embeddings,
+    reap(): Promise<void> { return orphanReap ??= record ? reapOrphans(running).catch(() => undefined) : Promise.resolve(); },
     dispose() { end.abort(); return dispose(); },
   });
+  if (record) void result.reap();
+  return result;
 }
