@@ -1233,7 +1233,10 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
       await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
       await dismissCoachCards(hand);
       if (label === "project") {
-        await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="detail.history"]')].find(one => one.getClientRects().length));
+        await hand.until("history tab of the project", () => document.querySelector('.orbit-dialog [data-fold="detail.history"]'));
+        if (!await hand.run(() => document.querySelector('.orbit-dialog [data-fold="detail.history"][aria-expanded="true"]') !== null)) {
+          await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="detail.history"]')].find(one => one.getClientRects().length));
+        }
         await hand.until("history of the project is read", (made: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(one => one.innerText.includes(made)), W(zh, "新建了这一条", "created this."));
       }
       await reader[whose](label + " opened", PLACES.page, token);
