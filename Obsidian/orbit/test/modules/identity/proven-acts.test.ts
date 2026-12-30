@@ -810,3 +810,103 @@ test("core-181: foreign-device unsigned group with me or founder person is not b
   assert.equal(proof.why, "before-team");
   assert.equal(founderId.author(real.$.made), "admin");
 });
+
+test("core-181: a signed solo record with person me keeps the founder's name on a colleague's computer", async t => {
+  const { needsUnprovenSign } = await imp("src/shared/record-proof.ts");
+  const net = new Net(6309);
+  const soloDisk = new orbit.diskMod.Disk();
+  const soloLocal = new orbit.diskMod.Disk();
+  const soloSecrets = orbit.storageHost.projection();
+  const records = orbit.kernel.contract({ id: "records", ...RECORDS });
+  const mods = [
+    { of: orbit.access.accessModule, load: () => imp("src/modules/access/index.ts") },
+    { of: orbit.identity.identityModule, load: () => imp("src/modules/identity/index.ts") },
+    { of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) },
+    { of: orbit.guard.guardModule, load: () => imp("src/modules/guard/index.ts") },
+  ];
+  const founderHost = await orbit.deviceHost.device(soloSecrets, async () => {});
+  const founderKeys = orbit.deviceHost.logKeys(founderHost, "admin")!;
+  const random = (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[net.pick(36)]).join("");
+
+  // 1. Founder writes a comment alone with device keys present: the group is sealed and signed, by.person is "me".
+  const soloOrbit = await orbit.kernel.Orbit.open({
+    disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: founderHost.id }, keys: founderKeys,
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "solo", name: "MyVault" }, person: "me",
+    services: [...orbit.kernelHost.deviceServices(founderHost, { name: "Founder Mac", form: "computer", called: "Alice" })],
+  });
+  await soloOrbit.caughtUp();
+  await soloOrbit.store.load(orbit.comment.comments);
+  const soloAct = await soloOrbit.store.commit({
+    by: { person: "me" }, op: "comment.create", via: "window",
+    do: [soloOrbit.store.table(orbit.comment.comments).change("c:solo-signed", { said: { text: "Signed solo comment", names: [] } }, true)],
+  });
+  await soloOrbit.store.saveNow();
+  await soloOrbit.close();
+  const soloFiles = [...soloDisk.data.entries()].filter(([n]) => n.startsWith("log/") && n.endsWith(".jsonl"));
+  assert.ok(soloFiles.length > 0, "solo wrote a log file");
+  const soloText = soloFiles.map(([, raw]) => raw).join("");
+  assert.ok(soloText.includes(`"seal":"${founderHost.key!}"`), "the solo group is sealed by the founder device key");
+  assert.ok(soloText.includes('"sig":"'), "the solo group carries a signature");
+  assert.ok(soloText.includes('"person":"me"'), "the signed solo act claims the person me");
+  assert.equal(soloAct.by.person, "me");
+  const joinedName = `log/${founderHost.id}/joined.${sha20(soloText)}.jsonl`;
+  for (const [n] of soloFiles) soloDisk.data.delete(n);
+  soloDisk.data.set(joinedName, soloText);
+
+  // 2. Founder opens the same vault as a team with keys and begins the team.
+  const founderOrbit = await orbit.kernel.Orbit.open({
+    disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: founderHost.id }, keys: founderKeys,
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "team", name: "FoundedTeam" }, person: "admin",
+    services: [
+      ...orbit.kernelHost.deviceServices(founderHost, { name: "Founder Mac", form: "computer", called: "Alice" }),
+      orbit.kernel.offer(orbit.guardTeam.teamOrigin, { mayBegin: async () => true }),
+      orbit.kernel.offer(orbit.guardTeam.guardGit, {
+        replayMaintainers: async () => ({ verified: false, genesis: null, maintainers: [], diverged: false, terms: [] }),
+        signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
+        verifyTeamFile: async () => { throw new Error("unused"); },
+        syncPreCommitHook: async () => { throw new Error("unused"); },
+        checkBinaryAttributes: async () => [],
+        sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+      }),
+    ],
+  });
+  t.after(() => founderOrbit.close());
+  let founderId: any;
+  founderOrbit.me.items(orbit.identity.identityReads, ([item]: any[]) => { if (item?.code) founderId = item.code; });
+  await founderOrbit.caughtUp();
+  await founderOrbit.part("access").start();
+  await founderOrbit.part("identity").start();
+  await founderOrbit.part("guard").start();
+  await founderOrbit.store.load(orbit.comment.comments);
+  await founderOrbit.me.call(orbit.guardTeam.beginTeam, { folder: "" }, { press: founderOrbit.press() });
+  for (let i = 0; i < 12; i++) { await founderOrbit.still(); await new Promise(r => setImmediate(r)); }
+
+  const fComment = founderOrbit.me.get(orbit.comment.comments, "c:solo-signed")!;
+  assert.equal(fComment.said.text, "Signed solo comment");
+  const fProof = founderId.proof(fComment.$.made);
+  assert.equal(fProof.state, "proven");
+  assert.equal(fProof.person, "admin");
+  assert.equal(needsUnprovenSign(fProof), false);
+  assert.equal(founderId.author(fComment.$.made), "admin");
+
+  // 3. A second person joins, receives the founder's files and confirms the founder's device.
+  const bob = await net.open(t, "bob", "Bob-1");
+  await bob.load();
+  const founderFiles = [...soloDisk.data.entries()].filter(([n]) => n.startsWith("log/") && n.endsWith(".jsonl"));
+  await bob.receive(founderFiles);
+  await bob.inst.me.call(orbit.identity.trustDevice, { key: founderHost.key!, person: "admin" }, { press: bob.inst.press() });
+  await bob.rest();
+
+  const bComment = bob.inst.me.get(orbit.comment.comments, "c:solo-signed")!;
+  const bProof = bob.idApi.proof(bComment.$.made);
+  assert.equal(bProof.state, "proven");
+  assert.equal(bProof.person, "admin");
+  assert.equal(needsUnprovenSign(bProof), false);
+  assert.equal(bob.idApi.author(bComment.$.made), "admin");
+  assert.equal(bob.idApi.byline(bComment.$.made).person, "admin");
+  assert.equal(bob.idApi.byline(bComment.$.made).name, "Alice");
+});

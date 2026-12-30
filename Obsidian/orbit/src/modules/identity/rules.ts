@@ -508,6 +508,16 @@ export function who(
   return (named.find(row => !isGone(list, me, row.source, admin)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
+const broughtSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+const broughtSet = (brought: readonly string[]): ReadonlySet<string> => {
+  const held = broughtSets.get(brought);
+  if (held) return held;
+  const made = new Set(brought);
+  broughtSets.set(brought, made);
+  return made;
+};
+
 const broughtBy = (
   list: List,
   me: Me,
@@ -518,7 +528,7 @@ const broughtBy = (
   if (!group) return null;
   for (const row of list.values()) {
     const card = row.card;
-    if (!card?.brought?.includes(group)) continue;
+    if (!card?.brought || !broughtSet(card.brought).has(group)) continue;
     const isSelf = row.source === me.key;
     if (isSelf) {
       if (hasLeft(row) || isGone(list, me, me.key, admin) || stops(list, me, me.key).length > 0) continue;
@@ -838,7 +848,7 @@ export function proves(
   }
   const row = list.get(key), claimed = row?.card ?? found.get(key)?.card;
   if (!claimed) return "device";
-  if (claimed.device !== device || claimed.person !== person) return "no";
+  if (claimed.device !== device || (claimed.person !== person && person !== ME)) return "no";
   if (row?.answer === "no") return "no";
   const ended = isGone(list, me, key, admin) || stops(list, me, key).length > 0;
   if (row?.answer !== "yes") return ended ? "no" : "device";
