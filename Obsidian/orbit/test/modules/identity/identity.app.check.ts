@@ -1,10 +1,13 @@
+// Identity settings in the real Obsidian: node test/modules/identity/identity.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
-const [langArg = "en", shotsDir] = process.argv.slice(2);
+export const appParts = ["en", "zh"] as const;
+const { part: langArg, shots: shotsDir } = appCheckArgs(appParts);
 const zh = langArg === "zh";
 const FORBIDDEN_TEAM = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
 const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?|requests?)\b|成员|同事|团队|登录|密钥|签名|请求/i;
@@ -474,23 +477,55 @@ const steps: [string, () => Promise<void>][] = [
       const before = await snapshot();
       assert.ok(before.saved && before.private && before.code);
       await pageHas("Identity shows the current comparison code", before.code);
+      const offerText = zh ? "Orbit 有一套自己的外观。" : "Orbit has a look of its own.";
+      const closeText = zh ? "关闭" : "Close";
       const closeThemeOffer = async () => {
         await hand.until(
           "the theme-offer notice closes",
           (offer: string, close: string) => {
-            const cards = [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")]
+            const cards = [...document.querySelectorAll<HTMLElement>(".orbit-toast .orbit-toast-card[data-note]")]
               .filter(el => el.getClientRects().length && (el.textContent ?? "").includes(offer));
             if (!cards.length) return true;
             for (const card of cards) {
-              const button = [...card.querySelectorAll<HTMLElement>("button")]
+              const button = [...card.querySelectorAll<HTMLButtonElement>(".orbit-toast-actions button")]
                 .find(el => (el.getAttribute("aria-label") ?? "") === close || (el.textContent ?? "").trim() === close);
               button?.click();
             }
             return false;
           },
-          zh ? "Orbit 有一套自己的外观。" : "Orbit has a look of its own.",
-          zh ? "关闭" : "Close",
+          offerText,
+          closeText,
         );
+      };
+      const reachStartAnew = async () => {
+        for (let attempt = 0; ; attempt += 1) {
+          await closeThemeOffer();
+          try {
+            await hand.reach(
+              "start this device anew",
+              label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.getClientRects().length && el.innerText === label),
+              L.start,
+            );
+            return;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (attempt >= 2 || !message.includes("not pressed")) throw error;
+            const dismissed = await hand.run((startLabel: string, offer: string, close: string) => {
+              const target = [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.getClientRects().length && el.innerText === startLabel);
+              if (!target) return false;
+              target.scrollIntoView({ block: "nearest" });
+              const rect = target.getBoundingClientRect();
+              const covering = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)?.closest<HTMLElement>(".orbit-toast .orbit-toast-card[data-note]");
+              if (!covering || !(covering.textContent ?? "").includes(offer)) return false;
+              const button = [...covering.querySelectorAll<HTMLButtonElement>(".orbit-toast-actions button")]
+                .find(el => (el.getAttribute("aria-label") ?? "") === close || (el.textContent ?? "").trim() === close);
+              if (!button) return false;
+              button.click();
+              return true;
+            }, L.start, offerText, closeText);
+            if (!dismissed) throw error;
+          }
+        }
       };
       const openRenewDialog = async () => {
         const visiblePageText = await hand.run(() =>
@@ -499,12 +534,7 @@ const steps: [string, () => Promise<void>][] = [
         if (!visiblePageText.includes(L.renew)) {
           await openAdvanced();
         }
-        await closeThemeOffer();
-        await hand.reach(
-          "start this device anew",
-          label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.getClientRects().length && el.innerText === label),
-          L.start,
-        );
+        await reachStartAnew();
         await hand.until("the dialog offers still-me and somebody-new", (me: string, other: string) => {
           const text = document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? "";
           return text.includes(me) && text.includes(other);

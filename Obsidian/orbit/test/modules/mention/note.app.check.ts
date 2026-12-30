@@ -1,10 +1,12 @@
-// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|big|line|asked|cut
+// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts [ask|still|big|line|asked|cut] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "ask"] = process.argv.slice(2), shots = process.env["ORBIT_SHOTS_DIR"], NOTE = "Notes/Harbour.md";
+export const appParts = ["ask", "still", "big", "line", "asked", "cut"] as const;
+const { part: which, shots } = appCheckArgs(appParts), NOTE = "Notes/Harbour.md";
 const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nTwelve boats lie here.\n\n\n\nThe harbour closes at ten.\n", "Notes/Tide.md": "# Tide\n",
 } });

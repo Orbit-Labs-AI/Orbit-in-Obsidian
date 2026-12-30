@@ -96,7 +96,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
         team && h(Picker, { label: ["合著者", "Co-authors"], note: ["将所选成员列为这篇笔记的合著者。", "List the selected members as co-authors of this note."], place: "settings", options: people, kind: "people", multiple: true, selected: authors, searchable: true }),
         !kept.value && h(AlertBar, { tone: "warn", text: ["这台设备无法保留草稿。", "This device could not keep the draft."] }),
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
-        h(ActionRow, { label: create, end: h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) }) }),
+        h(ActionRow, { label: create }, h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) })),
       ];
     };
   });
