@@ -9,7 +9,7 @@ import { editorModule } from "../../../src/contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { inboxModule } from "../../../src/contracts/inbox.ts";
 import {
-  ackOf, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, createMessage, getMessage, listMessages, messageModule, messages, replyWaits, waitOf,
+  ackOf, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, createMessage, getMessage, listMessages, messageModule, messages, replyWaits, waitOf, withdrawMessage,
   type Message, type MessageKey, type ReplyWait, type CoSenderConfirm, type Acknowledgement,
 } from "../../../src/contracts/message.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
@@ -17,6 +17,7 @@ import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, files, give, implement, offer, type Module, type Of, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { boardView } from "../../../src/modules/message/board.ts";
 import { messageProofPart } from "../../../src/modules/message/item.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "../../../src/modules/message/proof.ts";
 import { senderWords } from "../../../src/modules/message/words.ts";
 import {
   BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, proofStandIn, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE,
@@ -123,12 +124,12 @@ async function settle(world: World, dom?: ReturnType<typeof domHost>) {
   dom?.flushFrames();
 }
 
-function mountBoard(device: TeamDevice, dom: ReturnType<typeof domHost>) {
+function mountBoard(device: TeamDevice, dom: ReturnType<typeof domHost>, speaker: Speaker = device.orbit.me) {
   const { win, host } = dom;
   const root = win.document.createElement("div");
   win.document.body.appendChild(root);
   const controller = new AbortController();
-  const stay = device.orbit.stay(device.orbit.me, controller.signal);
+  const stay = device.orbit.stay(speaker, controller.signal);
   const screen = { el: root, signal: controller.signal, host, input: undefined, title: () => {}, close: () => {}, pressed: () => device.orbit.press() };
   const context = {
     workspace: { kind: "team" as const, name: "Harbour Team" },
@@ -281,9 +282,22 @@ test("message secondary records: unsigned coSenderConfirms, acknowledgements and
     const waitingForBob = (await world.finish(device.orbit.me.call(listMessages, { waiting: true }))).out.messages.map(one => one.message);
     assert.equal(waitingForBob.includes(msg), false, "unsigned replyWait does not put message on waiting filter");
 
-    // With the same rows proven, they count again.
-    for (const one of [confirmRow, ackRow, waitRow]) states.set(one.$.made.act!, "proven");
-    states.set(forgedWait.$.made.act!, "proven");
+    // A proven act signed by somebody else must not count for Bob.
+    for (const one of [confirmRow, ackRow, waitRow]) states.set(one.$.made.act!, { state: "proven", person: "mallory" });
+    states.set(forgedWait.$.made.act!, { state: "proven", person: "mallory" });
+    await settle(world);
+    full = await read();
+    assert.equal(full.coSenders.find(one => one.sender.to === "person" && one.sender.person === "bob")?.confirmed, false, "Mallory's proven act does not confirm as Bob");
+    assert.equal(full.gotIt.length, 0, "Mallory's proven act does not acknowledge as Bob");
+    assert.equal(full.waitingPeople.length, 0, "Mallory's proven replyWait does not count for Bob");
+    bobList = (await bob(listMessages, {})).out.messages.map(one => one.message);
+    assert.equal(bobList.includes(forCarol), false, "Mallory's proven replyWait does not expose a message to Bob");
+
+    // With the rows proven by their own subjects, they count again.
+    states.set(confirmRow.$.made.act!, { state: "proven", person: "bob" });
+    states.set(ackRow.$.made.act!, { state: "proven", person: "bob" });
+    states.set(waitRow.$.made.act!, { state: "proven", person: "ada" });
+    states.set(forgedWait.$.made.act!, { state: "proven", person: "ada" });
     await settle(world);
     full = await read();
     assert.equal(full.coSenders.find(one => one.sender.to === "person" && one.sender.person === "bob")?.confirmed, true, "proven co-sender confirmation counts");
@@ -294,6 +308,153 @@ test("message secondary records: unsigned coSenderConfirms, acknowledgements and
     const waitingProven = (await world.finish(device.orbit.me.call(listMessages, { waiting: true }))).out.messages.map(one => one.message);
     assert.equal(waitingProven.includes(msg), true, "proven replyWait puts message on waiting filter");
   } finally {
+    await device.close();
+  }
+});
+
+
+test("message proof evaluates [made,last]: an unsigned last edit loses colleague credit", () => {
+  const identity = {
+    proof: proofStandIn({
+      m1: { state: "proven", person: "bob" },
+      e1: { state: "unproven", why: "unsigned" },
+      m2: { state: "proven", person: "bob" },
+      e2: { state: "proven", person: "bob" },
+    }),
+    byline: ({ by }: any) => ({ you: by?.person === "ada", name: by?.person === "bob" ? "Bob" : "Ada", person: by?.person ?? null, agent: null, sure: "known" }),
+  } as unknown as IdentityReads;
+  const stamp = (act: string, extra: Record<string, unknown> = {}) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "dev-bob", by: { person: "bob" }, ...extra });
+  const edited = { automatic: false, asWritten: undefined, $: { made: stamp("m1", { key: K }), last: stamp("e1", { group: "g".repeat(20) }), private: false } } as unknown as Message;
+  assert.equal(messageProof(edited, { workspace: "team", identity })?.state, "unproven");
+  const words = senderWords(edited, { me: "ada", workspace: "team", device: "dev-ada", identity, nameOf: id => id });
+  assert.equal(words[1].includes("Bob"), false, "unsigned last edit loses colleague attribution");
+  assert.ok(words[1].includes("Somebody not known yet"));
+  const clean = { ...edited, $: { ...edited.$, made: stamp("m2", { key: K }), last: stamp("e2", { key: K }) } } as unknown as Message;
+  assert.equal(messageProof(clean, { workspace: "team", identity })?.state, "proven");
+  assert.equal(senderWords(clean, { me: "ada", workspace: "team", device: "dev-ada", identity, nameOf: id => id })[1], "Bob");
+});
+
+test("message secondary proof binds the subject and replyWait author/status edits (Mallory cannot forge Bob)", () => {
+  const identity = { proof: proofStandIn("proven") } as unknown as IdentityReads;
+  const stamp = (act: string, person: string, agent?: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person, ...(agent ? { agent: { id: agent } } : {}) }, key: K });
+  const row = (made: any, last: any, extra: Record<string, unknown> = {}) => ({ $: { made, last, private: false }, ...extra }) as any;
+  assert.equal(acknowledgementCounts(identity, "team", row(stamp("a1", "mallory"), stamp("a1", "mallory"), { person: "bob" })), false, "Mallory cannot acknowledge as Bob");
+  assert.equal(acknowledgementCounts(identity, "team", row(stamp("a2", "bob"), stamp("a2", "bob"), { person: "bob" })), true);
+  assert.equal(acknowledgementCounts(identity, "team", row(stamp("a3", "bob", "pi"), stamp("a3", "bob", "pi"), { person: "bob" })), false, "acks are human-only");
+  const sender = { to: "person", person: "bob" };
+  assert.equal(confirmCounts(identity, "team", row(stamp("c1", "mallory"), stamp("c1", "mallory"), { confirmed: true, sender }), sender), false);
+  assert.equal(confirmCounts(identity, "team", row(stamp("c2", "bob"), stamp("c2", "bob"), { confirmed: true, sender }), sender), true);
+  const agentSender = { to: "agent", person: "bob", agent: "pi" };
+  assert.equal(confirmCounts(identity, "team", row(stamp("c3", "bob"), stamp("c3", "bob"), { confirmed: true, sender: agentSender }), agentSender), false, "agent co-sender needs the agent stamp");
+  assert.equal(confirmCounts(identity, "team", row(stamp("c4", "bob", "pi"), stamp("c4", "bob", "pi"), { confirmed: true, sender: agentSender }), agentSender), true);
+  const message = row(stamp("m1", "bob"), stamp("m1", "bob"));
+  const wait = (made: any, last: any) => row(made, last, { person: "bob" });
+  const edit = (act: string, person: string) => ({ ...stamp(act + "e", person), act: act + "e" });
+  assert.equal(replyWaitCounts(message, wait(stamp("w1", "mallory"), stamp("w1", "mallory")), identity, "team"), false, "Mallory cannot create Bob's replyWait");
+  assert.equal(replyWaitCounts(message, wait(stamp("w2", "bob"), stamp("w2", "bob")), identity, "team"), true);
+  assert.equal(replyWaitCounts(message, wait(stamp("w3", "bob"), edit("w3", "mallory")), identity, "team"), false, "Mallory cannot edit Bob's replyWait");
+  assert.equal(replyWaitCounts(message, wait(stamp("w4", "bob"), edit("w4", "bob")), identity, "team"), true, "message author may edit Bob's replyWait");
+  assert.equal(replyWaitCounts(message, wait(stamp("w5", "bob"), edit("w5", "carol")), identity, "team"), false, "another colleague cannot edit Bob's replyWait");
+  const carolWait = row(stamp("w6", "bob"), edit("w6", "carol"), { person: "carol" });
+  assert.equal(replyWaitCounts(message, carolWait, identity, "team"), true, "wait.person may mark a reply");
+});
+
+test("message ownership: unsigned claim of me is not from-me; tampered self message shows ProofMark; mayWithdraw needs proven made", async () => {
+  const states = new Map<string, ProofStandInAnswer>([["ada", "proven"], ["bob", "proven"]]);
+  const { world, device, send, row, reads } = await setup(states);
+  const dom = domHost();
+  try {
+    const forged = (await send("ada", { to: [{ to: "person", person: "bob" }], title: "Forged", text: "Claimed words" })).out.message;
+    await settle(world);
+    const forgedRow = row(forged);
+    assert.ok(forgedRow.$.made.act);
+    states.set(forgedRow.$.made.act!, { state: "unproven", why: "unsigned" });
+    await settle(world);
+    assert.equal((await world.finish(device.orbit.me.call(listMessages, {}))).out.messages.some(one => one.message === forged), false, "unsigned claim of me is not from-me");
+    const bob = callers(device, world, "ada").person("bob");
+    const bobList = (await bob(listMessages, {})).out.messages;
+    assert.ok(bobList.some(one => one.message === forged), "incoming unproven message addressed to Bob remains visible");
+    assert.equal(bobList.find(one => one.message === forged)?.from, null, "unsigned sender is not credited");
+    const forgedRevision = row(forged).$.revision;
+    await assert.rejects(() => world.finish(device.orbit.me.call(withdrawMessage, { message: forged }, { expect: forgedRevision })), (error: any) => error.code === "not-yours");
+    const boardAda = mountBoard(device, dom);
+    await settle(world, dom);
+    assert.equal(Boolean(boardAda.root.querySelector('[data-id="' + forged + '"]')), false, "unsigned claim of me is not in my sent group");
+    boardAda.dispose();
+    const boardBob = mountBoard(device, dom, device.orbit.as({ person: "bob" }, "window"));
+    await settle(world, dom);
+    const rowEl = boardBob.root.querySelector<HTMLElement>('[data-id="' + forged + '"]');
+    assert.ok(rowEl);
+    assert.ok(rowEl.querySelector(".orbit-proof-mark"), "recipient board row shows ProofMark");
+    assert.equal(rowEl.textContent?.includes("Ada") ?? false, false, "forged sender never credited: " + rowEl.textContent);
+    assert.ok(rowEl.textContent?.includes("Somebody not known yet"));
+    boardBob.dispose();
+
+    const tampered = (await send("ada", { to: [{ to: "person", person: "bob" }], title: "Mine", text: "Written by me" })).out.message;
+    await settle(world);
+    const before = row(tampered);
+    await world.finish(device.orbit.store.load(messages));
+    const table = device.orbit.store.table(messages);
+    await world.finish(device.orbit.store.commit({
+      by: device.orbit.me.by, via: "window", op: "message.proof.edit", do: [table.change(tampered, { title: "Tampered" })],
+    }, undefined, undefined, false));
+    await world.finish(device.orbit.still());
+    await settle(world);
+    const after = row(tampered);
+    assert.ok(after.$.last.act && after.$.last.act !== before.$.made.act, "tampering produced a last stamp");
+    states.set(after.$.made.act!, { state: "proven", person: "ada" });
+    states.set(after.$.last.act!, { state: "unproven", why: "unsigned" });
+    await settle(world);
+    assert.equal(messageProof(after, { workspace: "team", identity: reads })?.state, "unproven");
+    assert.equal((await world.finish(device.orbit.me.call(listMessages, {}))).out.messages.some(one => one.message === tampered), true, "tampered own message stays from-me");
+    const board = mountBoard(device, dom);
+    await settle(world, dom);
+    const selfRow = board.root.querySelector<HTMLElement>('[data-id="' + tampered + '"]');
+    assert.ok(selfRow);
+    assert.ok(selfRow.querySelector(".orbit-proof-mark"), "from-me board row shows ProofMark when proofNeedsSign");
+    board.dispose();
+  } finally {
+    dom.dispose();
+    await device.close();
+  }
+});
+
+
+test("messageProofPart subscribes to identityReads so opening before identity loads still renders ProofMark", async () => {
+  const states = new Map<string, ProofStandInAnswer>([["ada", "proven"], ["bob", { state: "unproven", why: "unsigned" }]]);
+  const { world, device, send, row, reads } = await setup(states);
+  const dom = domHost();
+  const controller = new AbortController();
+  const root = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(root);
+  try {
+    const msg = (await send("bob", { to: [{ to: "person", person: "ada" }], title: "Late identity", text: "Still here" })).out.message;
+    await settle(world);
+    const source = row(msg);
+    states.set(source.$.made.act!, { state: "unproven", why: "unsigned" });
+    await settle(world);
+    const realStay = device.orbit.stay(device.orbit.me, controller.signal);
+    let deliver: ((items: readonly unknown[]) => void) | undefined;
+    const customStay = Object.create(realStay);
+    Object.defineProperty(customStay, "items", {
+      value: (point: unknown, show: (items: readonly unknown[]) => void) => {
+        if (point === identityReads) { deliver = show; return () => {}; }
+        return realStay.items(point as never, show as never);
+      },
+    });
+    const part = messageProofPart({ context: device.orbit as any, register: () => undefined, identity: () => undefined });
+    const screen = { el: root, signal: controller.signal, host: dom.host, input: { item: msg, at: null }, title: () => {}, close: () => {}, pressed: () => device.orbit.press() };
+    part.draw(screen as any, customStay as any);
+    await settle(world, dom);
+    assert.equal(root.textContent?.includes(UNPROVEN_SENTENCE[1]) ?? false, false, "no mark before identity arrives");
+    assert.ok(deliver, "messageProofPart subscribed to identityReads");
+    deliver!([{ code: reads }]);
+    await settle(world, dom);
+    assert.ok(root.textContent?.includes(UNPROVEN_SENTENCE[1]), "proof line appears once identity loads");
+  } finally {
+    controller.abort();
+    root.remove();
+    dom.dispose();
     await device.close();
   }
 });

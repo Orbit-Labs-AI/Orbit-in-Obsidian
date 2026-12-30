@@ -10,8 +10,9 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
+import { attachProof } from "../proof.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
-import { proofOf as proofOfStamps } from "../proof.ts";
+import { provenSubject, threadProof } from "../proof.ts";
 import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
@@ -100,16 +101,14 @@ export class Margins {
     const proofSource = () => resolveIdentity(around.identity);
     const proofContext = (privateRow?: boolean) => ({ workspace: stay.workspace.kind, private: privateRow, identity: proofSource() });
     const provenReaction = (row: Comment, person: string): boolean => {
-      if (!proofSource()?.proof) return true;
       const stamp = stay.wrote(comments, row.comment, "reactions", person);
-      return Boolean(stamp && proofOfStamps(stamp, proofContext(row.$.private))?.state === "proven");
+      return Boolean(stamp && provenSubject(stamp, { person }, proofContext(row.$.private)));
     };
     const reactions = derived(() => reactionsByThread(noteComments.value, stay.me, provenReaction));
-    const proofForTalk = (thread: ThreadKey): RecordProof | undefined => {
+    const proofForTalk = (thread: ThreadKey): RecordProof => {
       const threadRow = stay.get(threads, thread);
       const ownComments = noteComments.value.filter(row => row.thread === thread);
-      const stamps = [threadRow?.$.made, threadRow?.$.last, ...ownComments.flatMap(row => [row.$.made, row.$.last])];
-      return proofOfStamps(stamps, proofContext(threadRow?.$.private));
+      return threadProof(threadRow, ownComments, threadRow?.$.private, { workspace: stay.workspace.kind, identity: proofSource() });
     };
 
     const spotOf = ({ row }: TalkOf) => { const all = row.passages.flatMap(({ anchor }) => places.value.get(anchor)?.shown.span?.from ?? []); return all.length ? Math.min(...all) : null; };
@@ -152,7 +151,7 @@ export class Margins {
       ];
     });
     const openCount = derived(() => rows.value.filter(({ row }) => row.state !== "resolved").length);
-    const lost = derived(() => rows.value.filter(talk => isLost(talk) && !isLooking(talk)));
+    const lost = derived(() => attachProof(rows.value.filter(talk => isLost(talk) && !isLooking(talk)), proofForTalk));
     const toggleResolved = () => stay.call(updateSettings, { set: { [showResolved.id]: !resolvedToo.peek() }, for: "device" });
     const head = (): Child => marginHead({
       openCount: openCount.value,

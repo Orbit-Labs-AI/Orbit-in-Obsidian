@@ -112,12 +112,19 @@ export function createCommentModule(options: CommentOptions = {}) {
       return { peek, load };
     };
     const fileRegisterPoint = watchPoint(fileRegister);
+    const identityPoint = watchPoint(identityReads);
+    const proofIdentity = () => {
+      const given = resolveIdentity(options.identity);
+      if (given?.proof) return given;
+      const point = identityPoint.peek();
+      return point?.proof ? point : undefined;
+    };
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
       same,
       get identityOption() { return resolveIdentity(options.identity); },
-      identity: watchPoint(identityReads).load,
+      identity: identityPoint.load,
       register: options.register ?? fileRegisterPoint.load,
       anchors: options.anchors ?? watchPoint(anchorsPoint).load,
       item: items.ask,
@@ -403,7 +410,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.task-copy": readableTasks(context, options.privacy),
       "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
-        isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown"),
+        isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown", proofIdentity),
       "comment.side"(screen, stay) {
         if (!options.side) throw new Refusal("off", windowUnavailable);
         return options.side(screen, stay);

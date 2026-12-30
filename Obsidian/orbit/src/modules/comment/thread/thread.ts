@@ -119,15 +119,11 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const deletedStamp = view.deletedBeforeReply as Stamp | null;
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
     const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
-    const firstComment = visibleComments[0], lastComment = visibleComments.at(-1);
     const provenanceProof = env.proofOf([
       row.$.made, row.$.last,
-      firstComment?.$.made, firstComment?.$.last,
-      lastComment?.$.made, lastComment?.$.last,
+      ...visibleComments.flatMap(comment => [comment.$.made, comment.$.last]),
     ], row.$.private);
-    const provenance = provenanceProof
-      ? h(ProofMark, { key: "proof", proof: provenanceProof, mode: "line", onInspect: (key: string) => { void stay.call(openIdentity, { source: key }).then(undefined, error => host.report(error)); } })
-      : null;
+    const provenance = h(ProofMark, { key: "proof", proof: provenanceProof, mode: "line", onInspect: (key: string) => { void stay.call(openIdentity, { source: key }).then(undefined, error => host.report(error)); } });
 
     if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
     const found = passages.forThread(row, canPoint), several = found.length > 1, [only] = found;

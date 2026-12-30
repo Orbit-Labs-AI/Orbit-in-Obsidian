@@ -4,7 +4,7 @@ import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
 import {
   fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
-import { proofOf as proofOfStamps } from "../proof.ts";
+import { provenSubject } from "../proof.ts";
 import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
 import { resolveTarget, type ReadEnv } from "./targets.ts";
 
@@ -67,6 +67,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
   }
 
   const tools = authorToolsFor(eye, env, identityReads);
+  const proofIdentity = identityReads ?? env.identityOption ?? undefined;
   const myIds = participantIdsFor(eye, env, identityReads);
   const solo = env.context.workspace.kind === "solo";
   const state = stateOfThread(view.thread);
@@ -121,11 +122,11 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
       names: row.said.names,
       changed: change && change.act !== row.$.made.act ? { by: writerOf(change, tools), at: change.at ?? null } : null,
       others: [...rivalWordingsOf(row, tools)],
-      reactions: reactionsOf(row, solo, myIds, identityReads?.proof ? person => {
+      reactions: reactionsOf(row, solo, myIds, person => {
         const stamp = eye.wrote(comments, row.comment, "reactions", person);
         if (!stamp) return false;
-        return proofOfStamps(stamp, { workspace: env.context.workspace.kind, private: row.$.private, identity: identityReads })?.state === "proven";
-      } : undefined),
+        return provenSubject(stamp, { person }, { workspace: env.context.workspace.kind, private: row.$.private, identity: proofIdentity });
+      }),
     };
   });
 

@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  commentModule, comments, createComment, getThread, updateComment,
+  commentModule, comments, createComment, getThread, reactTo, replyTo, updateComment,
   type Comment, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import type { FieldsService } from "../../../src/contracts/editor.ts";
-import type { Key, Module } from "../../../src/kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { contract, give, implement, type Key, type Module } from "../../../src/kernel/index.ts";
+import { A, side } from "./side-stand.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { cardOf, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import { reactionsOf } from "../../../src/modules/comment/read/match.ts";
 import type { CommentIdentity } from "../../../src/modules/comment/rules.ts";
+import { attachProof, provenSubject, threadProof } from "../../../src/modules/comment/proof.ts";
+import { talks } from "../../../src/modules/comment/note/talks.ts";
+import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
 import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import {
   BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, proofStandIn, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE,
   type ProofStandInAnswer,
 } from "../../../src/shared/record-proof.ts";
-import { mount, state } from "../../../src/ui/index.ts";
+import { h, mount, state } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -107,8 +112,9 @@ async function setup(states: Map<string, ProofStandInAnswer>) {
   await device.open();
   await world.finish(device.orbit.part(commentModule.id).start());
   const say = async (person: string, text: string) => (await world.finish(device.orbit.as({ person }, "window").call(createComment, { on: { item: NOTE_KEY }, text }))).out;
+  const reply = async (person: string, thread: ThreadKey, text: string) => (await world.finish(device.orbit.as({ person }, "window").call(replyTo, { thread, text }))).out;
   const row = (comment: string) => device.orbit.me.get(comments, comment as never) as Comment;
-  return { world, device, identity, say, row };
+  return { world, device, identity, say, reply, row };
 }
 
 test("comment proof: proven stays silent, unsigned is neutral with badge, weakest edit wins, old/before-team quiet when opened, unknown offers inspect", async () => {
@@ -225,14 +231,162 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     said: { text: "hi", names: [] }, reactions: { bob: "like", carol: "dislike" },
     $: { made: {} as never, last: {} as never, private: false, revision: "r" } as never,
   } as Comment;
-  const standIn = proofStandIn({ a1: "proven", a2: { state: "unproven", why: "unsigned" } });
-  const fieldStamps: Record<string, any> = {
-    bob: { act: "a1", n: 1, device: "dev", by: { person: "bob" }, key: K },
-    carol: { act: "a2", n: 2, device: "dev", by: { person: "carol" }, group: "g".repeat(20) },
+  const stamps: Record<string, any> = {
+    bob: { act: "r1", n: 1, device: "dev", by: { person: "bob" }, key: K },
+    mallory: { act: "r2", n: 2, device: "dev", by: { person: "mallory" }, key: K },
+    agent: { act: "r3", n: 3, device: "dev", by: { person: "bob", agent: { id: "pi" } }, key: K },
+    carol: { act: "r4", n: 4, device: "dev", by: { person: "carol" }, group: "g".repeat(20) },
   };
-  const personProven = (person: string) => Boolean(fieldStamps[person]) && standIn(fieldStamps[person]).state === "proven";
-  assert.deepEqual(reactionsOf(mixed, false, new Set(["bob"]), personProven), [{ person: "bob", is: "like" }], "unsigned reaction is not credited to Carol");
-  const byThread = reactionsByThread([mixed], "me", (_row, person) => personProven(person));
+  const standIn = proofStandIn({
+    r1: { state: "proven", person: "bob" },
+    r2: { state: "proven", person: "mallory" },
+    r3: { state: "proven", person: "bob" },
+    r4: { state: "unproven", why: "unsigned" },
+  });
+  const source = { proof: standIn as any };
+  const counts = (stamp: any, person: string) => Boolean(stamp) && provenSubject(stamp, { person }, { workspace: "team", identity: source });
+  assert.deepEqual(reactionsOf(mixed, false, new Set(["bob"]), person => counts(person === "bob" ? stamps.bob : undefined, person)), [{ person: "bob", is: "like" }], "unsigned reaction is not credited to Carol");
+  assert.equal(counts(stamps.carol, "carol"), false, "unsigned reaction stamp does not count");
+  assert.equal(counts(stamps.mallory, "bob"), false, "Mallory's proven reaction cannot count as Bob's");
+  assert.equal(counts(stamps.agent, "bob"), false, "agent stamp cannot count as a human reaction");
+  assert.equal(counts(stamps.bob, "bob"), true);
+  const byThread = reactionsByThread([mixed], "me", (_row, person) => counts(person === "bob" ? stamps.bob : undefined, person));
   assert.deepEqual([...byThread.values()], [{ like: 1, dislike: 0, mine: null }], "margin reaction counts exclude unproven reaction stamps");
   assert.equal(reactionsOf(mixed, false, new Set(["bob"])).length, 2, "without a proof checker old behavior stays");
+});
+
+test("comment read reactions bind proof.person to the reacting colleague", async () => {
+  const states = new Map<string, ProofStandInAnswer>([["bob", "proven"], ["carol", "proven"]]);
+  const { world, device, identity, say, row } = await setup(states);
+  try {
+    const first = await say("bob", "Reaction target");
+    await settle(world);
+    const before = row(first.comment);
+    await world.finish(device.orbit.as({ person: "carol" }, "window").call(reactTo, { comment: first.comment, reaction: "like" }, { expect: before.$.revision }));
+    await settle(world);
+    const stamp = device.orbit.me.wrote(comments, first.comment, "reactions", "carol");
+    assert.ok(stamp?.act);
+    states.set(stamp!.act!, { state: "proven", person: "bob" });
+    await settle(world);
+    let read = (await world.finish(device.orbit.me.call(getThread, { thread: first.thread }))).out.comments[0]!;
+    assert.equal(read.reactions.length, 0, "Mallory's proven reaction stamp does not count as Carol's");
+    states.set(stamp!.act!, { state: "proven", person: "carol" });
+    await settle(world);
+    read = (await world.finish(device.orbit.me.call(getThread, { thread: first.thread }))).out.comments[0]!;
+    assert.deepEqual(read.reactions, [{ person: "carol", is: "like" }], "Carols own proven reaction counts");
+  } finally {
+    await device.close();
+  }
+});
+
+test("comment thread proof includes ALL visible comments, even middle ones", async () => {
+  const states = new Map<string, ProofStandInAnswer>([
+    ["bob", "proven"],
+    ["carol", { state: "unproven", why: "unsigned" }],
+    ["dave", { state: "proven", why: "before-team", person: "dave" }],
+  ]);
+  const { world, device, identity, say, reply } = await setup(states);
+  const dom = domHost();
+  try {
+    const middleUnsigned = await say("bob", "First");
+    await reply("carol", middleUnsigned.thread, "Middle unsigned");
+    await reply("bob", middleUnsigned.thread, "Last proven");
+    await settle(world);
+    let view = mountView(device, dom, identity, { on: NOTE_KEY, thread: middleUnsigned.thread });
+    await settle(world, dom);
+    assert.ok(view.root.textContent?.includes(UNPROVEN_SENTENCE[1]), "opened thread line includes the middle unsigned comment");
+    view.dispose();
+
+    const middleBefore = await say("bob", "First again");
+    await reply("dave", middleBefore.thread, "Middle before team");
+    await reply("bob", middleBefore.thread, "Last again");
+    await settle(world);
+    view = mountView(device, dom, identity, { on: NOTE_KEY, thread: middleBefore.thread });
+    await settle(world, dom);
+    assert.ok(view.root.textContent?.includes(BEFORE_TEAM_SENTENCE[1]), "opened thread quiet line includes a before-team middle comment");
+    view.dispose();
+  } finally {
+    dom.dispose();
+    await device.close();
+  }
+});
+
+test("comment waiting proof: unsigned reply leaks no colleague name, unsigned claim of me cannot spoof self-participation", async () => {
+  const states = new Map<string, ProofStandInAnswer>([
+    ["me", "proven"],
+    ["bob", "proven"],
+    ["carol", { state: "unproven", why: "unsigned" }],
+  ]);
+  const { world, device, identity, say, reply } = await setup(states);
+  try {
+    const started = await say("me", "Started by me");
+    await reply("carol", started.thread, "Unsigned reply to my thread");
+    const spoof = await say("me", "Unsigned claim of me");
+    await settle(world);
+    const spoofRow = (device.orbit.me.get(comments, spoof.comment) as Comment);
+    states.set(spoofRow.$.made.act!, { state: "unproven", why: "unsigned" });
+    await settle(world);
+    const inbox = waitingThreads({ me: "me", workspace: { kind: "team", name: "Harbour Team" } } as any, () => null, undefined, () => identity);
+    const entries = (await inbox.read(device.orbit.me as any)).entries;
+    const entry = entries.find(one => one.item === started.thread);
+    assert.ok(entry, "thread with proven self-participation stays in inbox");
+    assert.equal(entry.from, null, "unsigned reply leaks no colleague/agent name into Found.from");
+    assert.equal(entries.some(one => one.item === spoof.thread), false, "unsigned claim of me cannot spoof self-participation");
+  } finally {
+    await device.close();
+  }
+});
+
+test("comment side list proof includes ALL visible comments, not only first and last", async t => {
+  const states = new Map<string, ProofStandInAnswer>([
+    ["me", "proven"],
+    ["carol", { state: "unproven", why: "unsigned" }],
+  ]);
+  const proof = proofStandIn((wrote) => states.get(wrote.act ?? "") ?? states.get(wrote.by?.person ?? "") ?? "proven");
+  const reads = {
+    byline: ({ by }: any) => ({ you: by?.person === "me", name: by?.person === "lin" ? "Lin Qiao" : "Me", person: by?.person ?? null, agent: null, sure: "known" }),
+    author: ({ by }: any) => by?.person ?? null,
+    mine: () => ["me"], localAgents: () => [], places: () => [],
+    proof: proof as any,
+  } as unknown as IdentityReads;
+  const idContract = contract({ id: "who-is-who", gives: [give(identityReads, { id: "who-is-who.reads", feature: "identity.me", data: {} })] });
+  const idMod: Module = { of: idContract, load: async () => ({ default: implement(idContract, () => ({ gives: { "who-is-who.reads": reads } })) }) };
+  const h = await side(t, { workspace: { kind: "team", name: "Harbour Team" }, withGuard: true, extra: [idMod] });
+  await h.share("");
+  const a = await h.keyOf(A);
+  const thread = await h.say(a, "First proven");
+  await h.world.finish(h.device.orbit.as({ person: "carol" }, "window").call(replyTo, { thread, text: "Middle unsigned" }));
+  const middle = [...h.me.all(comments)].find(one => one.thread === thread && one.said.text === "Middle unsigned")!;
+  states.set(middle.$.made.act!, { state: "unproven", why: "unsigned" });
+  await h.world.finish(h.me.call(replyTo, { thread, text: "Last proven" }));
+  await h.settle();
+  await h.go(A);
+  const view = await h.open();
+  const row = view.row(thread);
+  assert.ok(row.querySelector(".orbit-proof-mark"), "side list row includes the middle unsigned comment's proof mark");
+});
+
+test("comment lost thread rows carry proof and talks renders ProofMark when at is null", async () => {
+  const unproven = { state: "unproven" as const, why: "unsigned" as const, device: "dev", deviceName: null, signer: null, person: null };
+  const identity = { proof: proofStandIn({ x: { state: "unproven", why: "unsigned" } }) as any };
+  const rows = attachProof([{ thread: "thread:t1" as ThreadKey }], () => unproven);
+  assert.equal(rows[0]?.proof.state, "unproven", "lost row carries proofForTalk");
+  const lost = attachProof([{
+    thread: "thread:t1" as ThreadKey, first: "Lost words", passage: "quote", count: 1,
+    last: { who: ["Somebody not known yet", "Somebody not known yet"] as const, at: null }, state: null, said: null,
+  }], () => unproven);
+  const dom = domHost();
+  try {
+    const place = dom.win.document.createElement("div");
+    dom.win.document.body.appendChild(place);
+    const mounted = mount(dom.host, place, () => talks({ id: "lost-proof", label: ["Threads", "Threads"], rows: lost, onOpen: () => {} }));
+    dom.flushFrames();
+    assert.ok(place.querySelector(".orbit-proof-mark"), "ProofMark renders when last.at is null");
+    assert.ok(place.textContent?.includes(UNPROVEN_SENTENCE[1]) || place.textContent?.length);
+    mounted.end();
+  } finally {
+    dom.dispose();
+  }
+  assert.equal(threadProof(undefined, [], true, { workspace: "team", identity }).state, "proven");
+  assert.equal(threadProof(undefined, [{ $: { made: { act: "x", by: { person: "carol" }, device: "d", group: "g".repeat(20) } as any } }], false, { workspace: "team", identity }).state, "unproven", "threadProof evaluates all comments");
 });

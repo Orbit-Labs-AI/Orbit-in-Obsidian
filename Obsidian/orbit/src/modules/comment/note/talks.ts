@@ -25,9 +25,13 @@ export interface Talk {
 
 const facts: readonly Fact<Talk>[] = [
   { id: "count", name: words.replyCount, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
-  { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at }, proof }) => who && at
-    ? sentence(words.lastByMark, { who, proof: proof ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null, when: h(Time, { at }) })
-    : who ?? (at && h(Time, { at })) },
+  { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at }, proof }) => {
+    if (!who) return at && h(Time, { at });
+    const mark = proof ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null;
+    return at
+      ? sentence(words.lastByMark, { who, proof: mark, when: h(Time, { at }) })
+      : sentence(words.lastWhoMark, { who, proof: mark });
+  } },
 ];
 export interface TalksOptions<T extends Talk> {
   /** Under which name this device remembers what is unfolded. */

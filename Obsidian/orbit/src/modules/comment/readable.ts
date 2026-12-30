@@ -1,8 +1,10 @@
 import { comments, threads, type Comment, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { tasks, type Beside, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Difference } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
+import { proofIsProven, proofOf } from "./proof.ts";
 import type { PrivacyCheck } from "./privacy.ts";
 import { projectThread, readable, standingOf, unsettled } from "./rules.ts";
 
@@ -21,6 +23,13 @@ function update<K extends string, V extends string>(map: Map<K, V>, change: Diff
 }
 
 export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside {
+  let identityNow: IdentityReads | undefined;
+  context.defer(context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  }));
   return {
     watchReadable(changed) {
       const on = new Map<ThreadKey, TaskKey>(), inThread = new Map<CommentKey, ThreadKey>();
@@ -61,7 +70,10 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
           if (unsettled(comment, ["thread", "said"])) throw notReady();
           const by = authorOf(comment.$.made), at = writtenAt(comment.$.made);
           if (context.workspace.kind === "solo" && by?.person !== context.me) return [];
-          const name = by?.agent?.id ?? by?.person ?? context.say({ en: "Unknown", zh: "未知" });
+          const proof = proofOf([comment.$.made, comment.$.last], { workspace: context.workspace.kind, private: comment.$.private, identity: identityNow });
+          const name = proofIsProven(proof)
+            ? by?.agent?.id ?? by?.person ?? context.say({ en: "Unknown", zh: "未知" })
+            : context.say({ en: "Somebody not known yet", zh: "尚未识别的人" });
           return [{ name, day: at ?? context.say({ en: "Unknown time", zh: "时间未知" }), text: comment.said.text, private: comment.$.private }];
         }));
         if (!copy) continue;

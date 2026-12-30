@@ -95,7 +95,7 @@ export interface CommentEnv {
   canRestore(row: Comment): boolean;
   closedReason(row: Thread): Words | null;
   whoOf(made: Stamp, stamps?: readonly (Stamp | null | undefined)[], privateRow?: boolean): WhoNamed;
-  proofOf(stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof | undefined;
+  proofOf(stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof;
   pressed(event: unknown): Gesture | undefined;
   markPressed(): void;
   clearPressed(): void;
@@ -177,13 +177,12 @@ export function createCommentEnv(
   if (stay.isOn(modelModule)) life.own(stay.answer(listModels, {}, ({ models: available }) => {
     models.value = new Map(available.map(({ model, name }) => [model, name]));
   }));
-  const proofOf = (stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof | undefined => {
+  const proofOf = (stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof => {
     void identityTick.value;
     const full = identityNow.value;
     const fallback = resolveIdentity(identity) as (CommentIdentity & Partial<AuthorIdentity>) | undefined;
     const source = full?.proof ? full : fallback?.proof ? fallback : undefined;
-    if (!source?.proof) return undefined;
-    const context: ProofContext = { workspace: stay.workspace.kind, private: privateRow, identity: { proof: wrote => source.proof!(wrote) } };
+    const context: ProofContext = { workspace: stay.workspace.kind, private: privateRow, identity: source ? { proof: wrote => source.proof!(wrote) } : undefined };
     return proofOfStamps(stamps, context);
   };
 

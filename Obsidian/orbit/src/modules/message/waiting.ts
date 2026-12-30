@@ -8,7 +8,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { By, Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { proofNeedsSign, proofOf, provenBy, provenStamps } from "./proof.ts";
+import { confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
 import { bodyStart, clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface WaitingDeps {
@@ -55,7 +55,7 @@ export function waitsInInbox(
   alone: boolean,
   concern: Concern | null,
   state: Pick<MarkState, "read" | "away">,
-  proof?: { readonly identity?: IdentityReads | undefined; readonly workspace: "solo" | "team" },
+  proof: { readonly identity?: IdentityReads | undefined; readonly workspace: "solo" | "team" },
 ): boolean {
   if (concern !== "to-me") return false;
   if (row.$.made.old && !row.asWritten?.late) return false;
@@ -63,10 +63,10 @@ export function waitsInInbox(
   if (state.away) return false;
   if (!state.read) return true;
   if (alone) return false;
-  const proven = proof ? (stamps: readonly Message["$"]["made"][], privateRow?: boolean) => provenStamps(proof.identity, proof.workspace, stamps, privateRow) : undefined;
+  const { identity, workspace } = proof;
   if (!by.agent) {
     const wait = look.get(replyWaits, waitOf(row.message, by.person));
-    if (wait?.status === "waiting" && (!proven || proven([wait.$.made, wait.$.last], wait.$.private))) return true;
+    if (wait?.status === "waiting" && replyWaitCounts(row, wait, identity, workspace)) return true;
   }
   return (row.coSenders ?? []).some(one => {
     const matches = by.agent
@@ -74,7 +74,7 @@ export function waitsInInbox(
       : one.to === "person" && mine(one.person, row.$.made);
     if (!matches) return false;
     const confirm = look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
-    return !confirm || confirm.confirmed !== true || Boolean(proven && !proven([confirm.$.made, confirm.$.last], confirm.$.private));
+    return !confirm || !confirmCounts(identity, workspace, confirm, one);
   });
 }
 
@@ -84,17 +84,17 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
       const alone = context.workspace.kind === "solo";
       const idReads = identity();
       const mine = mineOf(context.workspace.kind, look.by.person, idReads);
-      const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait) => provenBy(idReads, context.workspace.kind, wait);
+      const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, context.workspace.kind);
       const proofCheck = { identity: idReads, workspace: context.workspace.kind };
       const reg = register();
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
-        const concern = messageConcern(row, look.by, mine, look, alone, waitCounts);
+        const concern = messageConcern(row, look.by, mine, look, alone, waitCounts, proofCheck);
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
         if (!waitsInInbox(row, look.by, mine, look, alone, concern, state, proofCheck)) continue;
-        const proof = proofOf(row.$.made, { workspace: context.workspace.kind, private: row.$.private, identity: idReads });
+        const proof = messageProof(row, { workspace: context.workspace.kind, private: row.$.private, identity: idReads });
         const author = proofNeedsSign(proof) ? null : authorOf(row.$.made);
         const snippet = bodyStart(row);
         entries.push({
@@ -129,8 +129,9 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
         if (row.asWritten && !row.asWritten.sure) continue;
         if (standsUntil(row) <= now) continue;
         mine ??= mineOf(context.workspace.kind, look.by.person, identity());
-        const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait) => provenBy(identity(), context.workspace.kind, wait);
-        if (messageConcern(row, look.by, mine, look, alone, waitCounts) === null) continue;
+        const idReads = identity();
+        const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, context.workspace.kind);
+        if (messageConcern(row, look.by, mine, look, alone, waitCounts, { identity: idReads, workspace: context.workspace.kind }) === null) continue;
         found.push({ entry, round, private: Boolean(row.$.private) });
       }
       return found;
