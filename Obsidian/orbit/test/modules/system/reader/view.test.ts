@@ -46,7 +46,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     return screen;
   };
 
-  test("system.guide-reader: Advanced in a dialog leaves the guide packed and shows How this works only for written non-plain solo-visible features (with planted fault)", {
+  test("system.guide-reader: Advanced in a dialog leaves the guide packed and offers no sign, while a view's EmptyState keeps the word (with planted fault)", {
     tags: ["system.guide-reader"],
   }, async () => {
     const screen = await openPage();
