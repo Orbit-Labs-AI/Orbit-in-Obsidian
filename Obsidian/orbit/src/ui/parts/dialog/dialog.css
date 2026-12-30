@@ -187,7 +187,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: 14px;
+    gap: 12px;
   }
 
   .orbit-dialog-text .orbit-root > * {
@@ -200,6 +200,10 @@
 
   :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root:where(:not(.orbit-composer *))) > .orbit-button[data-tone="quiet"] {
     margin-inline-start: -10px;
+  }
+
+  .orbit-dialog-text .orbit-text[data-shape="long"]:not(.is-edited) {
+    margin-block-end: -8px;
   }
 
   .orbit-dialog-text > .orbit-text {
