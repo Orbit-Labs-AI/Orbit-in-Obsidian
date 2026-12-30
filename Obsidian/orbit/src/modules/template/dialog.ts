@@ -7,7 +7,7 @@ import {
 } from "../../contracts/template.ts";
 import { Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, PlainField, screens, sentence, state, TextField, toast,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, PlainField, screens, sentence, state, TextField, toast, withoutMarks,
   WritingField, DateField, type Child, type PickerOption, type State, type Words,
 } from "../../ui/index.ts";
 import { isDay } from "../../shared/day.ts";
@@ -334,11 +334,11 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           rows,
           id: row => row.template,
           name: row => row.name,
-          after: row => row.template === chosenTemplate ? h(Chip, { key: "chosen", icon: "check", label: ["已选择", "Chosen"] }) : null,
+          sign: row => row.template === chosenTemplate ? h(Chip, { icon: "check", label: ["已选择", "Chosen"], words: "hidden" }) : null,
           facts: [
             { id: "about", name: ["用途", "About"], width: 180, draw: row => row.about ?? null },
-            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处填空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },
             { id: "tasks", name: ["任务", "Tasks"], width: 72, end: true, draw: row => row.tasks ? fill(["{n} 个任务", row.tasks === 1 ? "1 task" : "{n} tasks"], { n: row.tasks }) : null },
+            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处填空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },
           ],
           empty: ["没有匹配的模板", "No matching templates"],
           onOpen: row => {
@@ -374,7 +374,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
             })]
           : []),
         tooLarge && h(AlertBar, { tone: "warn", text: pair(TOO_LARGE) }),
-        info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(info.text.slice(0, 400)) }, "side") : null,
+        info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(withoutMarks(info.text.slice(0, 400))) }, "side") : null,
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
         listed.ready.value && (info || !chosenTemplate) && h(ActionRow, {
           label: actionLabel,
