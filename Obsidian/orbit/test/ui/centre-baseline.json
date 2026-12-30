@@ -3,6 +3,15 @@
     "page": "board/columns",
     "size": "1100x800",
     "owner": "work",
+    "metric": "actions",
+    "count": 9,
+    "limit": 8,
+    "why": "lead-20 #26629: three \"+\" are the same act (Add), one for each column, alongside the head controls and unified \"?\" guide sign"
+  },
+  {
+    "page": "board/columns",
+    "size": "1100x800",
+    "owner": "work",
     "metric": "columns",
     "count": 3,
     "limit": 1,

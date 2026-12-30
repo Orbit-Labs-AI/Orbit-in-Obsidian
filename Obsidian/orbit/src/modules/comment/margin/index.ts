@@ -128,7 +128,7 @@ export class Margins {
     const cards = derived((): readonly MarginCard[] => {
       const next = begun.value, reacted = reactions.value;
       const located = rows.value.filter(talk => !isLost(talk))
-        .map(talk => cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
+        .map(talk => cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole, now: ground.clock.now() }))
         .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],

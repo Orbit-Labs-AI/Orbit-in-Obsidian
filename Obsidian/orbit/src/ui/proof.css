@@ -1,0 +1,21 @@
+@layer orbit.parts {
+  .orbit-proof-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    color: var(--orbit-soft);
+    background: transparent;
+    vertical-align: baseline;
+  }
+
+  .orbit-proof-mark .orbit-icon {
+    inline-size: 14px;
+    block-size: 14px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-proof-mark-quiet {
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+  }
+}

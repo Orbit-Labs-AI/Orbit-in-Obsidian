@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { connectProject, createProject, getDestination, getHome, moveFolder, projects, sameDestination, updateProject } from "../../../src/contracts/project.ts";
 import type { OldSource } from "../../../src/contracts/old-records.ts";
 import { oldProjects } from "../../../src/modules/project/old/import.ts";
+import { recordProof } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
-import { meet, open } from "./fixture.ts";
+import { meet, open, sync, trust } from "./fixture.ts";
+
+const sha20 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
+function forgedLog(deviceId: string, acts: readonly Record<string, unknown>[], seal: { readonly seal: string; readonly sig?: string } = { seal: "" }): [string, string] {
+  const body = acts.map(act => JSON.stringify(act) + "\n").join("");
+  const footer = JSON.stringify({ seal: seal.seal, of: acts.length, sum: sha20(body), ...(seal.sig !== undefined && { sig: seal.sig }) }) + "\n";
+  const full = body + footer;
+  const first = acts[0]! as { act: string; n: number }, last = acts.at(-1)! as { n: number };
+  return [`log/${deviceId}/${first.act.split(".")[0]}-${first.n}-${last.n}.${sha20(full)}.jsonl`, full];
+}
 
 test("only a project's own repositories accept destinations; removing one keeps its notes and every other destination", { tags: ["project.binding"] }, async t => {
   const path = "Book/Intro.md", at = await open({ notes: { "Book/": 0, [path]: 1 } });
@@ -169,4 +180,116 @@ test("a GitHub destination migrates once, while a different server stays in the 
   assert.deepEqual(destinations, [[["Lab/Guide"], { "lab/guide": "next" }, { "lab/guide": "docs/Pages" }], [[], {}, {}]]);
   assert.equal(remarks.length, 1);
   assert.match(remarks[0]!, /git\.example\.org\/Lab\/Other.*offline/);
+});
+
+test("core-185: unsigned or bad-signature acts naming a maintainer never alter project bindings or pass getDestination; signed changes work and ordinary edits stay readable", { tags: ["project.binding"] }, async t => {
+  const world = new World(85), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1, "Other/": 0, "Other/Trap.md": 1 };
+  const verified = new Set(["ada", "bob"]);
+  const a = await open({ team: true, world, notes, verified, person: "ada" });
+  const b = await open({ team: true, world, notes, verified, person: "bob" });
+  const c = await open({ team: true, world, notes, verified, person: "carol", unsigned: true });
+  t.after(async () => { await a.device.close(); await b.device.close(); await c.device.close(); });
+  for (const at of [a, b]) at.orbit.setRole("maintainer");
+
+  const { project } = (await a.call(createProject, { name: "Guide", folders: ["Notes"], repositories: ["lab/docs"] })).out;
+  await a.call(connectProject, { project, branches: { "lab/docs": "main" }, targets: { "lab/docs": "docs" } });
+  await meet(a, b);
+  assert.deepEqual((await b.call(getDestination, { path })).out, { project, repository: "lab/docs", branch: "main", path: "docs/Start.md" });
+
+  const stamp = b.me.wrote(projects, project, "branches", "lab/docs")!;
+  const [run] = stamp.act.split(".");
+  const base = { v: 1, at: "2026-12-29T10:00:00.000Z", device: a.host!.id, by: { person: "ada" }, via: "window", op: "project.connect" };
+  const n = stamp.n + 50;
+  const seen = b.orbit.store.table(projects).lastChanges(project);
+  const forgedActs = [
+    { ...base, act: `${run}.${n}`, n, do: [{ in: projects.id, id: project, seen, set: { "branches/lab/docs": "evil", "targets/lab/docs": "hijack" } }] },
+    { ...base, act: `${run}.${n + 1}`, n: n + 1, do: [{ in: projects.id, id: project, seen, set: { "repositories/evil/repo": "evil/repo", "$order/repositories": ["evil/repo", "lab/docs"] } }] },
+    { ...base, act: `${run}.${n + 2}`, n: n + 2, do: [{ in: projects.id, id: project, seen, set: { "folders/f-evil": "Other", "files/file:evil": true } }] },
+    { ...base, act: `${run}.${n + 3}`, n: n + 3, do: [{ in: projects.id, id: project, seen, set: { $gone: true }, for: { $gone: { "*": seen } } }] },
+    { ...base, act: `${run}.${n + 4}`, n: n + 4, op: "project.update", do: [{ in: projects.id, id: project, seen, set: { name: "Guide (unsigned note)", about: "Kept readable without proof" } }] },
+  ];
+  const [forgedPath, forgedBody] = forgedLog(a.host!.id, forgedActs);
+  const [badSigPath, badSigBody] = forgedLog(
+    a.host!.id,
+    [{ ...base, act: `${run}.${n + 5}`, n: n + 5, do: [{ in: projects.id, id: project, seen, set: { "branches/lab/docs": "bad-sig" } }] }],
+    { seal: a.host!.key!, sig: "A".repeat(86) },
+  );
+  b.device.disk.put(forgedPath, forgedBody);
+  b.device.disk.put(badSigPath, badSigBody);
+  await world.finish(b.orbit.still());
+  await world.run();
+
+  const row = b.me.get(projects, project)!;
+  assert.ok(row, "unsigned delete never hides the project");
+  assert.deepEqual(row.branches, { "lab/docs": "main" });
+  assert.deepEqual(row.targets, { "lab/docs": "docs" });
+  assert.deepEqual(row.repositories, ["lab/docs"]);
+  assert.deepEqual(Object.values(row.folders), ["Notes"]);
+  assert.deepEqual(row.files, []);
+  const held = new Map(b.orbit.store.unconfirmed().map(one => [one.act.act, one.reason]));
+  for (const offset of [0, 1, 2, 3, 5]) assert.equal(held.get(`${run}.${n + offset}`), "signature", `forged binding act +${offset} is held`);
+  assert.ok(!held.has(`${run}.${n + 4}`), "ordinary project edit is not held");
+  assert.equal(row.name, "Guide (unsigned note)");
+  assert.equal((await world.finish(b.me.text(projects, project, "about"))).text, "Kept readable without proof");
+  const nameProof = recordProof(b.me.wrote(projects, project, "name"), { workspace: "team", identity: b.identity() });
+  assert.equal(nameProof.state, "unproven");
+  assert.equal(nameProof.why, "unsigned");
+  assert.deepEqual((await b.call(getDestination, { path })).out, { project, repository: "lab/docs", branch: "main", path: "docs/Start.md" });
+
+  // Defense in depth: even on an unsigned device where Store does not filter foreign logs, getDestination refuses unsigned bindings naming a maintainer.
+  const [unsignedProjectPath, unsignedProjectBody] = forgedLog(a.host!.id, [{
+    ...base,
+    act: "forgedwriter01.1",
+    n: 1,
+    op: "project.create",
+    do: [{
+      in: projects.id,
+      id: "project:forged",
+      made: true,
+      seen: [],
+      set: {
+        name: "Forged",
+        about: "",
+        note: null,
+        archived: false,
+        "folders/f0": "Notes",
+        "repositories/evil/repo": "evil/repo",
+        "$order/repositories": ["evil/repo"],
+        "branches/evil/repo": "evil",
+        "targets/evil/repo": "docs",
+      },
+    }],
+  }]);
+  c.device.disk.put(unsignedProjectPath, unsignedProjectBody);
+  await world.finish(c.orbit.still());
+  await world.run();
+  assert.equal(c.me.get(projects, "project:forged")?.branches["evil/repo"], "evil");
+  await assert.rejects(c.call(getDestination, { path }), { code: "unconfirmed" });
+  // An unsigned device in a team cannot commit project binding fields itself either.
+  c.orbit.setRole("maintainer");
+  await assert.rejects(c.call(createProject, { name: "Unsigned", folders: ["Other"], repositories: ["lab/unsigned"] }), { code: "not-allowed" });
+
+  // Signed maintainer update succeeds and propagates cleanly.
+  await b.call(connectProject, { project, branches: { "lab/docs": "release/v2" }, targets: { "lab/docs": "site" } });
+  await meet(a, b);
+  assert.deepEqual((await a.call(getDestination, { path })).out, { project, repository: "lab/docs", branch: "release/v2", path: "site/Start.md" });
+});
+
+test("core-185: a signed destination from an unconfirmed device waits until that device is confirmed", { tags: ["project.binding"] }, async t => {
+  const world = new World(86), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
+  const verified = new Set(["ada", "bob"]);
+  const a = await open({ team: true, world, notes, verified, person: "ada" });
+  const b = await open({ team: true, world, notes, verified, person: "bob" });
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  a.orbit.setRole("maintainer");
+
+  const { project } = (await a.call(createProject, { name: "Guide", folders: ["Notes"], repositories: ["lab/docs"] })).out;
+  await a.call(connectProject, { project, branches: { "lab/docs": "v1" } });
+  await sync(a, b);
+
+  assert.ok(b.orbit.store.unconfirmed().some(one => one.reason === "device"), "binding acts from unconfirmed device wait in unconfirmed");
+  await assert.rejects(b.call(getDestination, { path }), { code: "no-destination" });
+
+  await trust(b, a);
+  assert.deepEqual((await b.call(getDestination, { path })).out, { project, repository: "lab/docs", branch: "v1", path: null });
 });

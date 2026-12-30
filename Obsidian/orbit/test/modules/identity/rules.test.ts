@@ -338,6 +338,26 @@ test("byline validates and exposes agent program and model in solo and team with
   assert.deepEqual(tooLong.agent, { name: "AlphainO", model: null, mine: true });
 });
 
+test("brought lookups over a card with 20,000 sums run in constant time for 2,000 records", () => {
+  const sums = Array.from({ length: 20_000 }, (_, i) => i.toString(36).padStart(20, "0"));
+  const missing = "z".repeat(20);
+  const card: Card = {
+    n: 1, key: "K".repeat(43), device: "dev-bob", person: "bob", name: "Bob Mac", form: "computer", called: "Bob",
+    agents: [], knows: [], gone: [], brought: sums,
+  };
+  const row: Row = {
+    source: card.key, self: false, answer: "yes", whose: "bob", gone: false,
+    card, agents: null, heard: {}, kept: [], conflict: false,
+  };
+  const list: List = new Map([[card.key, row]]);
+  const me: Me = { key: "M".repeat(43), device: "dev-me", person: "p-me" };
+  const wrote = { device: "dev-bob", by: { person: "bob" }, group: missing };
+  const started = performance.now();
+  for (let i = 0; i < 2_000; i++) rules.proof(list, me, new Map(), wrote, false, null, true, true);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 20, `2000 brought lookups took ${elapsed.toFixed(1)} ms`);
+});
+
 test("a device that is gone here writes no more: author and who refuse it while its byline and an alive device of the same person stay", { tags: ["identity.remove-device", "identity.writer"] }, async () => {
   const [annDev, padDev, bobDev] = (await Promise.all([host(), host(), host()])) as [ThisDevice, ThisDevice, ThisDevice];
   const annMe: Me = { key: annDev.key!, device: annDev.id, person: "ann" };

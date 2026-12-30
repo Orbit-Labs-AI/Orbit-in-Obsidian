@@ -1,6 +1,6 @@
-import { decisions, type DecisionKey } from "../../contracts/decision.ts";
+import { decisionModule, decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { handIn, reviewModule, submitReview, type ReviewKey } from "../../contracts/review.ts";
-import { tasks, type TaskKey } from "../../contracts/task.ts";
+import { taskModule, tasks, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Implementation, type Key, type Operation } from "../../kernel/index.ts";
 import type { Reviews } from "./read.ts";
 
@@ -58,13 +58,13 @@ export function handingIn(context: Context, reads: Reviews): Pick<Ops, "handIn">
           }
           if (taskKeys.length) {
             sections.push(context.say({ zh: "任务：", en: "Tasks:" }) + "\n" + taskKeys.map(key => {
-              const title = turn.get(tasks, key as TaskKey)?.title;
+              const title = context.isOn(taskModule) ? turn.get(tasks, key as TaskKey)?.title : undefined;
               return `- ${key}${title ? ` ${title}` : ""}`;
             }).join("\n"));
           }
           if (decisionKeys.length) {
             sections.push(context.say({ zh: "决策：", en: "Decisions:" }) + "\n" + decisionKeys.map(key => {
-              const title = turn.get(decisions, key as DecisionKey)?.question;
+              const title = context.isOn(decisionModule) ? turn.get(decisions, key as DecisionKey)?.question : undefined;
               return `- ${key}${title ? ` ${title}` : ""}`;
             }).join("\n"));
           }
