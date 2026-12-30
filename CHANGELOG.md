@@ -139,6 +139,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 ### Fixed
 
+- Today and List keep a task on one line when only its default status, date placeholder or normal priority would wrap.
 - [Link cards](docs/guide/cards.md) load behind a proxy and in networks with fake-IP addresses, which dev.23 refused. Links to private addresses are still refused.
 
 ### Removed
