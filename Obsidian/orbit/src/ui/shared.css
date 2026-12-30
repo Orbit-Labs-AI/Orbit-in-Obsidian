@@ -768,7 +768,6 @@
     min-block-size: 0;
   }
 
-  .orbit-picker-list-title,
   .orbit-step-rows-title {
     line-height: 1.45;
     overflow-wrap: anywhere;
@@ -1195,7 +1194,6 @@
   }
 
   .orbit-field-frame-head,
-  .orbit-picker-list-title,
   .orbit-switch-head {
     flex-wrap: wrap;
     gap: 2px 8px;
