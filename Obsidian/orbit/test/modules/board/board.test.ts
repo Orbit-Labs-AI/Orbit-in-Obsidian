@@ -9,6 +9,7 @@ import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { localDay } from "../../../src/shared/day.ts"
+import { proofStandIn } from "../../../src/shared/record-proof.ts"
 import { knownIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
 import { Lanes } from "../../../src/modules/board/view/lanes.ts"
@@ -125,6 +126,21 @@ test("a parent steps back for its open subtask, however deep, except when overdu
   deepEqual(parts(one("book"), one("page", { parent: "book", concerns: ["bob"] })), { book: "ready" })
   deepEqual(parts(one("book"), one("page", { parent: "book", status: "backlog" })), { book: "ready", page: "later" })
   deepEqual(parts(one("a", { parent: "b", overdue: true }), one("b", { parent: "a", overdue: true })), { a: "overdue", b: "overdue" })
+})
+
+test("a task from before the team appears under the founder on a second device and a colleague's board", () => {
+  const { rows, asking, source } = reading({ ...data("solo"), workspace: { me: "me" }, tasks: [
+    { id: "cover", title: "Check the cover", status: "todo", owner: "me" },
+  ] })
+  const identity = { proof: proofStandIn({ state: "proven", why: "before-team", person: "lin" }) }
+  for (const me of ["lin", "kai"]) {
+    const { items } = new Tasks(rows, { ...asking, me, device: "phone", identity })
+    const [task] = items
+    deepEqual([task!.askedBy, task!.acceptor, task!.who], ["lin", "lin", ["lin"]])
+    equal(boardRows(items, source, { group: "assignees" }).groups.find(group => group.value === "lin")?.count, 1)
+  }
+  const [pending] = new Tasks(rows, { ...asking, identity: undefined }).items
+  deepEqual([pending!.askedBy, pending!.acceptor, pending!.who], [null, null, []])
 })
 
 test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", () => {

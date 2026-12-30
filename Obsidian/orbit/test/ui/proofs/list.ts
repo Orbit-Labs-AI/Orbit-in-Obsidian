@@ -876,6 +876,50 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(seen, { nameCut: true, afterWhole: true, afterText: "进行中", factWhole: true });
   } },
+  { name: "a narrow discussion list keeps the count and time whole, and leaves equal space after the last words", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      const title = "黑腹滨鹬迁徙调查记录与照片核对".repeat(4);
+      orbit.stand("discussions", () => orbit.list<number>({
+        label: ["评论", "Comments"], empty: ["空", "Empty"], place: "discussion-proof",
+        rows: [1, 2, 3, 4], id: String, name: row => "核对候鸟手册 " + row,
+        group: () => "note", groups: [{ id: "note", name: [title, title] }],
+        more: row => row === 2 ? "等冬羽照片" : null,
+        facts: [
+          { id: "replies", name: ["回复", "Replies"], width: 72, end: true, draw: () => "29 条回复" },
+          { id: "last", name: ["最近", "Last"], width: 184, end: true, draw: () =>
+            orbit.sentence(["{who}，{at}", "{who}, {at}"], {
+              who: ["AlphainO 长江口海岸候鸟手册校对助手", "AlphainO Shorebird Handbook Editorial Assistant"],
+              at: orbit.h(orbit.Time, { at: "2026-12-28T16:20:00+08:00" }),
+            }) },
+        ],
+      }), "width:244px");
+    });
+    await screen.rest(80);
+    const shape = await screen.run(() => {
+      const host = document.querySelector("#discussions")!;
+      const count = host.querySelector<HTMLElement>(".orbit-list-counts")!;
+      const rows = [...host.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")];
+      const gaps = rows.slice(1).map((row, i) => {
+        const above = rows[i]!, end = above.querySelector(".orbit-list-more > *") ?? above.querySelector(".orbit-list-under")!;
+        return Math.round(row.querySelector(".orbit-list-words")!.getBoundingClientRect().top - end.getBoundingClientRect().bottom);
+      });
+      const line = rows[0]!.querySelector<HTMLElement>(".orbit-list-under")!;
+      const name = line.querySelector<HTMLElement>(".orbit-sentence-pattern-place")!;
+      const time = line.querySelector("time")!.getBoundingClientRect();
+      const replies = line.lastElementChild!;
+      return {
+        count: count.scrollWidth <= count.clientWidth + 1, gaps, oneLine: line.clientHeight < 28,
+        cutsName: name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === "ellipsis",
+        whole: replies.scrollWidth <= replies.clientWidth + 1 && time.right <= replies.getBoundingClientRect().left + 1,
+      };
+    });
+    assert.ok(shape.count && shape.oneLine && shape.cutsName && shape.whole && shape.gaps.length === 3 &&
+      Math.max(...shape.gaps) - Math.min(...shape.gaps) <= 1, JSON.stringify(shape));
+    await screen.move(await screen.at("#discussions .orbit-sentence-pattern-place"));
+    await screen.rest(550);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? ""), /手册校对助手|Editorial Assistant/);
+  } },
   { name: "in a narrow list with actions a long end moves below the name, and a day still ends the first line", async run({ screen }) {
     await screen.size(1100, 800, false);
     await screen.run(() => {

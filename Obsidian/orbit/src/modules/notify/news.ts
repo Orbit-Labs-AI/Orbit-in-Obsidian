@@ -1,8 +1,10 @@
 import { activityModule, happened, limits, listActivity, type Listed } from "../../contracts/activity.ts";
 import { reminded } from "../../contracts/calendar.ts";
 import { turned } from "../../contracts/decision.ts";
+import type { FileRegister } from "../../contracts/document.ts";
 import { identityChanged } from "../../contracts/identity.ts";
-import { decisions, edits, tasks, type Matter } from "../../contracts/notify.ts";
+import { reason, subscriptionSubject, topic } from "../../contracts/subscriptions.ts";
+import { decisions, edits, notifyModule, tasks, type Matter } from "../../contracts/notify.ts";
 import { digest, type Context, type Setting, type Stop, type Watch } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
@@ -14,25 +16,31 @@ function kindOf({ event, source }: Listed, tells?: Setting<boolean>) {
   if (owner === "review" || owner === "comment" || event === "decision.vote-cast") return;
   if (source === "activity.notes" || source === "activity.commits") return edits;
   if (source !== "activity.acts" && source !== "activity.records") return tells;
-  if (owner === "task") return tasks;
+  if (owner === "task" || owner === "project") return tasks;
   if (owner === "decision") return decisions;
   if (owner === "document") return edits;
 }
 
-export function news(context: Watch, row: Listed, tells?: Setting<boolean>) {
+export function news(context: Watch, row: Listed, tells?: Setting<boolean>, files?: FileRegister) {
   const kind = kindOf(row, tells), { by, item, source, at, path, title } = row;
-  if (!kind || !row.concerns || by?.person === context.me && !by.agent) return null;
+  if (!kind || by?.person === context.me && !by.agent) return null;
   if (context.workspace.kind === "solo" && (kind === decisions || by && by.person !== context.me)) return null;
-  if (!by && row.from === "here" && source !== "decision.happened") return null;
+  if (!by && (row.from === "others" && source === "activity.acts" || row.from === "here" && source !== "decision.happened")) return null;
+  const personal = context.workspace.kind === "team" && context.isOn(notifyModule) && topic(row);
+  const current = personal ? subscriptionSubject(context, row, files) : undefined;
+  const why = current && reason(context, row, current);
+  if (personal ? !why : !row.concerns) return null;
+  const says = context.say(row.says);
   return {
-    matter: `matter:${digest(JSON.stringify(["news", row.line, at]))}`, source, kind, item,
+    matter: `matter:${digest(JSON.stringify(["news", row.line, at]))}`, source, kind, item: item ?? (path && files?.keyOf(path, context) || null),
+    ...current && { subject: { ...current.input, ...current.file && { file: current.file } } },
     group: digest(JSON.stringify([item ?? path, by?.person, by?.agent])), single: false,
     ...(by?.agent && { agent: digest(JSON.stringify([by.person, by.agent])), report: row.event === "task.finished" }),
-    title, says: context.say(row.says), words: title, private: row.private !== false, from: at,
+    title, says: why ? `${says} · ${context.say(why)}` : says, words: title, private: row.private !== false, from: at,
   } satisfies Matter;
 }
 
-export function followNews(context: Context, changed: () => void) {
+export function followNews(context: Context, changed: () => void, register?: () => FileRegister | undefined) {
   const settings = new Map<string, Setting<boolean> | undefined>();
   let stop: Stop | undefined, rows: readonly Listed[] = [], seen: string[] = [];
   const read = () => {
@@ -43,7 +51,7 @@ export function followNews(context: Context, changed: () => void) {
       seen = [];
       return;
     }
-    stop = context.answer(listActivity, { concerns: true, since: new Date(`${addDays(localDay(context.now()), -DAYS)}T00:00:00`).toISOString(), limit: limits.most }, answer => {
+    stop = context.answer(listActivity, { concerns: true, each: true, since: new Date(`${addDays(localDay(context.now()), -DAYS)}T00:00:00`).toISOString(), limit: limits.most }, answer => {
       rows = answer.lines;
       const missing = new Set(answer.missing.map(row => row.source));
       seen = [...settings.keys()].filter(id => !missing.has(id));
@@ -61,7 +69,7 @@ export function followNews(context: Context, changed: () => void) {
   return () => ({
     sources: seen,
     matters: rows.flatMap(row => {
-      const one = news(context, row, settings.get(row.source));
+      const one = news(context, row, settings.get(row.source), register?.());
       return one ? [one] : [];
     }),
   });

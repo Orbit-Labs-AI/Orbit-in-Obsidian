@@ -1,5 +1,6 @@
 @layer orbit.parts {
   .orbit-thread {
+    --orbit-thread-top: 0px;
     position: relative;
     flex: none;
     inline-size: 100%;
@@ -10,21 +11,19 @@
   /* What it is about stays in sight while one reads on. */
   .orbit-thread-head {
     position: sticky;
-    inset-block-start: -2px;
+    inset-block-start: calc(-1 * var(--orbit-thread-top));
     z-index: 1;
     flex: none;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
     gap: 6px 12px;
-    padding-block-end: 4px;
+    padding-block: 4px;
     background: var(--orbit-ground);
-    box-shadow: 0 -4px 0 var(--orbit-ground);
   }
 
   .orbit-dialog[data-short] .orbit-thread-head {
     position: static;
-    box-shadow: none;
   }
 
   .orbit-dialog[data-short] .orbit-thread-foot:has(> .orbit-thread-composer + .orbit-thread-foot-extra) {
@@ -126,7 +125,7 @@
     min-block-size: var(--orbit-target);
     margin-block: calc((1lh - var(--orbit-target)) / 2);
     margin-inline-start: -4px;
-    padding: 4px;
+    padding-inline: 4px;
     border-radius: var(--orbit-round);
     cursor: pointer;
   }
@@ -178,10 +177,6 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-thread-head-tools {
-    margin-inline-start: auto;
-  }
-
   .orbit-thread-head-tools > .orbit-unfolding-action:first-child {
     margin-inline-start: 0;
   }
@@ -231,25 +226,31 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     padding: 4px 0;
-    outline-offset: -2px;
+    outline-offset: 4px;
   }
 
-  .orbit-thread-entry:focus-visible::before {
-    content: "";
-    position: absolute;
-    inset: -5px -8px;
-    border-radius: var(--orbit-round);
-    box-shadow: 0 0 0 2px var(--orbit-focus);
-    pointer-events: none;
+  .orbit-thread-entry-head,
+  .orbit-thread-who {
+    display: flex;
+    align-items: center;
+    color: var(--orbit-soft);
+    white-space: nowrap;
   }
 
   .orbit-thread-entry-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    color: var(--orbit-soft);
+    gap: 8px;
     font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-time,
+  .orbit-thread-who > .orbit-proof-mark {
+    flex: none;
+  }
+
+  .orbit-thread-who .orbit-person-mark {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .orbit-thread-entry-head .orbit-person-mark-name {
@@ -257,14 +258,9 @@
   }
 
   @media (hover: none) {
-    .orbit-thread-entry-head > .orbit-thread-entry-actions {
-      margin-block: 0;
-    }
-
     .orbit-thread-who-btn,
     .orbit-thread-fold-btn {
       min-inline-size: var(--orbit-target);
-      margin-block: 0;
     }
   }
 

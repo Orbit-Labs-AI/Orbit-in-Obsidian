@@ -23,17 +23,17 @@ If Orbit can’t locate your selection, select it again in the editor or press *
 
 To keep margin comments open when idle on this device, go to **Writing and export**, open **Advanced settings** and turn off **Auto-collapse margin comments**. The button in the margin folds comments only temporarily.
 
-Run **Show comments in the sidebar** from the command palette or note menu. The sidebar follows the current note. On a phone it opens on the right. Mentions show the same names here, on folded cards in the margin and in the open thread.
+Run **Show comments in the sidebar** from the command palette or note menu. The sidebar follows the current note. On a phone it opens on the right. Mentions show the same names here, on folded cards in the margin and in the open thread. A folded card shows the time of the opening comment at the top and the reply count below the text.
 
 Whole-note threads come first, then passages in reading order, then passages Orbit couldn’t find. Each row shows the opening words, the passage, the latest comment, its author and time. Switch lists with the counts for **Open**, **Not sent yet**, **Resolved** and **Deleted**. Empty groups stay hidden, as does the switcher if only open threads are listed.
 
-Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads.
+Open a thread to read or reply. The note scrolls to the passage. If a reply arrives below what you can see, press **Jump to latest** to read it. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads.
 
 A mark or link opens the thread in the sidebar if visible, otherwise in the margin if available. If neither can show it, Orbit opens a dialog. **Comment on the selection or the note** also shows the thread list there.
 
 Press `/` to search comments, passages and note names. Under **More**, filter by status, **Mine**, **With agents** or **Passage not found**. When filters are on, a chip above the list shows the active conditions; removing it clears them. When no thread fits, the list says which condition hides how many threads, with a **Clear the filter** button to reset them all.
 
-Switch from **This note** to **Everywhere** to group threads by note or item, most recent comments first. You can still read threads from deleted notes here.
+Switch from **This note** to **Everywhere** to group threads by note or item. The group with the most recent comment comes first. Threads within the current note keep their reading order. You can still read threads from deleted notes here.
 
 If Orbit cannot tell which note this is yet, the sidebar says so. If a former device is waiting for confirmation, choose **Show the devices** to review it under **Identity and devices**. When Orbit can identify the note again, its comments reappear without reopening the sidebar.
 

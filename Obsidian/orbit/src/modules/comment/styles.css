@@ -36,11 +36,6 @@
     justify-content: center;
   }
 
-  .orbit-thread .orbit-composer button.mod-cta:disabled {
-    font-size: var(--orbit-text) !important;
-    font-weight: 400 !important;
-  }
-
   .orbit-comment-drawer > :is(.orbit-proof-mark[data-mode="line"], .orbit-proof-mark-quiet) ~ .orbit-thread {
     padding-block-start: 8px;
   }

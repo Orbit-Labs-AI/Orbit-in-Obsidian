@@ -3,6 +3,8 @@ import { byMember, limits, scores, shareWriting, type Answer, type Counted, type
 import { personSettings, settings, type Context, type Day, type Eye, type Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
+import { creditedAuthor } from "../../shared/record-credit.ts";
+import type { Told } from "./sources.ts";
 import { activity, total, type Activity } from "./activity.ts";
 import { scoreOf, scoreSeries } from "./score.ts";
 import type { writingOf } from "./writing.ts";
@@ -30,7 +32,7 @@ export function writingConsent(look: Look) {
   return { since, after: (person: string | null) => person ? since.get(person) ?? -Infinity : latest };
 }
 
-export function population(context: Context, look: Eye, writing: Writing, facts: readonly Counted[], consent: ReturnType<typeof writingConsent>) {
+export function population(context: Pick<Context, "isOn">, look: Eye, writing: Writing, { counted: facts, credit }: Told, consent: ReturnType<typeof writingConsent>) {
   const members = new Set([look.by.person]), since = new Map<string, Day>(), shared = new Set<string>(), withheld = new Set<string>();
   const seen = (person: string, day: Day) => {
     if (!person || person === "everyone") return;
@@ -39,7 +41,7 @@ export function population(context: Context, look: Eye, writing: Writing, facts:
     if (!prior || prior > day) since.set(person, day);
   };
   if (context.isOn(identityModule)) for (const row of look.all(devices, "shared")) {
-    const person = authorOf(row.$.made)?.person;
+    const person = creditedAuthor(row.$.made, row.$.last, credit)?.person;
     if (person && row.$.made.at) seen(person, localDay(row.$.made.at) as Day);
   }
   for (const [day, authors] of writing.days) for (const person of authors.keys()) {
@@ -52,13 +54,19 @@ export function population(context: Context, look: Eye, writing: Writing, facts:
     if (!prior || at < prior) first.set(by.person, at);
   }
   for (const [person, at] of first) seen(person, localDay(at) as Day);
+  // A withdrawal still excludes its subject even if the setting cannot establish membership for display.
+  let coverageSize = members.size;
   for (const [person, at] of consent.since) {
     if (at !== Infinity) continue;
+    if (!members.has(person)) {
+      const id = personSettings("metrics", false, person), row = id && look.get(settings, id);
+      if (row && creditedAuthor(row.$.made, row.$.last, credit)?.person === person) coverageSize++;
+    }
     members.add(person);
     withheld.add(person);
     shared.delete(person);
   }
-  return { members, since, withheld, coverage: { of: members.size, counted: shared.size } };
+  return { members, since, withheld, coverage: { of: coverageSize, counted: shared.size } };
 }
 
 export function scored(team: boolean, rows: Activity[], previous: Activity[] | null, span: Activity[], since?: Day) {

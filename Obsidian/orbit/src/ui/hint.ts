@@ -102,7 +102,7 @@ export function hint(ground: Ground, owner: Life, element: HTMLElement, options:
 }
 
 export function cutWords(part: HTMLElement): string | null {
-  const label = part.querySelector<HTMLElement>(".orbit-item-link-title, .orbit-person-mark-name");
+  const label = part.querySelector<HTMLElement>(".orbit-item-link-title, .orbit-person-mark-name, .orbit-sentence-pattern-place");
   return isCut(part) || label && isCut(label) ? part.innerText.trim() : null;
 }
 

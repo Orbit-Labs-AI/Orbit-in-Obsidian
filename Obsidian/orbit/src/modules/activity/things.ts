@@ -65,6 +65,7 @@ export class Things {
     const left = this.#context.setting(excludedFolders);
     return path => canRegisterPath(path) && !left.some(name => path.startsWith(`${name}/`));
   }
+  get register() { return this.#register?.code; }
   /** How far a note may be told of: as the register says, or by its folder alone while there is none. */
   scope(path: string, look: Look): ReturnType<typeof pagePrivacy> { return this.#register?.code?.privacy(path, look) ?? pagePrivacy(this.#context.workspace, path); }
   /** Where the file lies, or lay last, that somebody asks for by its key. */
